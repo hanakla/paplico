@@ -33,7 +33,7 @@ type MultiPolygon = Polygon[];
 /**
  * Calculate squared distance from point to line segment (avoids sqrt).
  */
-function pointToSegmentDistanceSq(
+export function pointToSegmentDistanceSq(
 	point: Point,
 	segStart: Point,
 	segEnd: Point,

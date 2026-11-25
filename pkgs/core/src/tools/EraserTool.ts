@@ -1,5 +1,10 @@
 import { readStoredBrushSize } from "../brush/access";
 import { localAppearances } from "../document/appearancePresets";
+import {
+	evaluateDabs,
+	measureSegmentsLength,
+} from "../renderer/canvas/pipeline/brush/DabEvaluator";
+import { readDabField } from "../renderer/canvas/pipeline/brush/DabInstanceLayout";
 import type { BooleanOperation } from "../schema";
 import {
 	type BoundingBox,
@@ -17,17 +22,15 @@ import {
 	type Viewport,
 } from "../schema";
 import { getFirstStroke } from "../utils/elementQuery";
-import { processStroke } from "../utils/geometry/generate/strokeFitting";
 import {
-	composeStrokeErasure,
-	erasureForBoundary,
 	interpolateStrokeWidths,
+	sliceStrokeWidths,
 	strokeWidthSamplePathTs,
 } from "../utils/geometry/generate/strokeTessellator";
 import { calculatePathBounds } from "../utils/geometry/measure/pathBounds";
-import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
 import { boundsIntersect } from "../utils/geometry/query/hitTest";
 import {
+	pointToSegmentDistanceSq,
 	splitPathByNormalizedRanges,
 	subtractEraserFromFilledPath,
 } from "../utils/geometry/reshape/pathSplit";
@@ -57,6 +60,88 @@ interface Point {
 interface PathPolylinePoint extends Point {
 	startsSubpath: boolean;
 }
+
+/** The stamps of one stroke, in path order. */
+interface StrokeStamps {
+	stamps: Stamp[];
+	/**
+	 * Length DabEvaluator normalized the dabs' path ratios against. Set for
+	 * a dab stroke only.
+	 */
+	dabWalkLength?: number;
+}
+
+/** One place the erasure is computed at, in the path's own units: a dab, or a band's cross-section. */
+interface Stamp {
+	/** Path ratio the renderer reads the stamp's erasure at. */
+	t: number;
+	centerX: number;
+	centerY: number;
+	normalX: number;
+	normalY: number;
+	radius: number;
+	shape: StampShape;
+}
+
+/**
+ * What the renderer draws at a stamp, which decides how the erasure removes
+ * the swept area there.
+ *
+ * - `cut-disc`: a dab. Its disc stays in place and the erasure cuts it with
+ *   one straight line per side.
+ * - `fitted-disc`: a geometric stroke. Its round joins and caps draw the
+ *   disc whose diameter is the erased cross-section, so the erasure moves
+ *   and shrinks the disc.
+ * - `centered-disc`: a corner of a geometric stroke. The renderer places
+ *   the corner's disc along the bisector of the two chords and the positions
+ *   next to it along each chord's normal, so a side means a different
+ *   direction on each. Only a disc that keeps its centre reads the same on
+ *   all of them.
+ * - `cross-section`: any other band, which is drawn across the path only.
+ */
+type StampShape =
+	| "cut-disc"
+	| "fitted-disc"
+	| "centered-disc"
+	| "cross-section";
+
+/**
+ * Distance between the stamps a stroke without dabs is sampled at, as a
+ * ratio of the brush half size and clamped to the range below, in path units.
+ */
+const ERASURE_SAMPLE_STEP_RATIO = 0.25;
+const ERASURE_SAMPLE_STEP_MIN = 0.5;
+const ERASURE_SAMPLE_STEP_MAX = 2;
+/**
+ * Cosine of the smallest turn between two chords of a geometric stroke's
+ * polyline that gets a stamp of its own, placed the way the renderer places
+ * that corner.
+ */
+const CORNER_TURN_COS = Math.cos(Math.PI / 18);
+/** Steps of the search for the widest disc of a geometric stroke that clears the eraser. */
+const FITTED_DISC_ITERATIONS = 24;
+/** Smallest change of a side, in erasure units, that counts as erased. */
+const ERASURE_CHANGE_EPSILON = 1e-4;
+/**
+ * How much less ink the other side has to cost before the cut leaves the
+ * side the previous stamp was cut from, in erasure units.
+ */
+const ERASURE_SIDE_SWITCH_MARGIN = 0.1;
+/**
+ * How far from a piece's start, along the path, the dab that anchors the
+ * piece's path range is looked for, in path units.
+ */
+const DAB_WALK_SEARCH_DISTANCE = 8;
+/**
+ * How far a piece's first dab may lie from the dab of the uncut stroke it
+ * continues, in path units.
+ */
+const DAB_MATCH_DISTANCE = 0.5;
+/** Dabs past the best match that are still compared before the search for it stops. */
+const DAB_MATCH_LOOKAHEAD = 64;
+const NO_PINS: ReadonlySet<number> = new Set();
+const ZERO_CROSSING_ITERATIONS = 50;
+const SIMPLIFY_TOLERANCE = 0.02;
 
 /**
  * 消しゴムストロークのAABBをeraserRadius分拡張して返す。
@@ -217,14 +302,28 @@ export class EraserTool implements Tool {
 	}
 
 	public onPointerUp(
-		_event: PointerEventData,
-		_viewport: Viewport,
-		_canvasWidth: number,
-		_canvasHeight: number,
+		event: PointerEventData,
+		viewport: Viewport,
+		canvasWidth: number,
+		canvasHeight: number,
 	): void {
 		if (!this.currentStroke || this.currentStroke.length === 0) {
 			this.currentStroke = null;
 			return;
+		}
+
+		// onPointerMove skips points close to the last one, so the stroke
+		// stops short of where the pointer was released.
+		const released = screenToWorld(
+			event.x,
+			event.y,
+			viewport,
+			canvasWidth,
+			canvasHeight,
+		);
+		const last = this.currentStroke[this.currentStroke.length - 1];
+		if (released.x !== last.x || released.y !== last.y) {
+			this.currentStroke.push(released);
 		}
 
 		const targetLayers = this.resolveTargetLayers();
@@ -329,11 +428,12 @@ export class EraserTool implements Tool {
 				continue;
 			}
 
+			const strokeStamps = collectStrokeStamps(pathEl, brushHalfSize);
 			const newErasure = computeErasureAdjustment(
 				pathEl,
+				strokeStamps,
 				localStroke,
 				localEraserRadius,
-				brushHalfSize,
 			);
 			if (!newErasure) continue;
 
@@ -347,9 +447,11 @@ export class EraserTool implements Tool {
 				continue;
 			}
 
-			const splitPaths = splitPathByNormalizedRanges(
-				{ ...pathEl, strokeErasure: newErasure },
-				cutRanges,
+			const erasedPath = { ...pathEl, strokeErasure: newErasure };
+			const splitPaths = alignPiecesToDabWalk(
+				splitPathByNormalizedRanges(erasedPath, cutRanges),
+				erasedPath,
+				strokeStamps,
 			);
 			sliceResults.push({ id: elementId, layerId: layer.id, splitPaths });
 		}
@@ -507,270 +609,890 @@ export class EraserTool implements Tool {
 }
 
 /**
- * Compute the path's new strokeErasure from the eraser stroke intersection.
- * strokeWidths is only read: the erasure is measured across the band it
- * draws.
+ * Compute the path's new strokeErasure from the area the eraser swept.
+ * strokeWidths is only read: the erasure is measured across the stamp it
+ * draws. Null when the eraser removes nothing.
  *
- * ## Algorithm
+ * The renderer cuts every dab with one straight line per side, parallel to
+ * the stroke direction and placed by the erasure at the dab's own path
+ * ratio. So the erasure is computed the same way: each eraser capsule that
+ * overlaps a stamp's disc moves one side's boundary to the overlap's extent
+ * along the normal. Every stamp then loses all of the swept area it covers.
+ * StampShape lists what the other strokes draw at a stamp instead.
  *
- * **1. Hit testing:**
- * For each eraser point, project it onto the path polyline to find the closest
- * point. If the distance is within `hitRadius = eraserRadius + brushHalfSize`,
- * it's a hit. The cross product of the segment normal and the eraser vector
- * determines which side (side1 = left of travel, side2 = right) the eraser is on.
- *
- * **2. Geometric overlap reduction:**
- * Instead of linear distance interpolation, the reduction is computed from the
- * actual geometric overlap between the eraser circle and the stroke edges:
- *
- * ```
- *   nearEdge = closestDist - eraserRadius
- * ```
- *
- * - `nearEdge > 0`: eraser's closest edge is outside the path center.
- *   The closest side's boundary moves to `nearEdge`, re-expressed across the
- *   band the width profile drew.
- * - `nearEdge <= 0`: eraser extends past center, so the boundary goes
- *   negative and narrows the opposite side.
- *
- * **3. Guard-peak-guard bracketing:**
- * To prevent the reduction from bleeding along the path via interpolation,
- * each hit inserts 3 StrokeWidthPoints:
- *
- * ```
- *   [tLeft: guard] ---- [closestT: peak (reduced)] ---- [tRight: guard]
- * ```
- *
- * - Guard points preserve the interpolated original erasure at the boundaries.
- * - `tRadius = eraserRadius / pathLength` defines the influence zone in t-space.
- * - Existing CPs strictly between the guards are removed to avoid conflicts.
+ * Unchanged stamps keep their value: the profile is rebuilt from the stamps
+ * around a change, so the change cannot spread along the path.
  */
 function computeErasureAdjustment(
 	path: Path,
+	{ stamps }: StrokeStamps,
 	eraserStroke: Point[],
 	eraserRadius: number,
-	brushHalfSize: number,
 ): StrokeWidthPoint[] | null {
-	// Flatten path segments into polyline for intersection testing
-	const pathPoints = flattenPathToPolyline(path);
-	if (pathPoints.length < 2) return null;
-
-	// Convert eraser point array to a proper bezier path via processStroke,
-	// then flatten it back to a uniform polyline. This smooths out jitter
-	// and fills gaps between sparse input points from fast strokes.
-	const eraserPoints = smoothEraserStroke(eraserStroke);
-
 	const existing = path.strokeErasure ?? [];
-	const widths = path.strokeWidths ?? [];
-	const newErasure: StrokeWidthPoint[] = [...existing];
-	const totalSegs = pathPoints.length - 1;
+	const eraserBounds = computeEraserBounds(eraserStroke, eraserRadius);
+	const capsuleCount = Math.max(eraserStroke.length - 1, 1);
 
-	// Coarse hit radius for initial closest-point search (uses full brush width)
-	const coarseHitRadius = eraserRadius + brushHalfSize;
+	const samples: Array<StrokeWidthPoint & { changed: boolean }> = [];
+	let preferredSide: "side1" | "side2" | null = null;
+	for (const {
+		t,
+		centerX,
+		centerY,
+		normalX,
+		normalY,
+		radius,
+		shape,
+	} of stamps) {
+		const current = interpolateStrokeWidths(existing, t);
+		const sample = { t, ...current, changed: false };
+		samples.push(sample);
 
-	// Compute per-segment lengths and cumulative arc-lengths for arc-length parameterization
-	const segLengths = new Float64Array(totalSegs);
-	const cumulativeLengths = new Float64Array(pathPoints.length); // cumulativeLengths[0] = 0
-	let totalLength = 0;
-	for (let i = 0; i < totalSegs; i++) {
-		const startsSubpath = pathPoints[i + 1].startsSubpath;
-		const dx = startsSubpath ? 0 : pathPoints[i + 1].x - pathPoints[i].x;
-		const dy = startsSubpath ? 0 : pathPoints[i + 1].y - pathPoints[i].y;
-		const len = Math.sqrt(dx * dx + dy * dy);
-		segLengths[i] = len;
-		totalLength += len;
-		cumulativeLengths[i + 1] = totalLength;
-	}
-
-	// Phase 1: Collect all hits from eraser segments against the original erasure.
-	// A single eraser segment may hit multiple points on the path (e.g. at
-	// self-intersections or U-shaped curves), so we collect ALL candidates
-	// within coarseHitRadius and cluster them by t-distance.
-	const tRadius = totalLength > 0 ? eraserRadius / totalLength : 0.05;
-	const hits: Array<{ t: number; side1: number; side2: number }> = [];
-	const eraserSegCount = eraserPoints.length - 1;
-
-	for (let ei = 0; ei < Math.max(eraserSegCount, 1); ei++) {
-		const hasEraserSeg = eraserSegCount > 0;
-		const e0 = eraserPoints[ei];
-		const e1 = hasEraserSeg ? eraserPoints[ei + 1] : e0;
-
-		// Collect all path segments within coarse hit radius
-		const candidates: Array<{
-			segmentIndex: number;
-			t: number;
-			dist: number;
-			side: 1 | 2;
-		}> = [];
-
-		for (let i = 0; i < totalSegs; i++) {
-			if (pathPoints[i + 1].startsSubpath) continue;
-
-			const ax = pathPoints[i].x;
-			const ay = pathPoints[i].y;
-			const bx = pathPoints[i + 1].x;
-			const by = pathPoints[i + 1].y;
-
-			const segDx = bx - ax;
-			const segDy = by - ay;
-			const segLenSq = segDx * segDx + segDy * segDy;
-			if (segLenSq < 1e-20) continue;
-
-			const { dist, projOnPath, closestOnPath } = hasEraserSeg
-				? segmentToSegmentClosest(e0.x, e0.y, e1.x, e1.y, ax, ay, bx, by)
-				: pointToSegmentClosest(e0.x, e0.y, ax, ay, bx, by);
-
-			if (dist < coarseHitRadius) {
-				const t =
-					totalLength > 0
-						? (cumulativeLengths[i] + projOnPath * segLengths[i]) / totalLength
-						: 0;
-
-				const segLen = Math.sqrt(segLenSq);
-				const nx = -segDy / segLen;
-				const ny = segDx / segLen;
-				const toEraser =
-					(closestOnPath.ex - closestOnPath.px) * nx +
-					(closestOnPath.ey - closestOnPath.py) * ny;
-				const side: 1 | 2 = toEraser >= 0 ? 1 : 2;
-
-				candidates.push({ segmentIndex: i, t, dist, side });
-			}
+		if (
+			radius <= 1e-6 ||
+			centerX + radius < eraserBounds.minX ||
+			centerX - radius > eraserBounds.maxX ||
+			centerY + radius < eraserBounds.minY ||
+			centerY - radius > eraserBounds.maxY
+		) {
+			preferredSide = null;
+			continue;
 		}
 
-		if (candidates.length === 0) continue;
-
-		// Keep one closest point for each contiguous hit region. Comparing with
-		// the previously visited segment prevents the cluster anchor from drifting
-		// and splitting one straight overlap into multiple unrelated hits.
-		candidates.sort((a, b) => a.t - b.t);
-		const clustered: typeof candidates = [];
-		let closest = candidates[0];
-		let previous = candidates[0];
-		for (let ci = 1; ci < candidates.length; ci++) {
-			const curr = candidates[ci];
-			if (curr.segmentIndex <= previous.segmentIndex + 1) {
-				if (curr.dist < closest.dist) closest = curr;
-			} else {
-				clustered.push(closest);
-				closest = curr;
+		for (let ci = 0; ci < capsuleCount; ci++) {
+			const capsuleStart = eraserStroke[ci];
+			const capsuleEnd = eraserStroke[ci + 1] ?? capsuleStart;
+			if (shape === "centered-disc") {
+				const half = (sample.side1 + sample.side2) / 2;
+				if (half <= 0) continue;
+				const middle = ((sample.side1 - sample.side2) / 2) * radius;
+				// How much of the disc's radius the capsule leaves. Below
+				// zero the centre itself is erased, and the negative width
+				// marks the stamp as cut out.
+				const clearHalf =
+					(Math.sqrt(
+						pointToSegmentDistanceSq(
+							{
+								x: centerX + normalX * middle,
+								y: centerY + normalY * middle,
+							},
+							capsuleStart,
+							capsuleEnd,
+						),
+					) -
+						eraserRadius) /
+					radius;
+				if (clearHalf >= half) continue;
+				sample.side1 += clearHalf - half;
+				sample.side2 += clearHalf - half;
+				continue;
 			}
-			previous = curr;
-		}
-		clustered.push(closest);
+			if (shape === "fitted-disc") {
+				const fitted = fitDiscClearOfCapsule(
+					capsuleStart,
+					capsuleEnd,
+					eraserRadius,
+					centerX,
+					centerY,
+					radius,
+					normalX,
+					normalY,
+					sample.side1,
+					sample.side2,
+				);
+				if (!fitted) continue;
+				const fittedSide = sideToCut(
+					preferredSide,
+					sample.side1 - fitted.side1,
+					sample.side2 - fitted.side2,
+				);
+				preferredSide ??= fittedSide;
+				sample[fittedSide] = fitted[fittedSide];
+				continue;
+			}
 
-		// Compute the erased boundary for each clustered hit
-		for (const candidate of clustered) {
-			const current = interpolateStrokeWidths(existing, candidate.t);
-			const width = interpolateStrokeWidths(widths, candidate.t);
-			const visible = composeStrokeErasure(width, current);
-			const visibleSideRatio =
-				candidate.side === 1 ? visible.side1 : visible.side2;
-			const effectiveHitRadius =
-				eraserRadius + brushHalfSize * visibleSideRatio;
-			if (candidate.dist > effectiveHitRadius) continue;
-
-			const nearEdge =
-				brushHalfSize > 0 ? (candidate.dist - eraserRadius) / brushHalfSize : 0;
-			const erasedBoundary = erasureForBoundary(
-				width,
-				candidate.side === 1 ? "side1" : "side2",
-				nearEdge,
+			// A dab loses the swept area anywhere on its disc. A band drawn
+			// across the path only is cut on the cross-section.
+			const overlap = (
+				shape === "cut-disc"
+					? capsuleDiscNormalRange
+					: capsuleCrossSectionNormalRange
+			)(
+				capsuleStart,
+				capsuleEnd,
+				eraserRadius,
+				centerX,
+				centerY,
+				radius,
+				normalX,
+				normalY,
 			);
-			if (erasedBoundary === null) continue;
+			// The overlap only matters where the stamp still shows.
+			if (
+				!overlap ||
+				overlap.min >= sample.side1 ||
+				overlap.max <= -sample.side2
+			) {
+				continue;
+			}
 
-			const currentClosestRatio =
-				candidate.side === 1 ? current.side1 : current.side2;
-			const closestSideRatio = Math.min(currentClosestRatio, erasedBoundary);
+			const side = sideToCut(
+				preferredSide,
+				sample.side1 - overlap.min,
+				sample.side2 + overlap.max,
+			);
+			preferredSide ??= side;
 
-			hits.push({
-				t: candidate.t,
-				side1: candidate.side === 1 ? closestSideRatio : current.side1,
-				side2: candidate.side === 2 ? closestSideRatio : current.side2,
-			});
+			const direction = side === "side1" ? 1 : -1;
+			const opposite = side === "side1" ? sample.side2 : sample.side1;
+			const boundary =
+				direction * (side === "side1" ? overlap.min : overlap.max);
+			if (boundary > -opposite) {
+				sample[side] = boundary;
+				continue;
+			}
+			// The overlap reaches the opposite boundary, so nothing is left
+			// of this stamp. How far the eraser goes past that boundary makes
+			// the sum negative, which is what marks the stamp as cut out.
+			const past =
+				eraserRadius -
+				Math.sqrt(
+					pointToSegmentDistanceSq(
+						{
+							x: centerX - direction * normalX * opposite * radius,
+							y: centerY - direction * normalY * opposite * radius,
+						},
+						capsuleStart,
+						capsuleEnd,
+					),
+				);
+			sample[side] = -opposite - Math.max(past, 0) / radius;
+		}
+
+		sample.changed =
+			sample.side1 < current.side1 - ERASURE_CHANGE_EPSILON ||
+			sample.side2 < current.side2 - ERASURE_CHANGE_EPSILON;
+		if (!sample.changed) preferredSide = null;
+	}
+
+	if (!samples.some(({ changed }) => changed)) return null;
+
+	// Between two neighbouring profile points the profile is one curve, and a
+	// point added on it bends the rest of that curve. So every stretch
+	// between profile points that holds a changed stamp is rebuilt whole from
+	// its stamps, and a profile point stays only next to an untouched stretch.
+	const affected = new Array<boolean>(existing.length + 1).fill(false);
+	let stretch = 0;
+	for (const sample of samples) {
+		while (stretch < existing.length && existing[stretch].t < sample.t) {
+			stretch++;
+		}
+		if (!sample.changed) continue;
+		affected[stretch] = true;
+		// A stamp on a profile point changes the stretches on both sides.
+		if (existing[stretch]?.t === sample.t) affected[stretch + 1] = true;
+	}
+
+	// The unchanged stamp next to a changed one marks where the change ends.
+	const changeEnds = new Set<number>();
+	for (let index = 0; index < samples.length; index++) {
+		if (samples[index].changed) continue;
+		if (samples[index - 1]?.changed || samples[index + 1]?.changed) {
+			changeEnds.add(samples[index].t);
 		}
 	}
 
-	if (hits.length === 0) return null;
+	const newErasure = existing.filter(
+		(_, index) => !(affected[index] && affected[index + 1]),
+	);
+	for (let first = 0; first <= existing.length; first++) {
+		if (!affected[first]) continue;
+		let last = first;
+		while (affected[last + 1]) last++;
 
-	// Phase 2: Group hits into disjoint influence ranges.
-	// Hits whose influence zones (t ± tRadius) overlap are merged into one range.
-	// This prevents a single range from spanning unrelated path regions
-	// (e.g. t=0.2 and t=0.8 at a self-intersection).
-	hits.sort((a, b) => a.t - b.t);
-	const margin = MERGE_T_THRESHOLD;
-
-	type HitRange = {
-		left: number;
-		right: number;
-		hits: Array<{ t: number; side1: number; side2: number }>;
-	};
-	const ranges: HitRange[] = [];
-	let currentRange: HitRange = {
-		left: Math.max(0, hits[0].t - tRadius),
-		right: Math.min(1, hits[0].t + tRadius),
-		hits: [hits[0]],
-	};
-
-	for (let hi = 1; hi < hits.length; hi++) {
-		const hitLeft = hits[hi].t - tRadius;
-		if (hitLeft <= currentRange.right + margin) {
-			// Overlaps — extend current range
-			currentRange.right = Math.min(1, hits[hi].t + tRadius);
-			currentRange.hits.push(hits[hi]);
-		} else {
-			// Disjoint — finalize current range and start a new one
-			ranges.push(currentRange);
-			currentRange = {
-				left: Math.max(0, hits[hi].t - tRadius),
-				right: Math.min(1, hits[hi].t + tRadius),
-				hits: [hits[hi]],
-			};
-		}
-	}
-	ranges.push(currentRange);
-
-	// Apply each range independently
-	for (const range of ranges) {
-		// Remove existing CPs within this influence zone
-		for (let i = newErasure.length - 1; i >= 0; i--) {
-			const t = newErasure[i].t;
-			if (t >= range.left && t <= range.right) {
-				newErasure.splice(i, 1);
+		const lower = existing[first - 1]?.t ?? Number.NEGATIVE_INFINITY;
+		const upper = existing[last]?.t ?? Number.POSITIVE_INFINITY;
+		const rebuilt: StrokeWidthPoint[] = [];
+		for (const { t, side1, side2 } of samples) {
+			if (t <= lower || t >= upper) continue;
+			const previous = rebuilt.at(-1);
+			// Stamps laid at one path ratio share one profile point.
+			if (previous?.t === t) {
+				previous.side1 = Math.min(previous.side1, side1);
+				previous.side2 = Math.min(previous.side2, side2);
+			} else {
+				rebuilt.push({ t, side1, side2 });
 			}
 		}
-
-		const hasLeftHit = range.hits.some(
-			({ t }) => Math.abs(t - range.left) < MERGE_T_THRESHOLD,
-		);
-		const hasRightHit = range.hits.some(
-			({ t }) => Math.abs(t - range.right) < MERGE_T_THRESHOLD,
-		);
-		if (!hasLeftHit) {
-			newErasure.push({
-				t: range.left,
-				...interpolateStrokeWidths(existing, range.left),
-			});
+		// Past the last profile point the profile returns to "nothing erased"
+		// at the path's end, which a dab laid a hair off that end would read.
+		// The outermost stamps hold their value up to the ends instead.
+		const head = rebuilt[0];
+		if (lower === Number.NEGATIVE_INFINITY && head && head.t > 0) {
+			rebuilt.unshift({ ...head, t: 0 });
 		}
-
-		newErasure.push(
-			...simplifyStrokeWidths(
-				range.hits
-					.filter(({ t }) => t >= range.left && t <= range.right)
-					.map(({ t, side1, side2 }) => ({ t, side1, side2 })),
-			),
-		);
-
-		if (!hasRightHit) {
-			newErasure.push({
-				t: range.right,
-				...interpolateStrokeWidths(existing, range.right),
-			});
+		const tail = rebuilt.at(-1);
+		if (upper === Number.POSITIVE_INFINITY && tail && tail.t < 1) {
+			rebuilt.push({ ...tail, t: 1 });
 		}
+		newErasure.push(...simplifyStrokeWidths(rebuilt, changeEnds));
+		first = last;
 	}
 
 	newErasure.sort((a, b) => a.t - b.t);
 	return newErasure;
+}
+
+/**
+ * The stamps a stroke's erasure is computed on, in path order.
+ *
+ * A dab stroke yields the dabs the renderer draws, so each one is cut where
+ * it really sits. The tip is taken as square: a tip image's aspect ratio is
+ * only known to the renderer. Every other stroke is a band, sampled a fixed
+ * distance apart.
+ */
+function collectStrokeStamps(path: Path, brushHalfSize: number): StrokeStamps {
+	const settings = getFirstStroke(path.filters)?.paramData.params.brushSettings;
+	if (settings?.engine !== "dab") {
+		return {
+			stamps: collectBandStamps(
+				path,
+				brushHalfSize,
+				settings?.engine === "geometric" ? "fitted-disc" : "cross-section",
+			),
+		};
+	}
+
+	const dabs = evaluateDabs(path.segments, settings, {
+		pathStart: path.pathStart,
+		pathEnd: path.pathEnd,
+		strokeWidths: path.strokeWidths,
+		strokeWidthsBaked: path.strokeWidthsBaked,
+	});
+	const stamps: Stamp[] = [];
+	for (let i = 0; i < dabs.count; i++) {
+		const normalX = readDabField(dabs.data, i, "normalX");
+		const normalY = readDabField(dabs.data, i, "normalY");
+		const rotation = readDabField(dabs.data, i, "rotation");
+		// Half extent of the rotated tip along the normal, as the dab shader
+		// measures it.
+		const radius = Math.hypot(
+			(readDabField(dabs.data, i, "sizeX") / 2) *
+				(normalX * Math.cos(rotation) + normalY * Math.sin(rotation)),
+			(readDabField(dabs.data, i, "sizeY") / 2) *
+				(normalY * Math.cos(rotation) - normalX * Math.sin(rotation)),
+		);
+		stamps.push({
+			t: readDabField(dabs.data, i, "pathT"),
+			centerX: readDabField(dabs.data, i, "positionX"),
+			centerY: readDabField(dabs.data, i, "positionY"),
+			normalX,
+			normalY,
+			radius,
+			shape: "cut-disc",
+		});
+	}
+	return { stamps, dabWalkLength: dabs.totalLength };
+}
+
+/**
+ * Give each piece cut from a dab stroke the path range that makes
+ * DabEvaluator continue the stroke's dab sequence on it, so the dabs of the
+ * pieces stay where the stroke had them.
+ *
+ * DabEvaluator takes the distance the stroke travelled before a piece as
+ * pathStart × length / (pathEnd − pathStart). The split measures its ranges
+ * along the curve, which drifts from the distances the dab walk measured, so
+ * the range and the profiles are cut again from the dab next to the piece's
+ * start.
+ */
+function alignPiecesToDabWalk(
+	pieces: Path[],
+	original: Path,
+	{ stamps, dabWalkLength }: StrokeStamps,
+): Path[] {
+	if (dabWalkLength === undefined || dabWalkLength <= 0) return pieces;
+
+	const originalStart = original.pathStart ?? 0;
+	const originalEnd = original.pathEnd ?? 1;
+	const originalSpan = originalEnd - originalStart;
+	const fullLength = dabWalkLength / originalSpan;
+
+	return pieces.flatMap((piece) => {
+		// Where the piece starts on the stroke, as the path ratio the dabs
+		// carry. A piece that starts where the stroke starts needs no dab.
+		let startT = 0;
+		const head = piece.segments[0].start;
+		if ((piece.pathStart ?? 0) > originalStart) {
+			if (!head) return piece;
+			const expectedT = ((piece.pathStart ?? 0) - originalStart) / originalSpan;
+			// The dab walk measures along the chords between its dabs, so the
+			// start is placed on the chord it lies closest to.
+			let nearestDistanceSq = Number.POSITIVE_INFINITY;
+			for (let index = 0; index < stamps.length - 1; index++) {
+				const from = stamps[index];
+				const to = stamps[index + 1];
+				if (
+					Math.abs(from.t - expectedT) * dabWalkLength >
+					DAB_WALK_SEARCH_DISTANCE
+				) {
+					continue;
+				}
+				const chordX = to.centerX - from.centerX;
+				const chordY = to.centerY - from.centerY;
+				const chordLengthSq = chordX * chordX + chordY * chordY;
+				if (chordLengthSq === 0) continue;
+				const along = Math.min(
+					Math.max(
+						((head.x - from.centerX) * chordX +
+							(head.y - from.centerY) * chordY) /
+							chordLengthSq,
+						0,
+					),
+					1,
+				);
+				const distanceSq =
+					(from.centerX + chordX * along - head.x) ** 2 +
+					(from.centerY + chordY * along - head.y) ** 2;
+				if (distanceSq < nearestDistanceSq) {
+					nearestDistanceSq = distanceSq;
+					startT = from.t + (to.t - from.t) * along;
+				}
+			}
+			if (nearestDistanceSq === Number.POSITIVE_INFINITY) return piece;
+		}
+
+		// The profiles are read at the dabs' path ratios, so they are cut
+		// out by the same measure.
+		const length = measureSegmentsLength(piece.segments);
+		const endT = startT + length / dabWalkLength;
+		// A piece too short to have a path range of its own lays no dab of
+		// the stroke.
+		if (endT <= startT) return [];
+		const aligned = {
+			...piece,
+			strokeWidths: sliceStrokeWidths(original.strokeWidths, startT, endT),
+			strokeErasure: sliceStrokeWidths(original.strokeErasure, startT, endT),
+		};
+
+		const travelled = originalStart * fullLength + startT * dabWalkLength;
+		if (travelled <= 0) {
+			return withErasureOnOwnDabs(aligned, original, stamps, startT);
+		}
+		const pathEnd =
+			(piece.pathEnd ?? 1) >= originalEnd
+				? originalEnd
+				: Math.min((travelled + length) / fullLength, originalEnd);
+		return withErasureOnOwnDabs(
+			{
+				...aligned,
+				pathStart: (travelled * pathEnd) / (travelled + length),
+				pathEnd: pathEnd < 1 ? pathEnd : undefined,
+			},
+			original,
+			stamps,
+			startT,
+		);
+	});
+}
+
+/**
+ * Rewrite a piece's strokeErasure so each of its dabs reads the erasure of
+ * the dab of the uncut stroke it continues, at the path ratio the piece's
+ * own dab walk gives it.
+ *
+ * Where the stroke turns, neighbouring dabs are cut from opposite sides. A
+ * profile that is only sliced out of the stroke's sits a hair off the
+ * piece's dabs, and a dab between two such profile points reads a blend of
+ * both cuts, which uncovers ink the eraser removed.
+ */
+function withErasureOnOwnDabs(
+	piece: Path,
+	original: Path,
+	stamps: Stamp[],
+	startT: number,
+): Path {
+	const settings = getFirstStroke(piece.filters)?.paramData.params
+		.brushSettings;
+	const erasure = original.strokeErasure;
+	if (settings?.engine !== "dab" || !erasure?.length) return piece;
+
+	const dabs = evaluateDabs(piece.segments, settings, {
+		pathStart: piece.pathStart,
+		pathEnd: piece.pathEnd,
+		strokeWidths: piece.strokeWidths,
+		strokeWidthsBaked: piece.strokeWidthsBaked,
+	});
+	if (dabs.count === 0) return piece;
+
+	// The stroke's dab the piece's first dab continues: the one laid closest
+	// to it, among those at or after the piece's start.
+	const firstX = readDabField(dabs.data, 0, "positionX");
+	const firstY = readDabField(dabs.data, 0, "positionY");
+	let first = -1;
+	let firstDistanceSq = DAB_MATCH_DISTANCE * DAB_MATCH_DISTANCE;
+	for (let index = 0; index < stamps.length; index++) {
+		if (stamps[index].t < startT - 1e-6) continue;
+		const distanceSq =
+			(stamps[index].centerX - firstX) ** 2 +
+			(stamps[index].centerY - firstY) ** 2;
+		if (distanceSq < firstDistanceSq) {
+			firstDistanceSq = distanceSq;
+			first = index;
+		}
+		if (first >= 0 && index - first > DAB_MATCH_LOOKAHEAD) break;
+	}
+	if (first < 0) return piece;
+
+	const points: StrokeWidthPoint[] = [];
+	for (let index = 0; index < dabs.count; index++) {
+		const stamp = stamps[first + index];
+		if (!stamp) break;
+		const t = readDabField(dabs.data, index, "pathT");
+		const sides = interpolateStrokeWidths(erasure, stamp.t);
+		const previous = points.at(-1);
+		if (previous?.t === t) {
+			previous.side1 = Math.min(previous.side1, sides.side1);
+			previous.side2 = Math.min(previous.side2, sides.side2);
+		} else {
+			points.push({ t, ...sides });
+		}
+	}
+	const head = points[0];
+	if (head.t > 0) points.unshift({ ...head, t: 0 });
+	const tail = points.at(-1)!;
+	if (tail.t < 1) points.push({ ...tail, t: 1 });
+	return { ...piece, strokeErasure: simplifyStrokeWidths(points, NO_PINS) };
+}
+
+/**
+ * The stamps of a band stroke a fixed distance apart, in path order. The
+ * radius is the band's half width at that position.
+ *
+ * A geometric stroke also gets a stamp on each corner of its path, placed
+ * along the bisector of the two chords as the renderer places it.
+ */
+function collectBandStamps(
+	path: Path,
+	brushHalfSize: number,
+	shape: StampShape,
+): Stamp[] {
+	const pathPoints = flattenPathToPolyline(path);
+	const totalSegs = pathPoints.length - 1;
+	if (totalSegs < 1) return [];
+
+	const segLengths = new Float64Array(totalSegs);
+	const cumulativeLengths = new Float64Array(pathPoints.length);
+	let totalLength = 0;
+	for (let i = 0; i < totalSegs; i++) {
+		// The jump between subpaths is not part of the stroke.
+		const length = pathPoints[i + 1].startsSubpath
+			? 0
+			: Math.hypot(
+					pathPoints[i + 1].x - pathPoints[i].x,
+					pathPoints[i + 1].y - pathPoints[i].y,
+				);
+		segLengths[i] = length;
+		totalLength += length;
+		cumulativeLengths[i + 1] = totalLength;
+	}
+	if (totalLength <= 0) return [];
+
+	const widths = path.strokeWidths ?? [];
+	const stampAt = (
+		x: number,
+		y: number,
+		normalX: number,
+		normalY: number,
+		t: number,
+		stampShape: StampShape,
+	): Stamp => {
+		// strokeWidths scales the band and shifts its centre along the normal.
+		const width = interpolateStrokeWidths(widths, t);
+		const centerShift = (brushHalfSize * (width.side1 - width.side2)) / 2;
+		return {
+			t,
+			centerX: x + normalX * centerShift,
+			centerY: y + normalY * centerShift,
+			normalX,
+			normalY,
+			radius: (brushHalfSize * (width.side1 + width.side2)) / 2,
+			shape: stampShape,
+		};
+	};
+	const chordNormal = (index: number): Point => ({
+		x: -(pathPoints[index + 1].y - pathPoints[index].y) / segLengths[index],
+		y: (pathPoints[index + 1].x - pathPoints[index].x) / segLengths[index],
+	});
+
+	const cornerStamps: Stamp[] = [];
+	if (shape === "fitted-disc") {
+		for (let i = 1; i < totalSegs; i++) {
+			if (segLengths[i - 1] === 0 || segLengths[i] === 0) continue;
+			const previous = chordNormal(i - 1);
+			const next = chordNormal(i);
+			if (previous.x * next.x + previous.y * next.y > CORNER_TURN_COS) {
+				continue;
+			}
+			// Where the path folds back the bisector has no direction, and
+			// the renderer takes the next chord's normal.
+			const length = Math.hypot(previous.x + next.x, previous.y + next.y);
+			const normal =
+				length > 1e-10
+					? {
+							x: (previous.x + next.x) / length,
+							y: (previous.y + next.y) / length,
+						}
+					: next;
+			cornerStamps.push(
+				stampAt(
+					pathPoints[i].x,
+					pathPoints[i].y,
+					normal.x,
+					normal.y,
+					cumulativeLengths[i] / totalLength,
+					"centered-disc",
+				),
+			);
+		}
+	}
+
+	const step = Math.min(
+		Math.max(
+			brushHalfSize * ERASURE_SAMPLE_STEP_RATIO,
+			ERASURE_SAMPLE_STEP_MIN,
+		),
+		ERASURE_SAMPLE_STEP_MAX,
+	);
+	const sampleCount = Math.max(1, Math.ceil(totalLength / step));
+	const stamps: Stamp[] = [];
+	let segIndex = 0;
+	let cornerIndex = 0;
+	for (let si = 0; si <= sampleCount; si++) {
+		const distance = (totalLength * si) / sampleCount;
+		const t = distance / totalLength;
+		while (
+			cornerIndex < cornerStamps.length &&
+			cornerStamps[cornerIndex].t <= t + 1e-9
+		) {
+			stamps.push(cornerStamps[cornerIndex++]);
+		}
+		// The corner's own stamp stands for this position.
+		if (cornerIndex > 0 && t - cornerStamps[cornerIndex - 1].t <= 1e-9) {
+			continue;
+		}
+
+		while (
+			segIndex < totalSegs - 1 &&
+			(segLengths[segIndex] === 0 || cumulativeLengths[segIndex + 1] < distance)
+		) {
+			segIndex++;
+		}
+		const segLength = segLengths[segIndex];
+		if (segLength === 0) continue;
+
+		const from = pathPoints[segIndex];
+		const to = pathPoints[segIndex + 1];
+		const along = (distance - cumulativeLengths[segIndex]) / segLength;
+		const normal = chordNormal(segIndex);
+		stamps.push(
+			stampAt(
+				from.x + (to.x - from.x) * along,
+				from.y + (to.y - from.y) * along,
+				normal.x,
+				normal.y,
+				t,
+				shape,
+			),
+		);
+	}
+	return stamps;
+}
+
+/**
+ * Where each side of a geometric stroke's stamp has to move for the disc
+ * drawn there to clear one eraser capsule. Null when the disc is clear
+ * already.
+ *
+ * The disc's diameter is the erased cross-section, from -side2 to side1
+ * along the normal in stamp radii. Moving one side in keeps the disc
+ * touching the other side's boundary, so the discs nest and the widest
+ * clear one is found by bisection. A side whose opposite boundary lies
+ * inside the capsule has no clear disc: its value goes past that boundary
+ * by how deep the boundary is in the capsule, which marks the stamp as cut
+ * out.
+ */
+function fitDiscClearOfCapsule(
+	capsuleStart: Point,
+	capsuleEnd: Point,
+	capsuleRadius: number,
+	centerX: number,
+	centerY: number,
+	radius: number,
+	normalX: number,
+	normalY: number,
+	side1: number,
+	side2: number,
+): { side1: number; side2: number } | null {
+	if (side1 + side2 <= 0) return null;
+
+	// Signed gap between the capsule and the disc spanning `from`..`to`
+	// along the normal.
+	const gap = (from: number, to: number): number => {
+		const middle = ((from + to) / 2) * radius;
+		return (
+			Math.sqrt(
+				pointToSegmentDistanceSq(
+					{ x: centerX + normalX * middle, y: centerY + normalY * middle },
+					capsuleStart,
+					capsuleEnd,
+				),
+			) -
+			capsuleRadius -
+			(Math.abs(to - from) / 2) * radius
+		);
+	};
+	if (gap(-side2, side1) >= 0) return null;
+
+	// The boundary that stays, and the one that moves toward it.
+	const fit = (fixed: number, moving: number): number => {
+		const fixedGap = gap(fixed, fixed);
+		if (fixedGap < 0) {
+			return fixed + (Math.sign(fixed - moving) * -fixedGap) / radius;
+		}
+		let clear = fixed;
+		let blocked = moving;
+		for (let i = 0; i < FITTED_DISC_ITERATIONS; i++) {
+			const middle = (clear + blocked) / 2;
+			if (gap(fixed, middle) >= 0) clear = middle;
+			else blocked = middle;
+		}
+		return clear;
+	};
+	return { side1: fit(-side2, side1), side2: -fit(side1, -side2) };
+}
+
+/**
+ * Extent along the normal of the overlap between a stamp disc and one eraser
+ * capsule, in stamp radii from the stamp's centre. Null when they do not
+ * overlap.
+ *
+ * Both shapes are convex, so the extent is reached at an extreme point of
+ * one shape that lies inside the other, or where their outlines cross.
+ */
+function capsuleDiscNormalRange(
+	capsuleStart: Point,
+	capsuleEnd: Point,
+	capsuleRadius: number,
+	centerX: number,
+	centerY: number,
+	radius: number,
+	normalX: number,
+	normalY: number,
+): { min: number; max: number } | null {
+	const reach = capsuleRadius + radius;
+	if (
+		pointToSegmentDistanceSq(
+			{ x: centerX, y: centerY },
+			capsuleStart,
+			capsuleEnd,
+		) >=
+		reach * reach
+	) {
+		return null;
+	}
+
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	const add = (x: number, y: number): void => {
+		const along = ((x - centerX) * normalX + (y - centerY) * normalY) / radius;
+		if (along < min) min = along;
+		if (along > max) max = along;
+	};
+	const capsuleRadiusSq = capsuleRadius * capsuleRadius;
+	const radiusSq = radius * radius;
+	const axisX = capsuleEnd.x - capsuleStart.x;
+	const axisY = capsuleEnd.y - capsuleStart.y;
+	const axisLength = Math.hypot(axisX, axisY);
+	const capCenters =
+		axisLength > 0 ? [capsuleStart, capsuleEnd] : [capsuleStart];
+
+	for (const direction of [-1, 1]) {
+		// The disc's extreme point along the normal.
+		const discX = centerX + direction * normalX * radius;
+		const discY = centerY + direction * normalY * radius;
+		if (
+			pointToSegmentDistanceSq(
+				{ x: discX, y: discY },
+				capsuleStart,
+				capsuleEnd,
+			) <= capsuleRadiusSq
+		) {
+			add(discX, discY);
+		}
+
+		// The capsule's extreme points along the normal.
+		for (const cap of capCenters) {
+			const capX = cap.x + direction * normalX * capsuleRadius;
+			const capY = cap.y + direction * normalY * capsuleRadius;
+			if ((capX - centerX) ** 2 + (capY - centerY) ** 2 <= radiusSq) {
+				add(capX, capY);
+			}
+		}
+	}
+
+	// Where the disc's outline crosses a cap's circle. A crossing on the
+	// half of the circle that faces the other cap is inside the capsule, so
+	// it still belongs to the overlap.
+	for (const cap of capCenters) {
+		const toCapX = cap.x - centerX;
+		const toCapY = cap.y - centerY;
+		const distance = Math.hypot(toCapX, toCapY);
+		if (
+			distance === 0 ||
+			distance > reach ||
+			distance < Math.abs(radius - capsuleRadius)
+		) {
+			continue;
+		}
+		const alongCenters =
+			(radiusSq - capsuleRadiusSq + distance * distance) / (2 * distance);
+		const offset = Math.sqrt(
+			Math.max(radiusSq - alongCenters * alongCenters, 0),
+		);
+		const baseX = centerX + (toCapX * alongCenters) / distance;
+		const baseY = centerY + (toCapY * alongCenters) / distance;
+		add(
+			baseX - (toCapY * offset) / distance,
+			baseY + (toCapX * offset) / distance,
+		);
+		add(
+			baseX + (toCapY * offset) / distance,
+			baseY - (toCapX * offset) / distance,
+		);
+	}
+
+	// Where the disc's outline crosses the capsule's two straight edges.
+	if (axisLength > 0) {
+		for (const direction of [-1, 1]) {
+			const edgeX =
+				capsuleStart.x - (direction * axisY * capsuleRadius) / axisLength;
+			const edgeY =
+				capsuleStart.y + (direction * axisX * capsuleRadius) / axisLength;
+			const toEdgeX = edgeX - centerX;
+			const toEdgeY = edgeY - centerY;
+			// |edge + axis * u - center|² = radius², solved for u in [0, 1].
+			const a = axisLength * axisLength;
+			const b = 2 * (toEdgeX * axisX + toEdgeY * axisY);
+			const c = toEdgeX * toEdgeX + toEdgeY * toEdgeY - radiusSq;
+			const discriminant = b * b - 4 * a * c;
+			if (discriminant < 0) continue;
+			const root = Math.sqrt(discriminant);
+			for (const u of [(-b - root) / (2 * a), (-b + root) / (2 * a)]) {
+				if (u >= 0 && u <= 1) add(edgeX + axisX * u, edgeY + axisY * u);
+			}
+		}
+	}
+
+	return min <= max ? { min, max } : null;
+}
+
+/**
+ * Part of a band's cross-section that one eraser capsule covers, in half
+ * widths from the cross-section's centre. Null when the capsule misses it.
+ *
+ * The cross-section is the line through the centre along the normal, and a
+ * capsule covers one stretch of a line, so the stretch ends at the
+ * cross-section's own ends or where the line crosses the capsule's outline.
+ */
+function capsuleCrossSectionNormalRange(
+	capsuleStart: Point,
+	capsuleEnd: Point,
+	capsuleRadius: number,
+	centerX: number,
+	centerY: number,
+	radius: number,
+	normalX: number,
+	normalY: number,
+): { min: number; max: number } | null {
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	const add = (along: number): void => {
+		if (Math.abs(along) > radius) return;
+		if (along < min) min = along;
+		if (along > max) max = along;
+	};
+	const capsuleRadiusSq = capsuleRadius * capsuleRadius;
+	const axisX = capsuleEnd.x - capsuleStart.x;
+	const axisY = capsuleEnd.y - capsuleStart.y;
+	const axisLength = Math.hypot(axisX, axisY);
+
+	for (const end of [-radius, radius]) {
+		if (
+			pointToSegmentDistanceSq(
+				{ x: centerX + normalX * end, y: centerY + normalY * end },
+				capsuleStart,
+				capsuleEnd,
+			) <= capsuleRadiusSq
+		) {
+			add(end);
+		}
+	}
+
+	// Where the line crosses a cap's circle. A crossing on the half that
+	// faces the other cap is inside the capsule, so it is still covered.
+	for (const cap of axisLength > 0
+		? [capsuleStart, capsuleEnd]
+		: [capsuleStart]) {
+		const toCapX = cap.x - centerX;
+		const toCapY = cap.y - centerY;
+		const alongNormal = toCapX * normalX + toCapY * normalY;
+		const discriminant =
+			alongNormal * alongNormal -
+			(toCapX * toCapX + toCapY * toCapY - capsuleRadiusSq);
+		if (discriminant < 0) continue;
+		const root = Math.sqrt(discriminant);
+		add(alongNormal - root);
+		add(alongNormal + root);
+	}
+
+	// Where the line crosses the capsule's two straight edges.
+	const cross = normalX * axisY - normalY * axisX;
+	if (Math.abs(cross) > 1e-12) {
+		for (const direction of [-1, 1]) {
+			const toEdgeX =
+				capsuleStart.x -
+				(direction * axisY * capsuleRadius) / axisLength -
+				centerX;
+			const toEdgeY =
+				capsuleStart.y +
+				(direction * axisX * capsuleRadius) / axisLength -
+				centerY;
+			// centre + normal * along = edge + axis * u, solved for u in [0, 1].
+			const u = (normalX * toEdgeY - normalY * toEdgeX) / -cross;
+			if (u < 0 || u > 1) continue;
+			add((toEdgeX * axisY - toEdgeY * axisX) / cross);
+		}
+	}
+
+	return min <= max ? { min: min / radius, max: max / radius } : null;
+}
+
+/**
+ * The side to cut from: the one that loses less ink, staying on the side the
+ * previous stamp was cut from when the two are close.
+ */
+function sideToCut(
+	preferred: "side1" | "side2" | null,
+	side1Cost: number,
+	side2Cost: number,
+): "side1" | "side2" {
+	if (preferred === "side2") {
+		return side1Cost < side2Cost - ERASURE_SIDE_SWITCH_MARGIN
+			? "side1"
+			: "side2";
+	}
+	return side2Cost < side1Cost - ERASURE_SIDE_SWITCH_MARGIN ? "side2" : "side1";
 }
 
 function findNegativeWidthRanges(
@@ -832,56 +1554,57 @@ function findZeroCrossing(
 	return nonNegativeT;
 }
 
-const MERGE_T_THRESHOLD = 0.005;
-const ZERO_CROSSING_ITERATIONS = 50;
-const SIMPLIFY_TOLERANCE = 0.02;
+/**
+ * Keep the points a straight line between the kept neighbours cannot
+ * reproduce within SIMPLIFY_TOLERANCE. The ends always stay, and so do the
+ * points at `pinnedTs`.
+ */
+function simplifyStrokeWidths(
+	widths: StrokeWidthPoint[],
+	pinnedTs: ReadonlySet<number>,
+): StrokeWidthPoint[] {
+	if (widths.length <= 2) return widths;
 
-/** Merge points with near-identical t values (keep smaller widths), then
- *  remove redundant interior points that can be linearly interpolated. */
-function simplifyStrokeWidths(widths: StrokeWidthPoint[]): StrokeWidthPoint[] {
-	if (widths.length <= 1) return widths;
-
-	// 1. Merge close t values — keep per-side minimum (most erased)
-	const merged: StrokeWidthPoint[] = [widths[0]];
-	for (let i = 1; i < widths.length; i++) {
-		const prev = merged[merged.length - 1];
-		if (widths[i].t - prev.t < MERGE_T_THRESHOLD) {
-			merged[merged.length - 1] = {
-				t: prev.t,
-				side1: Math.min(prev.side1, widths[i].side1),
-				side2: Math.min(prev.side2, widths[i].side2),
-			};
-		} else {
-			merged.push(widths[i]);
+	const lastIndex = widths.length - 1;
+	const keep = new Uint8Array(widths.length);
+	const spans: Array<[number, number]> = [];
+	let spanStart = 0;
+	for (let index = 0; index <= lastIndex; index++) {
+		if (index !== 0 && index !== lastIndex && !pinnedTs.has(widths[index].t)) {
+			continue;
+		}
+		keep[index] = 1;
+		if (index > spanStart) spans.push([spanStart, index]);
+		spanStart = index;
+	}
+	while (spans.length > 0) {
+		const [from, to] = spans.pop()!;
+		const start = widths[from];
+		const end = widths[to];
+		let worst = -1;
+		let worstError = SIMPLIFY_TOLERANCE;
+		for (let i = from + 1; i < to; i++) {
+			const frac = (widths[i].t - start.t) / (end.t - start.t);
+			const error = Math.max(
+				Math.abs(
+					widths[i].side1 - (start.side1 + (end.side1 - start.side1) * frac),
+				),
+				Math.abs(
+					widths[i].side2 - (start.side2 + (end.side2 - start.side2) * frac),
+				),
+			);
+			if (error > worstError) {
+				worstError = error;
+				worst = i;
+			}
+		}
+		if (worst >= 0) {
+			keep[worst] = 1;
+			spans.push([from, worst], [worst, to]);
 		}
 	}
 
-	if (merged.length <= 2) return merged;
-
-	// 2. Remove interior points that are redundant (linearly interpolatable)
-	const result: StrokeWidthPoint[] = [merged[0]];
-	for (let i = 1; i < merged.length - 1; i++) {
-		const prev = result[result.length - 1];
-		const curr = merged[i];
-		const next = merged[i + 1];
-
-		const range = next.t - prev.t;
-		if (range <= 0) continue;
-
-		const frac = (curr.t - prev.t) / range;
-		const interpSide1 = prev.side1 + (next.side1 - prev.side1) * frac;
-		const interpSide2 = prev.side2 + (next.side2 - prev.side2) * frac;
-
-		if (
-			Math.abs(curr.side1 - interpSide1) > SIMPLIFY_TOLERANCE ||
-			Math.abs(curr.side2 - interpSide2) > SIMPLIFY_TOLERANCE
-		) {
-			result.push(curr);
-		}
-	}
-	result.push(merged[merged.length - 1]);
-
-	return result;
+	return widths.filter((_, index) => keep[index] === 1);
 }
 
 /** Extract brush half-size from a path's stroke appearance filter. */
@@ -934,172 +1657,6 @@ function flattenPathToPolyline(path: Path): PathPolylinePoint[] {
 	}
 
 	return points;
-}
-
-/** Spacing of the polyline the smoothed eraser path is flattened to, in world px. */
-const ERASER_FLATTEN_STEP_PX = 2;
-
-const ERASER_SMOOTH_VIEWPORT: Viewport = {
-	x: 0,
-	y: 0,
-	zoom: 1,
-	rotation: 0,
-};
-
-/** Convert raw eraser point array to a smoothed bezier path, then flatten
- *  back to a uniform polyline. Falls back to the original points if
- *  processStroke produces nothing (e.g. fewer than 2 input points). */
-function smoothEraserStroke(raw: Point[]): Point[] {
-	if (raw.length < 3) return raw;
-
-	const bezierPoints = raw.map((p) => ({
-		x: p.x,
-		y: p.y,
-		pressure: 0.5,
-		tiltX: 0,
-		tiltY: 0,
-		deltaTime: 0,
-	}));
-	const segments = processStroke(bezierPoints, 0.3, ERASER_SMOOTH_VIEWPORT);
-	if (segments.length === 0) return raw;
-
-	// Flatten bezier segments into uniform polyline
-	const result: Point[] = [];
-	let prevX = 0;
-	let prevY = 0;
-
-	for (const seg of segments) {
-		const sx = seg.start ? seg.start.x : prevX;
-		const sy = seg.start ? seg.start.y : prevY;
-		if (result.length === 0 || seg.start) {
-			result.push({ x: sx, y: sy });
-		}
-
-		const p0 = { x: sx, y: sy };
-		const p1 = { x: sx + seg.cp1.x, y: sy + seg.cp1.y };
-		const p2 = { x: seg.end.x + seg.cp2.x, y: seg.end.y + seg.cp2.y };
-		const p3 = { x: seg.end.x, y: seg.end.y };
-
-		// Sample by length, not by a fixed count per segment: the fit merges
-		// neighbouring cubics where it can, so one segment may span a long
-		// stretch, and a fixed count would leave the intersection test with
-		// coarse polyline steps there.
-		const control =
-			Math.hypot(p1.x - p0.x, p1.y - p0.y) +
-			Math.hypot(p2.x - p1.x, p2.y - p1.y) +
-			Math.hypot(p3.x - p2.x, p3.y - p2.y);
-		const steps = Math.max(2, Math.ceil(control / ERASER_FLATTEN_STEP_PX));
-		for (let i = 1; i <= steps; i++) {
-			result.push(evalCubicBezier(p0, p1, p2, p3, i / steps));
-		}
-
-		prevX = p3.x;
-		prevY = p3.y;
-	}
-
-	return result.length >= 2 ? result : raw;
-}
-
-/** Point-to-segment closest point. Returns distance, projection t on segment, and closest points. */
-function pointToSegmentClosest(
-	px: number,
-	py: number,
-	ax: number,
-	ay: number,
-	bx: number,
-	by: number,
-): {
-	dist: number;
-	projOnPath: number;
-	closestOnPath: { px: number; py: number; ex: number; ey: number };
-} {
-	const dx = bx - ax;
-	const dy = by - ay;
-	const lenSq = dx * dx + dy * dy;
-	let t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0;
-	t = Math.max(0, Math.min(1, t));
-	const cx = ax + t * dx;
-	const cy = ay + t * dy;
-	const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
-	return {
-		dist,
-		projOnPath: t,
-		closestOnPath: { px: cx, py: cy, ex: px, ey: py },
-	};
-}
-
-/** Segment-to-segment closest distance. Returns min distance, projection on path segment, and closest point pair. */
-function segmentToSegmentClosest(
-	e0x: number,
-	e0y: number,
-	e1x: number,
-	e1y: number,
-	ax: number,
-	ay: number,
-	bx: number,
-	by: number,
-): {
-	dist: number;
-	projOnPath: number;
-	closestOnPath: { px: number; py: number; ex: number; ey: number };
-} {
-	// Sample eraser segment at multiple points and keep the closest
-	const samples = Math.max(
-		2,
-		Math.ceil(
-			Math.sqrt((e1x - e0x) ** 2 + (e1y - e0y) ** 2) /
-				Math.max(Math.sqrt((bx - ax) ** 2 + (by - ay) ** 2), 1),
-		) + 1,
-	);
-
-	let bestDist = Number.POSITIVE_INFINITY;
-	let bestProj = 0;
-	let bestOnPath = { px: ax, py: ay, ex: e0x, ey: e0y };
-
-	for (let s = 0; s < samples; s++) {
-		const u = s / (samples - 1);
-		const epx = e0x + u * (e1x - e0x);
-		const epy = e0y + u * (e1y - e0y);
-		const r = pointToSegmentClosest(epx, epy, ax, ay, bx, by);
-		if (r.dist < bestDist) {
-			bestDist = r.dist;
-			bestProj = r.projOnPath;
-			bestOnPath = r.closestOnPath;
-		}
-	}
-
-	// Also check path endpoints projected onto eraser segment
-	for (const [px, py] of [
-		[ax, ay],
-		[bx, by],
-	] as const) {
-		const edx = e1x - e0x;
-		const edy = e1y - e0y;
-		const eLenSq = edx * edx + edy * edy;
-		if (eLenSq < 1e-20) continue;
-		let u = ((px - e0x) * edx + (py - e0y) * edy) / eLenSq;
-		u = Math.max(0, Math.min(1, u));
-		const epx = e0x + u * edx;
-		const epy = e0y + u * edy;
-		const dist = Math.sqrt((px - epx) ** 2 + (py - epy) ** 2);
-		if (dist < bestDist) {
-			bestDist = dist;
-			// Compute projOnPath for this path point
-			const pdx = bx - ax;
-			const pdy = by - ay;
-			const pLenSq = pdx * pdx + pdy * pdy;
-			bestProj =
-				pLenSq > 0
-					? Math.max(
-							0,
-							Math.min(1, ((px - ax) * pdx + (py - ay) * pdy) / pLenSq),
-						)
-					: 0;
-			bestOnPath = { px, py, ex: epx, ey: epy };
-		}
-	}
-
-	return { dist: bestDist, projOnPath: bestProj, closestOnPath: bestOnPath };
 }
 
 /**

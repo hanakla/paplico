@@ -1047,6 +1047,11 @@ export interface PathGeometry {
 	 * Rules for brush rendering:
 	 * - pathStart > 0 → treat the beginning as mid-stroke; suppress ramp-in.
 	 * - pathEnd < 1   → treat the end as mid-stroke; suppress ramp-out.
+	 * - pathStart > 0 on a dab stroke → continue the original stroke's dab
+	 *   sequence. The distance travelled before this path is
+	 *   pathStart × this path's length / (pathEnd − pathStart), so a tool that
+	 *   cuts a dab stroke writes the range that makes this the distance the
+	 *   original's dabs were laid at.
 	 *
 	 * Defaults: pathStart=0, pathEnd=1 (full stroke; normal ramp-in/out applied).
 	 */

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
+import { evaluateDabs } from "../renderer/canvas/pipeline/brush/DabEvaluator";
+import { readDabField } from "../renderer/canvas/pipeline/brush/DabInstanceLayout";
 import type {
 	AnyArtObject,
 	FillAppearance,
@@ -764,9 +766,28 @@ describe("EraserTool", () => {
 			expect(widthCtx.mockCommands.addPaths).not.toHaveBeenCalled();
 		});
 
-		/** Thick path with existing strokeErasure at t=0.2 and t=0.8 */
+		/**
+		 * Thick path with existing strokeErasure at t=0.2 and t=0.8. Its dabs
+		 * sit 0.8 apart, so a profile rebuilt from them follows the original
+		 * between its points.
+		 */
 		const pathWithWidths: Path = {
 			...thickTestPath,
+			filters: [
+				{
+					...thickStrokeFilter,
+					paramData: {
+						...thickStrokeFilter.paramData,
+						params: {
+							...thickStrokeFilter.paramData.params,
+							brushSettings: {
+								...thickStrokeFilter.paramData.params.brushSettings,
+								properties: { size: { base: 80 }, spacing: { base: 0.01 } },
+							},
+						},
+					},
+				} as unknown as StrokeAppearance,
+			],
 			strokeErasure: [
 				{ t: 0.2, side1: 0.5, side2: 1 },
 				{ t: 0.8, side1: 1, side2: 0.5 },
@@ -826,7 +847,7 @@ describe("EraserTool", () => {
 				side2: number;
 			}>;
 			expect(widths.length).toBeGreaterThanOrEqual(1);
-			const midPoint = widths.find((w) => Math.abs(w.t - 0.5) < 0.15);
+			const midPoint = interpolateStrokeWidths(widths, 0.5);
 			expect(midPoint).toBeDefined();
 		});
 
@@ -883,7 +904,7 @@ describe("EraserTool", () => {
 				side2: number;
 			}>;
 			expect(widths.length).toBeGreaterThanOrEqual(1);
-			const pt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+			const pt = interpolateStrokeWidths(widths, 0.5);
 			expect(pt).toBeDefined();
 			expect(pt.side1).toBeLessThan(1);
 			// Eraser doesn't cross center → opposite side preserved
@@ -916,7 +937,7 @@ describe("EraserTool", () => {
 				side1: number;
 				side2: number;
 			}>;
-			const pt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+			const pt = interpolateStrokeWidths(widths, 0.5);
 			expect(pt).toBeDefined();
 			expect(pt.side1).toBe(1);
 			expect(pt.side2).toBeLessThan(1);
@@ -954,7 +975,7 @@ describe("EraserTool", () => {
 			// Should have more than original 2 points
 			expect(widths.length).toBeGreaterThan(2);
 			// New point between existing ones
-			const midPt = widths.find((w) => w.t > 0.25 && w.t < 0.75)!;
+			const midPt = interpolateStrokeWidths(widths, 0.5);
 			expect(midPt).toBeDefined();
 			// side1 reduced (erasing from above), side2 preserved
 			expect(midPt.side1).toBeLessThan(1);
@@ -964,21 +985,27 @@ describe("EraserTool", () => {
 			opts.getObjects.mockReturnValue({ "path-1": pathWithWidths });
 			const beforeLeft = interpolateStrokeWidths(
 				pathWithWidths.strokeErasure!,
-				0.25,
+				0.1,
 			);
 			const beforeRight = interpolateStrokeWidths(
 				pathWithWidths.strokeErasure!,
-				0.75,
+				0.9,
 			);
+			// eraserRadius=5 at world(50,25) reaches the dabs within 45 of it,
+			// which sit between t=0.13 and t=0.87.
+			const smallTool = new EraserTool(widthCtx, {
+				width: 10,
+				mode: "width-adjust",
+			});
 
-			widthTool.onPointerDown(
-				ev(450, 270),
+			smallTool.onPointerDown(
+				ev(450, 275),
 				testViewport,
 				testCanvasWidth,
 				testCanvasHeight,
 			);
-			widthTool.onPointerUp(
-				ev(450, 270),
+			smallTool.onPointerUp(
+				ev(450, 275),
 				testViewport,
 				testCanvasWidth,
 				testCanvasHeight,
@@ -989,9 +1016,12 @@ describe("EraserTool", () => {
 					-1,
 				)![2] as Partial<Path>
 			).strokeErasure!;
-			const afterLeft = interpolateStrokeWidths(widths, 0.25);
-			const afterRight = interpolateStrokeWidths(widths, 0.75);
+			const afterLeft = interpolateStrokeWidths(widths, 0.1);
+			const afterRight = interpolateStrokeWidths(widths, 0.9);
 
+			expect(interpolateStrokeWidths(widths, 0.5).side1).toBeLessThan(
+				interpolateStrokeWidths(pathWithWidths.strokeErasure!, 0.5).side1,
+			);
 			// The points added at the range edges bend the adjacent cubic spans
 			// a little, so the profile outside is compared at a coarser precision.
 			expect(afterLeft.side1).toBeCloseTo(beforeLeft.side1, 1);
@@ -1035,7 +1065,7 @@ describe("EraserTool", () => {
 				side2: number;
 			}>;
 			expect(widths.length).toBeGreaterThanOrEqual(1);
-			const midPoint = widths.find((w) => Math.abs(w.t - 0.5) < 0.15);
+			const midPoint = interpolateStrokeWidths(widths, 0.5);
 			expect(midPoint).toBeDefined();
 			expect(midPoint!.side1).toBeLessThan(1);
 		});
@@ -1091,7 +1121,7 @@ describe("EraserTool", () => {
 				side2: number;
 			}>;
 			expect(widths.length).toBeGreaterThanOrEqual(1);
-			const midPoint = widths.find((w) => Math.abs(w.t - 0.5) < 0.15);
+			const midPoint = interpolateStrokeWidths(widths, 0.5);
 			expect(midPoint).toBeDefined();
 			expect(Math.min(midPoint!.side1, midPoint!.side2)).toBeLessThan(1);
 		});
@@ -1177,7 +1207,7 @@ describe("EraserTool", () => {
 				side1: number;
 				side2: number;
 			}>;
-			const midPt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+			const midPt = interpolateStrokeWidths(widths, 0.5);
 			expect(midPt).toBeDefined();
 			// Hit from above → side1 reduced
 			expect(midPt.side1).toBeLessThan(1);
@@ -1245,7 +1275,7 @@ describe("EraserTool", () => {
 				side1: number;
 				side2: number;
 			}>;
-			const pt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+			const pt = interpolateStrokeWidths(widths, 0.5);
 			expect(pt).toBeDefined();
 			// Erased from above (+normal) → side1 reduced
 			expect(pt.side1).toBeLessThan(1);
@@ -1317,7 +1347,7 @@ describe("EraserTool", () => {
 					side1: number;
 					side2: number;
 				}>;
-				const pt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+				const pt = interpolateStrokeWidths(widths, 0.5);
 				expect(pt).toBeDefined();
 				// Barely touched → side1 close to 1 (0.95)
 				expect(pt.side1).toBeGreaterThan(0.9);
@@ -1353,7 +1383,7 @@ describe("EraserTool", () => {
 					side1: number;
 					side2: number;
 				}>;
-				const pt = widths.find((w) => Math.abs(w.t - 0.5) < 0.15)!;
+				const pt = interpolateStrokeWidths(widths, 0.5);
 				expect(pt).toBeDefined();
 				// Half covered → side1 = 0.5
 				expect(pt.side1).toBeCloseTo(0.5, 1);
@@ -1391,9 +1421,7 @@ describe("EraserTool", () => {
 				const patch = widthCtx.mockCommands.updateElement.mock.calls.at(
 					-1,
 				)![2] as Partial<Path>;
-				const pt = patch.strokeErasure!.find(
-					(w) => Math.abs(w.t - 0.5) < 0.15,
-				)!;
+				const pt = interpolateStrokeWidths(patch.strokeErasure!, 0.5);
 				expect(pt.side1).toBeCloseTo(0.5, 1);
 				expect(pt.side2).toBe(1);
 				expect(patch).not.toHaveProperty("strokeWidths");
@@ -1422,7 +1450,7 @@ describe("EraserTool", () => {
 						-1,
 					)![2] as Partial<Path>
 				).strokeErasure!;
-				const point = widths.find(({ t }) => Math.abs(t - 0.5) < 0.15)!;
+				const point = interpolateStrokeWidths(widths, 0.5);
 				expect(point.side1).toBeCloseTo(-1);
 				expect(point.side2).toBe(1);
 				expect(point.side1 + point.side2).toBeCloseTo(0);
@@ -1472,21 +1500,29 @@ describe("EraserTool", () => {
 				const [firstPath, secondPath] = splitPaths.toSorted(
 					(a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0),
 				);
+				// The eraser reaches the dabs between t=0.1 and t=0.9, so each
+				// piece keeps the original erasure outside that range.
+				const original = longPathWithWidths.strokeErasure!;
 				const firstSpan = (firstPath.pathEnd ?? 1) - (firstPath.pathStart ?? 0);
 				const secondSpan =
 					(secondPath.pathEnd ?? 1) - (secondPath.pathStart ?? 0);
-				const firstWidth = firstPath.strokeErasure?.find(
-					({ side1, side2 }) => side1 === 0.5 && side2 === 1,
+				const first = interpolateStrokeWidths(
+					firstPath.strokeErasure!,
+					0.05 / firstSpan,
 				);
-				const secondWidth = secondPath.strokeErasure?.find(
-					({ side1, side2 }) => side1 === 1 && side2 === 0.5,
+				const second = interpolateStrokeWidths(
+					secondPath.strokeErasure!,
+					(0.95 - (secondPath.pathStart ?? 0)) / secondSpan,
 				);
-
-				expect(firstWidth?.t).toBeCloseTo(
-					(0.1 - (firstPath.pathStart ?? 0)) / firstSpan,
+				expect(first.side1).toBeCloseTo(
+					interpolateStrokeWidths(original, 0.05).side1,
+					1,
 				);
-				expect(secondWidth?.t).toBeCloseTo(
-					(0.9 - (secondPath.pathStart ?? 0)) / secondSpan,
+				expect(first.side2).toBe(1);
+				expect(second.side1).toBe(1);
+				expect(second.side2).toBeCloseTo(
+					interpolateStrokeWidths(original, 0.95).side2,
+					1,
 				);
 			});
 
@@ -1542,24 +1578,39 @@ describe("EraserTool", () => {
 			});
 
 			it("should preserve one-sided width at split endpoints", () => {
+				// Only side1 of the 200-long path shows: y=[0,40]. eraserRadius=50
+				// at world(100,0) covers that whole side around the middle and
+				// reaches no dab within 10 of either end.
 				const oneSidedPath: Path = {
 					...thickTestPath,
 					strokeErasure: [
 						{ t: 0, side1: 1, side2: 0 },
 						{ t: 1, side1: 1, side2: 0 },
 					],
+					segments: [
+						{
+							...thickTestPath.segments[0],
+							cp1: { x: 66, y: 0 },
+							cp2: { x: -67, y: 0 },
+							end: { x: 200, y: 0 },
+						},
+					],
 				};
 				opts.getCurrentLayer.mockReturnValue(thickTestLayer);
 				opts.getObjects.mockReturnValue({ "path-1": oneSidedPath });
+				const cutTool = new EraserTool(widthCtx, {
+					width: 100,
+					mode: "width-adjust",
+				});
 
-				widthTool.onPointerDown(
-					ev(450, 300),
+				cutTool.onPointerDown(
+					ev(500, 300),
 					testViewport,
 					testCanvasWidth,
 					testCanvasHeight,
 				);
-				widthTool.onPointerUp(
-					ev(450, 300),
+				cutTool.onPointerUp(
+					ev(500, 300),
 					testViewport,
 					testCanvasWidth,
 					testCanvasHeight,
@@ -1577,10 +1628,14 @@ describe("EraserTool", () => {
 					side1: 1,
 					side2: 0,
 				});
-				expect(firstPath.strokeErasure?.at(-1)?.side1).toBeCloseTo(0, 9);
-				expect(firstPath.strokeErasure?.at(-1)?.side2).toBe(0);
-				expect(secondPath.strokeErasure?.[0].side1).toBeCloseTo(0, 9);
-				expect(secondPath.strokeErasure?.[0].side2).toBe(0);
+				const firstEnd = firstPath.strokeErasure!.at(-1)!;
+				const secondStart = secondPath.strokeErasure![0];
+				// Each piece ends on its last dab's erasure, which is the dab
+				// next to where the width crosses zero.
+				for (const cutEnd of [firstEnd, secondStart]) {
+					expect(cutEnd.side1 + cutEnd.side2).toBeGreaterThanOrEqual(0);
+					expect(cutEnd.side1 + cutEnd.side2).toBeLessThan(0.05);
+				}
 				expect(secondPath.strokeErasure?.at(-1)).toEqual({
 					t: 1,
 					side1: 1,
@@ -1610,8 +1665,8 @@ describe("EraserTool", () => {
 						-1,
 					)![2] as Partial<Path>
 				).strokeErasure!;
-				const point = widths.find(({ t }) => Math.abs(t - 0.5) < 0.15)!;
-				expect(point.side1).toBeCloseTo(-0.5);
+				const point = interpolateStrokeWidths(widths, 0.5);
+				expect(point.side1).toBeCloseTo(-0.5, 1);
 				expect(point.side2).toBe(1);
 			});
 
@@ -1656,9 +1711,497 @@ describe("EraserTool", () => {
 				expect(first.pathEnd).toBeLessThan(second.pathStart!);
 				for (const path of splitPaths) {
 					for (const width of path.strokeErasure ?? []) {
-						expect(width.side1 + width.side2).toBeGreaterThanOrEqual(-1e-10);
+						expect(width.side1 + width.side2).toBeGreaterThanOrEqual(-1e-6);
 					}
 				}
+			});
+		});
+
+		describe("Long and folded strokes", () => {
+			const strokeFilter = (size: number) =>
+				({
+					...thickStrokeFilter,
+					paramData: {
+						...thickStrokeFilter.paramData,
+						params: {
+							...thickStrokeFilter.paramData.params,
+							brushSettings: {
+								...thickStrokeFilter.paramData.params.brushSettings,
+								properties: { size: { base: size } },
+							},
+						},
+					},
+				}) as unknown as StrokeAppearance;
+			const line = (length: number): Path["segments"] => [
+				{
+					...testPath.segments[0],
+					cp1: { x: length / 3, y: 0 },
+					cp2: { x: -length / 3, y: 0 },
+					end: { x: length, y: 0 },
+				},
+			];
+			const erase = (
+				eraser: EraserTool,
+				points: Array<[x: number, y: number]>,
+			) => {
+				const [first, ...rest] = points.map(([x, y]) => ev(400 + x, 300 - y));
+				eraser.onPointerDown(
+					first,
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				for (const point of rest) {
+					eraser.onPointerMove(
+						point,
+						testViewport,
+						testCanvasWidth,
+						testCanvasHeight,
+					);
+				}
+				eraser.onPointerUp(
+					rest.at(-1) ?? first,
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+			};
+
+			it("should leave a long stroke's erasure untouched away from the eraser", () => {
+				// 2000-long stroke with y=[-20,20]. eraserRadius=5 at world(1000,17)
+				// reaches the dabs within 25 of x=1000 only.
+				opts.getObjects.mockReturnValue({
+					"path-1": {
+						...thickTestPath,
+						filters: [strokeFilter(40)],
+						segments: line(2000),
+					},
+				});
+				erase(new EraserTool(widthCtx, { width: 10, mode: "width-adjust" }), [
+					[1000, 17],
+				]);
+
+				const widths = (
+					widthCtx.mockCommands.updateElement.mock.calls.at(
+						-1,
+					)![2] as Partial<Path>
+				).strokeErasure!;
+				expect(interpolateStrokeWidths(widths, 0.5).side1).toBeLessThan(1);
+				for (const t of [0, 0.25, 0.48, 0.52, 0.75, 1]) {
+					expect(interpolateStrokeWidths(widths, t)).toEqual({
+						side1: 1,
+						side2: 1,
+					});
+				}
+			});
+
+			it("should keep each dab's erasure when a later cut splits the stroke", () => {
+				// The stroke runs right along y=0, turns at x=100 and runs back
+				// along y=20. Erasing past the turn cuts neighbouring dabs from
+				// opposite sides. The curve before it makes the distances the
+				// split measures drift from the ones the dab walk measures.
+				const folded: Path = {
+					...thickTestPath,
+					filters: [strokeFilter(40)],
+					segments: [
+						{
+							...testPath.segments[0],
+							start: { x: -300, y: -200 },
+							cp1: { x: 400, y: 0 },
+							cp2: { x: -400, y: 0 },
+							end: { x: 0, y: 0 },
+						},
+						{ ...line(100)[0], start: undefined },
+						{
+							...testPath.segments[0],
+							start: undefined,
+							cp1: { x: 14, y: 0 },
+							cp2: { x: 14, y: 0 },
+							end: { x: 100, y: 20 },
+						},
+						{
+							...testPath.segments[0],
+							start: undefined,
+							cp1: { x: -33, y: 0 },
+							cp2: { x: 34, y: 0 },
+							end: { x: 0, y: 20 },
+						},
+					],
+				};
+				const dabErasures = (path: Path) => {
+					const settings = (path.filters![0] as StrokeAppearance).paramData
+						.params.brushSettings!;
+					const dabs = evaluateDabs(path.segments, settings, {
+						pathStart: path.pathStart,
+						pathEnd: path.pathEnd,
+						strokeWidths: path.strokeWidths,
+						strokeWidthsBaked: path.strokeWidthsBaked,
+						strokeErasure: path.strokeErasure,
+					});
+					return Array.from({ length: dabs.count }, (_, index) => ({
+						x: readDabField(dabs.data, index, "positionX"),
+						y: readDabField(dabs.data, index, "positionY"),
+						side1: readDabField(dabs.data, index, "side1Width"),
+						side2: readDabField(dabs.data, index, "side2Width"),
+					}));
+				};
+
+				opts.getObjects.mockReturnValue({ "path-1": folded });
+				erase(new EraserTool(widthCtx, { width: 10, mode: "width-adjust" }), [
+					[122, -5],
+					[114, 5],
+					[122, 15],
+					[114, 25],
+				]);
+				const erased: Path = {
+					...folded,
+					strokeErasure: (
+						widthCtx.mockCommands.updateElement.mock.calls.at(
+							-1,
+						)![2] as Partial<Path>
+					).strokeErasure,
+				};
+				const expected = dabErasures(erased);
+
+				opts.getObjects.mockReturnValue({ "path-1": erased });
+				erase(new EraserTool(widthCtx, { width: 10, mode: "width-adjust" }), [
+					[40, -30],
+					[40, 50],
+				]);
+				const pieces = widthCtx.mockCommands.addPaths.mock.calls.at(
+					-1,
+				)![0] as Path[];
+
+				// The piece that holds the turn.
+				const turnPiece = pieces.find((piece) =>
+					piece.segments.some((segment) => segment.end.x > 99),
+				)!;
+				const turnDabs = dabErasures(turnPiece);
+				expect(
+					turnDabs.some((dab) => dab.side1 < 1) &&
+						turnDabs.some((dab) => dab.side2 < 1),
+				).toBe(true);
+				for (const dab of turnDabs) {
+					if (dab.x < 90) continue;
+					const source = expected.find(
+						(candidate) =>
+							Math.hypot(candidate.x - dab.x, candidate.y - dab.y) < 0.05,
+					)!;
+					expect(dab.side1).toBeCloseTo(source.side1, 4);
+					expect(dab.side2).toBeCloseTo(source.side2, 4);
+				}
+			});
+
+			it("should erase every pass of a folded stroke under the eraser", () => {
+				// The stroke runs right along y=0, turns at x=100 and runs back
+				// along y=20, with y=[-20,20] and y=[0,40] drawn. eraserRadius=5
+				// along y=17 next to the turn overlaps both passes.
+				opts.getObjects.mockReturnValue({
+					"path-1": {
+						...thickTestPath,
+						filters: [strokeFilter(40)],
+						segments: [
+							...line(100),
+							{
+								...testPath.segments[0],
+								start: undefined,
+								cp1: { x: 14, y: 0 },
+								cp2: { x: 14, y: 0 },
+								end: { x: 100, y: 20 },
+							},
+							{
+								...testPath.segments[0],
+								start: undefined,
+								cp1: { x: -33, y: 0 },
+								cp2: { x: 34, y: 0 },
+								end: { x: 0, y: 20 },
+							},
+						],
+					},
+				});
+				erase(new EraserTool(widthCtx, { width: 10, mode: "width-adjust" }), [
+					[80, 17],
+					[85, 17],
+					[90, 17],
+					[95, 17],
+				]);
+
+				const widths = (
+					widthCtx.mockCommands.updateElement.mock.calls.at(
+						-1,
+					)![2] as Partial<Path>
+				).strokeErasure!;
+				// x=87 on the way out and on the way back.
+				const outward = interpolateStrokeWidths(widths, 0.38);
+				const returning = interpolateStrokeWidths(widths, 0.62);
+				expect(Math.min(outward.side1, outward.side2)).toBeLessThan(1);
+				expect(Math.min(returning.side1, returning.side2)).toBeLessThan(1);
+			});
+
+			it("should keep the dabs of the pieces where the stroke had them", () => {
+				// eraserRadius=20 across the middle of a 300-long stroke with
+				// y=[-5,5] cuts it in two.
+				const filter = strokeFilter(10);
+				const stroke: Path = {
+					...thickTestPath,
+					filters: [filter],
+					segments: line(300),
+				};
+				opts.getObjects.mockReturnValue({ "path-1": stroke });
+				erase(new EraserTool(widthCtx, { width: 40, mode: "width-adjust" }), [
+					[151, 0],
+				]);
+
+				const dabCenters = (path: Path) => {
+					const dabs = evaluateDabs(
+						path.segments,
+						filter.paramData.params.brushSettings!,
+						{ pathStart: path.pathStart, pathEnd: path.pathEnd },
+					);
+					return Array.from({ length: dabs.count }, (_, i) =>
+						readDabField(dabs.data, i, "positionX"),
+					);
+				};
+				const before = dabCenters(stroke);
+				const pieces = widthCtx.mockCommands.addPaths.mock.calls.at(
+					-1,
+				)![0] as Path[];
+				expect(pieces).toHaveLength(2);
+				for (const piece of pieces) {
+					const centers = dabCenters(piece);
+					expect(centers.length).toBeGreaterThan(0);
+					for (const center of centers) {
+						const nearest = Math.min(
+							...before.map((x) => Math.abs(x - center)),
+						);
+						expect(nearest).toBeLessThan(0.01);
+					}
+				}
+			});
+		});
+
+		describe("Strokes without dabs", () => {
+			// Geometric stroke along y=0 from x=0 to x=100, drawn over y=[-20,20].
+			const bandPath: Path = {
+				...thickTestPath,
+				filters: [
+					{
+						...thickStrokeFilter,
+						paramData: {
+							...thickStrokeFilter.paramData,
+							params: {
+								...thickStrokeFilter.paramData.params,
+								brushSettings: {
+									...thickStrokeFilter.paramData.params.brushSettings,
+									engine: "geometric",
+									properties: { size: { base: 40 } },
+								},
+							},
+						},
+					} as unknown as StrokeAppearance,
+				],
+			};
+
+			beforeEach(() => {
+				opts.getObjects.mockReturnValue({ "path-1": bandPath });
+			});
+
+			it("should cut a band drawn across its path only on the cross-sections the eraser covers", () => {
+				const stroke = bandPath.filters![0] as StrokeAppearance;
+				opts.getObjects.mockReturnValue({
+					"path-1": {
+						...bandPath,
+						filters: [
+							{
+								...stroke,
+								paramData: {
+									...stroke.paramData,
+									params: {
+										...stroke.paramData.params,
+										brushSettings: {
+											...stroke.paramData.params.brushSettings,
+											engine: "ribbon",
+										},
+									},
+								},
+							} as unknown as StrokeAppearance,
+						],
+					},
+				});
+				// eraserRadius=5 at world(50,17) covers y=[12,22] at x=50 and
+				// nothing outside x=[45,55].
+				const eraser = new EraserTool(widthCtx, {
+					width: 10,
+					mode: "width-adjust",
+				});
+				eraser.onPointerDown(
+					ev(450, 283),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				eraser.onPointerUp(
+					ev(450, 283),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+
+				const widths = (
+					widthCtx.mockCommands.updateElement.mock.calls.at(
+						-1,
+					)![2] as Partial<Path>
+				).strokeErasure!;
+				const middle = interpolateStrokeWidths(widths, 0.5);
+				expect(middle.side1).toBeCloseTo(0.6, 1);
+				expect(middle.side2).toBe(1);
+				for (const t of [0.4, 0.6]) {
+					expect(interpolateStrokeWidths(widths, t)).toEqual({
+						side1: 1,
+						side2: 1,
+					});
+				}
+			});
+
+			it("should split the band where the eraser crosses it", () => {
+				// eraserRadius=10 drawn across the band at x=50 removes x=[40,60].
+				const eraser = new EraserTool(widthCtx, {
+					width: 20,
+					mode: "width-adjust",
+				});
+				eraser.onPointerDown(
+					ev(450, 350),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				eraser.onPointerMove(
+					ev(450, 250),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				eraser.onPointerUp(
+					ev(450, 250),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+
+				const pieces = (
+					widthCtx.mockCommands.addPaths.mock.calls.at(-1)![0] as Path[]
+				).toSorted((a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0));
+				expect(pieces).toHaveLength(2);
+				expect(pieces[0].pathEnd).toBeCloseTo(0.4, 1);
+				expect(pieces[1].pathStart).toBeCloseTo(0.6, 1);
+			});
+
+			/** Tap an eraser of radius 5 at a world position and return the erasure it wrote. */
+			const tapErasure = (
+				worldX: number,
+				worldY: number,
+			): Path["strokeErasure"] => {
+				const eraser = new EraserTool(widthCtx, {
+					width: 10,
+					mode: "width-adjust",
+				});
+				const tap = ev(400 + worldX, 300 - worldY);
+				eraser.onPointerDown(
+					tap,
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				eraser.onPointerUp(
+					tap,
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				return (
+					widthCtx.mockCommands.updateElement.mock.calls.at(-1)?.[2] as
+						| Partial<Path>
+						| undefined
+				)?.strokeErasure;
+			};
+
+			it("should cut the band's end when the eraser touches only its cap", () => {
+				// The round cap reaches x=120. The eraser covers x=[107,117].
+				const widths = tapErasure(112, 0)!;
+				const end = interpolateStrokeWidths(widths, 1);
+				expect(Math.min(end.side1, end.side2)).toBeLessThan(1);
+				expect(interpolateStrokeWidths(widths, 0.8)).toEqual({
+					side1: 1,
+					side2: 1,
+				});
+			});
+
+			it("should shrink every disc of the band that reaches the eraser", () => {
+				// The band is drawn as discs of radius 20 along y=0. The eraser
+				// covers y=[12,22] at x=50, and the disc at x=40 reaches it too.
+				const widths = tapErasure(50, 17)!;
+				const under = interpolateStrokeWidths(widths, 0.5);
+				const beside = interpolateStrokeWidths(widths, 0.4);
+				expect(under.side1).toBeCloseTo(0.6, 1);
+				expect(beside.side1).toBeGreaterThan(under.side1);
+				expect(beside.side1).toBeLessThan(1);
+				expect(beside.side2).toBe(1);
+				expect(interpolateStrokeWidths(widths, 0.2)).toEqual({
+					side1: 1,
+					side2: 1,
+				});
+			});
+
+			it("should cut a folded band at the fold when the eraser touches only its join", () => {
+				// Out along y=0 to x=100 and back along the same line. The
+				// round join reaches x=120.
+				opts.getObjects.mockReturnValue({
+					"path-1": {
+						...bandPath,
+						segments: [
+							bandPath.segments[0],
+							{
+								...bandPath.segments[0],
+								start: undefined,
+								cp1: { x: -33, y: 0 },
+								cp2: { x: 34, y: 0 },
+								end: { x: 0, y: 0 },
+							},
+						],
+					},
+				});
+
+				const widths = tapErasure(112, 0)!;
+				const fold = interpolateStrokeWidths(widths, 0.5);
+				expect(Math.min(fold.side1, fold.side2)).toBeLessThan(1);
+			});
+
+			it("should erase up to where the pointer is released", () => {
+				// The eraser goes down clear of the band and is released with
+				// its rim at y=17, without a move event in between.
+				const eraser = new EraserTool(widthCtx, {
+					width: 10,
+					mode: "width-adjust",
+				});
+				eraser.onPointerDown(
+					ev(450, 270),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				eraser.onPointerUp(
+					ev(450, 278),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+
+				const widths = (
+					widthCtx.mockCommands.updateElement.mock.calls.at(
+						-1,
+					)![2] as Partial<Path>
+				).strokeErasure!;
+				expect(interpolateStrokeWidths(widths, 0.5).side1).toBeCloseTo(0.85, 1);
 			});
 		});
 
@@ -1709,11 +2252,7 @@ describe("EraserTool", () => {
 				side2: number;
 			}>;
 			expect(widths.length).toBeGreaterThanOrEqual(1);
-			const peakPt = widths.find(
-				(w) => Math.abs(w.t - 0.5) < 0.15 && w.side1 < 1,
-			);
-			expect(peakPt).toBeDefined();
-			expect(peakPt!.side1).toBeLessThan(1);
+			expect(interpolateStrokeWidths(widths, 0.5).side1).toBeLessThan(1);
 		});
 	});
 

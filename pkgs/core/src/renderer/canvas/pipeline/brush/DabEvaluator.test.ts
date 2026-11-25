@@ -501,6 +501,48 @@ describe("evaluateDabs", () => {
 			expect(readDabField(head.data, 0, "sizeX")).toBeCloseTo(2, 4);
 			expect(readDabField(midFragment.data, 0, "sizeX")).toBeCloseTo(9, 4);
 		});
+
+		it("should lay a mid-stroke fragment's dabs where the whole stroke laid them", () => {
+			// scatterOffset moves every dab by its own random value, so a match
+			// also shows the random sequence resumed at the right dab.
+			const settings = dabSettings({
+				properties: {
+					size: { base: 10 },
+					spacing: { base: 0.3 },
+					flow: { base: 1 },
+					scatterOffset: { base: 1 },
+				},
+			});
+			const whole = evaluateDabs([lineSegment()], settings);
+			// The stroke from x=40 on: spacing 3 puts no dab on the cut itself.
+			const fragment = evaluateDabs(
+				[
+					lineSegment({
+						start: { x: 40, y: 0 },
+						cp1: { x: 20, y: 0 },
+						cp2: { x: -20, y: 0 },
+					}),
+				],
+				settings,
+				{ pathStart: 0.4, pathEnd: 1 },
+			);
+
+			const positions = (data: Float32Array, count: number) =>
+				Array.from({ length: count }, (_, i) => ({
+					x: readDabField(data, i, "positionX"),
+					y: readDabField(data, i, "positionY"),
+				}));
+			const expected = positions(whole.data, whole.count).filter(
+				({ x }) => x >= 40,
+			);
+			const actual = positions(fragment.data, fragment.count);
+
+			expect(actual).toHaveLength(expected.length);
+			for (const [index, dab] of actual.entries()) {
+				expect(dab.x).toBeCloseTo(expected[index].x, 3);
+				expect(dab.y).toBeCloseTo(expected[index].y, 3);
+			}
+		});
 	});
 
 	describe("contact speed window", () => {

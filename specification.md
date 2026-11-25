@@ -247,6 +247,7 @@ interface DefEntry {
 
 - `segments`：パスの形。
 - `pathStart?` / `pathEnd?`：分割したストロークの端で、テーパーを抑える。
+  - Dab のストロークでは、断片が元のストロークの Dab の並びを引き継ぐためにも使う。断片より前に進んだ距離は、`pathStart × 断片の長さ ÷ (pathEnd − pathStart)` である。EraserTool は、この式が元の Dab の位置を指すように、断片の範囲を書く。
 - `strokeWidths?`：可変線幅のプロファイル。
 - `strokeWidthsBaked?`：`strokeWidths` に、ブラシのサイズカーブの評価を焼き込んであるかどうか。
 - `strokeErasure?`：消しゴムで消した境界のプロファイル。
@@ -942,7 +943,7 @@ interface Tool {
 
 input knot は、入力中のプレビューのために足すアンカーである。入力の時刻や筆圧が、セグメントの中で一様に変わるという見込みから外れる位置に足す。足すときは、セグメントを分割するだけである。そのため、形は変わらない。これで、プレビューの Dab が、実際の速度と筆圧を受け取れる。確定したパスには本物のアンカーだけが残る。そのため、パス編集で input knot は見えない。
 
-`processStroke()` は、同じパイプラインを、全 raw points に一括で掛ける。こちらは、フィットの後に `simplifyFittedPath` を通す。`simplifyFittedPath` は、1本の三次曲線で表せる隣り合った区間をマージする。`processStroke()` を呼ぶのは `EraserTool` だけである。用途は、消しゴムストロークのスムージングである。
+`processStroke()` は、同じパイプラインを、全 raw points に一括で掛ける。こちらは、フィットの後に `simplifyFittedPath` を通す。`simplifyFittedPath` は、1本の三次曲線で表せる隣り合った区間をマージする。`processStroke()` を呼ぶのはテストだけである。
 
 パイプラインは次の順に進む。
 

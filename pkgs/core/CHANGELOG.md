@@ -52,6 +52,10 @@
   - Fix a redraw of many brush strokes leaving thousands of small GPU allocations behind.
 - **Tools**
   - Path edit tool: fix a click selecting an anchor of an unselected path where a clip group hides it.
+  - Eraser tool: fix the eraser leaving ink where it passed over a brush stroke that folds back on itself, and erasing parts of a long stroke far from where it passed.
+  - Eraser tool: fix the eraser leaving ink under it on a geometric stroke wider than the eraser, most of all across the stroke and next to its ends and corners.
+  - Eraser tool: fix the eraser stopping short of where the pointer was released, by up to an eighth of its width.
+  - Eraser tool: fix the dabs of a brush stroke moving and changing their random variation after the eraser cuts the stroke in two. Pieces cut before this version are drawn with their dabs within about 2 units of where the uncut stroke had them.
 - **Text**
   - Fix Enter leaving the text after the caret on the same line, or moving it out of order, in a line made of differently styled parts or joined with Backspace.
   - Fix Enter dropping the per-character adjustments of the text it moves to the new line.

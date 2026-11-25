@@ -199,6 +199,12 @@ export function evaluateDabs(
 		}
 	}
 	const totalLength = options.totalLength ?? fragmentLength;
+	// A piece cut out of a longer stroke starts this far into that stroke,
+	// by the share of the stroke its path range covers.
+	const travelled =
+		!resume && pathStart > 0 && pathEnd > pathStart
+			? (pathStart * totalLength) / (pathEnd - pathStart)
+			: 0;
 	// A held airbrush has no length at all but still sprays, so only bail out
 	// when nothing can produce a dab.
 	const heldOnly =
@@ -227,7 +233,7 @@ export function evaluateDabs(
 		Math.ceil(fragmentLength / Math.max(sizeBase * 0.05, MIN_SPACING_WORLD)) +
 		segments.length +
 		2;
-	const priorDabs = resume?.dabCount ?? 0;
+	let priorDabs = resume?.dabCount ?? 0;
 	let data = new Float32Array(estimatedDabs * DAB_INSTANCE_FLOATS);
 	const mixingEnabled = settings.mixing?.enabled === true;
 	let mixParams = mixingEnabled
@@ -293,8 +299,9 @@ export function evaluateDabs(
 		inputs.twist = clamp01((((twistDeg % 360) + 360) % 360) / 360);
 		inputs.direction = (Math.atan2(flowY, flowX) + Math.PI) / (2 * Math.PI);
 		inputs.strokeT = pathStart + (pathEnd - pathStart) * fragT;
-		inputs.fade = clamp01(fragDistance / (sizeBase * FADE_SATURATION_SIZES));
-		inputs.distance = clamp01(fragDistance / DISTANCE_SATURATION_PX);
+		const strokeDistance = travelled + fragDistance;
+		inputs.fade = clamp01(strokeDistance / (sizeBase * FADE_SATURATION_SIZES));
+		inputs.distance = clamp01(strokeDistance / DISTANCE_SATURATION_PX);
 		inputs.randomPerDab = dabRng();
 
 		const sizeVal = evalBrushProperty(baked, "size", inputs);
@@ -555,21 +562,40 @@ export function evaluateDabs(
 		inputs.speedGross = Math.min(velSlow / speedRef, 1);
 		inputs.accel = 0;
 
-		emit(
-			fsx,
-			fsy,
-			firstPressure,
-			firstSeg.startTiltX,
-			firstSeg.startTiltY,
-			firstSeg.startTwist ?? 0,
-			firstDirX,
-			firstDirY,
-			0,
-		);
+		if (travelled > 0) {
+			// Continue the dab sequence of the stroke this piece was cut from,
+			// so cutting a stroke leaves the dabs of its pieces where they
+			// were: the next dab falls where that stroke's spacing puts it,
+			// and the per-dab random sequence resumes after the dabs laid
+			// before the piece. The spacing here stands in for the spacing
+			// along the part that is gone.
+			inputs.pressure = clamp01(firstPressure);
+			spacingWorld = currentSpacingWorld();
+			priorDabs = Math.ceil(travelled / spacingWorld);
+			accDist = travelled - (priorDabs - 1) * spacingWorld;
+			const drawsPerDab =
+				1 +
+				(evalBrushProperty(baked, "scatterAlong", inputs) !== 0 ? 1 : 0) +
+				(variantCount > 0 ? 1 : 0);
+			dabRngState =
+				(dabRngState + Math.imul(priorDabs * drawsPerDab, 0x6d2b79f5)) >>> 0;
+		} else {
+			emit(
+				fsx,
+				fsy,
+				firstPressure,
+				firstSeg.startTiltX,
+				firstSeg.startTiltY,
+				firstSeg.startTwist ?? 0,
+				firstDirX,
+				firstDirY,
+				0,
+			);
+			accDist = 0;
+			spacingWorld = currentSpacingWorld();
+		}
 
-		accDist = 0;
 		accTime = 0;
-		spacingWorld = currentSpacingWorld();
 		timedInterval = currentTimedInterval();
 		globalDistance = 0;
 		prevX = fsx;
