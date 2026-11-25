@@ -8,6 +8,7 @@ import {
 } from "../../../schema";
 import { GeometryEpsilon } from "../primitives/bezier";
 import { splitIntoSubPaths } from "../primitives/segment";
+import { measureSegmentsLength } from "../primitives/strokeRange";
 import { pointInPolygon } from "../query/hitTest";
 import type { Segment } from "../query/segmentIntersection";
 import {
@@ -475,35 +476,35 @@ export function createPathsFromRuns(
 	originalPath: Path,
 	runs: PathRun[],
 ): Path[] {
+	const originalLength = measureSegmentsLength(originalPath.segments);
 	return runs.map(({ segments, start, end }) =>
-		createPathFromSegments(originalPath, segments, start, end),
+		createPathFromSegments(originalPath, segments, start, end, originalLength),
 	);
 }
 
 /**
  * Create a new path from segments, preserving original path properties.
- * pathStart/pathEnd indicate where this fragment sits within the original
- * path (ratios of its arc length, pathEnd above 1 for a run wrapping past the
- * start of a closed path). The width and erasure profiles are cut to that
- * range. Defaults (0 and 1) are stored as undefined to keep the schema lean.
+ * `start` and `end` say where this fragment sits on the original path, as
+ * ratios of its arc length (`end` above 1 for a run wrapping past the start
+ * of a closed path). The width and erasure profiles are cut to that range,
+ * and the lengths of the original left before and after the fragment are
+ * added to its distanceStart and distanceEnd. `originalLength` is
+ * measureSegmentsLength of the original, for callers that cut it more than
+ * once.
  */
 export function createPathFromSegments(
 	originalPath: Path,
 	segments: CubicBezierSegment[],
-	pathStart: number = 0,
-	pathEnd: number = 1,
+	start: number = 0,
+	end: number = 1,
+	originalLength: number = measureSegmentsLength(originalPath.segments),
 ): Path {
-	// A wrapping run covers the original's whole trim range, split at the
-	// seam, so it keeps that range instead of composing its own.
-	const wraps = pathEnd > 1;
-	const originalPathStart = originalPath.pathStart ?? 0;
-	const originalPathSpan = (originalPath.pathEnd ?? 1) - originalPathStart;
-	const composedPathStart = wraps
-		? originalPathStart
-		: originalPathStart + pathStart * originalPathSpan;
-	const composedPathEnd = wraps
-		? originalPathStart + originalPathSpan
-		: originalPathStart + pathEnd * originalPathSpan;
+	// A wrapping run covers the whole original, split at the seam, so
+	// nothing of it is left before or after.
+	const leftBefore = end > 1 ? 0 : start * originalLength;
+	const leftAfter = end > 1 ? 0 : (1 - end) * originalLength;
+	const distanceStart = (originalPath.distanceStart ?? 0) + leftBefore;
+	const distanceEnd = (originalPath.distanceEnd ?? 0) + leftAfter;
 
 	return {
 		type: "path",
@@ -518,19 +519,11 @@ export function createPathFromSegments(
 		segments,
 		filters: originalPath.filters,
 		transform: { ...originalPath.transform },
-		pathStart: composedPathStart > 0 ? composedPathStart : undefined,
-		pathEnd: composedPathEnd < 1 ? composedPathEnd : undefined,
-		strokeWidths: sliceSideProfile(
-			originalPath.strokeWidths,
-			pathStart,
-			pathEnd,
-		),
+		distanceStart: distanceStart > 0 ? distanceStart : undefined,
+		distanceEnd: distanceEnd > 0 ? distanceEnd : undefined,
+		strokeWidths: sliceSideProfile(originalPath.strokeWidths, start, end),
 		strokeWidthsBaked: originalPath.strokeWidthsBaked,
-		strokeErasure: sliceSideProfile(
-			originalPath.strokeErasure,
-			pathStart,
-			pathEnd,
-		),
+		strokeErasure: sliceSideProfile(originalPath.strokeErasure, start, end),
 	};
 }
 

@@ -11,6 +11,10 @@ import type {
 	StrokeWidthPoint,
 } from "../../../../schema";
 import { interpolateStrokeWidths } from "../../../../utils/geometry/generate/strokeTessellator";
+import {
+	approximateCubicLength,
+	strokeSpan,
+} from "../../../../utils/geometry/primitives/strokeRange";
 import { clamp01, mulberry32 } from "../../../../utils/math";
 import { DAB_FIELD_OFFSETS, DAB_INSTANCE_FLOATS } from "./DabInstanceLayout";
 import { packStampPathIndex } from "./StampPacking";
@@ -29,8 +33,10 @@ import { hardnessToLutIndex } from "./TipMaskBuilder";
 
 interface DabEvaluateOptions {
 	pathIndex?: number;
-	pathStart?: number;
-	pathEnd?: number;
+	/** Path.distanceStart */
+	distanceStart?: number;
+	/** Path.distanceEnd */
+	distanceEnd?: number;
 	/** Path.strokeWidths: scales each stamp, its asymmetry shifting it along the normal. */
 	strokeWidths?: StrokeWidthPoint[];
 	/** Path.strokeWidthsBaked: strokeWidths carries the size curves, so they are skipped. */
@@ -92,7 +98,7 @@ export interface DabEvalState {
 	rngState: number;
 }
 
-interface DabBuffer {
+export interface DabBuffer {
 	data: Float32Array;
 	count: number;
 	/** Per-dab {colorRate, alphaRate, smudgeLength, 0} vec4s for the mix
@@ -144,8 +150,8 @@ export function evaluateDabs(
 		};
 	}
 
-	const pathStart = options.pathStart ?? 0;
-	const pathEnd = options.pathEnd ?? 1;
+	const distanceStart = options.distanceStart ?? 0;
+	const distanceEnd = options.distanceEnd ?? 0;
 	const textureAspectRatio = Math.max(options.textureAspectRatio ?? 1, 1e-6);
 	const strokeWidths =
 		options.strokeWidths != null && options.strokeWidths.length > 0
@@ -199,12 +205,10 @@ export function evaluateDabs(
 		}
 	}
 	const totalLength = options.totalLength ?? fragmentLength;
-	// A piece cut out of a longer stroke starts this far into that stroke,
-	// by the share of the stroke its path range covers.
-	const travelled =
-		!resume && pathStart > 0 && pathEnd > pathStart
-			? (pathStart * totalLength) / (pathEnd - pathStart)
-			: 0;
+	// A piece cut out of a longer stroke starts this far into that stroke.
+	const travelled = resume ? 0 : distanceStart;
+	// Where this path sits within the stroke it was cut from, as ratios.
+	const span = strokeSpan(distanceStart, totalLength, distanceEnd);
 	// A held airbrush has no length at all but still sprays, so only bail out
 	// when nothing can produce a dab.
 	const heldOnly =
@@ -250,7 +254,7 @@ export function evaluateDabs(
 		tiltAzimuth: 0.5,
 		twist: 0,
 		direction: 0.5,
-		strokeT: pathStart,
+		strokeT: span.start,
 		fade: 0,
 		distance: 0,
 		randomPerDab: 0,
@@ -298,7 +302,7 @@ export function evaluateDabs(
 				: 0.5;
 		inputs.twist = clamp01((((twistDeg % 360) + 360) % 360) / 360);
 		inputs.direction = (Math.atan2(flowY, flowX) + Math.PI) / (2 * Math.PI);
-		inputs.strokeT = pathStart + (pathEnd - pathStart) * fragT;
+		inputs.strokeT = span.start + (span.end - span.start) * fragT;
 		const strokeDistance = travelled + fragDistance;
 		inputs.fade = clamp01(strokeDistance / (sizeBase * FADE_SATURATION_SIZES));
 		inputs.distance = clamp01(strokeDistance / DISTANCE_SATURATION_PX);
@@ -522,7 +526,7 @@ export function evaluateDabs(
 		const firstSeg = segments[0];
 		velFast = 0;
 		velSlow = 0;
-		if (pathStart > 0) {
+		if (distanceStart > 0) {
 			// Mid-stroke fragments seed both EMAs from the first segment so
 			// speed curves do not ramp from zero: ramp-in suppression.
 			const duration = firstSeg.endDeltaTime - firstSeg.startDeltaTime;
@@ -544,7 +548,7 @@ export function evaluateDabs(
 			0,
 		);
 		const firstPressure =
-			pathStart > 0
+			distanceStart > 0
 				? (firstSeg.endPressure ?? firstSeg.startPressure ?? 0.5)
 				: (firstSeg.startPressure ?? 0.5);
 		const [firstDirX, firstDirY] = startDirection(
@@ -682,7 +686,7 @@ export function evaluateDabs(
 
 		const startPressure = segment.startPressure ?? 0.5;
 		const endPressure =
-			pathEnd < 1 && si === segments.length - 1
+			distanceEnd > 0 && si === segments.length - 1
 				? startPressure
 				: (segment.endPressure ?? 0.5);
 
@@ -840,31 +844,6 @@ export function evaluateDabs(
 	return { data, count, mixParams, state, totalLength };
 }
 
-/**
- * Arc length of a segment run using the walk's own approximation, continuing
- * relative-cp resolution from a resume state when given. Chunked callers use
- * this to assemble the totalLength option without re-walking committed work.
- */
-export function measureSegmentsLength(
-	segments: CubicBezierSegment[],
-	resume?: Pick<DabEvalState, "prevEndX" | "prevEndY" | "hasPrevEnd">,
-): number {
-	let prevEndX = resume?.hasPrevEnd ? resume.prevEndX : 0;
-	let prevEndY = resume?.hasPrevEnd ? resume.prevEndY : 0;
-	let total = 0;
-	for (const segment of segments) {
-		const [sx, sy, c1x, c1y, c2x, c2y, ex, ey] = resolveSegment(
-			segment,
-			prevEndX,
-			prevEndY,
-		);
-		total += approximateCubicLength(sx, sy, c1x, c1y, c2x, c2y, ex, ey);
-		prevEndX = ex;
-		prevEndY = ey;
-	}
-	return total;
-}
-
 /** Neutral state for a stroke that has not emitted anything yet. */
 function initialEvalState(settings: BrushSettings): DabEvalState {
 	return {
@@ -967,40 +946,6 @@ function startDirection(
 	}
 	const length = Math.hypot(dx, dy);
 	return length > 0 ? [dx / length, dy / length] : [1, 0];
-}
-
-function approximateCubicLength(
-	sx: number,
-	sy: number,
-	c1x: number,
-	c1y: number,
-	c2x: number,
-	c2y: number,
-	ex: number,
-	ey: number,
-): number {
-	const STEPS = 10;
-	let length = 0;
-	let px = sx;
-	let py = sy;
-	for (let i = 1; i <= STEPS; i++) {
-		const t = i / STEPS;
-		const omt = 1 - t;
-		const x =
-			omt * omt * omt * sx +
-			3 * omt * omt * t * c1x +
-			3 * omt * t * t * c2x +
-			t * t * t * ex;
-		const y =
-			omt * omt * omt * sy +
-			3 * omt * omt * t * c1y +
-			3 * omt * t * t * c2y +
-			t * t * t * ey;
-		length += Math.hypot(x - px, y - py);
-		px = x;
-		py = y;
-	}
-	return length;
 }
 
 const _bitView = new DataView(new ArrayBuffer(4));

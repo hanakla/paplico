@@ -3,11 +3,11 @@ import type {
 	CubicBezierSegment,
 	StrokeWidthPoint,
 } from "../../../../schema";
+import { measureSegmentsLength } from "../../../../utils/geometry/primitives/strokeRange";
 import {
 	CONTACT_SPEED_WINDOW_MS,
 	type DabEvalState,
 	evaluateDabs,
-	measureSegmentsLength,
 } from "./DabEvaluator";
 import { DAB_INSTANCE_FLOATS } from "./DabInstanceLayout";
 

@@ -11,6 +11,7 @@ import {
 	type PathGeometry,
 } from "../../schema";
 import { applyCornerRadius } from "../../utils/geometry/generate/cornerRadius";
+import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange";
 import { toWorldPath } from "../../utils/geometry/space/worldSegments";
 import { deepClone } from "../../utils/lang";
 import { localAppearances } from "../appearancePresets";
@@ -311,13 +312,15 @@ function runPreFilter(
 		return handler.preProcessAppearance(geometry, plainFilter);
 	}
 	// A plain deformation moves the segments; the band's profile stays with
-	// the shape it was drawn along.
+	// the shape it was drawn along, and so does its span on the stroke.
+	const segments = handler.preProcess!(geometry.path.segments, plainFilter);
 	return [
 		{
 			...geometry,
 			path: {
 				...geometry.path,
-				segments: handler.preProcess!(geometry.path.segments, plainFilter),
+				segments,
+				...scaledDistanceRange(geometry.path, segments),
 			},
 		},
 	];

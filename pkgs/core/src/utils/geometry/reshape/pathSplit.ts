@@ -26,6 +26,7 @@ import {
 	toRelativeCP1,
 	toRelativeCP2,
 } from "../primitives/segment";
+import { measureSegmentsLength } from "../primitives/strokeRange";
 
 type Polygon = Ring[];
 type MultiPolygon = Polygon[];
@@ -106,8 +107,8 @@ function isPointErasedSq(
 
 /**
  * Split a path by eraser stroke and return remaining path segments.
- * Each resulting fragment carries pathStart/pathEnd metadata indicating
- * its normalized position within the original stroke.
+ * Each resulting fragment carries distanceStart/distanceEnd, the lengths
+ * of the original stroke left before and after it.
  */
 export function splitPathByEraser(
 	path: Path,
@@ -119,10 +120,11 @@ export function splitPathByEraser(
 	}
 
 	// Pre-compute per-segment lengths and cumulative start offsets
-	// for pathStart/pathEnd calculation.
+	// for the fragments' ranges.
 	const segCount = path.segments.length;
 	const segStartAccum = new Float64Array(segCount);
 	let totalLength = 0;
+	const strokeLength = measureSegmentsLength(path.segments);
 
 	for (let si = 0; si < segCount; si++) {
 		const seg = path.segments[si];
@@ -189,7 +191,9 @@ export function splitPathByEraser(
 		if (startsErased && currentSegments.length > 0) {
 			const ps = totalLength > 0 ? fragmentStartAccumLen / totalLength : 0;
 			const pe = totalLength > 0 ? fragmentEndAccumLen / totalLength : 1;
-			resultPaths.push(createPathFromSegments(path, currentSegments, ps, pe));
+			resultPaths.push(
+				createPathFromSegments(path, currentSegments, ps, pe, strokeLength),
+			);
 			currentSegments = [];
 		}
 
@@ -312,7 +316,7 @@ export function splitPathByEraser(
 					const ps = totalLength > 0 ? fragmentStartAccumLen / totalLength : 0;
 					const pe = totalLength > 0 ? fragmentEndAccumLen / totalLength : 1;
 					resultPaths.push(
-						createPathFromSegments(path, currentSegments, ps, pe),
+						createPathFromSegments(path, currentSegments, ps, pe, strokeLength),
 					);
 					currentSegments = [];
 				}
@@ -324,7 +328,9 @@ export function splitPathByEraser(
 	if (currentSegments.length > 0) {
 		const ps = totalLength > 0 ? fragmentStartAccumLen / totalLength : 0;
 		const pe = totalLength > 0 ? fragmentEndAccumLen / totalLength : 1;
-		resultPaths.push(createPathFromSegments(path, currentSegments, ps, pe));
+		resultPaths.push(
+			createPathFromSegments(path, currentSegments, ps, pe, strokeLength),
+		);
 	}
 
 	return resultPaths;
@@ -343,6 +349,7 @@ export function splitPathByNormalizedRanges(
 	const ranges = normalizePathRanges(erasedRanges);
 	if (ranges.length === 0) return [path];
 
+	const strokeLength = measureSegmentsLength(path.segments);
 	let subpathIndex = -1;
 	let accumulatedLength = 0;
 	const segmentData = path.segments.map((segment, index) => {
@@ -452,6 +459,7 @@ export function splitPathByNormalizedRanges(
 					segments,
 					visibleRange.start,
 					visibleRange.end,
+					strokeLength,
 				),
 			);
 		}
@@ -844,7 +852,7 @@ export function splitPathAtAnchor(
 		return null;
 	}
 
-	// Compute per-segment lengths to determine pathStart/pathEnd
+	// Compute per-segment lengths to find where the split falls on the path
 	let totalLength = 0;
 	let firstPathLength = 0;
 	for (let i = 0; i < segments.length; i++) {
@@ -907,12 +915,20 @@ export function splitPathAtAnchor(
 		...secondSegments.slice(1),
 	];
 
-	const firstPath = createPathFromSegments(path, firstSegments, 0, splitRatio);
+	const strokeLength = measureSegmentsLength(path.segments);
+	const firstPath = createPathFromSegments(
+		path,
+		firstSegments,
+		0,
+		splitRatio,
+		strokeLength,
+	);
 	const secondPath = createPathFromSegments(
 		path,
 		updatedSecondSegments,
 		splitRatio,
 		1,
+		strokeLength,
 	);
 
 	return [firstPath, secondPath];
@@ -1259,10 +1275,6 @@ export function mergePathsAtEndpoints(
 
 	const mergedSegments = [...segsFirst, ...joinedSecond];
 
-	// Compute pathStart / pathEnd
-	const minPathStart = Math.min(pathA.pathStart ?? 0, pathB.pathStart ?? 0);
-	const maxPathEnd = Math.max(pathA.pathEnd ?? 1, pathB.pathEnd ?? 1);
-
 	// Remap the per-side profiles proportionally by segment chord-length
 	const firstLengths = computeSegmentLengths(segsFirst);
 	const secondLengths = computeSegmentLengths(joinedSecond);
@@ -1293,8 +1305,14 @@ export function mergePathsAtEndpoints(
 		segments: mergedSegments,
 		filters: donor.filters,
 		transform: { ...donor.transform },
-		pathStart: minPathStart > 0 ? minPathStart : undefined,
-		pathEnd: maxPathEnd < 1 ? maxPathEnd : undefined,
+		// The merged path starts where the first run started and ends where
+		// the second ended. A reversed run has its two ends swapped.
+		distanceStart: swFirstReversed
+			? firstPath.distanceEnd
+			: firstPath.distanceStart,
+		distanceEnd: swSecondReversed
+			? secondPath.distanceStart
+			: secondPath.distanceEnd,
 		strokeWidths: mergeProfiles(
 			firstPath.strokeWidths,
 			secondPath.strokeWidths,

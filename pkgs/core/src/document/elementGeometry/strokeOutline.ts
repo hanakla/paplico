@@ -15,6 +15,7 @@ import {
 	type PathGeometry,
 } from "../../schema";
 import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
+import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange";
 import { composeTransforms } from "../../utils/geometry/space/coordinates";
 import {
 	reconstructSegmentsFromWorld,
@@ -250,8 +251,8 @@ export function buildStrokeOutline(
 			strokeWidths: pathFields.strokeWidths,
 			strokeWidthsBaked: pathFields.strokeWidthsBaked,
 			strokeErasure: pathFields.strokeErasure,
-			pathStart: pathFields.pathStart,
-			pathEnd: pathFields.pathEnd,
+			...(element.type === "path" &&
+				scaledDistanceRange(element, elementGeometry)),
 		};
 		children.push(paintPath);
 	}

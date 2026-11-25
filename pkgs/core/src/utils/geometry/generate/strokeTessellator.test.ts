@@ -1070,13 +1070,13 @@ describe("tessellateStroke gradient params", () => {
 		expect(Math.max(...ts)).toBeCloseTo(0.8, 5);
 	});
 
-	it("should remap t into the pathStart..pathEnd fragment range", () => {
+	it("should remap t into the range the path covers of the stroke it was cut from", () => {
 		const result = tessellateStroke(
 			makeInput({
 				points: [0, 0, 100, 0],
 				pressures: [1, 1],
-				pathStart: 0.25,
-				pathEnd: 0.75,
+				distanceStart: 50,
+				distanceEnd: 50,
 				arcParams: { arcOffset: 0, totalArcLength: 100 },
 			}),
 		);

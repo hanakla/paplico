@@ -118,8 +118,6 @@ export class RibbonRenderer {
 			0,
 			path,
 			ribbonOptionsWithCurves(settings, ribbon, path.strokeWidthsBaked),
-			path.pathStart ?? 0,
-			path.pathEnd ?? 1,
 		);
 		if (ribbonBuf.segmentCount === 0) return;
 
@@ -168,8 +166,6 @@ export class RibbonRenderer {
 			batch.pathMetas.used / PATH_META_FLOATS,
 			path,
 			ribbonOptionsWithCurves(settings, ribbon, path.strokeWidthsBaked),
-			path.pathStart ?? 0,
-			path.pathEnd ?? 1,
 		);
 		if (ribbonBuf.segmentCount === 0) return;
 

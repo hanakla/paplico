@@ -22,8 +22,8 @@ export function hashStrokeGeometry(
 	dashOffset?: number,
 	strokeWidths?: StrokeWidthPoint[],
 	strokeErasure?: StrokeWidthPoint[],
-	pathStart?: number,
-	pathEnd?: number,
+	distanceStart?: number,
+	distanceEnd?: number,
 	zoomBucket?: number,
 	strokeAlign?: StrokeAlign,
 ): number {
@@ -42,8 +42,8 @@ export function hashStrokeGeometry(
 	}
 	h = hashSideProfile(h, strokeWidths);
 	h = hashSideProfile(h, strokeErasure);
-	h = (h * 31 + floatBits(pathStart ?? 0)) | 0;
-	h = (h * 31 + floatBits(pathEnd ?? 1)) | 0;
+	h = (h * 31 + floatBits(distanceStart ?? 0)) | 0;
+	h = (h * 31 + floatBits(distanceEnd ?? 0)) | 0;
 	// Round join/cap subdivision follows the device-space error budget, so
 	// cached geometry must be split per zoom bucket or zooming in would keep
 	// serving the coarser tessellation.

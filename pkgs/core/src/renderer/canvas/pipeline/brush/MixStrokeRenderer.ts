@@ -298,8 +298,8 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 		const transforms = this.deps.getTransformsBuffer();
 		if (!transforms) return;
 		const dabs = evaluateDabs(segments, settings, {
-			pathStart: path.pathStart ?? 0,
-			pathEnd: path.pathEnd ?? 1,
+			distanceStart: path.distanceStart ?? 0,
+			distanceEnd: path.distanceEnd ?? 0,
 			strokeWidths: path.strokeWidths,
 			strokeWidthsBaked: path.strokeWidthsBaked,
 			strokeErasure: path.strokeErasure,
@@ -670,8 +670,8 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 			JSON.stringify(filter),
 			element.opacity,
 			JSON.stringify(element.transform),
-			path.pathStart ?? 0,
-			path.pathEnd ?? 1,
+			path.distanceStart ?? 0,
+			path.distanceEnd ?? 0,
 			rasterScale,
 			backdropKey,
 		].join(":");

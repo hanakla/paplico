@@ -263,8 +263,8 @@ export class DabRenderer {
 			// Whole-stroke inputs can revise the prefix every frame. Frame
 			// pooling avoids retaining these transient evaluations.
 			const dabs = evaluateDabs(segments, settings, {
-				pathStart: path.pathStart ?? 0,
-				pathEnd: path.pathEnd ?? 1,
+				distanceStart: path.distanceStart ?? 0,
+				distanceEnd: path.distanceEnd ?? 0,
 				strokeWidths: path.strokeWidths,
 				strokeWidthsBaked: path.strokeWidthsBaked,
 				strokeErasure: path.strokeErasure,
@@ -290,8 +290,8 @@ export class DabRenderer {
 			let retained = true;
 			if (!cached) {
 				const dabs = evaluateDabs(segments, settings, {
-					pathStart: path.pathStart ?? 0,
-					pathEnd: path.pathEnd ?? 1,
+					distanceStart: path.distanceStart ?? 0,
+					distanceEnd: path.distanceEnd ?? 0,
 					strokeWidths: path.strokeWidths,
 					strokeWidthsBaked: path.strokeWidthsBaked,
 					strokeErasure: path.strokeErasure,
@@ -376,8 +376,8 @@ export class DabRenderer {
 		if (!tip) return;
 
 		const dabs = evaluateDabs(segments, settings, {
-			pathStart: path.pathStart ?? 0,
-			pathEnd: path.pathEnd ?? 1,
+			distanceStart: path.distanceStart ?? 0,
+			distanceEnd: path.distanceEnd ?? 0,
 			strokeWidths: path.strokeWidths,
 			strokeWidthsBaked: path.strokeWidthsBaked,
 			strokeErasure: path.strokeErasure,
@@ -1053,8 +1053,8 @@ export class DabRenderer {
 
 function hashStampInput(path: Path, segments: CubicBezierSegment[]): string {
 	let h = hashSegmentsWithMetadata(segments);
-	h = (h * 31 + floatBits(path.pathStart ?? 0)) | 0;
-	h = (h * 31 + floatBits(path.pathEnd ?? 1)) | 0;
+	h = (h * 31 + floatBits(path.distanceStart ?? 0)) | 0;
+	h = (h * 31 + floatBits(path.distanceEnd ?? 0)) | 0;
 	h = (h * 31 + (path.strokeWidthsBaked ? 1 : 0)) | 0;
 	h = hashSideProfile(h, path.strokeWidths);
 	h = hashSideProfile(h, path.strokeErasure);
@@ -1077,8 +1077,8 @@ function canAccumulateLiveDabs(
 	return (
 		path.id === PREVIEW_ELEMENT_SENTINEL_ID &&
 		settings.paintMode !== "wash" &&
-		(path.pathStart ?? 0) === 0 &&
-		(path.pathEnd ?? 1) === 1 &&
+		(path.distanceStart ?? 0) === 0 &&
+		(path.distanceEnd ?? 0) === 0 &&
 		endLayerIndex < 0 &&
 		!alongGradient &&
 		!usesStrokeProgress(settings)

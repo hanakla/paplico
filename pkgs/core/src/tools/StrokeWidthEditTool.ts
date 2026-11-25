@@ -515,8 +515,8 @@ export class StrokeWidthEditTool implements Tool {
 			storedBrushSettings:
 				this.getStrokeAppearance()?.paramData.params.brushSettings,
 			segments: this.targetPath.segments,
-			pathStart: this.targetPath.pathStart,
-			pathEnd: this.targetPath.pathEnd,
+			distanceStart: this.targetPath.distanceStart,
+			distanceEnd: this.targetPath.distanceEnd,
 			strokeWidthsBaked: this.targetPath.strokeWidthsBaked,
 		});
 

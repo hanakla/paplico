@@ -195,8 +195,8 @@ declare type ArtObject {
 	let bounds: Bounds
 	let segments: [PathSegment]?
 	let isGuide: Bool?
-	let pathStart: Number?
-	let pathEnd: Number?
+	let distanceStart: Number?
+	let distanceEnd: Number?
 	let strokeWidths: [StrokeWidthPoint]?
 	let strokeErasure: [StrokeWidthPoint]?
 	let childIds: [String]?
@@ -335,8 +335,8 @@ export interface ScriptArtObject
 	readonly bounds: BoundingBox & { readonly x: number; readonly y: number };
 	readonly segments?: Path["segments"];
 	readonly isGuide?: Path["isGuide"];
-	readonly pathStart?: Path["pathStart"];
-	readonly pathEnd?: Path["pathEnd"];
+	readonly distanceStart?: Path["distanceStart"];
+	readonly distanceEnd?: Path["distanceEnd"];
 	readonly strokeWidths?: Path["strokeWidths"];
 	readonly strokeErasure?: Path["strokeErasure"];
 	readonly childIds?: Group["childIds"] | MeshArtObject["childIds"];

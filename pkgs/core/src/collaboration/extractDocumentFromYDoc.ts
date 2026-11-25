@@ -7,6 +7,10 @@ import {
 	LEGACY_SCENES3D_KEY,
 } from "../io/migrations/20261122_mig_scene3d_rename";
 import {
+	distanceRangeFromLegacy,
+	LEGACY_PATH_RANGE_KEYS,
+} from "../io/migrations/20261125_mig_path_distance_range";
+import {
 	type AnyArtObject,
 	type AppearancePreset,
 	type Artboard,
@@ -16,6 +20,7 @@ import {
 	type ColorProfileSettings,
 	type CompositionMode,
 	type CompoundPath,
+	type CubicBezierSegment,
 	type DefEntry,
 	type DefKind,
 	type Document,
@@ -78,11 +83,12 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 	};
 
 	switch (type) {
-		case "path":
+		case "path": {
+			const segments = decodeSegments(yMap.get("segments"));
 			return {
 				...base,
 				type: "path",
-				segments: decodeSegments(yMap.get("segments")),
+				segments,
 				strokeWidths: yMap.has("strokeWidths")
 					? decodeStrokeWidths(yMap.get("strokeWidths"))
 					: undefined,
@@ -90,9 +96,9 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 				strokeErasure: yMap.has("strokeErasure")
 					? JSON.parse(yMap.get("strokeErasure") as string)
 					: undefined,
-				pathStart: yMap.get("pathStart") as number | undefined,
-				pathEnd: yMap.get("pathEnd") as number | undefined,
+				...storedDistanceRange(yMap, segments),
 			} satisfies Path;
+		}
 
 		case "group":
 			return {
@@ -402,6 +408,31 @@ export function extractLayersFromYDoc(ydoc: Y.Doc): Layer[] {
 		layers.push(yMapToLayer(yLayer));
 	}
 	return layers;
+}
+
+/**
+ * A stored path's distanceStart and distanceEnd. A path written before those
+ * fields holds a ratio range in their place, which is read as the distances
+ * it stands for; the distances win where a path holds both.
+ */
+function storedDistanceRange(
+	yMap: Y.Map<unknown>,
+	segments: CubicBezierSegment[],
+): Pick<Path, "distanceStart" | "distanceEnd"> {
+	if (yMap.has("distanceStart") || yMap.has("distanceEnd")) {
+		return {
+			distanceStart: yMap.get("distanceStart") as number | undefined,
+			distanceEnd: yMap.get("distanceEnd") as number | undefined,
+		};
+	}
+	const [pathStart, pathEnd] = LEGACY_PATH_RANGE_KEYS.map((key) =>
+		yMap.get(key),
+	);
+	if (typeof pathStart !== "number" && typeof pathEnd !== "number") return {};
+	return distanceRangeFromLegacy(segments, {
+		pathStart: typeof pathStart === "number" ? pathStart : undefined,
+		pathEnd: typeof pathEnd === "number" ? pathEnd : undefined,
+	});
 }
 
 function normalizeEmbeddedBin(bin: Uint8Array | number[]): Uint8Array {

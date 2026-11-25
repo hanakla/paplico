@@ -246,8 +246,11 @@ interface DefEntry {
 **Path**
 
 - `segments`：パスの形。
-- `pathStart?` / `pathEnd?`：分割したストロークの端で、テーパーを抑える。
-  - Dab のストロークでは、断片が元のストロークの Dab の並びを引き継ぐためにも使う。断片より前に進んだ距離は、`pathStart × 断片の長さ ÷ (pathEnd − pathStart)` である。EraserTool は、この式が元の Dab の位置を指すように、断片の範囲を書く。
+- `distanceStart?` / `distanceEnd?`：分割したストロークの断片が持つ、元のストロークの残りの長さ。`distanceStart` は断片より前、`distanceEnd` は断片より後ろにあった長さである。
+  - 0より大きい側の端はストロークの途中として扱い、テーパーを抑える。
+  - Dab のストロークでは、断片は `distanceStart` だけ進んだところから元のストロークの Dab の並びを引き継ぐ。
+  - どちらも断片に含まれない部分の長さなので、断片の点を動かしても値は変わらない。
+  - 長さは断片の座標で測る。リサイズやワールド座標への焼き込みのように断片全体を写すときは、値も同じ割合で拡縮する。
 - `strokeWidths?`：可変線幅のプロファイル。
 - `strokeWidthsBaked?`：`strokeWidths` に、ブラシのサイズカーブの評価を焼き込んであるかどうか。
 - `strokeErasure?`：消しゴムで消した境界のプロファイル。

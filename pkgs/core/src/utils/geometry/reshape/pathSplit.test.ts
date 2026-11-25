@@ -21,6 +21,7 @@ import {
 import { createPathsFromRuns } from "../generate/pathOps";
 import { evalCubicBezier } from "../primitives/bezier";
 import { resolveSegment } from "../primitives/segment";
+import { measureSegmentsLength } from "../primitives/strokeRange";
 import {
 	closePathAtEndpoints,
 	mergePathsAtEndpoints,
@@ -538,11 +539,12 @@ describe("splitPathByEraser", () => {
 });
 
 // ============================================================================
-// splitPathByEraser — pathStart/pathEnd
+// splitPathByEraser — distanceStart/distanceEnd
 // ============================================================================
 
-describe("splitPathByEraser — pathStart/pathEnd", () => {
-	it("erasing middle sets fragment1.pathEnd < 1 and fragment2.pathStart > 0", () => {
+describe("splitPathByEraser — distanceStart/distanceEnd", () => {
+	// straightPath runs 100 units along y=0.
+	it("should store the length left after the first fragment and before the second when the middle is erased", () => {
 		const path = straightPath();
 		const eraserStroke = [
 			{ x: 50, y: -30 },
@@ -553,36 +555,40 @@ describe("splitPathByEraser — pathStart/pathEnd", () => {
 		expect(result).toHaveLength(2);
 		const [frag1, frag2] = result;
 
-		expect(frag1.pathEnd).toBeDefined();
-		expect(frag1.pathEnd!).toBeGreaterThan(0);
-		expect(frag1.pathEnd!).toBeLessThan(1);
-
-		expect(frag2.pathStart).toBeDefined();
-		expect(frag2.pathStart!).toBeGreaterThan(0);
-		expect(frag2.pathStart!).toBeLessThan(1);
+		expect(frag1.distanceStart).toBeUndefined();
+		expect(frag1.distanceEnd!).toBeCloseTo(
+			100 - frag1.segments.at(-1)!.end.x,
+			1,
+		);
+		expect(frag2.distanceStart!).toBeCloseTo(frag2.segments[0].start!.x, 1);
+		expect(frag2.distanceEnd).toBeUndefined();
 	});
 
-	it("erasing head sets remaining path's pathStart > 0", () => {
+	it("should store the erased length as distanceStart when the head is erased", () => {
 		const path = straightPath();
 		const eraserStroke = [{ x: 0, y: 0 }];
 		const result = splitPathByEraser(path, eraserStroke, 25);
 
 		expect(result).toHaveLength(1);
-		expect(result[0].pathStart).toBeDefined();
-		expect(result[0].pathStart!).toBeGreaterThan(0);
+		expect(result[0].distanceStart!).toBeCloseTo(
+			result[0].segments[0].start!.x,
+			1,
+		);
 	});
 
-	it("erasing tail sets remaining path's pathEnd < 1", () => {
+	it("should store the erased length as distanceEnd when the tail is erased", () => {
 		const path = straightPath();
 		const eraserStroke = [{ x: 100, y: 0 }];
 		const result = splitPathByEraser(path, eraserStroke, 25);
 
 		expect(result).toHaveLength(1);
-		expect(result[0].pathEnd).toBeDefined();
-		expect(result[0].pathEnd!).toBeLessThan(1);
+		expect(result[0].distanceEnd!).toBeCloseTo(
+			100 - result[0].segments.at(-1)!.end.x,
+			1,
+		);
 	});
 
-	it("no erasure leaves pathStart/pathEnd undefined", () => {
+	it("should leave both distances undefined when nothing is erased", () => {
 		const path = straightPath();
 		const eraserStroke = [
 			{ x: 0, y: 500 },
@@ -591,47 +597,29 @@ describe("splitPathByEraser — pathStart/pathEnd", () => {
 		const result = splitPathByEraser(path, eraserStroke, 20);
 
 		expect(result).toHaveLength(1);
-		expect(result[0].pathStart).toBeUndefined();
-		expect(result[0].pathEnd).toBeUndefined();
+		expect(result[0].distanceStart).toBeUndefined();
+		expect(result[0].distanceEnd).toBeUndefined();
 	});
 
-	it("fragment1.pathEnd < fragment2.pathStart (erased gap between fragments)", () => {
-		const path = straightPath();
-		const eraserStroke = [
-			{ x: 50, y: -30 },
-			{ x: 50, y: 30 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result).toHaveLength(2);
-		const [frag1, frag2] = result;
-
-		expect(frag1.pathEnd).toBeDefined();
-		expect(frag2.pathStart).toBeDefined();
-		expect(frag1.pathEnd!).toBeLessThan(frag2.pathStart!);
-	});
-
-	it("composes fragment ranges when splitting an existing fragment", () => {
+	it("should add to the distances a fragment already carries when it is split again", () => {
 		const eraserStroke = [
 			{ x: 50, y: -30 },
 			{ x: 50, y: 30 },
 		];
 		const localResult = splitPathByEraser(straightPath(), eraserStroke, 10);
 		const result = splitPathByEraser(
-			{ ...straightPath(), pathStart: 0.2, pathEnd: 0.8 },
+			{ ...straightPath(), distanceStart: 40, distanceEnd: 70 },
 			eraserStroke,
 			10,
 		);
 
 		expect(result).toHaveLength(2);
-		expect(result[0].pathStart).toBeCloseTo(0.2);
-		expect(result[0].pathEnd).toBeCloseTo(
-			0.2 + (localResult[0].pathEnd ?? 1) * 0.6,
+		expect(result[0].distanceStart).toBeCloseTo(40);
+		expect(result[0].distanceEnd).toBeCloseTo(70 + localResult[0].distanceEnd!);
+		expect(result[1].distanceStart).toBeCloseTo(
+			40 + localResult[1].distanceStart!,
 		);
-		expect(result[1].pathStart).toBeCloseTo(
-			0.2 + (localResult[1].pathStart ?? 0) * 0.6,
-		);
-		expect(result[1].pathEnd).toBeCloseTo(0.8);
+		expect(result[1].distanceEnd).toBeCloseTo(70);
 	});
 
 	it("uses arc-length positions for curved fragment ranges", () => {
@@ -656,11 +644,12 @@ describe("splitPathByEraser — pathStart/pathEnd", () => {
 		expect(result).toHaveLength(2);
 		const firstEnd = result[0].segments.at(-1)!.end;
 		const secondStart = result[1].segments[0].start!;
-		expect(result[0].pathEnd).toBeCloseTo(
-			approximateArcFractionAtPoint(path.segments[0], firstEnd),
+		const length = measureSegmentsLength(path.segments);
+		expect(result[0].distanceEnd! / length).toBeCloseTo(
+			1 - approximateArcFractionAtPoint(path.segments[0], firstEnd),
 			2,
 		);
-		expect(result[1].pathStart).toBeCloseTo(
+		expect(result[1].distanceStart! / length).toBeCloseTo(
 			approximateArcFractionAtPoint(path.segments[0], secondStart),
 			2,
 		);
@@ -1312,47 +1301,43 @@ describe("splitPathAtAnchor", () => {
 		expect(second.segments[0].isMoved).toBe(true);
 	});
 
-	it("two-segment path split at middle: first.pathEnd ≈ 0.5, second.pathStart ≈ 0.5", () => {
+	it("should give each piece the other piece's length when a two-segment path is split in the middle", () => {
 		const path = twoSegmentPath();
 		const result = splitPathAtAnchor(path, 0, "end");
 
 		expect(result).not.toBeNull();
 		const [first, second] = result!;
+		const half = measureSegmentsLength(path.segments) / 2;
 
-		// Two equal-length segments → split at 50%
-		expect(first.pathStart).toBeUndefined();
-		expect(first.pathEnd).toBeDefined();
-		expect(first.pathEnd!).toBeCloseTo(0.5, 1);
-
-		expect(second.pathStart).toBeDefined();
-		expect(second.pathStart!).toBeCloseTo(0.5, 1);
-		expect(second.pathEnd).toBeUndefined();
+		expect(first.distanceStart).toBeUndefined();
+		expect(first.distanceEnd!).toBeCloseTo(half, 1);
+		expect(second.distanceStart!).toBeCloseTo(half, 1);
+		expect(second.distanceEnd).toBeUndefined();
 	});
 
-	it("three-segment path split at segment[0].end: pathEnd ≈ 1/3, pathStart ≈ 1/3", () => {
+	it("should measure the distances along the path when a three-segment path is split after its first segment", () => {
 		const path = threeSegmentPath();
 		const result = splitPathAtAnchor(path, 0, "end");
 
 		expect(result).not.toBeNull();
 		const [first, second] = result!;
+		const length = measureSegmentsLength(path.segments);
 
-		expect(first.pathEnd).toBeDefined();
-		expect(first.pathEnd!).toBeCloseTo(1 / 3, 1);
-
-		expect(second.pathStart).toBeDefined();
-		expect(second.pathStart!).toBeCloseTo(1 / 3, 1);
+		expect(first.distanceEnd!).toBeCloseTo((length * 2) / 3, 1);
+		expect(second.distanceStart!).toBeCloseTo(length / 3, 1);
 	});
 
-	it("first.pathEnd equals second.pathStart at the split point", () => {
+	it("should make the two pieces' distances add up to the path's length", () => {
 		const path = threeSegmentPath();
 		const result = splitPathAtAnchor(path, 1, "end");
 
 		expect(result).not.toBeNull();
 		const [first, second] = result!;
 
-		expect(first.pathEnd).toBeDefined();
-		expect(second.pathStart).toBeDefined();
-		expect(first.pathEnd).toBeCloseTo(second.pathStart!, 10);
+		expect(first.distanceEnd! + second.distanceStart!).toBeCloseTo(
+			measureSegmentsLength(path.segments),
+			6,
+		);
 	});
 });
 
@@ -1416,8 +1401,8 @@ describe("side profiles on split pieces", () => {
 		// Half of the run lies before the seam: t=0.9 lands at 0.4, t=0.1 at 0.6.
 		expect(pointAt(piece.strokeWidths, 0.4)?.side1).toBe(0.7);
 		expect(pointAt(piece.strokeWidths, 0.6)?.side1).toBe(0.3);
-		expect(piece.pathStart).toBeUndefined();
-		expect(piece.pathEnd).toBeUndefined();
+		expect(piece.distanceStart).toBeUndefined();
+		expect(piece.distanceEnd).toBeUndefined();
 	});
 
 	it("should keep the whole profiles on every subtractEraserFromFilledPath piece", () => {

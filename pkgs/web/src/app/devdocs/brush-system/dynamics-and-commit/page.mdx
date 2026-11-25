@@ -82,7 +82,7 @@ velocity += (stepVelocity - velocity) * alpha
 | fast | `velFast` | 25 ms | `speedFine` |
 | slow | `velSlow` | 110 ms | `speedGross` |
 
-通常のストローク開始では、fast EMAとslow EMAを接触速度の窓から求めた値でseedする。seedする値は、各EMAがその窓の内側で到達する最大値である。窓の扱いは「プレビューと確定で幅を共有する」で説明する。`pathStart` が0より大きいfragmentでは、最初のsegmentの長さを所要時間で割った速度で両方のEMAをseedする。`resume` stateを渡した評価は、前のchunkのEMAをそのまま引き継ぐ。
+通常のストローク開始では、fast EMAとslow EMAを接触速度の窓から求めた値でseedする。seedする値は、各EMAがその窓の内側で到達する最大値である。窓の扱いは「プレビューと確定で幅を共有する」で説明する。`distanceStart` が0より大きいfragmentでは、最初のsegmentの長さを所要時間で割った速度で両方のEMAをseedする。`resume` stateを渡した評価は、前のchunkのEMAをそのまま引き継ぐ。
 
 ### speedRef
 

@@ -37,7 +37,7 @@ import { WetStrokeRenderer } from "./WetStrokeRenderer";
  * its geometry.
  */
 export interface StrokeDrawInput {
-	/** Geometry owner: strokeWidths / pathStart / pathEnd, and the bounds a
+	/** Geometry owner: strokeWidths / distanceStart / distanceEnd, and the bounds a
 	 *  "within" gradient spans. */
 	path: Path;
 	segments: CubicBezierSegment[];

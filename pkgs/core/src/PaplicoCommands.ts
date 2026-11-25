@@ -172,6 +172,7 @@ import {
 	toRelativeCP1,
 	toRelativeCP2,
 } from "./utils/geometry/primitives/segment";
+import { scaledDistanceRange } from "./utils/geometry/primitives/strokeRange";
 import {
 	deleteMeshVertex,
 	demoteMeshColorVertexToDerived,
@@ -3198,6 +3199,7 @@ export class PaplicoCommands {
 		if (mappedSegments && element.type === "path") {
 			update({
 				segments: mappedSegments,
+				...scaledDistanceRange(element, mappedSegments),
 				...(element.strokeWidths && {
 					strokeWidths: mirrorStrokeWidths(element.strokeWidths, flip),
 				}),
@@ -3278,13 +3280,17 @@ export class PaplicoCommands {
 	 * World-space segments of a path plus the transform that keeps them in
 	 * place (see chainCancellingTransform).
 	 */
-	private bakeWorldGeometry(path: Path): Pick<Path, "segments" | "transform"> {
+	private bakeWorldGeometry(
+		path: Path,
+	): Pick<Path, "segments" | "transform" | "distanceStart" | "distanceEnd"> {
 		const worldPath = toWorldPath(
 			path,
 			this.ctx.spatial.getAncestorTransform(path.id) ?? undefined,
 		);
 		return {
 			segments: worldPath.segments,
+			distanceStart: worldPath.distanceStart,
+			distanceEnd: worldPath.distanceEnd,
 			transform: this.chainCancellingTransform(path.id),
 		};
 	}

@@ -1,4 +1,5 @@
 import type { BrushSettings, CubicBezierSegment } from "../../../../schema";
+import { scaledDistanceRange } from "../../../../utils/geometry/primitives/strokeRange";
 import { evaluateDabs } from "./DabEvaluator";
 import { DAB_INSTANCE_FLOATS, readDabField } from "./DabInstanceLayout";
 
@@ -487,13 +488,9 @@ describe("evaluateDabs", () => {
 			});
 			const segment = lineSegment({ startPressure: 0.2, endPressure: 0.9 });
 
-			const head = evaluateDabs([segment], settings, {
-				pathStart: 0,
-				pathEnd: 1,
-			});
+			const head = evaluateDabs([segment], settings);
 			const midFragment = evaluateDabs([segment], settings, {
-				pathStart: 0.5,
-				pathEnd: 1,
+				distanceStart: 100,
 			});
 
 			// Fresh stroke starts at startPressure (0.2 -> size 2); a mid-stroke
@@ -524,7 +521,7 @@ describe("evaluateDabs", () => {
 					}),
 				],
 				settings,
-				{ pathStart: 0.4, pathEnd: 1 },
+				{ distanceStart: 40 },
 			);
 
 			const positions = (data: Float32Array, count: number) =>
@@ -541,6 +538,87 @@ describe("evaluateDabs", () => {
 			for (const [index, dab] of actual.entries()) {
 				expect(dab.x).toBeCloseTo(expected[index].x, 3);
 				expect(dab.y).toBeCloseTo(expected[index].y, 3);
+			}
+		});
+
+		it("should keep a fragment's dabs in place when the fragment's far end moves", () => {
+			const settings = dabSettings({
+				properties: {
+					size: { base: 10 },
+					spacing: { base: 0.3 },
+					scatterOffset: { base: 0.5 },
+				},
+			});
+			const fragment = (endX: number) => {
+				const dabs = evaluateDabs(
+					[
+						lineSegment({
+							start: { x: 40, y: 0 },
+							cp1: { x: (endX - 40) / 3, y: 0 },
+							cp2: { x: (40 - endX) / 3, y: 0 },
+							end: { x: endX, y: 0 },
+						}),
+					],
+					settings,
+					{ distanceStart: 40 },
+				);
+				return Array.from({ length: dabs.count }, (_, i) => ({
+					x: readDabField(dabs.data, i, "positionX"),
+					y: readDabField(dabs.data, i, "positionY"),
+				}));
+			};
+
+			const before = fragment(100);
+			const after = fragment(130);
+
+			expect(before.length).toBeGreaterThan(10);
+			for (const [index, dab] of before.entries()) {
+				expect(after[index].x).toBeCloseTo(dab.x, 3);
+				expect(after[index].y).toBeCloseTo(dab.y, 3);
+			}
+		});
+
+		it("should lay a fragment's dabs on the same places of its shape when the fragment is scaled", () => {
+			const settings = (size: number) =>
+				dabSettings({
+					properties: {
+						size: { base: size },
+						spacing: { base: 0.3 },
+						scatterOffset: { base: 0.5 },
+					},
+				});
+			const fragment = (scale: number): CubicBezierSegment[] => [
+				lineSegment({
+					start: { x: 40 * scale, y: 0 },
+					cp1: { x: 20 * scale, y: 30 * scale },
+					cp2: { x: -20 * scale, y: 30 * scale },
+					end: { x: 100 * scale, y: 0 },
+				}),
+			];
+			const positions = (scale: number, distanceStart: number | undefined) => {
+				const dabs = evaluateDabs(fragment(scale), settings(10 * scale), {
+					distanceStart,
+				});
+				return Array.from({ length: dabs.count }, (_, i) => ({
+					x: readDabField(dabs.data, i, "positionX") / scale,
+					y: readDabField(dabs.data, i, "positionY") / scale,
+				}));
+			};
+
+			const before = positions(1, 40);
+			const after = positions(
+				2,
+				scaledDistanceRange(
+					{ segments: fragment(1), distanceStart: 40 },
+					fragment(2),
+				).distanceStart,
+			);
+
+			expect(before.length).toBeGreaterThan(10);
+			expect(after).toHaveLength(before.length);
+			for (const [index, dab] of before.entries()) {
+				expect(after[index].x).toBeCloseTo(dab.x, 3);
+				expect(after[index].y).toBeCloseTo(dab.y, 3);
 			}
 		});
 	});

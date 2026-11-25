@@ -135,8 +135,6 @@ export function generateRibbonInstances(
 	pathIndex: number = 0,
 	{ strokeWidths, strokeErasure }: SideProfiles = {},
 	options: RibbonOptions = DEFAULT_RIBBON_OPTIONS,
-	pathStart: number = 0,
-	pathEnd: number = 1,
 ): RibbonBuffer {
 	if (segments.length === 0)
 		return { data: EMPTY_F32, segmentCount: 0, totalArcLength: 0 };

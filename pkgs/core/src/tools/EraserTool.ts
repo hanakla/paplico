@@ -1,13 +1,14 @@
 import { readStoredBrushSize } from "../brush/access";
 import { localAppearances } from "../document/appearancePresets";
 import {
+	type DabBuffer,
 	evaluateDabs,
-	measureSegmentsLength,
 } from "../renderer/canvas/pipeline/brush/DabEvaluator";
 import { readDabField } from "../renderer/canvas/pipeline/brush/DabInstanceLayout";
 import type { BooleanOperation } from "../schema";
 import {
 	type BoundingBox,
+	type BrushSettings,
 	type ElementTransform,
 	type FillAppearance,
 	getContainerChildIds,
@@ -28,6 +29,7 @@ import {
 	strokeWidthSamplePathTs,
 } from "../utils/geometry/generate/strokeTessellator";
 import { calculatePathBounds } from "../utils/geometry/measure/pathBounds";
+import { measureSegmentsLength } from "../utils/geometry/primitives/strokeRange";
 import { boundsIntersect } from "../utils/geometry/query/hitTest";
 import {
 	pointToSegmentDistanceSq,
@@ -64,11 +66,12 @@ interface PathPolylinePoint extends Point {
 /** The stamps of one stroke, in path order. */
 interface StrokeStamps {
 	stamps: Stamp[];
-	/**
-	 * Length DabEvaluator normalized the dabs' path ratios against. Set for
-	 * a dab stroke only.
-	 */
-	dabWalkLength?: number;
+	/** Set for a dab stroke only. */
+	dabWalk?: {
+		/** Length DabEvaluator normalized the dabs' path ratios against. */
+		length: number;
+		settings: BrushSettings;
+	};
 }
 
 /** One place the erasure is computed at, in the path's own units: a dab, or a band's cross-section. */
@@ -128,8 +131,9 @@ const ERASURE_CHANGE_EPSILON = 1e-4;
  */
 const ERASURE_SIDE_SWITCH_MARGIN = 0.1;
 /**
- * How far from a piece's start, along the path, the dab that anchors the
- * piece's path range is looked for, in path units.
+ * How far past either end of a chord between two dabs the split's estimate
+ * of a piece's start may lie for that chord to anchor the piece, in path
+ * units.
  */
 const DAB_WALK_SEARCH_DISTANCE = 8;
 /**
@@ -863,12 +867,7 @@ function collectStrokeStamps(path: Path, brushHalfSize: number): StrokeStamps {
 		};
 	}
 
-	const dabs = evaluateDabs(path.segments, settings, {
-		pathStart: path.pathStart,
-		pathEnd: path.pathEnd,
-		strokeWidths: path.strokeWidths,
-		strokeWidthsBaked: path.strokeWidthsBaked,
-	});
+	const dabs = evaluatePathDabs(path, settings);
 	const stamps: Stamp[] = [];
 	for (let i = 0; i < dabs.count; i++) {
 		const normalX = readDabField(dabs.data, i, "normalX");
@@ -892,49 +891,52 @@ function collectStrokeStamps(path: Path, brushHalfSize: number): StrokeStamps {
 			shape: "cut-disc",
 		});
 	}
-	return { stamps, dabWalkLength: dabs.totalLength };
+	return { stamps, dabWalk: { length: dabs.totalLength, settings } };
 }
 
 /**
- * Give each piece cut from a dab stroke the path range that makes
+ * Give each piece cut from a dab stroke the distanceStart that makes
  * DabEvaluator continue the stroke's dab sequence on it, so the dabs of the
  * pieces stay where the stroke had them.
  *
- * DabEvaluator takes the distance the stroke travelled before a piece as
- * pathStart × length / (pathEnd − pathStart). The split measures its ranges
- * along the curve, which drifts from the distances the dab walk measured, so
- * the range and the profiles are cut again from the dab next to the piece's
- * start.
+ * The split measures where a piece starts along the curve, which drifts from
+ * the distances the dab walk measured. So the distances and the profiles are
+ * taken again from the dabs next to the piece's start.
  */
 function alignPiecesToDabWalk(
 	pieces: Path[],
 	original: Path,
-	{ stamps, dabWalkLength }: StrokeStamps,
+	{ stamps, dabWalk }: StrokeStamps,
 ): Path[] {
-	if (dabWalkLength === undefined || dabWalkLength <= 0) return pieces;
+	if (!dabWalk || dabWalk.length <= 0) return pieces;
+	const { length: dabWalkLength, settings } = dabWalk;
 
-	const originalStart = original.pathStart ?? 0;
-	const originalEnd = original.pathEnd ?? 1;
-	const originalSpan = originalEnd - originalStart;
-	const fullLength = dabWalkLength / originalSpan;
+	const originalBefore = original.distanceStart ?? 0;
+	const originalAfter = original.distanceEnd ?? 0;
 
 	return pieces.flatMap((piece) => {
 		// Where the piece starts on the stroke, as the path ratio the dabs
 		// carry. A piece that starts where the stroke starts needs no dab.
 		let startT = 0;
 		const head = piece.segments[0].start;
-		if ((piece.pathStart ?? 0) > originalStart) {
+		const splitBefore = (piece.distanceStart ?? 0) - originalBefore;
+		if (splitBefore > 0) {
 			if (!head) return piece;
-			const expectedT = ((piece.pathStart ?? 0) - originalStart) / originalSpan;
 			// The dab walk measures along the chords between its dabs, so the
-			// start is placed on the chord it lies closest to.
+			// start is placed on the chord it lies closest to, among the
+			// chords around where the split put it. Where the stroke folds
+			// back, the chords of the other pass lie just as close, so only
+			// chords that run the way the piece sets off count.
+			const first = piece.segments[0];
+			const headingX = first.cp1.x || first.end.x - head.x;
+			const headingY = first.cp1.y || first.end.y - head.y;
 			let nearestDistanceSq = Number.POSITIVE_INFINITY;
 			for (let index = 0; index < stamps.length - 1; index++) {
 				const from = stamps[index];
 				const to = stamps[index + 1];
 				if (
-					Math.abs(from.t - expectedT) * dabWalkLength >
-					DAB_WALK_SEARCH_DISTANCE
+					splitBefore < from.t * dabWalkLength - DAB_WALK_SEARCH_DISTANCE ||
+					splitBefore > to.t * dabWalkLength + DAB_WALK_SEARCH_DISTANCE
 				) {
 					continue;
 				}
@@ -942,6 +944,7 @@ function alignPiecesToDabWalk(
 				const chordY = to.centerY - from.centerY;
 				const chordLengthSq = chordX * chordX + chordY * chordY;
 				if (chordLengthSq === 0) continue;
+				if (chordX * headingX + chordY * headingY < 0) continue;
 				const along = Math.min(
 					Math.max(
 						((head.x - from.centerX) * chordX +
@@ -969,37 +972,66 @@ function alignPiecesToDabWalk(
 		// A piece too short to have a path range of its own lays no dab of
 		// the stroke.
 		if (endT <= startT) return [];
-		const aligned = {
+
+		const distanceStart = originalBefore + startT * dabWalkLength;
+		// A piece that ends where the stroke ends keeps what the stroke had
+		// left after it.
+		const distanceEnd =
+			(piece.distanceEnd ?? 0) <= originalAfter
+				? originalAfter
+				: originalAfter + Math.max(1 - endT, 0) * dabWalkLength;
+		const placed: Path = {
 			...piece,
 			strokeWidths: sliceStrokeWidths(original.strokeWidths, startT, endT),
 			strokeErasure: sliceStrokeWidths(original.strokeErasure, startT, endT),
+			distanceStart: distanceStart > 0 ? distanceStart : undefined,
+			distanceEnd: distanceEnd > 0 ? distanceEnd : undefined,
 		};
+		const dabs = evaluatePathDabs(placed, settings);
+		// A piece shorter than what is left of the stroke's spacing lays no
+		// dab, so it would stay in the document without drawing anything.
+		if (dabs.count === 0) return [];
 
-		const travelled = originalStart * fullLength + startT * dabWalkLength;
-		if (travelled <= 0) {
-			return withErasureOnOwnDabs(aligned, original, stamps, startT);
+		// Where the stroke bends between two dabs, the chord the start was
+		// placed on is shorter than the walk between them, which leaves the
+		// piece's dabs a little off the stroke's. The first dab shows by how
+		// much, so the start is moved by that along the stroke.
+		const lead = distanceStart > 0 ? firstDabLead(dabs, stamps, startT) : 0;
+		if (distanceStart <= lead || Math.abs(lead) <= 1e-6) {
+			return withErasureOnOwnDabs(placed, dabs, original, stamps, startT);
 		}
-		const pathEnd =
-			(piece.pathEnd ?? 1) >= originalEnd
-				? originalEnd
-				: Math.min((travelled + length) / fullLength, originalEnd);
-		return withErasureOnOwnDabs(
-			{
-				...aligned,
-				pathStart: (travelled * pathEnd) / (travelled + length),
-				pathEnd: pathEnd < 1 ? pathEnd : undefined,
-			},
-			original,
-			stamps,
-			startT,
-		);
+		const aligned = { ...placed, distanceStart: distanceStart - lead };
+		const alignedDabs = evaluatePathDabs(aligned, settings);
+		if (alignedDabs.count === 0) return [];
+		return withErasureOnOwnDabs(aligned, alignedDabs, original, stamps, startT);
 	});
+}
+
+/**
+ * How far ahead of a piece's first dab the stroke's dab it continues sits,
+ * along the piece's direction of travel. 0 when the piece starts no later
+ * than the stroke's first dab.
+ */
+function firstDabLead(
+	dabs: DabBuffer,
+	stamps: Stamp[],
+	startT: number,
+): number {
+	const x = readDabField(dabs.data, 0, "positionX");
+	const y = readDabField(dabs.data, 0, "positionY");
+	const target =
+		stamps[continuedStamp(stamps, startT, x, y, Number.POSITIVE_INFINITY, 2)];
+	if (!target) return 0;
+	return (
+		(target.centerX - x) * readDabField(dabs.data, 0, "normalY") -
+		(target.centerY - y) * readDabField(dabs.data, 0, "normalX")
+	);
 }
 
 /**
  * Rewrite a piece's strokeErasure so each of its dabs reads the erasure of
  * the dab of the uncut stroke it continues, at the path ratio the piece's
- * own dab walk gives it.
+ * own dab walk gives it. `dabs` are the piece's own.
  *
  * Where the stroke turns, neighbouring dabs are cut from opposite sides. A
  * profile that is only sliced out of the stroke's sits a hair off the
@@ -1008,40 +1040,19 @@ function alignPiecesToDabWalk(
  */
 function withErasureOnOwnDabs(
 	piece: Path,
+	dabs: DabBuffer,
 	original: Path,
 	stamps: Stamp[],
 	startT: number,
 ): Path {
-	const settings = getFirstStroke(piece.filters)?.paramData.params
-		.brushSettings;
-	const erasure = original.strokeErasure;
-	if (settings?.engine !== "dab" || !erasure?.length) return piece;
-
-	const dabs = evaluateDabs(piece.segments, settings, {
-		pathStart: piece.pathStart,
-		pathEnd: piece.pathEnd,
-		strokeWidths: piece.strokeWidths,
-		strokeWidthsBaked: piece.strokeWidthsBaked,
-	});
-	if (dabs.count === 0) return piece;
-
-	// The stroke's dab the piece's first dab continues: the one laid closest
-	// to it, among those at or after the piece's start.
-	const firstX = readDabField(dabs.data, 0, "positionX");
-	const firstY = readDabField(dabs.data, 0, "positionY");
-	let first = -1;
-	let firstDistanceSq = DAB_MATCH_DISTANCE * DAB_MATCH_DISTANCE;
-	for (let index = 0; index < stamps.length; index++) {
-		if (stamps[index].t < startT - 1e-6) continue;
-		const distanceSq =
-			(stamps[index].centerX - firstX) ** 2 +
-			(stamps[index].centerY - firstY) ** 2;
-		if (distanceSq < firstDistanceSq) {
-			firstDistanceSq = distanceSq;
-			first = index;
-		}
-		if (first >= 0 && index - first > DAB_MATCH_LOOKAHEAD) break;
-	}
+	const first = continuedStamp(
+		stamps,
+		startT,
+		readDabField(dabs.data, 0, "positionX"),
+		readDabField(dabs.data, 0, "positionY"),
+		DAB_MATCH_DISTANCE,
+		DAB_MATCH_LOOKAHEAD,
+	);
 	if (first < 0) return piece;
 
 	const points: StrokeWidthPoint[] = [];
@@ -1049,7 +1060,10 @@ function withErasureOnOwnDabs(
 		const stamp = stamps[first + index];
 		if (!stamp) break;
 		const t = readDabField(dabs.data, index, "pathT");
-		const sides = interpolateStrokeWidths(erasure, stamp.t);
+		const sides = interpolateStrokeWidths(
+			original.strokeErasure ?? [],
+			stamp.t,
+		);
 		const previous = points.at(-1);
 		if (previous?.t === t) {
 			previous.side1 = Math.min(previous.side1, sides.side1);
@@ -1063,6 +1077,45 @@ function withErasureOnOwnDabs(
 	const tail = points.at(-1)!;
 	if (tail.t < 1) points.push({ ...tail, t: 1 });
 	return { ...piece, strokeErasure: simplifyStrokeWidths(points, NO_PINS) };
+}
+
+/**
+ * The stroke's dab a dab at (x, y) continues: the one laid closest to it
+ * within `reach`, among the `lookahead` dabs at or after the piece's start.
+ * -1 when there is none.
+ */
+function continuedStamp(
+	stamps: Stamp[],
+	startT: number,
+	x: number,
+	y: number,
+	reach: number,
+	lookahead: number,
+): number {
+	let nearest = -1;
+	let nearestDistanceSq = reach * reach;
+	let seen = 0;
+	for (let index = 0; index < stamps.length; index++) {
+		if (stamps[index].t < startT - 1e-6) continue;
+		if (seen++ > lookahead) break;
+		const distanceSq =
+			(stamps[index].centerX - x) ** 2 + (stamps[index].centerY - y) ** 2;
+		if (distanceSq < nearestDistanceSq) {
+			nearestDistanceSq = distanceSq;
+			nearest = index;
+		}
+	}
+	return nearest;
+}
+
+/** The dabs the renderer lays on a dab stroke. */
+function evaluatePathDabs(path: Path, settings: BrushSettings): DabBuffer {
+	return evaluateDabs(path.segments, settings, {
+		distanceStart: path.distanceStart,
+		distanceEnd: path.distanceEnd,
+		strokeWidths: path.strokeWidths,
+		strokeWidthsBaked: path.strokeWidthsBaked,
+	});
 }
 
 /**

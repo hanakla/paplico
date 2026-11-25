@@ -64,6 +64,7 @@ import {
 	toRelativeCP1,
 	toRelativeCP2,
 } from "../primitives/segment";
+import { scaledDistanceRange } from "../primitives/strokeRange";
 import { findClosestCurveT } from "../query/meshHitTest";
 import {
 	applyTransformToPoint,
@@ -669,6 +670,7 @@ export function warpMeshChildren(
 			...baked,
 			id,
 			segments,
+			...scaledDistanceRange(baked, segments),
 			opacity: baked.opacity * opacityScale,
 			...(filters ? { filters } : {}),
 		};

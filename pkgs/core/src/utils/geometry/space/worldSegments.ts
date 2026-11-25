@@ -13,6 +13,7 @@ import {
 	toRelativeCP1,
 	toRelativeCP2,
 } from "../primitives/segment";
+import { scaledDistanceRange } from "../primitives/strokeRange";
 import {
 	applyTransformToPoint,
 	composeTransforms,
@@ -129,6 +130,7 @@ export function toWorldPath(
 	return {
 		...path,
 		segments,
+		...scaledDistanceRange(path, segments),
 		transform: createIdentityTransform(),
 	};
 }

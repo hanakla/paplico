@@ -23,6 +23,7 @@ import { migCornerRadiusArc } from "./20261012_mig_corner_radius_arc";
 import { migGuideOnAnyElement } from "./20261112_mig_guide_on_any_element";
 import { migDropFontStyle } from "./20261115_mig_drop_font_style";
 import { migScene3DRename } from "./20261122_mig_scene3d_rename";
+import { migPathDistanceRange } from "./20261125_mig_path_distance_range";
 import type { MigrationContext } from "./context";
 
 export interface Migration {
@@ -66,6 +67,7 @@ const migrations: Migration[] = [
 	migGuideOnAnyElement,
 	migDropFontStyle,
 	migScene3DRename,
+	migPathDistanceRange,
 ];
 
 /** Schema version a document has once every migration ran. */

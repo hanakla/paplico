@@ -88,8 +88,8 @@ export interface GeometricStrokeShape {
 	dashOffset?: number;
 	strokeWidths?: StrokeWidthPoint[];
 	strokeErasure?: StrokeWidthPoint[];
-	pathStart?: number;
-	pathEnd?: number;
+	distanceStart?: number;
+	distanceEnd?: number;
 	align?: StrokeAlign;
 }
 
@@ -116,8 +116,8 @@ export function resolveGeometricStrokeShape(
 		dashOffset: stroking?.dashOffset,
 		strokeWidths: path.strokeWidths,
 		strokeErasure: path.strokeErasure,
-		pathStart: path.pathStart,
-		pathEnd: path.pathEnd,
+		distanceStart: path.distanceStart,
+		distanceEnd: path.distanceEnd,
 		align: stroking?.align,
 	};
 }
@@ -231,8 +231,8 @@ export function tessellateGeometricStroke(
 				isClosed: hasDash ? false : isClosed,
 				strokeWidths: shape.strokeWidths,
 				strokeErasure: shape.strokeErasure,
-				pathStart: shape.pathStart,
-				pathEnd: shape.pathEnd,
+				distanceStart: shape.distanceStart,
+				distanceEnd: shape.distanceEnd,
 				alignShift,
 				dotDirection: direction,
 				arcParams: wantArcParams

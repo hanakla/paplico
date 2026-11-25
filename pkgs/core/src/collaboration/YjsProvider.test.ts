@@ -3251,6 +3251,30 @@ describe("YjsProvider", () => {
 			return { provider, groupId };
 		}
 
+		/** A legacy room whose path "a" is a straight line 100 long. */
+		function createRoomWithLine() {
+			const { provider } = createLegacyRoom();
+			provider.updateElement("layer-1", "a", {
+				segments: [
+					{
+						start: { x: 0, y: 0 },
+						cp1: { x: 33, y: 0 },
+						cp2: { x: -33, y: 0 },
+						end: { x: 100, y: 0 },
+						startTiltX: 0,
+						startTiltY: 0,
+						endTiltX: 0,
+						endTiltY: 0,
+						startDeltaTime: 0,
+						endDeltaTime: 100,
+						isMoved: true,
+					},
+				],
+			});
+			const yPath = provider.ydoc.getMap<Y.Map<unknown>>("objects").get("a")!;
+			return { provider, yPath };
+		}
+
 		it("should bring an unversioned room up to the latest schema outside the undo history", async () => {
 			const { provider, groupId } = createLegacyRoom();
 
@@ -3263,6 +3287,41 @@ describe("YjsProvider", () => {
 			expect(getTransform(doc.objects[groupId])).toEqual(ROTATED);
 			expect(getTransform(doc.objects.a)).toEqual(createIdentityTransform());
 			expect(provider.canUndo()).toBe(false);
+		});
+
+		it("should turn a path's stored ratio range into distances and drop the ratios", async () => {
+			const { provider, yPath } = createRoomWithLine();
+			yPath.set("pathStart", 0.25);
+			yPath.set("pathEnd", 0.5);
+
+			await provider.migrateRoomSchema();
+
+			const path = extractDocumentFromYDoc(provider.ydoc).objects.a as Path;
+			expect(path.distanceStart).toBeCloseTo(100, 6);
+			expect(path.distanceEnd).toBeCloseTo(200, 6);
+			expect(yPath.has("pathStart")).toBe(false);
+			expect(yPath.has("pathEnd")).toBe(false);
+		});
+
+		it("should turn the ratio range of a path left out of the migration into distances too", async () => {
+			const { provider, yPath } = createRoomWithLine();
+			yPath.set("pathStart", 0.5);
+
+			await provider.migrateRoomSchema(undefined, new Set(["a"]));
+
+			expect(yPath.get("distanceStart")).toBeCloseTo(100, 6);
+			expect(yPath.has("pathStart")).toBe(false);
+		});
+
+		it("should read a ratio range written after the migration as distances", async () => {
+			const { provider, yPath } = createRoomWithLine();
+			await provider.migrateRoomSchema();
+
+			yPath.set("pathStart", 0.5);
+
+			const path = extractDocumentFromYDoc(provider.ydoc).objects.a as Path;
+			expect(path.distanceStart).toBeCloseTo(100, 6);
+			expect(path).not.toHaveProperty("pathStart");
 		});
 
 		it("should move a 3D scene stored under its former names to the current ones", async () => {

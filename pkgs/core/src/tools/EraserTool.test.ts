@@ -18,6 +18,11 @@ import {
 	testViewport,
 } from "../testUtils/pointerEvent";
 import { interpolateStrokeWidths } from "../utils/geometry/generate/strokeTessellator";
+import {
+	measureSegmentsLength,
+	type StrokeSpan,
+	strokeSpan,
+} from "../utils/geometry/primitives/strokeRange";
 import { EraserTool } from "./EraserTool";
 
 // Default viewport (0,0,zoom=1), canvas 800×600:
@@ -1498,21 +1503,20 @@ describe("EraserTool", () => {
 				expect(splitPaths).toHaveLength(2);
 
 				const [firstPath, secondPath] = splitPaths.toSorted(
-					(a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0),
+					(a, b) => (a.distanceStart ?? 0) - (b.distanceStart ?? 0),
 				);
 				// The eraser reaches the dabs between t=0.1 and t=0.9, so each
 				// piece keeps the original erasure outside that range.
 				const original = longPathWithWidths.strokeErasure!;
-				const firstSpan = (firstPath.pathEnd ?? 1) - (firstPath.pathStart ?? 0);
-				const secondSpan =
-					(secondPath.pathEnd ?? 1) - (secondPath.pathStart ?? 0);
+				const firstRange = strokeRange(firstPath);
+				const secondRange = strokeRange(secondPath);
 				const first = interpolateStrokeWidths(
 					firstPath.strokeErasure!,
-					0.05 / firstSpan,
+					0.05 / (firstRange.end - firstRange.start),
 				);
 				const second = interpolateStrokeWidths(
 					secondPath.strokeErasure!,
-					(0.95 - (secondPath.pathStart ?? 0)) / secondSpan,
+					(0.95 - secondRange.start) / (secondRange.end - secondRange.start),
 				);
 				expect(first.side1).toBeCloseTo(
 					interpolateStrokeWidths(original, 0.05).side1,
@@ -1564,16 +1568,15 @@ describe("EraserTool", () => {
 					-1,
 				)![0] as Path[];
 				const secondPath = splitPaths.toSorted(
-					(a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0),
+					(a, b) => (a.distanceStart ?? 0) - (b.distanceStart ?? 0),
 				)[1];
-				const secondSpan =
-					(secondPath.pathEnd ?? 1) - (secondPath.pathStart ?? 0);
+				const secondRange = strokeRange(secondPath);
 				const width = secondPath.strokeWidths?.find(
 					({ side1 }) => side1 === 0.9,
 				);
 
 				expect(width?.t).toBeCloseTo(
-					(0.9 - (secondPath.pathStart ?? 0)) / secondSpan,
+					(0.9 - secondRange.start) / (secondRange.end - secondRange.start),
 				);
 			});
 
@@ -1621,7 +1624,7 @@ describe("EraserTool", () => {
 				)![0] as Path[];
 				expect(splitPaths).toHaveLength(2);
 				const [firstPath, secondPath] = splitPaths.toSorted(
-					(a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0),
+					(a, b) => (a.distanceStart ?? 0) - (b.distanceStart ?? 0),
 				);
 				expect(firstPath.strokeErasure?.[0]).toEqual({
 					t: 0,
@@ -1706,9 +1709,9 @@ describe("EraserTool", () => {
 					thickTestLayer.id,
 				);
 				const [first, second] = splitPaths.toSorted(
-					(a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0),
+					(a, b) => (a.distanceStart ?? 0) - (b.distanceStart ?? 0),
 				);
-				expect(first.pathEnd).toBeLessThan(second.pathStart!);
+				expect(strokeRange(first).end).toBeLessThan(strokeRange(second).start);
 				for (const path of splitPaths) {
 					for (const width of path.strokeErasure ?? []) {
 						expect(width.side1 + width.side2).toBeGreaterThanOrEqual(-1e-6);
@@ -1832,8 +1835,8 @@ describe("EraserTool", () => {
 					const settings = (path.filters![0] as StrokeAppearance).paramData
 						.params.brushSettings!;
 					const dabs = evaluateDabs(path.segments, settings, {
-						pathStart: path.pathStart,
-						pathEnd: path.pathEnd,
+						distanceStart: path.distanceStart,
+						distanceEnd: path.distanceEnd,
 						strokeWidths: path.strokeWidths,
 						strokeWidthsBaked: path.strokeWidthsBaked,
 						strokeErasure: path.strokeErasure,
@@ -1956,7 +1959,10 @@ describe("EraserTool", () => {
 					const dabs = evaluateDabs(
 						path.segments,
 						filter.paramData.params.brushSettings!,
-						{ pathStart: path.pathStart, pathEnd: path.pathEnd },
+						{
+							distanceStart: path.distanceStart,
+							distanceEnd: path.distanceEnd,
+						},
 					);
 					return Array.from({ length: dabs.count }, (_, i) =>
 						readDabField(dabs.data, i, "positionX"),
@@ -2090,10 +2096,10 @@ describe("EraserTool", () => {
 
 				const pieces = (
 					widthCtx.mockCommands.addPaths.mock.calls.at(-1)![0] as Path[]
-				).toSorted((a, b) => (a.pathStart ?? 0) - (b.pathStart ?? 0));
+				).toSorted((a, b) => (a.distanceStart ?? 0) - (b.distanceStart ?? 0));
 				expect(pieces).toHaveLength(2);
-				expect(pieces[0].pathEnd).toBeCloseTo(0.4, 1);
-				expect(pieces[1].pathStart).toBeCloseTo(0.6, 1);
+				expect(strokeRange(pieces[0]).end).toBeCloseTo(0.4, 1);
+				expect(strokeRange(pieces[1]).start).toBeCloseTo(0.6, 1);
 			});
 
 			/** Tap an eraser of radius 5 at a world position and return the erasure it wrote. */
@@ -2506,5 +2512,14 @@ function eraseMiddleOfTestPath(ctx: ReturnType<typeof createMockToolContext>) {
 		testViewport,
 		testCanvasWidth,
 		testCanvasHeight,
+	);
+}
+
+/** Where a path sits on the stroke it was cut from, as ratios of that stroke's length. */
+function strokeRange(path: Path): StrokeSpan {
+	return strokeSpan(
+		path.distanceStart ?? 0,
+		measureSegmentsLength(path.segments),
+		path.distanceEnd ?? 0,
 	);
 }

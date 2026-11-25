@@ -12,6 +12,7 @@ import {
 	LEGACY_SCENE3D_TYPE,
 	LEGACY_SCENES3D_KEY,
 } from "../io/migrations/20261122_mig_scene3d_rename";
+import { LEGACY_PATH_RANGE_KEYS } from "../io/migrations/20261125_mig_path_distance_range";
 import type { MigrationContext } from "../io/migrations/context";
 import {
 	type AnyArtObject,
@@ -85,8 +86,8 @@ export const SCALAR_FIELDS = new Set([
 	"collapsed",
 	"clipPathId",
 	"isolated",
-	"pathStart",
-	"pathEnd",
+	"distanceStart",
+	"distanceEnd",
 	"strokeWidthsBaked",
 	"isGuide",
 	"spineSourceId",
@@ -2420,8 +2421,9 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 * `prepareContext` measures on the room's document what the migrations
 	 * cannot read off it (see prepareMigrationContext). `keep` names objects
 	 * already at this client's schema, the local document merged into the
-	 * room (see attachCollaboration): they are left as they are and kept out
-	 * of what the migrations read. The objects a migration changes are
+	 * room (see attachCollaboration): they are kept out of what the
+	 * migrations read, and nothing but a field stored under a former name
+	 * is rewritten on them. The objects a migration changes are
 	 * rewritten field by field in one transaction the undo history does not
 	 * track, then the version is stamped. A room written by a newer client is
 	 * left alone and reported as "newer".
@@ -2481,6 +2483,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				this.yObjects.set(id, storedFieldsToYMap(objectToStoredFields(obj)));
 			}
 			renameLegacyScene3DStorage(this.ydoc);
+			rewriteLegacyPathRanges(this.ydoc);
 			this.yMeta.set("schemaVersion", LATEST_SCHEMA_VERSION);
 		}, ROOM_SCHEMA_MIGRATION_ORIGIN);
 		return "migrated";
@@ -2857,6 +2860,26 @@ function scene3DDefToYMap(def: Scene3DDef): Y.Map<unknown> {
 }
 
 /**
+ * Store the distances a room's paths hold as the ratio range distanceStart
+ * and distanceEnd replaced, and remove that range. The extraction already
+ * reads the range as the distances, so comparing extracted documents finds
+ * nothing to rewrite here.
+ */
+function rewriteLegacyPathRanges(ydoc: Y.Doc): void {
+	for (const yObj of ydoc.getMap<Y.Map<unknown>>("objects").values()) {
+		if (!LEGACY_PATH_RANGE_KEYS.some((key) => yObj.has(key))) continue;
+		const path = yMapToObject(yObj) as Path;
+		for (const key of LEGACY_PATH_RANGE_KEYS) yObj.delete(key);
+		if (path.distanceStart !== undefined) {
+			yObj.set("distanceStart", path.distanceStart);
+		}
+		if (path.distanceEnd !== undefined) {
+			yObj.set("distanceEnd", path.distanceEnd);
+		}
+	}
+}
+
+/**
  * Move what a room stored under the former 3D scene names to the current
  * ones. The extraction already reads the former names as the current ones,
  * so comparing extracted documents finds nothing to rewrite here.
@@ -3022,8 +3045,10 @@ export function objectToStoredFields(
 				fields.strokeWidthsBaked = element.strokeWidthsBaked;
 			if (element.strokeErasure?.length)
 				fields.strokeErasure = JSON.stringify(element.strokeErasure);
-			if (element.pathStart !== undefined) fields.pathStart = element.pathStart;
-			if (element.pathEnd !== undefined) fields.pathEnd = element.pathEnd;
+			if (element.distanceStart !== undefined)
+				fields.distanceStart = element.distanceStart;
+			if (element.distanceEnd !== undefined)
+				fields.distanceEnd = element.distanceEnd;
 			break;
 		case "group":
 			fields.childIds = JSON.stringify(element.childIds);

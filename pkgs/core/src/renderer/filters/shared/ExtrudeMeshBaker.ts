@@ -18,6 +18,7 @@ import {
 } from "../../../schema";
 import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { brandWorldBBox } from "../../../utils/geometry/primitives/box";
+import { scaledDistanceRange } from "../../../utils/geometry/primitives/strokeRange";
 import {
 	applyTransformToPoint,
 	composeAncestorMatrix,
@@ -613,8 +614,7 @@ export class ExtrudeMeshBaker {
 						strokeWidths: element.strokeWidths,
 						strokeWidthsBaked: element.strokeWidthsBaked,
 						strokeErasure: element.strokeErasure,
-						pathStart: element.pathStart,
-						pathEnd: element.pathEnd,
+						...scaledDistanceRange(element, flatSegments),
 					};
 					baked = geom.renderElementToTexture(
 						encoder,

@@ -7,11 +7,8 @@ import type {
 	StrokeWidthPoint,
 } from "../../../../schema";
 import { interpolateStrokeWidths } from "../../../../utils/geometry/generate/strokeTessellator";
-import {
-	CONTACT_SPEED_WINDOW_MS,
-	evaluateDabs,
-	measureSegmentsLength,
-} from "./DabEvaluator";
+import { measureSegmentsLength } from "../../../../utils/geometry/primitives/strokeRange";
+import { CONTACT_SPEED_WINDOW_MS, evaluateDabs } from "./DabEvaluator";
 import { readDabField } from "./DabInstanceLayout";
 import {
 	DEFAULT_RIBBON_OPTIONS,
@@ -139,10 +136,7 @@ describe("createStrokeHalfWidthSampler", () => {
 			storedBrushSettings: raw,
 			segments,
 		})!;
-		const buffer = evaluateDabs(segments, raw, {
-			pathStart: 0,
-			pathEnd: 1,
-		});
+		const buffer = evaluateDabs(segments, raw);
 		expect(buffer.count).toBeGreaterThan(10);
 
 		const halves: number[] = [];
@@ -203,15 +197,10 @@ describe("createStrokeHalfWidthSampler", () => {
 			storedBrushSettings: raw,
 			segments,
 		})!;
-		const result = generateRibbonInstances(
-			segments,
-			input,
-			0,
-			undefined,
-			{ ...DEFAULT_RIBBON_OPTIONS, curved: settings },
-			0,
-			1,
-		);
+		const result = generateRibbonInstances(segments, input, 0, undefined, {
+			...DEFAULT_RIBBON_OPTIONS,
+			curved: settings,
+		});
 		expect(result.segmentCount).toBeGreaterThan(0);
 
 		for (let i = 0; i < result.segmentCount; i++) {

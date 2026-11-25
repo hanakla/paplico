@@ -1,4 +1,5 @@
 import type { LineCap, LineJoin, StrokeWidthPoint } from "../../../schema";
+import { strokeSpan } from "../primitives/strokeRange";
 
 export interface StrokeTessellateInput {
 	points: number[];
@@ -12,10 +13,10 @@ export interface StrokeTessellateInput {
 	strokeWidths?: StrokeWidthPoint[];
 	/** Path.strokeErasure: cuts the stroke after strokeWidths resized it. */
 	strokeErasure?: StrokeWidthPoint[];
-	/** Fragment range covered by `points` within the whole stroke (defaults 0..1). */
-	pathStart?: number;
-	/** @see pathStart */
-	pathEnd?: number;
+	/** Path.distanceStart */
+	distanceStart?: number;
+	/** Path.distanceEnd */
+	distanceEnd?: number;
 	/**
 	 * Request per-vertex gradient params (t, u). Maps this polyline's local arc
 	 * length into the whole stroke's range: dash sub-polylines pass their start
@@ -56,7 +57,7 @@ interface StrokeTessellateResult {
 	/**
 	 * Per-vertex gradient params [t, u, ...] (2 floats per vertex), aligned
 	 * with `vertices`. t = whole-stroke arc ratio (remapped by
-	 * pathStart/pathEnd), u = cross-stroke position 0..1. Join/cap vertices
+	 * distanceStart/distanceEnd), u = cross-stroke position 0..1. Join/cap vertices
 	 * carry their sample's t. Empty unless `arcParams` was requested.
 	 */
 	vertexParams: number[];
@@ -76,8 +77,8 @@ export function tessellateStroke(
 		isClosed,
 		strokeWidths,
 		strokeErasure,
-		pathStart = 0,
-		pathEnd = 1,
+		distanceStart = 0,
+		distanceEnd = 0,
 		arcParams,
 		zoom = 1,
 		alignShift = 0,
@@ -131,11 +132,12 @@ export function tessellateStroke(
 	const globalArcTotal = arcParams
 		? arcParams.totalArcLength || totalArcLength || 1
 		: 1;
-	const pathSpan = pathEnd - pathStart;
+	const span = strokeSpan(distanceStart, globalArcTotal, distanceEnd);
 	const toGlobalT = (localT: number): number =>
-		pathStart +
-		(((arcParams?.arcOffset ?? 0) + localT * totalArcLength) / globalArcTotal) *
-			pathSpan;
+		span.start +
+		((span.end - span.start) *
+			((arcParams?.arcOffset ?? 0) + localT * totalArcLength)) /
+			globalArcTotal;
 
 	for (const subpath of visibleSubpaths) {
 		const subpathResult = tessellateVisibleSubpath(
@@ -1478,28 +1480,28 @@ export function erasureForBoundary(
 }
 
 /**
- * The part of a per-side profile between pathStart and pathEnd, re-normalized
- * to 0..1, for a path piece cut out of the original.
+ * The part of a per-side profile between the path ratios `startT` and `endT`,
+ * re-normalized to 0..1, for a path piece cut out of the original.
  */
 export function sliceStrokeWidths(
 	strokeWidths: StrokeWidthPoint[] | undefined,
-	pathStart: number,
-	pathEnd: number,
+	startT: number,
+	endT: number,
 ): StrokeWidthPoint[] | undefined {
 	if (!strokeWidths?.length) return undefined;
 
-	const pathSpan = pathEnd - pathStart;
-	if (pathSpan <= 0) return undefined;
+	const span = endT - startT;
+	if (span <= 0) return undefined;
 
-	const startWidth = interpolateStrokeWidths(strokeWidths, pathStart);
-	const endWidth = interpolateStrokeWidths(strokeWidths, pathEnd);
+	const startWidth = interpolateStrokeWidths(strokeWidths, startT);
+	const endWidth = interpolateStrokeWidths(strokeWidths, endT);
 
 	return [
 		{ t: 0, ...startWidth },
 		...strokeWidths
-			.filter(({ t }) => t > pathStart && t < pathEnd)
+			.filter(({ t }) => t > startT && t < endT)
 			.map(({ t, side1, side2 }) => ({
-				t: (t - pathStart) / pathSpan,
+				t: (t - startT) / span,
 				side1,
 				side2,
 			})),

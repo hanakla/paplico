@@ -25,7 +25,7 @@ flowchart TD
 - **ribbon**: テクスチャをパスに沿ってUVマッピングする。バッチ経路を使う唯一のエンジンで、入口は`RibbonRenderer.enqueue` / `flush`である。即時経路では`BrushRenderer.render()`が`RibbonRenderer.render()`へ振り分ける
 - **geometric**: SVG風のジオメトリックストローク。`PathElementRenderer.renderGeometricStroke`がテッセレーションして描く。`BrushRenderer`には来ない
 
-ルートを決めるのは呼び出し側である。バッチ経路のCanvasLayerと即時経路の`PathElementRenderer`が`engine`を読む。どちらもstroke appearanceから取り出した`strokeColor`と設定を`StrokeDrawInput`に詰めて渡す。描画側が`Path`から読むのは幾何だけである。幾何とは`strokeWidths` / `pathStart` / `pathEnd`と、within グラデーションの境界を指す。
+ルートを決めるのは呼び出し側である。バッチ経路のCanvasLayerと即時経路の`PathElementRenderer`が`engine`を読む。どちらもstroke appearanceから取り出した`strokeColor`と設定を`StrokeDrawInput`に詰めて渡す。描画側が`Path`から読むのは幾何だけである。幾何とは`strokeWidths` / `distanceStart` / `distanceEnd`と、within グラデーションの境界を指す。
 
 ### 呼び出し経路と描画先
 
@@ -111,7 +111,7 @@ pathIndex/テクスチャレイヤのビット詰めは`StampPacking.ts`の純�
 
 `evaluateDabs(segments, settings, options)`がDab生成の本体である。`settings.engine !== "dab"`なら空バッファを返す。
 
-- **入力**: `CubicBezierSegment[]`、`BrushSettings`、`DabEvaluateOptions`（`pathIndex` / `pathStart` / `pathEnd` / `strokeWidths` / `strokeWidthsBaked` / `textureAspectRatio` / 散布レイヤ情報 / `resume` / `totalLength`）
+- **入力**: `CubicBezierSegment[]`、`BrushSettings`、`DabEvaluateOptions`（`pathIndex` / `distanceStart` / `distanceEnd` / `strokeWidths` / `strokeWidthsBaked` / `textureAspectRatio` / 散布レイヤ情報 / `resume` / `totalLength`）
 - **出力**: `DabBuffer` = `{ data: Float32Array, count, mixParams, state, totalLength }`。`mixParams`はDabごとの混色パラメータ（colorRate / alphaRate / smudgeLength）で、`mixing.enabled`が明示trueのときのみ充填される
 
 `strokeWidthsBaked`がtrueで`strokeWidths`がある場合、`strokeWidths`はsizeカーブの評価結果そのものである。このとき`neutralizeSizeCurves`でsizeカーブを外して評価する。プロファイルの左右の平均で`sizeX`と`sizeY`をスケールする。左右の差は法線方向のオフセットとしてDab位置へ反映する。falseの場合は`side1Width` / `side2Width`へそのまま書き、sizeカーブの評価に重ねる。
@@ -363,7 +363,7 @@ wet層と併用した場合、ここで解決したDab色がwetシミュレー�
 
 **常駐ストアとフレームプールの使い分け**: 確定ストロークは`BoundedStampStore`に常駐し、フレームをまたいでアップロードが発生しない。ライブストロークと容量あふれ分だけがフレームプール`BrushFrameBuffers`を使う。プールのバッファは要求量に足りなければ拡張し、要求量より2段以上大きければ小さく作り直す。
 
-**決定論の維持**: シード付き乱数・`DabEvalState`のresume・コラボ断片の`pathStart` / `pathEnd`により、同一入力から同一Dab列が常に再現される。キャッシュ・コラボ・VRTの前提である。
+**決定論の維持**: シード付き乱数・`DabEvalState`のresume・コラボ断片の`distanceStart` / `distanceEnd`により、同一入力から同一Dab列が常に再現される。キャッシュ・コラボ・VRTの前提である。
 
 **線幅のUI表示**: 選択ツールなどが必要とする「実効的な線の半幅」は`strokeHalfWidth.ts`の`createStrokeHalfWidthSampler()`が返す。dabエンジンでは実際に`evaluateDabs()`を1回走らせてサイズを補間するため、速度・乱数由来の幅変化が描画と一致する。
 

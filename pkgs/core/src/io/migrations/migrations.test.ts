@@ -56,6 +56,7 @@ import { migCornerRadiusArc } from "./20261012_mig_corner_radius_arc";
 import { migGuideOnAnyElement } from "./20261112_mig_guide_on_any_element";
 import { migDropFontStyle } from "./20261115_mig_drop_font_style";
 import { migScene3DRename } from "./20261122_mig_scene3d_rename";
+import { migPathDistanceRange } from "./20261125_mig_path_distance_range";
 import {
 	applyMigration,
 	applyMigrations,
@@ -2481,6 +2482,69 @@ describe("migScene3DRename (20261122)", () => {
 		// centre, which it can only find on an element it knows the type of.
 		expect(stored.objects.s1).toEqual(renamed.objects.s1);
 		expect(stored.objects.s1.transform).not.toEqual(legacyScene().transform);
+	});
+});
+
+describe("migPathDistanceRange (20261125)", () => {
+	// 100 units along y=0.
+	const line = [
+		{
+			start: { x: 0, y: 0 },
+			cp1: { x: 33, y: 0 },
+			cp2: { x: -33, y: 0 },
+			end: { x: 100, y: 0 },
+		},
+	];
+	const migrated = (range: { pathStart?: number; pathEnd?: number }) => {
+		const doc = makeDoc(
+			{ p1: makeLegacyPath({ segments: line, ...range }) },
+			20261122,
+		);
+		applyMigration(doc, migPathDistanceRange);
+		return doc.objects.p1 as Path & { pathStart?: number; pathEnd?: number };
+	};
+
+	it("should turn a middle piece's ratios into the lengths before and after it", () => {
+		// The piece is the 0.25–0.5 share of a stroke, so the stroke was 400 long.
+		const path = migrated({ pathStart: 0.25, pathEnd: 0.5 });
+
+		expect(path.distanceStart).toBeCloseTo(100, 6);
+		expect(path.distanceEnd).toBeCloseTo(200, 6);
+		expect(path).not.toHaveProperty("pathStart");
+		expect(path).not.toHaveProperty("pathEnd");
+	});
+
+	it("should leave the stroke's own end without a distance", () => {
+		const head = migrated({ pathEnd: 0.5 });
+		const tail = migrated({ pathStart: 0.5 });
+
+		expect(head.distanceStart).toBeUndefined();
+		expect(head.distanceEnd).toBeCloseTo(100, 6);
+		expect(tail.distanceStart).toBeCloseTo(100, 6);
+		expect(tail.distanceEnd).toBeUndefined();
+	});
+
+	it("should make a path whose range covers no share of the stroke a whole stroke", () => {
+		const path = migrated({ pathStart: 0.6, pathEnd: 0.6 });
+
+		expect(path.distanceStart).toBeUndefined();
+		expect(path.distanceEnd).toBeUndefined();
+		expect(path).not.toHaveProperty("pathStart");
+		expect(path).not.toHaveProperty("pathEnd");
+	});
+
+	it("should make a path whose range is not a number a whole stroke", () => {
+		const path = migrated({ pathStart: Number.NaN, pathEnd: 0.5 });
+
+		expect(path.distanceStart).toBeUndefined();
+		expect(path.distanceEnd).toBeUndefined();
+	});
+
+	it("should leave a path that was never cut untouched", () => {
+		const path = migrated({});
+
+		expect(path.distanceStart).toBeUndefined();
+		expect(path.distanceEnd).toBeUndefined();
 	});
 });
 

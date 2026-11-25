@@ -24,6 +24,7 @@
 ### Changed
 
 - **Breaking API changes**
+  - `Path.pathStart` and `Path.pathEnd` are removed. Use `distanceStart` and `distanceEnd` instead: the lengths of the stroke a path was cut from that lie before its start and past its end, in path units. Files and rooms that hold the former ratios are migrated when opened, and earlier versions cannot read what this version saves.
   - `Reference3D` is renamed to `Scene3D` in every type, function, tool and `uiState` name. The element type is `"scene3d"`, the tool is `"scene3d"` and the scene definitions are `Document.scenes3d`. Files and rooms stored under the former names are migrated when opened, and earlier versions cannot read what this version saves.
   - `ToolContext.reference3dEdit` is removed. Use `scene3dOpenEditor` instead.
   - `YjsProvider.groupElements` accepts a layer or group ID as its first argument. `groupElementsInGroup` is removed. Use `groupElements` instead.

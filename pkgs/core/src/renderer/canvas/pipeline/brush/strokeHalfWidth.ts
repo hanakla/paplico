@@ -15,11 +15,11 @@ import type {
 	StrokeWidthPoint,
 } from "../../../../schema";
 import { buildArcLengthTable } from "../../../../utils/geometry/measure/arcLength";
+import { measureSegmentsLength } from "../../../../utils/geometry/primitives/strokeRange";
 import {
 	CONTACT_SPEED_WINDOW_MS,
 	type DabEvalState,
 	evaluateDabs,
-	measureSegmentsLength,
 } from "./DabEvaluator";
 import { readDabField } from "./DabInstanceLayout";
 
@@ -45,8 +45,8 @@ export function createStrokeHalfWidthSampler(options: {
 	storedBrushSettings: BrushSettings | undefined;
 	/** Stored path segments (pressure source; arc lengths derived here). */
 	segments: CubicBezierSegment[];
-	pathStart?: number;
-	pathEnd?: number;
+	distanceStart?: number;
+	distanceEnd?: number;
 	/** Path.strokeWidthsBaked: size curves are neutralized for this path —
 	 * the width lives in the strokeWidths profile the caller applies on top. */
 	strokeWidthsBaked?: boolean;
@@ -54,8 +54,8 @@ export function createStrokeHalfWidthSampler(options: {
 	const { storedBrushSettings, segments } = options;
 	if (storedBrushSettings == null || segments.length === 0) return null;
 
-	const pathStart = options.pathStart ?? 0;
-	const pathEnd = options.pathEnd ?? 1;
+	const distanceStart = options.distanceStart ?? 0;
+	const distanceEnd = options.distanceEnd ?? 0;
 	const { engine } = storedBrushSettings;
 
 	if (options.strokeWidthsBaked) {
@@ -66,7 +66,12 @@ export function createStrokeHalfWidthSampler(options: {
 		);
 	}
 	if (engine === "dab") {
-		return createDabSampler(segments, storedBrushSettings, pathStart, pathEnd);
+		return createDabSampler(
+			segments,
+			storedBrushSettings,
+			distanceStart,
+			distanceEnd,
+		);
 	}
 	return createCurveSampler(segments, storedBrushSettings, engine);
 }
@@ -362,11 +367,14 @@ function simplifyProfile(
 function createDabSampler(
 	segments: CubicBezierSegment[],
 	settings: BrushSettings,
-	pathStart: number,
-	pathEnd: number,
+	distanceStart: number,
+	distanceEnd: number,
 ): StrokeHalfWidthSampler | null {
 	// No textureAspectRatio option, so sizeX is exactly sizeVal.
-	const buffer = evaluateDabs(segments, settings, { pathStart, pathEnd });
+	const buffer = evaluateDabs(segments, settings, {
+		distanceStart,
+		distanceEnd,
+	});
 	if (buffer.count === 0) return null;
 
 	const ts = new Float64Array(buffer.count);

@@ -1029,35 +1029,44 @@ export interface PathGeometry {
 	segments: CubicBezierSegment[];
 
 	/**
-	 * Normalized position [0, 1] within the original full stroke where this path begins.
+	 * Length of the stroke this path was cut from that lies before this
+	 * path's start, in path units. 0 or absent when this path starts where
+	 * that stroke started.
 	 *
-	 * ## PathStart / PathEnd
+	 * ## distanceStart / distanceEnd
 	 *
-	 * When a continuous stroke is split (e.g., by the eraser tool), the resulting
-	 * fragments must remember their position within the original stroke to prevent
-	 * brush pressure ramp-in/ramp-out from being incorrectly re-applied
-	 * to what is effectively the middle of a stroke.
+	 * When a stroke is cut, each piece remembers how much of the stroke lay
+	 * before it and after it. Both are lengths of the parts that are no
+	 * longer in this path, so moving one of this path's points leaves them
+	 * as they are. They are measured in this path's own coordinates, so
+	 * whatever maps the whole path into other coordinates, a resize or a
+	 * bake to world space, scales them with it (scaledDistanceRange).
 	 *
-	 * Example — a stroke erased at 30%–70% of its total length, producing two fragments:
-	 * - Fragment 1 (0%–30%):   pathStart=0,   pathEnd=0.3
-	 *   → Normal ramp-in at start. No ramp-out at the cut point.
-	 * - Fragment 2 (70%–100%): pathStart=0.7, pathEnd=1
-	 *   → No ramp-in (stroke was already in progress). Normal ramp-out at end.
+	 * Example: a stroke 400 long with the part from 120 to 280 erased.
+	 * - Piece 1 covers 0–120:   distanceStart absent, distanceEnd=280
+	 * - Piece 2 covers 280–400: distanceStart=280,    distanceEnd absent
+	 *
+	 * distanceEnd is what was left of the stroke past this path's end. It is
+	 * not where this path ends on the stroke: piece 1 ends at 120 and stores
+	 * 280.
 	 *
 	 * Rules for brush rendering:
-	 * - pathStart > 0 → treat the beginning as mid-stroke; suppress ramp-in.
-	 * - pathEnd < 1   → treat the end as mid-stroke; suppress ramp-out.
-	 * - pathStart > 0 on a dab stroke → continue the original stroke's dab
-	 *   sequence. The distance travelled before this path is
-	 *   pathStart × this path's length / (pathEnd − pathStart), so a tool that
-	 *   cuts a dab stroke writes the range that makes this the distance the
-	 *   original's dabs were laid at.
-	 *
-	 * Defaults: pathStart=0, pathEnd=1 (full stroke; normal ramp-in/out applied).
+	 * - distanceStart > 0: the start is mid-stroke, so no ramp-in applies, and
+	 *   a dab stroke continues the dab sequence of the stroke it was cut
+	 *   from, as if distanceStart had been travelled already.
+	 * - distanceEnd > 0: the end is mid-stroke, so no ramp-out applies.
+	 * - This path's position within the whole stroke runs from
+	 *   distanceStart / total to (distanceStart + length) / total, where
+	 *   total = distanceStart + this path's length + distanceEnd.
 	 */
-	pathStart?: number;
-	/** @see pathStart */
-	pathEnd?: number;
+	distanceStart?: number;
+	/**
+	 * Length of the stroke this path was cut from that lies past this path's
+	 * end, in path units. 0 or absent when this path ends where that stroke
+	 * ended.
+	 * @see distanceStart
+	 */
+	distanceEnd?: number;
 
 	/**
 	 * Variable width profile for this stroke.

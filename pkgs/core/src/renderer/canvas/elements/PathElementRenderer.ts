@@ -498,8 +498,8 @@ export class PathElementRenderer {
 				shape.dashOffset,
 				shape.strokeWidths,
 				shape.strokeErasure,
-				shape.pathStart,
-				shape.pathEnd,
+				shape.distanceStart,
+				shape.distanceEnd,
 				bucket,
 				shape.align,
 			);

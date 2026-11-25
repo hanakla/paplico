@@ -55,6 +55,28 @@ describe("PaplicoCommands.resizeElements", () => {
 		});
 	});
 
+	describe("resizing a path cut out of a stroke", () => {
+		it("should scale the lengths of the stroke left before and after it", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, []),
+				distanceStart: 30,
+				distanceEnd: 12,
+			});
+			const original = f.worldBounds("p");
+
+			f.commands.resizeElements(
+				["p"],
+				worldFrame(original),
+				scaleFromMinCorner(original, original, 2),
+			);
+
+			const path = f.element("p") as Path;
+			expect(path.distanceStart).toBeCloseTo(60, 6);
+			expect(path.distanceEnd).toBeCloseTo(24, 6);
+		});
+	});
+
 	describe("resizing a rotated image in its own frame", () => {
 		it("should change only the sides the frame's axes scale", () => {
 			const f = createFixture();

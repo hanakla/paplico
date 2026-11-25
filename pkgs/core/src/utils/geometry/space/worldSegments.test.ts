@@ -285,4 +285,26 @@ describe("toWorldPath", () => {
 			);
 		}
 	});
+
+	it("scales a cut path's distances by the scale its transform applies", () => {
+		const path = {
+			...createPath({ x: 20, y: 10, rotation: 0.4, scaleX: 2, scaleY: 2 }),
+			distanceStart: 30,
+			distanceEnd: 12,
+		};
+
+		const worldPath = toWorldPath(path);
+
+		expect(worldPath.distanceStart).toBeCloseTo(60, 6);
+		expect(worldPath.distanceEnd).toBeCloseTo(24, 6);
+	});
+
+	it("leaves a path that was never cut without distances", () => {
+		const worldPath = toWorldPath(
+			createPath({ x: 0, y: 0, rotation: 0, scaleX: 2, scaleY: 2 }),
+		);
+
+		expect(worldPath).not.toHaveProperty("distanceStart");
+		expect(worldPath).not.toHaveProperty("distanceEnd");
+	});
 });
