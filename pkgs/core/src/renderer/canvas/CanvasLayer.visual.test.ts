@@ -9,6 +9,7 @@ import type {
 	Document,
 	Extrude3DAppearance,
 	FillAppearance,
+	Filter,
 	Group,
 	Path,
 	PathSegment,
@@ -260,6 +261,80 @@ describe("filtered child of a clip group", () => {
 		expect(elementBake.side).toBeLessThan(CANVAS_WIDTH * 2);
 		const center = ((CANVAS_HEIGHT / 2) * CANVAS_WIDTH + CANVAS_WIDTH / 2) * 4;
 		expect(pixels[center + 1]).toBe(204);
+	}, 240_000);
+});
+
+/**
+ * Two red squares, each with an inverted mask that hides a white square at
+ * its middle.
+ *
+ *   x: -130 .. -70   left owner  (y -30..30), mask content x -110..-90
+ *   x:   70 .. 130   right owner (y -30..30), mask content x   90..110
+ */
+describe("object masks", () => {
+	it("should hide what each mask covers when the masks are drawn in one pass", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const batchPasses = trackPassLabel(
+			device,
+			"Clip Mask Appearance Batch [2]",
+		);
+
+		renderFrame(renderer, createObjectMaskDocument(false), UNCHANGED);
+		await device.queue.onSubmittedWorkDone();
+		const pixels = await capturePresented(renderer, canvas);
+
+		expect(batchPasses.count).toBe(1);
+		// The presented frame is BGRA.
+		const redness = (x: number, y: number) => {
+			const i = (y * CANVAS_WIDTH + x) * 4;
+			return pixels[i + 2] - pixels[i + 1];
+		};
+		for (const ownerCenterX of [300, 500]) {
+			expect(redness(ownerCenterX, 300)).toBeLessThan(40);
+			expect(redness(ownerCenterX - 25, 275)).toBeGreaterThan(150);
+		}
+	}, 240_000);
+
+	it("should not run the filters of mask content while its mask stays cached", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const blurPasses = trackPassLabel(device, "Blur Filter Pass (Horizontal)");
+		const doc = createObjectMaskDocument(true);
+
+		renderFrame(renderer, doc, UNCHANGED);
+		await device.queue.onSubmittedWorkDone();
+		const bakedPixels = await capturePresented(renderer, canvas);
+		expect(blurPasses.count).toBeGreaterThan(0);
+
+		blurPasses.count = 0;
+		renderFrame(renderer, doc, UNCHANGED);
+		await device.queue.onSubmittedWorkDone();
+		const cachedPixels = await capturePresented(renderer, canvas);
+
+		expect(blurPasses.count).toBe(0);
+		expect(countDifferingPixels(cachedPixels, bakedPixels)).toBe(0);
+	}, 240_000);
+
+	it("should keep a glass solid that is only mask content off the canvas while its mask stays cached", async () => {
+		const renderFrames = async (doc: Document): Promise<Uint8Array> => {
+			const { renderer, canvas } = await createTestRenderer();
+			const device = renderer.getDevice();
+			if (!device) throw new Error("no GPU device");
+			// The first frame bakes the mask, the later ones serve it cached.
+			for (let frame = 0; frame < 4; frame++) {
+				renderFrame(renderer, doc, UNCHANGED);
+				await device.queue.onSubmittedWorkDone();
+			}
+			return capturePresented(renderer, canvas);
+		};
+
+		const masked = await renderFrames(createGlassMaskDocument(true));
+		const unmasked = await renderFrames(createGlassMaskDocument(false));
+
+		expect(countDifferingPixels(masked, unmasked)).toBe(0);
 	}, 240_000);
 });
 
@@ -549,16 +624,7 @@ function createLargeClipDocument(halfExtent: number): Document {
 	});
 	const plain = square(STATIC_ID);
 	const blurred = square(BLURRED_ID);
-	blurred.filters = [
-		...(blurred.filters ?? []),
-		{
-			uid: "blur-1",
-			processor: "blur",
-			opacity: 1,
-			blendMode: "normal",
-			paramData: { version: "1", params: { radius: 8 } },
-		},
-	];
+	blurred.filters = [...(blurred.filters ?? []), blur(8)];
 	const clipPath = square(CLIP_ID);
 	const group: Group = {
 		id: CLIP_GROUP_ID,
@@ -573,6 +639,92 @@ function createLargeClipDocument(halfExtent: number): Document {
 		document.objects[object.id] = object;
 	}
 	layer.elementIds.push(group.id);
+	document.layers = [layer];
+	return document;
+}
+
+/** Two red squares at x = ±100, each hidden at its middle by an inverted
+ *  mask whose content is a white square. */
+function createObjectMaskDocument(blurMaskContent: boolean): Document {
+	const document = createDefaultDocument("object-masks");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	for (const [index, centerX] of [-100, 100].entries()) {
+		const content: Path = {
+			id: `mask-content-${index}`,
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: rectSegments(centerX - 10, centerX + 10, -10, 10),
+			filters: [
+				fill({ r: 1, g: 1, b: 1, a: 1 }),
+				...(blurMaskContent ? [blur(2)] : []),
+			],
+		};
+		const owner: Path = {
+			id: `mask-owner-${index}`,
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: rectSegments(centerX - 30, centerX + 30, -30, 30),
+			filters: [fill({ r: 0.8, g: 0.1, b: 0.1, a: 1 })],
+			mask: { elementIds: [content.id], inverted: true },
+		};
+		document.objects[content.id] = content;
+		document.objects[owner.id] = owner;
+		layer.elementIds.push(owner.id);
+	}
+	document.layers = [layer];
+	return document;
+}
+
+/**
+ * A blue backdrop under the canvas center, and a red square left of it.
+ * With `withMask`, the red square carries an inverted mask whose content is
+ * a glass solid over the backdrop, away from the square, so the mask hides
+ * nothing of it.
+ *
+ *   x: -150 .. -90   red square (y -30..30), the mask's owner
+ *   x:  -70 ..  70   blue backdrop (y -70..70)
+ *   x:  -50 ..  50   glass solid (y -50..50), mask content only
+ */
+function createGlassMaskDocument(withMask: boolean): Document {
+	const document = createDefaultDocument("glass-mask-content");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const rect = (id: string, segments: PathSegment[], color: RawRGBA): Path => ({
+		id,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments,
+		filters: [fill(color)],
+	});
+	const backdrop = rect("backdrop", rectSegments(-70, 70, -70, 70), {
+		r: 0.1,
+		g: 0.2,
+		b: 0.7,
+		a: 1,
+	});
+	const glass = rect("glass", rectSegments(-50, 50, -50, 50), {
+		r: 0.8,
+		g: 0.8,
+		b: 0.8,
+		a: 0.25,
+	});
+	glass.filters = [...(glass.filters ?? []), glassExtrude()];
+	const owner = rect("mask-owner", rectSegments(-150, -90, -30, 30), {
+		r: 0.8,
+		g: 0.1,
+		b: 0.1,
+		a: 1,
+	});
+	if (withMask) owner.mask = { elementIds: [glass.id], inverted: true };
+	for (const element of [backdrop, glass, owner]) {
+		document.objects[element.id] = element;
+	}
+	layer.elementIds.push(backdrop.id, owner.id);
 	document.layers = [layer];
 	return document;
 }
@@ -704,6 +856,16 @@ function glassExtrude(): Extrude3DAppearance {
 				},
 			},
 		},
+	};
+}
+
+function blur(radius: number): Filter {
+	return {
+		uid: "blur-1",
+		processor: "blur",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: { version: "1", params: { radius } },
 	};
 }
 

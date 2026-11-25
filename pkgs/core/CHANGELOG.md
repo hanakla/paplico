@@ -38,6 +38,9 @@
 - **Elements**
   - A group with an opacity of its own lets the blend modes of its children reach what is under the group instead of only what the group holds. Set `Group.isolated` to keep them inside the group.
   - A mesh warp deforms what the shape filters of its children make, such as a path offset, instead of applying those filters to the warped shape.
+- **Renderer**
+  - A document whose masks hold filtered content, such as a blurred shape, no longer slows down while those masks stay unchanged.
+  - Zooming a document with many masked elements redraws their masks faster.
 - **Text**
   - Text in a font that cannot be loaded draws with the fallback font instead of as tofu boxes. The text keeps naming its own font.
 
@@ -49,6 +52,7 @@
 - **Document**
   - Fix grouping selected objects doing nothing while editing a mask.
 - **Renderer**
+  - Fix a mask that a frame could not draw staying empty on the frames after it.
   - Fix the canvas taking a little more GPU memory at every redraw of a document with artboards.
   - Fix a redraw of many brush strokes leaving thousands of small GPU allocations behind.
 - **Tools**

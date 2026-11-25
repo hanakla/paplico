@@ -1,4 +1,4 @@
-import type { AnyArtObject, BoundingBox } from "../../../schema";
+import type { AnyArtObject, BoundingBox, Viewport } from "../../../schema";
 import {
 	ClipMaskAtlas,
 	clipMaskKey,
@@ -50,6 +50,40 @@ describe("computeMaskCoverage", () => {
 		});
 		expect(coverage?.texWidth).toBeLessThanOrEqual(10_000);
 		expect(coverage?.texHeight).toBeLessThanOrEqual(10_000);
+	});
+});
+
+describe("ClipMaskAtlas.planBake", () => {
+	it("should plan a bake for a mask that has no cached texture", () => {
+		const { planClipMask } = createAtlas();
+
+		expect([...planClipMask().bakedKeys]).toEqual([clipMaskKey("clip")]);
+	});
+
+	it("should plan no bake for a mask its cached texture still serves", () => {
+		const { planClipMask, renderClipMask } = createAtlas();
+		renderClipMask();
+
+		expect(planClipMask().bakedKeys.size).toBe(0);
+	});
+
+	it("should plan a bake again once the zoom the mask was drawn at changes", () => {
+		const { deps, planClipMask, renderClipMask } = createAtlas();
+		renderClipMask();
+
+		deps.viewportState.current = { zoom: 2 } as Viewport;
+
+		expect([...planClipMask().bakedKeys]).toEqual([clipMaskKey("clip")]);
+	});
+
+	it("should plan a bake again for a mask a frame could not draw", () => {
+		const { atlas, deps, planClipMask, renderClipMask } = createAtlas();
+		deps.getTransformsBindGroup = () => null;
+
+		renderClipMask();
+
+		expect(atlas.getMaskEntry(clipMaskKey("clip"))).toBeNull();
+		expect([...planClipMask().bakedKeys]).toEqual([clipMaskKey("clip")]);
 	});
 });
 
@@ -146,15 +180,20 @@ function createAtlas() {
 		device,
 		canvasFormat: "rgba8unorm",
 		maskBindGroupLayout: {},
-		getTransformsBindGroup: () => null,
+		getTransformsBindGroup: () => ({}),
+		getTransformIndex: () => 0,
+		uniformScope: { acquire: () => ({ bindGroup: {} }) },
+		setActiveBindGroup: vi.fn(),
+		renderClipShapeToMask: vi.fn(),
+		renderState: {},
 		viewportState: { current: { zoom: 1 }, bounds: null },
 		deferDestroy: vi.fn(),
 	} as unknown as ConstructorParameters<typeof ClipMaskAtlas>[0];
 	const atlas = new ClipMaskAtlas(deps);
 	const source = { id: "clip", type: "path" } as AnyArtObject;
-	const renderClipMask = () =>
-		atlas.preRender(
-			{ copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder,
+	const elementsMap = new Map([[source.id, source]]);
+	const planClipMask = () =>
+		atlas.planBake(
 			[
 				{
 					key: clipMaskKey(source.id),
@@ -163,13 +202,28 @@ function createAtlas() {
 					mode: "silhouette",
 				},
 			],
-			new Map([[source.id, source]]),
+			elementsMap,
 			null,
+		);
+	const renderClipMask = () =>
+		atlas.preRender(
+			{
+				copyTextureToTexture: vi.fn(),
+				beginRenderPass: () => ({
+					setPipeline: vi.fn(),
+					setBindGroup: vi.fn(),
+					setViewport: vi.fn(),
+					setScissorRect: vi.fn(),
+					end: vi.fn(),
+				}),
+			} as unknown as GPUCommandEncoder,
+			planClipMask(),
+			elementsMap,
 		);
 	const sharedAtlas = () =>
 		vi
 			.mocked(device.createTexture)
 			.mock.results.map((r) => r.value as GPUTexture)
 			.find((t) => t.label === "Clip Mask Shared Atlas")!;
-	return { atlas, deps, renderClipMask, sharedAtlas };
+	return { atlas, deps, planClipMask, renderClipMask, sharedAtlas };
 }

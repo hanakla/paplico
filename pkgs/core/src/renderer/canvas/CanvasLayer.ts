@@ -1658,17 +1658,31 @@ export class CanvasLayer {
 			})),
 		];
 
+		const maskBakePlan = this.clipMaskAtlas.planBake(
+			requests,
+			elementsMap,
+			drawRegion,
+		);
+
 		// Mask content is drawn outside the layer walk, so it has no filter plan
 		// of its own. Build and run one first: an appearance that replaces the
 		// element's render (a 3D solid) suppresses the flat look, so without its
-		// filter the content would contribute nothing to the mask at all.
+		// filter the content would contribute nothing to the mask at all. A mask
+		// served from its cached texture draws no content, so its content's
+		// filters are left out.
 		const maskContentIds = collectMaskContentIds(objectMasks, elementsMap);
+		const bakedMaskContentIds = collectMaskContentIds(
+			objectMasks.filter((entry) =>
+				maskBakePlan.bakedKeys.has(objectMaskKey(entry.ownerId)),
+			),
+			elementsMap,
+		);
 		const maskFilteredTextures = new Map<string, FilteredTextureInfo>();
-		if (maskContentIds.size > 0) {
+		if (bakedMaskContentIds.size > 0) {
 			// Mask content is stored in its owner's space and drawn through the
 			// owner's world transform, so its plans are sized from there too.
 			const maskPlans = buildFilterPlansForElements(
-				[...maskContentIds]
+				[...bakedMaskContentIds]
 					.map((id) => elementsMap.get(id))
 					.filter((element): element is AnyArtObject => element != null),
 				elementsMap,
@@ -1686,7 +1700,7 @@ export class CanvasLayer {
 			// owner's frame the content is stored in.
 			const rasterScale = this.getRasterScale();
 			const boundsCache = this.elementHierarchy.localBounds;
-			for (const id of maskContentIds) {
+			for (const id of bakedMaskContentIds) {
 				const element = elementsMap.get(id);
 				if (!element || !isRepeat(element)) continue;
 				const info = this.offscreen.bakeRepeat(
@@ -1705,15 +1719,15 @@ export class CanvasLayer {
 
 		this.clipMaskAtlas.preRender(
 			encoder,
-			requests,
+			maskBakePlan,
 			elementsMap,
-			drawRegion,
 			maskFilteredTextures,
 		);
-		// Drawing the mask content baked whatever solids it contains, exactly as
-		// a document draw would. Those bakes are not part of the document, so
-		// they are dropped before the end-of-frame flush composites them and a
-		// shape used purely as a mask shows up as an object too.
+		// The frame bakes whatever solids the mask content contains, exactly as
+		// it does for a document element, whether or not a mask is drawn from
+		// them. Those bakes are not part of the document, so they are dropped
+		// before the end-of-frame flush composites them and a shape used purely
+		// as a mask shows up as an object too.
 		if (maskContentIds.size > 0) {
 			for (const driver of this.backdropDrivers) {
 				driver.discardFrameEntries?.(maskContentIds);

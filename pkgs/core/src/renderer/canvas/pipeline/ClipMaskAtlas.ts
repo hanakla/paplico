@@ -19,7 +19,7 @@
  * switched per-element during the main render pass to bind the correct mask.
  */
 
-import type { AnyArtObject, BoundingBox } from "../../../schema";
+import type { AnyArtObject, BoundingBox, Viewport } from "../../../schema";
 import { boundsIntersectionBox } from "../../../utils/geometry/primitives/box";
 import { neverReached } from "../../../utils/lang";
 import { expandRenderFilter } from "../CanvasLayer.helpers";
@@ -102,6 +102,18 @@ export interface MaskEntry {
 	textureView: GPUTextureView;
 }
 
+/** What `preRender` does with a frame's requests, decided by `planBake`. */
+interface MaskBakePlan {
+	/** Every key the frame asked for. When it holds any, a cached mask
+	 *  outside it is released. */
+	requestedKeys: ReadonlySet<string>;
+	/** The requests that cover something this frame, each parent before the
+	 *  masks nested in it. */
+	masks: readonly PlannedMask[];
+	/** Keys of the masks no cached texture serves, which `preRender` draws. */
+	bakedKeys: ReadonlySet<string>;
+}
+
 /** Cache key for the mask a clip path produces. A nested clip group's mask
  *  is specific to the enclosing effective mask it was intersected with. */
 export function clipMaskKey(clipPathId: string, parentKey?: string): string {
@@ -160,6 +172,14 @@ interface MaskCoverage {
 	texHeight: number;
 }
 
+/** A request that covers something this frame, with the coverage and the
+ *  fingerprint it is baked or served at. */
+interface PlannedMask {
+	mask: MaskRenderRequest;
+	coverage: MaskCoverage;
+	fingerprint: string;
+}
+
 interface CachedMask {
 	fingerprint: string;
 	texture: TextureRef | null;
@@ -175,10 +195,18 @@ interface RenderedMask {
 	entry: MaskEntry;
 	texture: TextureRef | null;
 	atlasRect: MaskAtlasRect | null;
-	batchItem?: AtlasSilhouetteBatchItem;
+	batchItem?: AtlasBatchItem;
 }
 
-interface AtlasSilhouetteBatchItem {
+/** A batch item and where it sits in the staging texture it is drawn into. */
+interface PlacedBatchItem {
+	item: AtlasBatchItem;
+	x: number;
+	y: number;
+}
+
+/** A mask that is drawn into its atlas rect together with others. */
+interface AtlasBatchItem {
 	mask: MaskRenderRequest;
 	coverage: MaskCoverage;
 	atlasRect: MaskAtlasRect;
@@ -242,13 +270,11 @@ export class ClipMaskAtlas {
 	}
 
 	/**
-	 * Pre-render all masks into individual texture_2d textures.
-	 *
-	 * Must be called before the main render pass begins.  After this call,
-	 * `getMaskEntry()` returns the bind group + bounds for each request.
+	 * Decide which of the frame's requests `preRender` has to draw. Nothing is
+	 * drawn or released here, so the caller can prepare only what those masks
+	 * need before it calls `preRender` with the plan.
 	 */
-	public preRender(
-		encoder: GPUCommandEncoder,
+	public planBake(
 		requests: MaskRenderRequest[],
 		elementsMap: Map<string, AnyArtObject>,
 		/** World region the frame draws, which a mask's texture is cropped to.
@@ -257,28 +283,7 @@ export class ClipMaskAtlas {
 		 *  mask cropped to the viewport would come out empty and be dropped.
 		 *  Null disables the crop. */
 		drawRegion: BoundingBox | null,
-		/** Filtered results for the sources, so an appearance that replaces an
-		 *  element's render (a 3D solid) contributes its solid rather than the
-		 *  flat look it suppressed. */
-		sourceFilteredTextures: Map<
-			string,
-			FilteredTextureInfo
-		> = EMPTY_FILTERED_TEXTURES,
-	): void {
-		this.sourceFilteredTextures = sourceFilteredTextures;
-		this.maskEntries.clear();
-
-		if (requests.length === 0) {
-			// Keep cached textures alive — executeFilterPlans may have already
-			// recorded commands referencing bind groups that point to these
-			// textures earlier in the same encoder.  Releasing them now would
-			// queue deferDestroy and the next frame's resetFrame() would destroy
-			// them while the GPU is still processing this frame's submit.
-			// Cached textures are cleaned up by invalidateAll() on document
-			// change or by releaseStaleEntries when clipGroups become non-empty.
-			return;
-		}
-
+	): MaskBakePlan {
 		// Deduplicate by key — several groups may share one clip path. Merge
 		// bounds to the union so the mask covers every requester.
 		const uniqueMasks = new Map<string, MaskRenderRequest>();
@@ -304,29 +309,18 @@ export class ClipMaskAtlas {
 			};
 		}
 
-		// A nested mask samples its parent's texture while it is drawn, so
-		// parents must be rendered first. Keys nest as `own|parent|...`, so the
-		// separator count is the nesting depth.
-		const masks = Array.from(uniqueMasks.values()).sort(
-			(a, b) => nestingDepth(a.key) - nestingDepth(b.key),
-		);
 		const target = this.deps.viewportState.current;
 		const zoom = target?.zoom ?? 1;
 		const maxDim = this.deps.device.limits.maxTextureDimension2D;
-		const savedBounds = this.deps.viewportState.bounds;
-		const activeKeys = new Set<string>();
-		// Silhouettes wait here and are drawn a nesting depth at a time, so one
-		// pass draws every mask of a depth after the masks they are clipped by.
-		const pendingSilhouettes: AtlasSilhouetteBatchItem[] = [];
-		const flushSilhouettes = () => {
-			this.renderSilhouetteBatches(encoder, pendingSilhouettes, elementsMap);
-			pendingSilhouettes.length = 0;
-		};
-
-		for (let i = 0; i < masks.length; i++) {
-			const mask = masks[i];
-			activeKeys.add(mask.key);
-
+		const masks: PlannedMask[] = [];
+		const fingerprints = new Map<string, string>();
+		const bakedKeys = new Set<string>();
+		// A nested mask samples its parent's texture while it is drawn, so
+		// parents come first. Keys nest as `own|parent|...`, so the separator
+		// count is the nesting depth.
+		for (const mask of Array.from(uniqueMasks.values()).sort(
+			(a, b) => nestingDepth(a.key) - nestingDepth(b.key),
+		)) {
 			const coverage = computeMaskCoverage(
 				mask.coverBounds,
 				drawRegion,
@@ -344,9 +338,12 @@ export class ClipMaskAtlas {
 			);
 			if (!coverage) continue;
 
-			const parent = mask.parentKey
-				? (this.maskCache.get(mask.parentKey) ?? null)
-				: null;
+			// A parent planned above carries the fingerprint it has once this
+			// frame has baked it. One without coverage keeps its cached texture.
+			const parentFingerprint = mask.parentKey
+				? (fingerprints.get(mask.parentKey) ??
+					this.maskCache.get(mask.parentKey)?.fingerprint)
+				: undefined;
 			const fingerprint = `${this.computeMaskFingerprint(
 				mask,
 				coverage.texWidth,
@@ -354,16 +351,78 @@ export class ClipMaskAtlas {
 				coverage.effectiveZoom,
 				coverage.coverageBounds,
 				elementsMap,
-			)}${parent ? `<${parent.fingerprint}` : ""}`;
+			)}${parentFingerprint ? `<${parentFingerprint}` : ""}`;
+			fingerprints.set(mask.key, fingerprint);
+			masks.push({ mask, coverage, fingerprint });
+			if (this.maskCache.get(mask.key)?.fingerprint !== fingerprint) {
+				bakedKeys.add(mask.key);
+			}
+		}
 
+		return { requestedKeys: new Set(uniqueMasks.keys()), masks, bakedKeys };
+	}
+
+	/**
+	 * Pre-render the planned masks: draw the ones `plan.bakedKeys` names and
+	 * serve the rest from their cached textures.
+	 *
+	 * Must be called before the main render pass begins.  After this call,
+	 * `getMaskEntry()` returns the bind group + bounds for each request.
+	 */
+	public preRender(
+		encoder: GPUCommandEncoder,
+		plan: MaskBakePlan,
+		elementsMap: Map<string, AnyArtObject>,
+		/** Filtered results for the sources of the masks being baked, so an
+		 *  appearance that replaces an element's render (a 3D solid)
+		 *  contributes its solid rather than the flat look it suppressed. */
+		sourceFilteredTextures: Map<
+			string,
+			FilteredTextureInfo
+		> = EMPTY_FILTERED_TEXTURES,
+	): void {
+		this.sourceFilteredTextures = sourceFilteredTextures;
+		this.maskEntries.clear();
+
+		if (plan.requestedKeys.size === 0) {
+			// Keep cached textures alive — executeFilterPlans may have already
+			// recorded commands referencing bind groups that point to these
+			// textures earlier in the same encoder.  Releasing them now would
+			// queue deferDestroy and the next frame's resetFrame() would destroy
+			// them while the GPU is still processing this frame's submit.
+			// Cached textures are cleaned up by invalidateAll() on document
+			// change or by releaseStaleEntries when clipGroups become non-empty.
+			return;
+		}
+
+		const savedBounds = this.deps.viewportState.bounds;
+		// Batched masks wait here and are drawn a nesting depth at a time, after
+		// the shallower masks they are clipped by.
+		const pendingBatch: AtlasBatchItem[] = [];
+		const flushBatch = () => {
+			this.renderAtlasBatches(encoder, pendingBatch, elementsMap);
+			pendingBatch.length = 0;
+		};
+
+		for (const [i, { mask, coverage, fingerprint }] of plan.masks.entries()) {
 			const cached = this.maskCache.get(mask.key);
-			if (cached && cached.fingerprint === fingerprint) {
+			if (cached && !plan.bakedKeys.has(mask.key)) {
 				this.maskEntries.set(mask.key, cached.entry);
 				continue;
 			}
+			// Nothing can be drawn without the transforms buffer. The mask is left
+			// for a later frame, because one cached undrawn would be served as is.
+			if (!this.deps.getTransformsBindGroup()) continue;
 
 			if (cached) this.releaseCachedMask(mask.key, cached);
 
+			const parent = mask.parentKey
+				? (this.maskCache.get(mask.parentKey) ?? null)
+				: null;
+			const drawnIds = expandRenderFilter(
+				new Set(mask.sources.map((s) => s.id)),
+				elementsMap,
+			);
 			const rendered = this.renderMask(
 				encoder,
 				mask,
@@ -372,18 +431,14 @@ export class ClipMaskAtlas {
 				coverage,
 				fingerprint,
 				parent?.entry ?? null,
-				flushSilhouettes,
+				drawnIds,
+				flushBatch,
 			);
 			if (rendered) {
-				if (rendered.batchItem) pendingSilhouettes.push(rendered.batchItem);
+				if (rendered.batchItem) pendingBatch.push(rendered.batchItem);
 				this.maskEntries.set(mask.key, rendered.entry);
 				// A change to any enclosing clip path re-bakes the nested mask too.
-				const dependencyIds = new Set(
-					expandRenderFilter(
-						new Set(mask.sources.map((s) => s.id)),
-						elementsMap,
-					),
-				);
+				const dependencyIds = new Set(drawnIds);
 				for (const id of parent?.dependencyIds ?? []) dependencyIds.add(id);
 				this.maskCache.set(mask.key, {
 					fingerprint,
@@ -395,10 +450,10 @@ export class ClipMaskAtlas {
 			}
 		}
 
-		flushSilhouettes();
+		flushBatch();
 		this.deps.viewportState.bounds = savedBounds;
 		this.flushAtlasDescriptors();
-		this.releaseStaleEntries(activeKeys);
+		this.releaseStaleEntries(plan.requestedKeys);
 	}
 
 	public invalidateAll(): void {
@@ -475,7 +530,7 @@ export class ClipMaskAtlas {
 		this.atlasDescriptorBuffer.destroy();
 	}
 
-	private releaseStaleEntries(activeIds: Set<string>): void {
+	private releaseStaleEntries(activeIds: ReadonlySet<string>): void {
 		for (const [id, cached] of this.maskCache) {
 			if (!activeIds.has(id)) {
 				this.releaseCachedMask(id, cached);
@@ -538,16 +593,11 @@ export class ClipMaskAtlas {
 		coverage: MaskCoverage,
 		fingerprint: string,
 		parent: MaskEntry | null,
-		flushSilhouettes: () => void,
+		/** Every element drawing the sources draws. */
+		drawnIds: ReadonlySet<string>,
+		flushBatch: () => void,
 	): RenderedMask | null {
-		const {
-			logicalWidth,
-			logicalHeight,
-			effectiveZoom,
-			coverageBounds,
-			texWidth,
-			texHeight,
-		} = coverage;
+		const { logicalWidth, logicalHeight, texWidth, texHeight } = coverage;
 
 		let atlasRect =
 			logicalWidth <= MAX_ATLASED_MASK_DIM &&
@@ -564,7 +614,7 @@ export class ClipMaskAtlas {
 		if (
 			atlasRect &&
 			atlasDescriptorIndex !== null &&
-			mask.mode === "silhouette"
+			this.joinsBatch(mask, parent, drawnIds, elementsMap)
 		) {
 			const atlas = this.ensureAtlasResources();
 			return {
@@ -582,7 +632,7 @@ export class ClipMaskAtlas {
 			};
 		}
 		// This mask may be clipped by a silhouette that still waits in a batch.
-		flushSilhouettes();
+		flushBatch();
 		const maskTexture = atlasRect
 			? this.deps.texturePool.acquireExact(
 					logicalWidth,
@@ -611,16 +661,8 @@ export class ClipMaskAtlas {
 			],
 		});
 
-		// Set up a per-mask viewport centred on the coverage bounds.
-		const tempViewport = {
-			x: (coverageBounds.minX + coverageBounds.maxX) / 2,
-			y: (coverageBounds.minY + coverageBounds.maxY) / 2,
-			zoom: effectiveZoom,
-			rotation: 0,
-		};
-
 		const entry = this.deps.uniformScope.acquire(
-			tempViewport,
+			maskViewport(coverage),
 			logicalWidth,
 			logicalHeight,
 		);
@@ -655,22 +697,7 @@ export class ClipMaskAtlas {
 				break;
 			}
 			case "appearance": {
-				// Draw the sources as they really look so gradients and partial
-				// opacity carry into the mask's luminance. No composite context is
-				// supplied, so blend modes *within* the mask content are ignored —
-				// what a mask needs is the shape's coverage, not how its parts
-				// would have blended against the document underneath.
-				const finalPass = this.deps.renderElements(
-					passEncoder,
-					mask.sources,
-					this.sourceFilteredTextures,
-					elementsMap,
-					1.0,
-					null,
-					undefined,
-					"offscreen",
-				);
-				finalPass.end();
+				this.drawAppearance(passEncoder, mask, elementsMap).end();
 				break;
 			}
 			default:
@@ -726,6 +753,32 @@ export class ClipMaskAtlas {
 		};
 	}
 
+	/** Whether the mask is drawn in a batch with the others that fit the atlas. */
+	private joinsBatch(
+		mask: MaskRenderRequest,
+		parent: MaskEntry | null,
+		drawnIds: ReadonlySet<string>,
+		elementsMap: Map<string, AnyArtObject>,
+	): boolean {
+		if (mask.mode === "silhouette") return true;
+		// The appearance batch binds no parent mask.
+		if (parent) return false;
+		// A filtered result is blitted, and at a rect's offset in the staging
+		// texture the blit lands a few samples one step away from where a
+		// texture of the mask's own puts them.
+		if (!drawnIds.isDisjointFrom(this.sourceFilteredTextures)) return false;
+		// Content that is masked or clipped samples another mask while it is
+		// drawn, and a batch writes its masks to the atlas only after it has
+		// drawn all of them.
+		return !drawnIds.values().some((id) => {
+			const element = elementsMap.get(id);
+			return (
+				element?.mask != null ||
+				(element?.type === "group" && element.clipPathId != null)
+			);
+		});
+	}
+
 	private ensureAtlasResources(): {
 		texture: GPUTexture;
 		textureView: GPUTextureView;
@@ -767,27 +820,33 @@ export class ClipMaskAtlas {
 	}
 
 	/**
-	 * Draw the waiting silhouettes into the atlas, a nesting depth at a time.
+	 * Draw the waiting masks into the atlas, a nesting depth at a time.
 	 * A depth's masks are clipped by masks of the depths before it, which the
 	 * atlas holds by then.
 	 */
-	private renderSilhouetteBatches(
+	private renderAtlasBatches(
 		encoder: GPUCommandEncoder,
-		items: readonly AtlasSilhouetteBatchItem[],
+		items: readonly AtlasBatchItem[],
 		elementsMap: Map<string, AnyArtObject>,
 	): void {
 		if (items.length === 0) return;
 		const byDepth = Map.groupBy(items, (item) => nestingDepth(item.mask.key));
 		for (const depth of [...byDepth.keys()].sort((a, b) => a - b)) {
-			const batch = byDepth.get(depth)!;
+			const batch = Map.groupBy(byDepth.get(depth)!, (item) => item.mask.mode);
+			const silhouettes = batch.get("silhouette") ?? [];
 			this.renderSilhouetteAtlasBatch(
 				encoder,
-				batch.filter((item) => !item.parent),
+				silhouettes.filter((item) => !item.parent),
 				elementsMap,
 			);
 			this.renderNestedSilhouetteBatch(
 				encoder,
-				batch.filter((item) => item.parent),
+				silhouettes.filter((item) => item.parent),
+				elementsMap,
+			);
+			this.renderAppearanceBatch(
+				encoder,
+				batch.get("appearance") ?? [],
 				elementsMap,
 			);
 		}
@@ -795,7 +854,7 @@ export class ClipMaskAtlas {
 
 	private renderSilhouetteAtlasBatch(
 		encoder: GPUCommandEncoder,
-		items: readonly AtlasSilhouetteBatchItem[],
+		items: readonly AtlasBatchItem[],
 		elementsMap: Map<string, AnyArtObject>,
 	): void {
 		if (items.length === 0) return;
@@ -842,8 +901,88 @@ export class ClipMaskAtlas {
 	 */
 	private renderNestedSilhouetteBatch(
 		encoder: GPUCommandEncoder,
-		items: readonly AtlasSilhouetteBatchItem[],
+		items: readonly AtlasBatchItem[],
 		elementsMap: Map<string, AnyArtObject>,
+	): void {
+		this.renderStagedBatch(
+			encoder,
+			items,
+			"Clip Mask Nested Batch",
+			(pass, placed, transformsBindGroup) => {
+				pass.setPipeline(this.deps.strokePipeline);
+				pass.setBindGroup(1, transformsBindGroup);
+				pass.setBindGroup(2, this.deps.dummyGradientBindGroup);
+				for (const { item, x, y } of placed) {
+					const parent = item.parent!;
+					// Drawing the sources with the parent mask in their transform
+					// slots clips them by it, so the rect holds the intersection.
+					this.deps.writeMaskInfo(
+						new Map(item.mask.sources.map((source) => [source.id, parent])),
+					);
+					pass.setBindGroup(3, parent.bindGroup);
+					this.deps.renderState.currentMaskBindGroup = parent.bindGroup;
+					this.drawSilhouetteAt(
+						pass,
+						item.mask,
+						item.coverage,
+						{ ...item.atlasRect, x, y },
+						elementsMap,
+					);
+				}
+				this.unbindMaskForMaskPass();
+				return pass;
+			},
+		);
+	}
+
+	/**
+	 * Draw masks with their sources' real appearance. Drawing the sources can
+	 * bind a mask that lives in the atlas, which a pass into the atlas could
+	 * not read, so they go through a staging texture as well.
+	 */
+	private renderAppearanceBatch(
+		encoder: GPUCommandEncoder,
+		items: readonly AtlasBatchItem[],
+		elementsMap: Map<string, AnyArtObject>,
+	): void {
+		this.renderStagedBatch(
+			encoder,
+			items,
+			"Clip Mask Appearance Batch",
+			(pass, placed, transformsBindGroup) => {
+				let activePass = pass;
+				for (const { item, x, y } of placed) {
+					activePass.setPipeline(this.deps.strokePipeline);
+					activePass.setBindGroup(1, transformsBindGroup);
+					activePass.setBindGroup(2, this.deps.dummyGradientBindGroup);
+					activePass.setBindGroup(3, this.deps.dummyMaskBindGroup);
+					this.pushMaskViewport(activePass, item.coverage, {
+						...item.atlasRect,
+						x,
+						y,
+					});
+					activePass = this.drawAppearance(activePass, item.mask, elementsMap);
+					this.deps.setActiveBindGroup(null);
+				}
+				return activePass;
+			},
+		);
+	}
+
+	/**
+	 * Lay the items out side by side in staging textures, let `drawPage` draw
+	 * each texture's items into the pass opened on it, and copy every item to
+	 * its atlas rect. `drawPage` returns the pass it left open.
+	 */
+	private renderStagedBatch(
+		encoder: GPUCommandEncoder,
+		items: readonly AtlasBatchItem[],
+		label: string,
+		drawPage: (
+			pass: GPURenderPassEncoder,
+			placed: readonly PlacedBatchItem[],
+			transformsBindGroup: GPUBindGroup,
+		) => GPURenderPassEncoder,
 	): void {
 		const transformsBindGroup = this.deps.getTransformsBindGroup();
 		if (items.length === 0 || !transformsBindGroup) return;
@@ -855,10 +994,10 @@ export class ClipMaskAtlas {
 				this.deps.canvasFormat,
 				1,
 				GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-				"Clip Mask Nested Batch Staging",
+				`${label} Staging`,
 			);
 			const pass = encoder.beginRenderPass({
-				label: `Clip Mask Nested Batch [${placed.length}]`,
+				label: `${label} [${placed.length}]`,
 				colorAttachments: [
 					{
 						view: staging.createView(),
@@ -868,29 +1007,8 @@ export class ClipMaskAtlas {
 					},
 				],
 			});
-			pass.setPipeline(this.deps.strokePipeline);
-			pass.setBindGroup(1, transformsBindGroup);
-			pass.setBindGroup(2, this.deps.dummyGradientBindGroup);
 			this.deps.viewportState.bounds = null;
-			for (const { item, x, y } of placed) {
-				const parent = item.parent!;
-				// Drawing the sources with the parent mask in their transform
-				// slots clips them by it, so the rect holds the intersection.
-				this.deps.writeMaskInfo(
-					new Map(item.mask.sources.map((source) => [source.id, parent])),
-				);
-				pass.setBindGroup(3, parent.bindGroup);
-				this.deps.renderState.currentMaskBindGroup = parent.bindGroup;
-				this.drawSilhouetteAt(
-					pass,
-					item.mask,
-					item.coverage,
-					{ ...item.atlasRect, x, y },
-					elementsMap,
-				);
-			}
-			this.unbindMaskForMaskPass();
-			pass.end();
+			drawPage(pass, placed, transformsBindGroup).end();
 			for (const { item, x, y } of placed) {
 				encoder.copyTextureToTexture(
 					{ texture: staging, origin: [x, y] },
@@ -913,21 +1031,7 @@ export class ClipMaskAtlas {
 		rect: MaskAtlasRect,
 		elementsMap: Map<string, AnyArtObject>,
 	): void {
-		pass.setViewport(rect.x, rect.y, rect.width, rect.height, 0, 1);
-		pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
-		const tempViewport = {
-			x: (coverage.coverageBounds.minX + coverage.coverageBounds.maxX) / 2,
-			y: (coverage.coverageBounds.minY + coverage.coverageBounds.maxY) / 2,
-			zoom: coverage.effectiveZoom,
-			rotation: 0,
-		};
-		const entry = this.deps.uniformScope.acquire(
-			tempViewport,
-			coverage.logicalWidth,
-			coverage.logicalHeight,
-		);
-		this.deps.setActiveBindGroup(entry);
-		pass.setBindGroup(0, entry.bindGroup);
+		this.pushMaskViewport(pass, coverage, rect);
 		for (const source of mask.sources) {
 			this.deps.renderState.currentTransformIndex = this.deps.getTransformIndex(
 				source.id,
@@ -935,6 +1039,51 @@ export class ClipMaskAtlas {
 			this.deps.renderClipShapeToMask(pass, source, elementsMap);
 		}
 		this.deps.setActiveBindGroup(null);
+	}
+
+	/**
+	 * Point the pass at `rect` of its target and push the viewport binding
+	 * that maps the mask's coverage onto it. The caller pops the binding once
+	 * it has drawn the mask.
+	 */
+	private pushMaskViewport(
+		pass: GPURenderPassEncoder,
+		coverage: MaskCoverage,
+		rect: MaskAtlasRect,
+	): void {
+		pass.setViewport(rect.x, rect.y, rect.width, rect.height, 0, 1);
+		pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
+		const entry = this.deps.uniformScope.acquire(
+			maskViewport(coverage),
+			coverage.logicalWidth,
+			coverage.logicalHeight,
+		);
+		this.deps.setActiveBindGroup(entry);
+		pass.setBindGroup(0, entry.bindGroup);
+	}
+
+	/**
+	 * Draw a mask's sources as they really look, so gradients and partial
+	 * opacity carry into the mask's luminance, and return the pass left open.
+	 * No composite context is supplied, so blend modes within the mask content
+	 * are ignored: what a mask needs is the shape's coverage, not how its
+	 * parts would have blended against the document underneath.
+	 */
+	private drawAppearance(
+		pass: GPURenderPassEncoder,
+		mask: MaskRenderRequest,
+		elementsMap: Map<string, AnyArtObject>,
+	): GPURenderPassEncoder {
+		return this.deps.renderElements(
+			pass,
+			mask.sources,
+			this.sourceFilteredTextures,
+			elementsMap,
+			1.0,
+			null,
+			undefined,
+			"offscreen",
+		);
 	}
 
 	/**
@@ -1049,6 +1198,17 @@ export function computeMaskCoverage(
 	};
 }
 
+/** The viewport that maps a mask's coverage onto its whole texture. */
+function maskViewport(coverage: MaskCoverage): Viewport {
+	const { minX, minY, maxX, maxY } = coverage.coverageBounds;
+	return {
+		x: (minX + maxX) / 2,
+		y: (minY + maxY) / 2,
+		zoom: coverage.effectiveZoom,
+		rotation: 0,
+	};
+}
+
 /** Nesting depth encoded in a mask key — see clipMaskKey. */
 function nestingDepth(key: string): number {
 	return key.split("|").length;
@@ -1060,12 +1220,9 @@ function nestingDepth(key: string): number {
  * MAX_ATLASED_MASK_DIM so that batches of a similar size reuse one.
  */
 function packIntoShelves(
-	items: readonly AtlasSilhouetteBatchItem[],
+	items: readonly AtlasBatchItem[],
 	width: number,
-): Array<{
-	height: number;
-	placed: Array<{ item: AtlasSilhouetteBatchItem; x: number; y: number }>;
-}> {
+): Array<{ height: number; placed: PlacedBatchItem[] }> {
 	const pages: ReturnType<typeof packIntoShelves> = [];
 	let placed: (typeof pages)[number]["placed"] = [];
 	let x = 0;
