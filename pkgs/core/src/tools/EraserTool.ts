@@ -928,8 +928,9 @@ function alignPiecesToDabWalk(
 			// back, the chords of the other pass lie just as close, so only
 			// chords that run the way the piece sets off count.
 			const first = piece.segments[0];
-			const headingX = first.cp1.x || first.end.x - head.x;
-			const headingY = first.cp1.y || first.end.y - head.y;
+			const hasHandle = first.cp1.x !== 0 || first.cp1.y !== 0;
+			const headingX = hasHandle ? first.cp1.x : first.end.x - head.x;
+			const headingY = hasHandle ? first.cp1.y : first.end.y - head.y;
 			let nearestDistanceSq = Number.POSITIVE_INFINITY;
 			for (let index = 0; index < stamps.length - 1; index++) {
 				const from = stamps[index];
@@ -969,8 +970,8 @@ function alignPiecesToDabWalk(
 		// out by the same measure.
 		const length = measureSegmentsLength(piece.segments);
 		const endT = startT + length / dabWalkLength;
-		// A piece too short to have a path range of its own lays no dab of
-		// the stroke.
+		// A piece too short to cover any length of the stroke lays no dab
+		// of it.
 		if (endT <= startT) return [];
 
 		const distanceStart = originalBefore + startT * dabWalkLength;
@@ -1097,7 +1098,7 @@ function continuedStamp(
 	let seen = 0;
 	for (let index = 0; index < stamps.length; index++) {
 		if (stamps[index].t < startT - 1e-6) continue;
-		if (seen++ > lookahead) break;
+		if (seen++ >= lookahead) break;
 		const distanceSq =
 			(stamps[index].centerX - x) ** 2 + (stamps[index].centerY - y) ** 2;
 		if (distanceSq < nearestDistanceSq) {

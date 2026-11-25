@@ -1139,6 +1139,43 @@ describe("mergePathsAtEndpoints", () => {
 		expect(merged.segments[2].isMoved).toBe(false);
 	});
 
+	describe("distances of the stroke the sources were cut from", () => {
+		const pathA = straightPath({ id: "a", distanceStart: 10, distanceEnd: 20 });
+		const pathB = straightPath({
+			id: "b",
+			distanceStart: 30,
+			distanceEnd: 40,
+			segments: [
+				{
+					...straightPath().segments[0],
+					start: { x: 100, y: 40 },
+					end: { x: 200, y: 40 },
+				},
+			],
+		});
+
+		it("should keep the first source's start and the second source's end when neither runs backwards", () => {
+			const merged = mergePathsAtEndpoints(pathA, "end", pathB, "start");
+
+			expect(merged.distanceStart).toBe(10);
+			expect(merged.distanceEnd).toBe(40);
+		});
+
+		it("should end with the second source's start distance when it runs backwards", () => {
+			const merged = mergePathsAtEndpoints(pathA, "end", pathB, "end");
+
+			expect(merged.distanceStart).toBe(10);
+			expect(merged.distanceEnd).toBe(30);
+		});
+
+		it("should start with the first source's end distance when it runs backwards", () => {
+			const merged = mergePathsAtEndpoints(pathA, "start", pathB, "start");
+
+			expect(merged.distanceStart).toBe(20);
+			expect(merged.distanceEnd).toBe(40);
+		});
+	});
+
 	describe("side profiles of a reversed source", () => {
 		// Erased on side1 only, at the middle of each source.
 		const erasure = [{ t: 0.5, side1: 0.2, side2: 1 }];

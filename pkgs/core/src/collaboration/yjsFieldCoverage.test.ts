@@ -34,6 +34,8 @@ describe("Yjs field coverage", () => {
 			...base,
 			type: "path",
 			segments: [],
+			distanceStart: 10,
+			distanceEnd: 20,
 			strokeWidths: [{ t: 0.5, side1: 0.5, side2: 0.5 }],
 			strokeWidthsBaked: true,
 			strokeErasure: [{ t: 0.5, side1: 0, side2: 1 }],
