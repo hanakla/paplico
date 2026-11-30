@@ -16,6 +16,7 @@ import {
 	testCanvasHeight,
 	testCanvasWidth,
 	testViewport,
+	toolDrag,
 } from "../testUtils/pointerEvent";
 import { createFilledRect } from "../testUtils/segmentFactory";
 import {
@@ -1616,12 +1617,12 @@ describe("PathEditTool", () => {
 		 *   cp1/cp2 are RELATIVE OFFSETS (1/3 of edge delta from respective anchors)
 		 *   seg[0].isMoved = true (subpath start marker)
 		 */
-		function createRectPath(): Path {
+		function createRectPath(id = "rect-1", offsetX = 0): Path {
 			const corners = [
-				{ x: -100, y: 100 }, // 左上
-				{ x: 100, y: 100 }, // 右上
-				{ x: 100, y: -100 }, // 右下
-				{ x: -100, y: -100 }, // 左下
+				{ x: -100 + offsetX, y: 100 }, // 左上
+				{ x: 100 + offsetX, y: 100 }, // 右上
+				{ x: 100 + offsetX, y: -100 }, // 右下
+				{ x: -100 + offsetX, y: -100 }, // 左下
 			];
 			const segments = corners.map((p1, i) => {
 				const p2 = corners[(i + 1) % corners.length];
@@ -1649,7 +1650,7 @@ describe("PathEditTool", () => {
 				};
 			});
 			return {
-				id: "rect-1",
+				id,
 				type: "path",
 				opacity: 1,
 				blendMode: "normal",
@@ -1999,6 +2000,133 @@ describe("PathEditTool", () => {
 			expect(updatedSegments[0].cornerRadius).toBeGreaterThan(0);
 			expect(updatedSegments[0].cornerRadius).toBeLessThan(100);
 		});
+
+		it("should apply the clicked handle's radius delta to handles on other paths", () => {
+			const rect2 = createRectPath("rect-2", 300);
+			(rect2.segments[2] as PathSegment).cornerRadius = 10;
+			const clicked = selectCornerHandlesAcrossPaths("corner-radius", [
+				createRectPath("rect-1"),
+				rect2,
+			]);
+
+			// Toward rect-1's center: screen left and down
+			toolDrag(
+				tool,
+				clicked.screenX,
+				clicked.screenY,
+				clicked.screenX - 10,
+				clicked.screenY + 10,
+			);
+
+			const radius1 = getCommittedSegments(ctx, "rect-1")![0].cornerRadius!;
+			const radius2 = getCommittedSegments(ctx, "rect-2")![2].cornerRadius!;
+			expect(radius1).toBeGreaterThan(0);
+			expect(radius2 - 10).toBeCloseTo(radius1);
+		});
+
+		it("should apply the clicked handle's k delta to handles on other paths", () => {
+			const rect1 = createRectPath("rect-1");
+			const rect2 = createRectPath("rect-2", 300);
+			(rect1.segments[0] as PathSegment).cornerRadius = 80;
+			(rect2.segments[2] as PathSegment).cornerRadius = 80;
+			(rect2.segments[2] as PathSegment).cornerSuperellipseN = 4;
+			const clicked = selectCornerHandlesAcrossPaths("corner-superellipse-k", [
+				rect1,
+				rect2,
+			]);
+
+			// Toward rect-1's vertex: screen right and up
+			toolDrag(
+				tool,
+				clicked.screenX,
+				clicked.screenY,
+				clicked.screenX + 5,
+				clicked.screenY - 5,
+			);
+
+			const k1 = getCommittedSegments(ctx, "rect-1")![0].cornerSuperellipseN!;
+			const k2 = getCommittedSegments(ctx, "rect-2")![2].cornerSuperellipseN!;
+			expect(k1).toBeGreaterThan(2);
+			expect(k1).toBeLessThan(10);
+			expect(k2 - 4).toBeCloseTo(k1 - 2);
+		});
+
+		it("should leave corners unchanged when the drag starts by deselecting the pressed handle", () => {
+			const rect2 = createRectPath("rect-2", 300);
+			(rect2.segments[2] as PathSegment).cornerRadius = 10;
+			const clicked = selectCornerHandlesAcrossPaths("corner-radius", [
+				createRectPath("rect-1"),
+				rect2,
+			]);
+
+			// Shift+press deselects the pressed handle; rect-2's corner stays selected
+			tool.onPointerDown(
+				ev(clicked.screenX, clicked.screenY, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(clicked.screenX - 10, clicked.screenY + 10, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(clicked.screenX - 10, clicked.screenY + 10, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const segments = getCommittedSegments(ctx, "rect-2") ?? rect2.segments;
+			expect((segments[2] as PathSegment).cornerRadius).toBe(10);
+		});
+
+		/**
+		 * rect-1 is centered at world(0,0), rect-2 at world(300,0).
+		 * The clicked handle is rect-1's top-right corner (seg0.end). The other
+		 * selected handle is rect-2's bottom-left corner (seg2.end), whose inner
+		 * side points the opposite way.
+		 */
+		function selectCornerHandlesAcrossPaths(
+			type: "corner-radius" | "corner-superellipse-k",
+			rects: Path[],
+		) {
+			tool.initWithSelectedPaths(
+				rects,
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const handles = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === type,
+			);
+			const clicked = handles.find(
+				(h) => h.pathId === "rect-1" && h.segmentIndex === 0,
+			)!;
+			const other = handles.find(
+				(h) => h.pathId === "rect-2" && h.segmentIndex === 2,
+			)!;
+			for (const [h, shiftKey] of [
+				[clicked, false],
+				[other, true],
+			] as const) {
+				tool.onPointerDown(
+					ev(h.screenX, h.screenY, { shiftKey }),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				tool.onPointerUp(
+					ev(h.screenX, h.screenY, { shiftKey }),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+			}
+			return clicked;
+		}
 	});
 
 	describe("Face selection selects all vertices", () => {

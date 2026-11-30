@@ -57,6 +57,7 @@
   - Fix a redraw of many brush strokes leaving thousands of small GPU allocations behind.
 - **Tools**
   - Path edit tool: fix a click selecting an anchor of an unselected path where a clip group hides it.
+  - Path edit tool: fix dragging a corner radius or corner shape handle changing the selected corners of other paths by a different amount than the dragged corner.
   - Eraser tool: fix the eraser leaving ink where it passed over a brush stroke that folds back on itself, and erasing parts of a long stroke far from where it passed.
   - Eraser tool: fix the eraser leaving ink under it on a geometric stroke wider than the eraser, most of all across the stroke and next to its ends and corners.
   - Eraser tool: fix the eraser stopping short of where the pointer was released, by up to an eighth of its width.

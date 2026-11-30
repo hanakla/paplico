@@ -1489,6 +1489,35 @@ export class PathEditTool implements Tool {
 					)
 				: [world.x - ds.startX, world.y - ds.startY];
 
+		// Corner handles on every selected path follow the clicked handle's delta,
+		// so it is measured once against that handle's own corner.
+		let applyCornerDelta:
+			| ((path: Path, handles: ControlPointHandle[]) => PathSegment[])
+			| null = null;
+		if (ds.mode === "cornerRadiusDrag") {
+			const delta = this.computeCornerRadiusDelta(
+				ds,
+				event.x,
+				event.y,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
+			if (delta === null) return;
+			applyCornerDelta = (path, handles) =>
+				this.handleCornerRadiusDrag(ds, path, handles, delta);
+		} else if (ds.mode === "superellipseKDrag") {
+			const delta = this.computeSuperellipseKDelta(
+				ds,
+				world.x,
+				world.y,
+				viewport.zoom,
+			);
+			if (delta === null) return;
+			applyCornerDelta = (path, handles) =>
+				this.handleSuperellipseKDrag(ds, path, handles, delta);
+		}
+
 		// Update all selected paths
 		for (const [pathId, path] of this.selectedPaths) {
 			const handlesForThisPath = Array.from(ds.handles.values()).filter(
@@ -1499,28 +1528,12 @@ export class PathEditTool implements Tool {
 
 			let newSegments = [...path.segments];
 
-			if (ds.mode === "cornerRadiusDrag") {
-				newSegments = this.handleCornerRadiusDrag(
-					ds,
+			if (applyCornerDelta) {
+				newSegments = applyCornerDelta(
 					{ ...path, segments: newSegments as PathSegment[] },
 					handlesForThisPath,
-					event.x,
-					event.y,
-					viewport.zoom,
-					viewport,
-					canvasWidth,
-					canvasHeight,
 				) as CubicBezierSegment[];
-			} else if (ds.mode === "superellipseKDrag") {
-				newSegments = this.handleSuperellipseKDrag(
-					ds,
-					{ ...path, segments: newSegments as PathSegment[] },
-					handlesForThisPath,
-					world.x,
-					world.y,
-					viewport.zoom,
-				) as CubicBezierSegment[];
-			} else {
+			} else if (ds.mode === "controlPointDrag") {
 				for (const handle of handlesForThisPath) {
 					const startPos = ds.startPositions.get(this.getHandleKey(handle));
 					if (!startPos) continue;
@@ -3463,52 +3476,29 @@ export class PathEditTool implements Tool {
 	}
 
 	/**
-	 * Handle corner radius drag: compute delta from the primary dragged handle's
-	 * bisector projection and apply the same delta to all selected handles.
+	 * Apply the drag's radius delta to this path's selected corner-radius
+	 * handles, each clamped to fit its own corner.
 	 */
 	private handleCornerRadiusDrag(
 		state: Extract<DragState, { mode: "cornerRadiusDrag" }>,
 		path: Path,
 		handles: ControlPointHandle[],
-		screenX: number,
-		screenY: number,
-		zoom: number,
-		viewport: Viewport,
-		canvasWidth: number,
-		canvasHeight: number,
+		delta: number,
 	): PathSegment[] {
 		const newSegments = path.segments.map((seg) => ({ ...seg }));
 		const crHandles = handles.filter((h) => h.pointType === "corner-radius");
 		if (crHandles.length === 0) return newSegments as PathSegment[];
 
-		// Use world-space segments for bisector calculation (consistent with extractControlPoints)
+		// World-space segments give each corner the turn angle its clamp needs
 		const worldSegs = getWorldSegments(
 			path,
 			this.pathAncestorTransforms.get(path.id) ?? undefined,
 		);
 
-		// Use the handle the user actually clicked as primary
-		const primary =
-			crHandles.find((h) => this.getHandleKey(h) === state.primaryHandleKey) ??
-			crHandles[0];
-		const primaryDelta = this.computeCornerRadiusDelta(
-			state,
-			worldSegs,
-			primary,
-			screenX,
-			screenY,
-			zoom,
-			viewport,
-			canvasWidth,
-			canvasHeight,
-		);
-		if (primaryDelta === null) return newSegments as PathSegment[];
-
-		// Apply same delta to all selected corner-radius handles
 		for (const handle of crHandles) {
 			const key = this.getHandleKey(handle);
 			const startRadius = state.startRadii.get(key) ?? 0;
-			const newRadius = Math.max(0, startRadius + primaryDelta);
+			const newRadius = Math.max(0, startRadius + delta);
 
 			const frame = this.getCornerFrame(worldSegs, handle.segmentIndex);
 			if (!frame) continue;
@@ -3541,21 +3531,22 @@ export class PathEditTool implements Tool {
 	}
 
 	/**
-	 * Compute the corner radius delta for a single handle by projecting
-	 * the screen-space drag movement onto the inner bisector at the vertex.
+	 * Compute the corner radius delta by projecting the screen-space drag
+	 * movement onto the inner bisector at the clicked handle's vertex.
 	 * Returns the delta from startRadius, or null if computation fails.
 	 */
 	private computeCornerRadiusDelta(
 		state: Extract<DragState, { mode: "cornerRadiusDrag" }>,
-		worldSegs: WorldBezierSegment[],
-		handle: ControlPointHandle,
 		screenX: number,
 		screenY: number,
-		_zoom: number,
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
 	): number | null {
+		const primary = this.getPrimaryCornerHandle(state);
+		if (!primary) return null;
+		const { handle, worldSegs } = primary;
+
 		const frame = this.getCornerFrame(worldSegs, handle.segmentIndex);
 		if (!frame) return null;
 		const { vertex, bisector } = frame;
@@ -3602,55 +3593,79 @@ export class PathEditTool implements Tool {
 	}
 
 	/**
-	 * Update cornerSuperellipseK for dragged corner-superellipse-k handles.
-	 * Pointer projected onto the inner bisector maps directly to k value:
-	 * at kMaxDist from vertex → k=2 (circular); at kMinDist → k=10 (squircle).
+	 * Apply the drag's k delta to this path's selected
+	 * corner-superellipse-k handles.
 	 */
 	private handleSuperellipseKDrag(
 		state: Extract<DragState, { mode: "superellipseKDrag" }>,
 		path: Path,
 		handles: ControlPointHandle[],
-		worldX: number,
-		worldY: number,
-		zoom: number,
+		delta: number,
 	): PathSegment[] {
 		const newSegments = path.segments.map((seg) => ({ ...seg }));
 		const kHandles = handles.filter(
 			(h) => h.pointType === "corner-superellipse-k",
 		);
-		if (kHandles.length === 0) return newSegments as PathSegment[];
+
+		for (const handle of kHandles) {
+			const key = this.getHandleKey(handle);
+			const startK = state.startSuperellipseKs.get(key) ?? 2;
+			const newK = Math.min(10, Math.max(-1, startK + delta));
+			(newSegments[handle.segmentIndex] as PathSegment).cornerSuperellipseN =
+				newK;
+		}
+
+		return newSegments as PathSegment[];
+	}
+
+	/**
+	 * Compute the k delta from the clicked handle: the pointer projected onto
+	 * its inner bisector maps to a k value, measured against its start k.
+	 */
+	private computeSuperellipseKDelta(
+		state: Extract<DragState, { mode: "superellipseKDrag" }>,
+		worldX: number,
+		worldY: number,
+		zoom: number,
+	): number | null {
+		const primary = this.getPrimaryCornerHandle(state);
+		if (!primary) return null;
+		const { handle, path, worldSegs } = primary;
+
+		const newK = this.computeSuperellipseK(
+			worldSegs,
+			path.segments,
+			handle,
+			worldX,
+			worldY,
+			zoom,
+		);
+		if (newK === null) return null;
+		return (
+			newK - (state.startSuperellipseKs.get(this.getHandleKey(handle)) ?? 2)
+		);
+	}
+
+	/**
+	 * The clicked handle a corner drag measures from, with its path's world
+	 * segments. Null when the click deselected it, so the drag changes nothing.
+	 */
+	private getPrimaryCornerHandle(state: DraggingStateBase): {
+		handle: ControlPointHandle;
+		path: Path;
+		worldSegs: WorldBezierSegment[];
+	} | null {
+		const handle = state.handles.get(state.primaryHandleKey);
+		if (!handle) return null;
+		const path = this.selectedPaths.get(handle.pathId);
+		if (!path) return null;
 
 		// Use world-space segments for bisector calculation (consistent with extractControlPoints)
 		const worldSegs = getWorldSegments(
 			path,
 			this.pathAncestorTransforms.get(path.id) ?? undefined,
 		);
-
-		const primary =
-			kHandles.find((h) => this.getHandleKey(h) === state.primaryHandleKey) ??
-			kHandles[0];
-		const primaryKey = this.getHandleKey(primary);
-		const primaryStartK = state.startSuperellipseKs.get(primaryKey) ?? 2;
-		const primaryNewK = this.computeSuperellipseK(
-			worldSegs,
-			newSegments,
-			primary,
-			worldX,
-			worldY,
-			zoom,
-		);
-		if (primaryNewK === null) return newSegments as PathSegment[];
-		const primaryDelta = primaryNewK - primaryStartK;
-
-		for (const handle of kHandles) {
-			const key = this.getHandleKey(handle);
-			const startK = state.startSuperellipseKs.get(key) ?? 2;
-			const newK = Math.min(10, Math.max(-1, startK + primaryDelta));
-			(newSegments[handle.segmentIndex] as PathSegment).cornerSuperellipseN =
-				newK;
-		}
-
-		return newSegments as PathSegment[];
+		return { handle, path, worldSegs };
 	}
 
 	/**
