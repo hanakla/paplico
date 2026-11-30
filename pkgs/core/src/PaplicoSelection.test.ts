@@ -237,6 +237,55 @@ describe("PaplicoSelection: selecting one element", () => {
 	});
 });
 
+describe("PaplicoSelection: selecting an element at any depth", () => {
+	it("should enter the group holding a child and select the child", () => {
+		const { selection, store } = setupDocument();
+
+		selection.selectElementInScope("child");
+
+		expect(scopeIds(store)).toEqual(["group"]);
+		expect(store.selectedElementIds).toEqual(["child"]);
+	});
+
+	it("should leave the editing scope to select a top-level element", () => {
+		const { selection, store } = setupDocument();
+		selection.enterEditingScope("group");
+
+		selection.selectElementInScope("a1");
+
+		expect(scopeIds(store)).toEqual([]);
+		expect(store.selectedElementIds).toEqual(["a1"]);
+	});
+
+	it("should keep the layer scope an editing session opened", () => {
+		const { selection, store } = setupDocument();
+		store.editingScopeStack = [{ kind: "layer", id: "layer-a" }];
+
+		selection.selectElementInScope("child");
+
+		expect(scopeIds(store)).toEqual(["layer-a", "group"]);
+	});
+
+	it("should leave the scope alone for an element that is gone", () => {
+		const { selection, store } = setupDocument();
+		selection.enterEditingScope("group");
+
+		selection.selectElementInScope("deleted");
+
+		expect(scopeIds(store)).toEqual(["group"]);
+	});
+
+	it("should enter the group on another layer than the current one", () => {
+		const { selection, store } = setupDocument();
+		store.currentLayerId = "layer-b";
+
+		selection.selectElementInScope("child");
+
+		expect(store.currentLayerId).toBe("layer-a");
+		expect(scopeIds(store)).toEqual(["group"]);
+	});
+});
+
 /** `session-*` ids stand for layer scopes a session owns: closing one pops
  *  its own entry, exactly as the real sessions' teardown does. */
 function setup(stack: string[]) {

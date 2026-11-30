@@ -74,6 +74,7 @@ export function createMockToolContext(
 		getObjects: vi.fn(() => ({})),
 
 		elementSelect: vi.fn(),
+		elementSelectInScope: vi.fn(),
 		elementToggleSelect: vi.fn(),
 		elementsMove: vi.fn(),
 		elementsResize: vi.fn(),
@@ -89,6 +90,7 @@ export function createMockToolContext(
 		findElementAtPoint: vi.fn(() => null),
 		findLeafElementAtPoint: vi.fn(() => null),
 		findPaintedElementsAtPoint: vi.fn(() => []),
+		findSelectableElementsAtPoint: vi.fn(() => []),
 		findRepeatInstanceAtPoint: vi.fn(() => null),
 		findElementsInRect: vi.fn(() => []),
 		enterEditingScope: vi.fn(),

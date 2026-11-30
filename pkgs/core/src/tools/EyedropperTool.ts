@@ -11,6 +11,7 @@ import {
 import { screenToWorld } from "../utils/geometry/space/coordinates";
 import {
 	dragStartThresholdScreenPx,
+	elementCandidatesSession,
 	LONG_PRESS_MS,
 	type PointerEventData,
 	type Tool,
@@ -36,6 +37,7 @@ export class EyedropperTool implements Tool {
 
 	private context: ToolContext;
 	private callbacks: EyedropperToolCallbacks;
+	private candidatesOpen = false;
 	/** Primary-button press waiting to become a click or a long press. */
 	private press: {
 		world: { x: number; y: number };
@@ -130,6 +132,17 @@ export class EyedropperTool implements Tool {
 		if (element) this.pickElement(element);
 	}
 
+	public onKeyDown(
+		event: KeyboardEvent,
+		_viewport: Viewport,
+		_canvasWidth: number,
+		_canvasHeight: number,
+	): boolean {
+		if (event.code !== "Escape" || !this.candidatesOpen) return false;
+		this.closeCandidates();
+		return true;
+	}
+
 	public getCursor(): string {
 		return "crosshair";
 	}
@@ -145,17 +158,12 @@ export class EyedropperTool implements Tool {
 			return;
 		}
 
-		this.context.uiSetToolSession({
-			type: "eyedropper-candidates",
-			point: world,
-			candidates: hits.map((hit) => ({
-				elementId: hit.element.id,
-				depth: hit.depth,
-			})),
-		});
+		this.candidatesOpen = true;
+		this.context.uiSetToolSession(elementCandidatesSession(world, hits));
 	}
 
 	private closeCandidates(): void {
+		this.candidatesOpen = false;
 		this.context.uiSetToolSession(null);
 	}
 

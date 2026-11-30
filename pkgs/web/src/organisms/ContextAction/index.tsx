@@ -31,7 +31,7 @@ import { AdjustColorAction } from "./AdjustColorAction";
 import { CharTouchAdjustControls } from "./CharTouchControls";
 import { ContextActionsBar } from "./ContextActionsBar";
 import { ElementActions } from "./ElementActions";
-import { EyedropperCandidateActions } from "./EyedropperCandidateActions";
+import { ElementCandidateActions } from "./ElementCandidateActions";
 import { GradientStopActions } from "./GradientStopActions";
 import { GradientTargetFillActions } from "./GradientTargetFillActions";
 import { MoreActionsMenu } from "./MoreActionsMenu";
@@ -258,10 +258,10 @@ function ContextActionsOverlayInner({
 		editAnchorRef.current = null;
 	}
 
-	// Eyedropper candidates: a pick list of their own at the pressed point,
+	// Element candidates: a pick list of their own at the pressed point,
 	// with or without a selection.
 	const toolSession = snap.toolSession;
-	if (toolSession?.type === "eyedropper-candidates") {
+	if (toolSession?.type === "element-candidates") {
 		const pressed = worldToScreen(
 			toolSession.point.x,
 			toolSession.point.y,
@@ -273,7 +273,7 @@ function ContextActionsOverlayInner({
 		// from covering the first row.
 		return (
 			<ContextActionsBar anchor={{ x: pressed.x, y: pressed.y - 16 }}>
-				<EyedropperCandidateActions candidates={toolSession.candidates} />
+				<ElementCandidateActions candidates={toolSession.candidates} />
 			</ContextActionsBar>
 		);
 	}

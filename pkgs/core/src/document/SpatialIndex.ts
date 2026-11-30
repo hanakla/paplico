@@ -151,9 +151,19 @@ export interface SnapResult {
 	snapLines: SnapLine[];
 }
 
-export interface PaintedHit {
+/** An element found at a point, with `depth` counting the listed containers above it. */
+export interface ElementHit {
 	element: AnyArtObject;
 	depth: number;
+}
+
+/** Which elements a point query lists besides leaves. */
+interface HitListingRule {
+	/** Whether a container is listed ahead of its children. */
+	listsContainer: (container: AnyArtObject) => boolean;
+	listsGuides: boolean;
+	/** Whether the shape a clip group clips with is listed; it is never painted. */
+	listsClipShapes: boolean;
 }
 
 const WORLD_BOUNDS: BoundingBox = {
@@ -1572,18 +1582,58 @@ export class SpatialIndex {
 		x: number,
 		y: number,
 		tolerance = 5,
-	): PaintedHit[] {
+	): ElementHit[] {
+		return this.collectHitsAtPoint(layerId, x, y, tolerance, {
+			listsContainer: (container) =>
+				localAppearances(container.filters).some(
+					(f) => f.processor !== "content",
+				),
+			listsGuides: false,
+			listsClipShapes: false,
+		});
+	}
+
+	/**
+	 * List every element the select tool can pick at a point, front to back.
+	 * Every container is listed ahead of its children, and a guide is listed
+	 * like artwork. `depth` counts the containers above a hit. While an
+	 * editing session holds a layer scope, only that layer is listed.
+	 */
+	public findSelectableElementsAtPoint(
+		layerId: string,
+		x: number,
+		y: number,
+		tolerance = 5,
+	): ElementHit[] {
+		const sessionLayerId = this.store.editingScopeStack.findLast(
+			(scope) => scope.kind === "layer",
+		)?.id;
+		if (sessionLayerId && sessionLayerId !== layerId) return [];
+		return this.collectHitsAtPoint(layerId, x, y, tolerance, {
+			listsContainer: () => true,
+			listsGuides: true,
+			listsClipShapes: true,
+		}).filter((hit) => !this.isElementLocked(hit.element.id));
+	}
+
+	private collectHitsAtPoint(
+		layerId: string,
+		x: number,
+		y: number,
+		tolerance: number,
+		rule: HitListingRule,
+	): ElementHit[] {
 		const layer = this.store.document.layers.find((l) => l.id === layerId);
 		if (!layer) return [];
 
-		const hits: PaintedHit[] = [];
+		const hits: ElementHit[] = [];
 		for (let i = layer.elementIds.length - 1; i >= 0; i--) {
 			const element = this.store.document.objects[layer.elementIds[i]];
 			if (
 				!element ||
 				!isElementVisible(element) ||
 				this.isElementLocked(element.id) ||
-				this.isGuide(element)
+				(!rule.listsGuides && this.isGuide(element))
 			)
 				continue;
 			if (
@@ -1602,13 +1652,14 @@ export class SpatialIndex {
 				asLocalCoord(x),
 				asLocalCoord(y),
 			);
-			this.collectPaintedHits(
+			this.collectHits(
 				element,
 				local.x,
 				local.y,
 				tolerance,
 				this.collectInheritedPreFilters(element.id),
 				0,
+				rule,
 				hits,
 			);
 		}
@@ -2105,14 +2156,15 @@ export class SpatialIndex {
 	 * the point (given in the element's own local space) to `hits`, front to
 	 * back. Descends into containers the same way findLeafInContainer does.
 	 */
-	private collectPaintedHits(
+	private collectHits(
 		element: AnyArtObject,
 		x: LocalCoord,
 		y: LocalCoord,
 		tolerance: number,
 		inheritedPreFilters: readonly Filter[],
 		depth: number,
-		hits: PaintedHit[],
+		rule: HitListingRule,
+		hits: ElementHit[],
 	): void {
 		const childIds =
 			isMesh(element) || isRepeat(element)
@@ -2123,12 +2175,10 @@ export class SpatialIndex {
 			return;
 		}
 
-		const hasOwnAppearance = localAppearances(element.filters).some(
-			(f) => f.processor !== "content",
-		);
+		const listed = rule.listsContainer(element);
 		const hitCountBefore = hits.length;
-		if (hasOwnAppearance) hits.push({ element, depth });
-		const childDepth = hasOwnAppearance ? depth + 1 : depth;
+		if (listed) hits.push({ element, depth });
+		const childDepth = listed ? depth + 1 : depth;
 
 		const clipPathId = isGroup(element) ? element.clipPathId : null;
 		const childPreFilters = this.getChildPreFilters(
@@ -2139,22 +2189,23 @@ export class SpatialIndex {
 			const child = this.store.document.objects[childIds[i]];
 			if (
 				!child ||
-				child.id === clipPathId ||
+				(!rule.listsClipShapes && child.id === clipPathId) ||
 				!isElementVisible(child) ||
-				child.isGuide
+				(!rule.listsGuides && child.isGuide)
 			)
 				continue;
 			if (!this.isPointOnElement(child, x, y, tolerance, childPreFilters))
 				continue;
 
 			const local = this.toElementLocal(child, x, y);
-			this.collectPaintedHits(
+			this.collectHits(
 				child,
 				local.x,
 				local.y,
 				tolerance,
 				childPreFilters,
 				childDepth,
+				rule,
 				hits,
 			);
 		}

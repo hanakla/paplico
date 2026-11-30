@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createIdentityTransform,
 	createRepeatObject,
@@ -46,6 +46,7 @@ import {
 import { getWorldSegments } from "../utils/geometry/space/worldSegments";
 import { SelectTool } from "./SelectTool";
 import { createDefaultTextStyle } from "./TextTool";
+import { LONG_PRESS_MS } from "./Tool";
 import type { ToolContextOptions } from "./ToolContext";
 
 describe("SelectTool", () => {
@@ -1616,6 +1617,198 @@ describe("SelectTool hover outline", () => {
 		);
 
 		expect(context.uiSetHoveredElement.mock.calls.at(-1)?.[0]).toBeNull();
+	});
+});
+
+describe("SelectTool long press candidates", () => {
+	const layer: Layer = {
+		id: "layer-1",
+		name: "Layer 1",
+		visible: true,
+		locked: false,
+		opacity: 1,
+		blendMode: "normal",
+		elementIds: ["front", "back"],
+	};
+	const element = (id: string): AnyArtObject => ({
+		id,
+		type: "path",
+		segments: [],
+		opacity: 1,
+		blendMode: "normal",
+		transform: createIdentityTransform(),
+	});
+	const front = element("front");
+	const back = element("back");
+
+	let context: ReturnType<typeof createMockToolContext>;
+	let tool: SelectTool;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		context = createMockToolContext({
+			getCurrentLayer: () => layer,
+			findElementAtPoint: () => front,
+			findSelectableElementsAtPoint: vi.fn(() => [
+				{ element: front, depth: 0 },
+				{ element: back, depth: 1 },
+			]),
+		});
+		tool = new SelectTool(context);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("should list the elements under a press that stays put", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+
+		expect(context.uiSetToolSession.mock.calls.at(-1)?.[0]).toEqual({
+			type: "element-candidates",
+			point: { x: 0, y: 0 },
+			candidates: [
+				{ elementId: "front", depth: 0 },
+				{ elementId: "back", depth: 1 },
+			],
+		});
+	});
+
+	it("should not move the selection while the press slides onto the list", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+		tool.onPointerMove(
+			ev(400, 250),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerUp(
+			ev(400, 250),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(context.elementsMove).not.toHaveBeenCalled();
+		expect(context.elementSelectInScope).not.toHaveBeenCalled();
+	});
+
+	it("should stay a drag when the press moves before the delay", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(420, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+
+		expect(context.findSelectableElementsAtPoint).not.toHaveBeenCalled();
+	});
+
+	it("should list nothing when no element is under the press", () => {
+		context.findSelectableElementsAtPoint.mockReturnValue([]);
+
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+
+		expect(
+			context.uiSetToolSession.mock.calls.some((call) => call[0] !== null),
+		).toBe(false);
+	});
+
+	it("should select the chosen candidate and close the list", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+		tool.onPointerUp(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		tool.pickCandidate("back");
+
+		expect(context.elementSelectInScope.mock.calls[0][0]).toBe("back");
+		expect(context.uiSetToolSession.mock.calls.at(-1)?.[0]).toBeNull();
+	});
+
+	it("should not list anything for a press that adds with Shift", () => {
+		tool.onPointerDown(
+			ev(400, 300, { shiftKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+
+		expect(context.findSelectableElementsAtPoint).not.toHaveBeenCalled();
+	});
+
+	it("should close the list on Escape", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+		tool.onPointerUp(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		const handled = tool.onKeyDown(
+			new KeyboardEvent("keydown", { code: "Escape" }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(handled).toBe(true);
+		expect(context.uiSetToolSession.mock.calls.at(-1)?.[0]).toBeNull();
+	});
+
+	it("should drop a pending long press on cancel", () => {
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onCancel();
+		vi.advanceTimersByTime(LONG_PRESS_MS);
+
+		expect(context.findSelectableElementsAtPoint).not.toHaveBeenCalled();
 	});
 });
 

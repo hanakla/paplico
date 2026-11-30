@@ -1616,6 +1616,93 @@ describe("SpatialIndex", () => {
 		});
 	});
 
+	describe("findSelectableElementsAtPoint", () => {
+		const listed = (idx: SpatialIndex, x: number, y: number) =>
+			idx
+				.findSelectableElementsAtPoint("layer-1", x, y)
+				.map((hit) => [hit.element.id, hit.depth]);
+
+		it("should list a group without its own appearance ahead of its children", () => {
+			const back = makeImage("back", 0, 0, 100, 100);
+			const front = makeImage("front", 0, 0, 40, 40);
+			const group = makeGroup("group-1", ["back", "front"]);
+			const layer = makeLayer("layer-1", ["group-1"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], { "group-1": group, back, front }),
+			);
+			idx.rebuildAllIndices();
+
+			expect(listed(idx, 0, 0)).toEqual([
+				["group-1", 0],
+				["front", 1],
+				["back", 1],
+			]);
+		});
+
+		it("should list a guide like artwork", () => {
+			const back = makeImage("back", 0, 0, 100, 100);
+			const guide = { ...makeImage("guide", 0, 0, 40, 40), isGuide: true };
+			const layer = makeLayer("layer-1", ["back", "guide"]);
+			const idx = new SpatialIndex(makeStore([layer], { back, guide }));
+			idx.rebuildAllIndices();
+
+			expect(listed(idx, 20, 0)).toEqual([
+				["guide", 0],
+				["back", 0],
+			]);
+		});
+
+		it("should list the clip shape of a clip group", () => {
+			const clipShape = makeImage("clip-shape", 0, 0, 100, 100);
+			const child = makeImage("child-1", 0, 0, 400, 400);
+			const clipGroup = makeGroup("clip-1", ["child-1", "clip-shape"], {
+				clipPathId: "clip-shape",
+			});
+			const layer = makeLayer("layer-1", ["clip-1"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], {
+					"clip-1": clipGroup,
+					"clip-shape": clipShape,
+					"child-1": child,
+				}),
+			);
+			idx.rebuildAllIndices();
+
+			expect(listed(idx, 0, 0)).toEqual([
+				["clip-1", 0],
+				["clip-shape", 1],
+				["child-1", 1],
+			]);
+		});
+
+		it("should list nothing outside the layer an editing session holds", () => {
+			const shown = makeImage("shown", 0, 0, 100, 100);
+			const layer = makeLayer("layer-1", ["shown"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], { shown }, [{ kind: "layer", id: "session-layer" }]),
+			);
+			idx.rebuildAllIndices();
+
+			expect(listed(idx, 0, 0)).toEqual([]);
+		});
+
+		it("should leave out a locked child", () => {
+			const locked = makeImage("locked", 0, 0, 100, 100, { locked: true });
+			const shown = makeImage("shown", 0, 0, 100, 100);
+			const group = makeGroup("group-1", ["shown", "locked"]);
+			const layer = makeLayer("layer-1", ["group-1"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], { "group-1": group, locked, shown }),
+			);
+			idx.rebuildAllIndices();
+
+			expect(listed(idx, 0, 0)).toEqual([
+				["group-1", 0],
+				["shown", 1],
+			]);
+		});
+	});
+
 	describe("blend intermediate hit-testing", () => {
 		const filledSquareAt = (id: string, cx: number): Path => {
 			const base = makeClosedPath(id);

@@ -71,6 +71,34 @@ export class PaplicoSelection {
 	}
 
 	/**
+	 * Select an element at any depth. The editing scope moves onto the
+	 * containers holding it, so the select tool treats it as the editable
+	 * level, as if the user had double-clicked down to it. A layer scope an
+	 * editing session opened stays open.
+	 */
+	public selectElementInScope(elementId: string): void {
+		if (!this.store.document.objects[elementId]) return;
+		// Entering a scope works on the current layer, so it has to be the
+		// element's layer first.
+		this.followLayerOf([elementId]);
+		const stack = this.store.editingScopeStack;
+		const sessionLength =
+			stack.findLastIndex((scope) => scope.kind === "layer") + 1;
+		const scopeIds = [
+			...stack.slice(0, sessionLength).map((scope) => scope.id),
+			...this.getAncestorIds(elementId).toReversed(),
+		];
+		const mismatchAt = stack.findIndex((scope, i) => scope.id !== scopeIds[i]);
+		const keptLength = mismatchAt < 0 ? stack.length : mismatchAt;
+		if (keptLength === 0) this.exitEditingScope();
+		else this.navigateToScopeLevel(stack[keptLength - 1].id);
+		for (const scopeId of scopeIds.slice(keptLength)) {
+			this.enterEditingScope(scopeId);
+		}
+		this.selectElement(elementId);
+	}
+
+	/**
 	 * Mark one member of the current multi-selection as the key object (the
 	 * alignment reference). Ignored unless the id is part of the selection.
 	 * Pass null to clear.

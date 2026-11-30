@@ -67,7 +67,7 @@ describe("EyedropperTool", () => {
 
 			const session = ctx.uiSetToolSession.mock.calls.at(-1)?.[0];
 			expect(session).toMatchObject({
-				type: "eyedropper-candidates",
+				type: "element-candidates",
 				point: { x: 0, y: 0 },
 				candidates: [
 					{ elementId: "front", depth: 0 },
@@ -86,7 +86,7 @@ describe("EyedropperTool", () => {
 			vi.advanceTimersByTime(LONG_PRESS_MS);
 
 			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toMatchObject({
-				type: "eyedropper-candidates",
+				type: "element-candidates",
 				candidates: [{ elementId: "front", depth: 0 }],
 			});
 			expect(callbacks.onPick).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("EyedropperTool", () => {
 			press(tool, 400, 300, 2);
 
 			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toMatchObject({
-				type: "eyedropper-candidates",
+				type: "element-candidates",
 			});
 			expect(callbacks.onPick).not.toHaveBeenCalled();
 		});
@@ -126,7 +126,7 @@ describe("EyedropperTool", () => {
 			press(tool, 400, 300, 2);
 
 			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toMatchObject({
-				type: "eyedropper-candidates",
+				type: "element-candidates",
 				candidates: [{ elementId: "front", depth: 0 }],
 			});
 			expect(callbacks.onPick).not.toHaveBeenCalled();
@@ -151,6 +151,33 @@ describe("EyedropperTool", () => {
 
 			expect(pickedFillRed(callbacks)).toBe(0.5);
 			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toBeNull();
+		});
+	});
+
+	describe("Escape", () => {
+		it("should close the list", () => {
+			press(tool, 400, 300, 2);
+
+			const handled = tool.onKeyDown(
+				new KeyboardEvent("keydown", { code: "Escape" }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(handled).toBe(true);
+			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toBeNull();
+		});
+
+		it("should leave Escape to others while no list is open", () => {
+			const handled = tool.onKeyDown(
+				new KeyboardEvent("keydown", { code: "Escape" }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(handled).toBe(false);
 		});
 	});
 

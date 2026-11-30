@@ -1,3 +1,5 @@
+import type { ElementHit } from "../document/SpatialIndex";
+import type { ToolSession } from "../renderer/types";
 import type { Viewport } from "../schema";
 
 /**
@@ -12,6 +14,21 @@ export function dragStartThresholdScreenPx(
 
 /** How long a press must be held before a tool treats it as a long press. */
 export const LONG_PRESS_MS = 400;
+
+/** The tool session that lists the elements under a long press for the user to choose one. */
+export function elementCandidatesSession(
+	point: { x: number; y: number },
+	hits: readonly ElementHit[],
+): ToolSession {
+	return {
+		type: "element-candidates",
+		point,
+		candidates: hits.map((hit) => ({
+			elementId: hit.element.id,
+			depth: hit.depth,
+		})),
+	};
+}
 
 /** Every field of a coalesced sample; a new field must be listed here to be compared. */
 const COALESCED_SAMPLE_KEYS = Object.keys({

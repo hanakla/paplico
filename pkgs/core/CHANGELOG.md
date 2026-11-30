@@ -9,8 +9,12 @@
   - 3D scene tool: `Scene3DTool.frameSelectedNode()` and `frameScene()` aim the camera at the selected node or the whole scene and move it to the distance where they fit.
   - 3D scene tool: holding Shift during an orbit in the scene editor snaps the view to the nearest of the front, back, side, top and bottom views.
   - Double-clicking a copy of a repeat with the select tool edits the repeat's objects on that copy, and every copy follows. Double-clicking another copy moves editing onto it.
+  - A long press with the select tool lists every element under it, each group ahead of its children, in `toolSession` as `type: "element-candidates"`. `Paplico.pickElementCandidate` selects the chosen element and enters the groups that hold it.
+  - Escape closes the candidate list of the select tool and the eyedropper.
 - **Elements**
   - `Group.isolated` keeps the blend modes of a group's children from what is under the group.
+- **Document**
+  - `PaplicoSelection.selectElementInScope` selects an element at any depth and moves the editing scope onto the groups that hold it.
 - **Filters**
   - The `scribble` filter replaces a filled shape with a zig-zag hatching across its area, drawn with the shape's fill. On a stroke, it hatches the band the stroke covers and paints it with the stroke's color. It is ported from VectorCraft under the MIT License.
   - The `frost-glass` filter can round the element's edge into a lens. `bevel` sets the width of the rounded edge, `refraction` how far the backdrop bends there, `aberration` how far its colors split, and `highlight` how bright the edge shines.
@@ -30,6 +34,9 @@
   - `YjsProvider.groupElements` accepts a layer or group ID as its first argument. `groupElementsInGroup` is removed. Use `groupElements` instead.
   - `RendererState.editingScopeStack` holds `EditingScope` entries instead of IDs. Read an entry's ID from `id`, and whether it is an element, a layer or a repeat copy from `kind`.
   - `ToolContext.textCharTouchCommit` takes a second argument, `{ newUndoStep }`. Pass `true` to keep the commit out of the open undo step.
+  - The `"eyedropper-candidates"` tool session is renamed to `"element-candidates"`.
+  - `Paplico.eyedropperPickCandidate` is removed. Use `pickElementCandidate` instead.
+  - `ToolContext` requires `elementSelectInScope` and `findSelectableElementsAtPoint`.
 - **Tools**
   - 3D scene tool: an orbit turns around the selected node instead of the camera's target.
   - Text tool touch type: dragging a corner handle stretches the selected characters' width and height apart with `CharOverride.scaleX` and `scaleY` instead of scaling their size. Shift+drag scales their size. `getCharTouchSelection()` and `setCharTouchValues()` read and write the two values.

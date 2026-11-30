@@ -1,5 +1,5 @@
 import type { Font } from "@cantoo/fontkit";
-import type { PaintedHit, SnapResult } from "../document/SpatialIndex";
+import type { ElementHit, SnapResult } from "../document/SpatialIndex";
 import type { PaplicoCommands } from "../PaplicoCommands";
 import type { DirtyReason } from "../renderer/RenderScheduler";
 import type { ToolSession } from "../renderer/types";
@@ -82,6 +82,8 @@ export type ToolContextOptions = {
 	getObjects: () => Record<string, AnyArtObject>;
 
 	elementSelect: (elementId: string, bounds: BoundingBox) => void;
+	/** Select an element at any depth, moving the editing scope to the containers holding it. */
+	elementSelectInScope: (elementId: string) => void;
 	elementToggleSelect: (elementId: string, bounds: BoundingBox) => void;
 	elementsMove: (elementIds: string[], deltaX: number, deltaY: number) => void;
 	elementsResize: (
@@ -129,7 +131,13 @@ export type ToolContextOptions = {
 	/** Frontmost painted element at a point, not promoted to its container. */
 	findLeafElementAtPoint: (x: number, y: number) => AnyArtObject | null;
 	/** Every element painted at a point across the pickable layers, front to back. */
-	findPaintedElementsAtPoint: (x: number, y: number) => PaintedHit[];
+	findPaintedElementsAtPoint: (x: number, y: number) => ElementHit[];
+	/** Every element the select tool can pick at a point across the pickable layers, front to back. */
+	findSelectableElementsAtPoint: (
+		x: number,
+		y: number,
+		tolerance: number,
+	) => ElementHit[];
 	/** Index of the frontmost copy of a repeat drawn at a world point, or null. */
 	findRepeatInstanceAtPoint: (
 		repeatId: string,

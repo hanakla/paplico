@@ -90,6 +90,8 @@ import {
 } from "./resizeHandleHelper";
 import {
 	dragStartThresholdScreenPx,
+	elementCandidatesSession,
+	LONG_PRESS_MS,
 	type PointerEventData,
 	type Tool,
 } from "./Tool";
@@ -106,6 +108,8 @@ type ResizeEdgeSnap = {
 
 type DragState =
 	| { mode: "idle" }
+	/** A long press listed the elements under it; the press does nothing more. */
+	| { mode: "candidates" }
 	| {
 			mode: "pending";
 			hitElement: { id: string; bounds: WorldBBox } | null;
@@ -210,6 +214,9 @@ export class SelectTool implements Tool {
 	private altKey = false;
 	/** Drag start threshold of the current press, from its pointer type */
 	private dragStartThresholdPx = 0;
+	/** Fires when a press that has not moved becomes a long press. */
+	private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+	private candidatesOpen = false;
 	private lastWorldX = 0;
 	private lastWorldY = 0;
 	private lastViewport: Viewport | null = null;
@@ -228,6 +235,8 @@ export class SelectTool implements Tool {
 		this.altKey = event.altKey;
 		this.dragStartThresholdPx = dragStartThresholdScreenPx(event.pointerType);
 		this.context.uiSetHoveredElement(null);
+		this.cancelLongPress();
+		this.closeCandidates();
 
 		const world = screenToWorld(
 			event.x,
@@ -355,6 +364,20 @@ export class SelectTool implements Tool {
 				dragStartY: worldY,
 			};
 		}
+
+		// Shift adds to the selection, and a pick would replace it.
+		if (event.shiftKey) return;
+		this.longPressTimer = setTimeout(
+			() => this.openCandidates(world, tolerance),
+			LONG_PRESS_MS,
+		);
+	}
+
+	/** Select a candidate listed by openCandidates and close the list. */
+	public pickCandidate(elementId: string): void {
+		this.closeCandidates();
+		this.context.elementSelectInScope(elementId);
+		this.refreshUI();
 	}
 
 	public refreshUI(): void {
@@ -829,6 +852,7 @@ export class SelectTool implements Tool {
 				this.dragStartThresholdPx
 			)
 				return;
+			this.cancelLongPress();
 
 			const selectedIds = this.context.getSelectedElementIds();
 			if (
@@ -1240,6 +1264,7 @@ export class SelectTool implements Tool {
 		);
 		const worldX = world.x;
 		const worldY = world.y;
+		this.cancelLongPress();
 
 		const ds = this.dragState;
 		switch (ds.mode) {
@@ -1431,6 +1456,8 @@ export class SelectTool implements Tool {
 	}
 
 	public onCancel(): void {
+		this.cancelLongPress();
+		this.closeCandidates();
 		this.dragState = { mode: "idle" };
 		this.updateSnapLineOverlay([]);
 		this.updateMarqueeOverlay(null);
@@ -1641,6 +1668,11 @@ export class SelectTool implements Tool {
 		_canvasWidth: number,
 		_canvasHeight: number,
 	): boolean {
+		if (event.code === "Escape" && this.candidatesOpen) {
+			this.closeCandidates();
+			return true;
+		}
+
 		const selectedIds = this.context.getSelectedElementIds();
 		if (selectedIds.length === 0) return false;
 		if (this.dragState.mode !== "idle") return false;
@@ -1722,6 +1754,38 @@ export class SelectTool implements Tool {
 			return "grab";
 		}
 		return "default";
+	}
+
+	/**
+	 * List every element under a press that stayed put, so the user can choose
+	 * one buried under others.
+	 */
+	private openCandidates(
+		world: { x: number; y: number },
+		tolerance: number,
+	): void {
+		this.longPressTimer = null;
+		if (this.dragState.mode !== "pending") return;
+		const hits = this.context.findSelectableElementsAtPoint(
+			world.x,
+			world.y,
+			tolerance,
+		);
+		if (hits.length === 0) return;
+
+		this.dragState = { mode: "candidates" };
+		this.candidatesOpen = true;
+		this.context.uiSetToolSession(elementCandidatesSession(world, hits));
+	}
+
+	private closeCandidates(): void {
+		this.candidatesOpen = false;
+		this.context.uiSetToolSession(null);
+	}
+
+	private cancelLongPress(): void {
+		if (this.longPressTimer) clearTimeout(this.longPressTimer);
+		this.longPressTimer = null;
 	}
 
 	private calculateTolerance(viewport: Viewport, minScreenPx = 2): number {

@@ -45,8 +45,11 @@ export type ToolSession =
 			handleCount: number;
 	  }
 	| {
-			/** Eyedropper pick candidates listed by a long press or right click. */
-			type: "eyedropper-candidates";
+			/**
+			 * Elements under a long press of the select tool or eyedropper, or a
+			 * right click of the eyedropper, for the user to choose one.
+			 */
+			type: "element-candidates";
 			/** World position the candidates were collected at. */
 			point: { x: number; y: number };
 			candidates: { elementId: string; depth: number }[];

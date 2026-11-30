@@ -1384,6 +1384,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.markDirty("document");
 	}
 
+	/** Apply one of the element candidates listed in the tool session. */
+	public pickElementCandidate(elementId: string): void {
+		if (this.tool instanceof EyedropperTool || this.tool instanceof SelectTool)
+			this.tool.pickCandidate(elementId);
+	}
+
 	// ===== Gradient tool =====
 
 	/**
@@ -1391,11 +1397,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 * gradient tool, then clear the stop selection and rebuild the handle
 	 * overlay. Returns true when a stop was removed.
 	 */
-	/** Apply one of the eyedropper candidates listed in the tool session. */
-	public eyedropperPickCandidate(elementId: string): void {
-		if (this.tool instanceof EyedropperTool) this.tool.pickCandidate(elementId);
-	}
-
 	public gradientDeleteSelectedStop(): boolean {
 		if (!this.commands.deleteSelectedGradientStop()) return false;
 		if (this.tool instanceof GradientTool) {
@@ -2686,6 +2687,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return null;
 	}
 
+	/** Concatenate `find` over the visible, unlocked layers, topmost first. */
+	private flatMapPickableLayers<T>(find: (layerId: string) => T[]): T[] {
+		return this.rendererStore.document.layers
+			.filter((layer) => layer.visible && !layer.locked)
+			.toReversed()
+			.flatMap((layer) => find(layer.id));
+	}
+
 	private createToolContext(): ToolContext {
 		return new ToolContext({
 			textToolController: this.textToolController,
@@ -2738,6 +2747,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 			elementSelect: (id, bounds) => {
 				this.selection.selectElement(id, bounds);
+			},
+			elementSelectInScope: (id) => {
+				this.selection.selectElementInScope(id);
 			},
 			elementToggleSelect: (id, bounds) =>
 				this.selection.toggleElement(id, bounds),
@@ -2813,12 +2825,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.spatialIndex.findLeafElementAtPoint(layerId, x, y),
 				),
 			findPaintedElementsAtPoint: (x, y) =>
-				this.rendererStore.document.layers
-					.filter((layer) => layer.visible && !layer.locked)
-					.toReversed()
-					.flatMap((layer) =>
-						this.spatialIndex.findPaintedElementsAtPoint(layer.id, x, y),
+				this.flatMapPickableLayers((layerId) =>
+					this.spatialIndex.findPaintedElementsAtPoint(layerId, x, y),
+				),
+			findSelectableElementsAtPoint: (x, y, tolerance) =>
+				this.flatMapPickableLayers((layerId) =>
+					this.spatialIndex.findSelectableElementsAtPoint(
+						layerId,
+						x,
+						y,
+						tolerance,
 					),
+				),
 			findRepeatInstanceAtPoint: (repeatId, x, y, tolerance) =>
 				this.spatialIndex.findRepeatInstanceAtPoint(repeatId, x, y, tolerance),
 			findElementsInRect: (minX, minY, maxX, maxY) => {
