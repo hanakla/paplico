@@ -140,8 +140,10 @@ export interface RenderState {
 	 * element is dimmed with the rest and its scene is drawn over the canvas.
 	 */
 	scene3dEditorCamera: Scene3DCamera | null;
-	/** True during image export: gate scene3d elements on includeInExport. */
+	/** True during image export. */
 	isExport: boolean;
+	/** Skip scene3d elements not flagged includeInExport. */
+	excludeDrafts: boolean;
 	/** Reference to SpatialIndex bounds cache to skip per-element bounds recomputation. */
 	boundsCache: WorldBoundsCache | null;
 	/**

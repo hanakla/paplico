@@ -104,9 +104,11 @@ export interface FrameRequest {
 	disableViewportCulling?: boolean;
 	/** Render only elements with these IDs (for clipboard export). */
 	elementFilter?: ReadonlySet<string>;
-	/** True while rendering to an image export. Scene3D elements not flagged
-	 *  `includeInExport` are skipped (drafts stay out of the output). */
+	/** True while rendering to an image export. */
 	isExport?: boolean;
+	/** Skip Scene3D elements not flagged `includeInExport`, so drafts stay
+	 *  out of a picture made for others. */
+	excludeDrafts?: boolean;
 	/** True for a render the target does not count among its own frames: an
 	 *  export drawn through the editor's target between its frames. Such a
 	 *  render leaves the target's cross-frame caches to the target's own

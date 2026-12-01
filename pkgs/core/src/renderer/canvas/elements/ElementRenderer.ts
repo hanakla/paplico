@@ -363,10 +363,10 @@ export class ElementRenderer {
 			);
 		},
 		scene3d: (pass, el, map, alpha) => {
-			// 3D scenes are draft references: excluded from image export unless
-			// the element opts in.
+			// 3D scenes are draft references: excluded from pictures made for
+			// others unless the element opts in.
 			if (
-				this.deps.renderState.isExport &&
+				this.deps.renderState.excludeDrafts &&
 				(el as Scene3DElement).includeInExport !== true
 			) {
 				return;

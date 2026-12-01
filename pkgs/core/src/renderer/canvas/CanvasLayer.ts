@@ -770,6 +770,7 @@ export class CanvasLayer {
 		isolatedElementId: null,
 		scene3dEditorCamera: null,
 		isExport: false,
+		excludeDrafts: false,
 		boundsCache: null,
 		staleWorldBoundsIds: null,
 		textAxisPathIds: null,
@@ -2182,6 +2183,7 @@ export class CanvasLayer {
 		// Persistent renderState object — set every frame so a prior export
 		// render never leaks its flag into the next interactive frame.
 		this.renderState.isExport = request.isExport ?? false;
+		this.renderState.excludeDrafts = request.excludeDrafts ?? false;
 		this.renderState.currentMaskBindGroup = this.dummyMaskBindGroup;
 		this.inlineMaskEntries.clear();
 
@@ -2946,16 +2948,13 @@ export class CanvasLayer {
 					}
 				: null;
 
-		// Pixel preview applies only to live-canvas frames; export/copy/thumbnail
-		// renders always pass clearColorOverride (same signal as the dot grid).
+		// Pixel preview applies only to the editor's own view; exports and render
+		// outputs pass their own background (same signal as the dot grid).
 		const pixelPreview = this.pixelPreviewEnabled && clearColorOverride == null;
 		// Live-canvas frames draw onto the world texel grid. Exports need exact
 		// prebuf sizing, and pixel preview snaps to its own raster grid.
 		const liveCanvasFrame =
-			!this.renderState.isExport &&
-			!disableViewportCulling &&
-			clearColorOverride == null &&
-			!pixelPreview;
+			!this.renderState.isExport && !disableViewportCulling && !pixelPreview;
 		// Store margin only on capture-eligible live-canvas frames: pixel
 		// preview's world-grid texel snap has not been reconciled with the
 		// margin, so its pans fall through to full renders.
@@ -2999,9 +2998,9 @@ export class CanvasLayer {
 			localBoundsCache,
 		} = framePlan;
 		const clearColor = clearColorOverride ?? framePlanClearColor;
-		// Note-paper dot background: only for the live empty canvas (no artboards,
-		// no caller-supplied background — i.e. never for export/copy/thumbnails,
-		// which always pass clearColorOverride). The prebuf is cleared transparent
+		// Note-paper dot background: only for the editor's empty canvas (no
+		// artboards, no caller-supplied background — exports and render outputs
+		// always pass clearColorOverride). The prebuf is cleared transparent
 		// so the dots drawn in the final blit pass show through empty areas; the
 		// final target still clears to white (clearColor).
 		const dotGridBackground = !hasArtboards && clearColorOverride == null;

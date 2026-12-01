@@ -26,3 +26,9 @@ export {
 // Errors
 export type { PaplicoErrorCode } from "./errors";
 export { isPaplicoError, PaplicoError } from "./errors";
+
+// Render output targets
+export type {
+	RenderOutputRegion,
+	RenderOutputTarget,
+} from "./renderer/RenderOutputTarget";

@@ -49,14 +49,22 @@ import {
 	PaplicoShortcuts,
 } from "./PaplicoShortcuts";
 import { PaplicoTools } from "./PaplicoTools";
-import { CanvasTarget } from "./renderer/CanvasTarget";
+import { CanvasTarget, type RenderCanvas } from "./renderer/CanvasTarget";
 import type { Scene3DRenderContext } from "./renderer/canvas/elements/Scene3DElementRenderer";
 import { DocumentChangeSubscriber } from "./renderer/DocumentChangeSubscriber";
 import {
 	RenderOrchestrator,
 	RenderStrategy,
 } from "./renderer/RenderOrchestrator";
-import { type DirtyReason, RenderScheduler } from "./renderer/RenderScheduler";
+import {
+	type RenderOutputRegion,
+	RenderOutputTarget,
+} from "./renderer/RenderOutputTarget";
+import {
+	type DirtyReason,
+	EDITOR_VIEW_ONLY_REASONS,
+	RenderScheduler,
+} from "./renderer/RenderScheduler";
 import { createRendererState } from "./renderer/rendererState";
 import type {
 	ChangedElements,
@@ -318,6 +326,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	private renderer: RenderOrchestrator;
 	private canvasTargets = new Map<string, CanvasTargetEntry>();
+	private renderOutputTargets = new Map<string, RenderOutputTargetEntry>();
 	private primaryTargetId: string | null = null;
 	/** Whether a loaded resource still has to drop the cached composite frame.
 	 *  A gesture keeps blitting the cache, so the drop waits for the first
@@ -435,11 +444,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.uiState = this.rendererStore;
 		this.renderChangeSubscriber = new DocumentChangeSubscriber(
 			this.rendererStore,
-			(reason, _source, changes) => {
-				for (const entry of this.canvasTargets.values()) {
-					entry.scheduler.markDirty(reason, changes);
-				}
-			},
+			(reason, _source, changes) => this.markDirty(reason, changes),
 			{
 				getSpatialIndex: () => this.spatialIndex,
 				refreshToolUI: () => this.refreshToolUI(),
@@ -1095,6 +1100,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				const target = await this.addCanvasTarget(snap.canvas);
 				target.setViewport(snap.viewport);
 			}
+			// Hosts hold their render output targets, so the same ones move to
+			// the new renderer.
+			for (const { target } of this.renderOutputTargets.values()) {
+				target.unconfigureContext();
+				await this.renderer.initCanvasTarget(target, { renderOutput: true });
+			}
 
 			// 6. Restore document state (loadYjsState handles startRendering,
 			//    createTool, setupBrushSettingsSubscription internally)
@@ -1131,8 +1142,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		});
 		this.renderer.setOnRequestPartialRender(() => this.markDirty("render"));
 		this.renderer.setOnDocumentRenderResumed(() => {
-			for (const entry of this.canvasTargets.values()) {
-				entry.scheduler.resumeDocumentRender();
+			for (const { scheduler } of this.allTargetEntries()) {
+				scheduler.resumeDocumentRender();
 			}
 		});
 
@@ -1153,16 +1164,16 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			}
 		});
 
-		for (const entry of this.canvasTargets.values()) {
-			entry.scheduler.revive();
-			entry.scheduler.renderNow();
+		for (const { scheduler } of this.allTargetEntries()) {
+			scheduler.revive();
+			scheduler.renderNow();
 		}
 	}
 
 	private stopRendering(): void {
 		this.renderChangeSubscriber.stop();
-		for (const entry of this.canvasTargets.values()) {
-			entry.scheduler.destroy();
+		for (const { scheduler } of this.allTargetEntries()) {
+			scheduler.destroy();
 		}
 		for (const unsub of this.valtioUnsubscribes) {
 			unsub();
@@ -1180,17 +1191,46 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		// frame they ask for does not exist yet when this is called.
 		await new Promise((resolve) => requestAnimationFrame(resolve));
 		await Promise.all(
-			[...this.canvasTargets.values()].map((entry) =>
-				entry.scheduler.whenDrawn(),
+			[...this.allTargetEntries()].map(({ scheduler }) =>
+				scheduler.whenDrawn(),
 			),
 		);
 		await this.renderer.getDevice()?.queue.onSubmittedWorkDone();
 	}
 
-	private markDirty(reason: DirtyReason): void {
-		for (const entry of this.canvasTargets.values()) {
-			entry.scheduler.markDirty(reason);
+	private markDirty(reason: DirtyReason, changes?: ChangedElements): void {
+		for (const entry of this.allTargetEntries()) {
+			entry.markDirty(reason, changes);
 		}
+	}
+
+	/** A scheduler that draws a frame with `render` when its target is dirty. */
+	private createRenderScheduler(
+		render: (
+			strategy: RenderStrategy,
+			changedElements?: ChangedElements,
+		) => void,
+	): RenderScheduler {
+		return new RenderScheduler(
+			render,
+			() =>
+				this.rendererStore.transientElements.size > 0 ||
+				this.rendererStore.elementOverrides.size > 0,
+			// Keep what the last frame drew, so returning to the same view after
+			// a pause does not re-allocate its working set.
+			() => this.renderer.trimIdle(1),
+			() => this.renderer.isDocumentRenderOnHold,
+			() => this.renderer.isAwaitingImages,
+			() => this.renderer.isLoadingResources,
+		);
+	}
+
+	/** The editor's canvases followed by the render output targets. */
+	private *allTargetEntries(): Iterable<
+		CanvasTargetEntry | RenderOutputTargetEntry
+	> {
+		yield* this.canvasTargets.values();
+		yield* this.renderOutputTargets.values();
 	}
 
 	private setElementOverride(elementId: string, element: AnyArtObject): void {
@@ -1572,18 +1612,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const target = new CanvasTarget(canvas, options);
 		await this.renderer.initCanvasTarget(target);
 
-		const scheduler = new RenderScheduler(
-			(strategy, changedElements) =>
-				this.renderTarget(target.id, strategy, changedElements),
-			() =>
-				this.rendererStore.transientElements.size > 0 ||
-				this.rendererStore.elementOverrides.size > 0,
-			// Keep what the last frame drew, so returning to the same view after
-			// a pause does not re-allocate its working set.
-			() => this.renderer.trimIdle(1),
-			() => this.renderer.isDocumentRenderOnHold,
-			() => this.renderer.isAwaitingImages,
-			() => this.renderer.isLoadingResources,
+		const scheduler = this.createRenderScheduler(
+			(strategy, changedElements) => {
+				this.renderTarget(target, strategy, changedElements);
+			},
 		);
 
 		const ui = new PaplicoUI(canvas, {
@@ -1771,6 +1803,79 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.canvasTargets.get(targetId)?.target ?? null;
 	}
 
+	// lint-unused-ignore: called by hosts outside this repository
+	/**
+	 * Draw the document into `canvas` for another app to compose, such as the
+	 * texture of a 3D surface. The canvas need not be on the page. See
+	 * {@link RenderOutputTarget} for what it shows.
+	 *
+	 * @param options.region World area to show, centered on (x, y).
+	 * @param options.width Canvas width in pixels. With `height`, it has to
+	 *  share the region's aspect ratio and stay within the GPU's texture limit.
+	 * @param options.backgroundColor Fill for pixels nothing is drawn on:
+	 *  opaque, or alpha 0. Transparent when omitted.
+	 * @param options.includeDrafts Draw 3D scenes not flagged
+	 *  `includeInExport`. They stay out when omitted, as in exports.
+	 * @throws RangeError when the size does not fit the region or the GPU, or
+	 *  the background is translucent.
+	 */
+	public async addRenderOutputTarget(
+		canvas: RenderCanvas,
+		options: {
+			region: RenderOutputRegion;
+			width: number;
+			height: number;
+			backgroundColor?: RawRGBA;
+			includeDrafts?: boolean;
+		},
+	): Promise<RenderOutputTarget> {
+		const output = new RenderOutputTarget(
+			canvas,
+			{
+				...options,
+				backgroundColor: options.backgroundColor ?? { r: 0, g: 0, b: 0, a: 0 },
+				includeDrafts: options.includeDrafts ?? false,
+			},
+			this.renderer.getMaxTextureDimension(),
+		);
+		const { target } = output;
+		await this.renderer.initCanvasTarget(target, { renderOutput: true });
+
+		const scheduler = this.createRenderScheduler(
+			(strategy, changedElements) => {
+				if (this.renderTarget(target, strategy, changedElements, output)) {
+					output.emit("rendered", undefined);
+				}
+			},
+		);
+		// The region and size change in one step, never mid-gesture, so they
+		// take a full frame rather than the viewport's interaction frames.
+		const markResized = () => scheduler.markDirty("resize");
+		const stopListening = [
+			target.on("viewportChanged", markResized),
+			target.on("sizeChanged", markResized),
+		];
+
+		this.renderOutputTargets.set(
+			output.id,
+			new RenderOutputTargetEntry(output, target, scheduler, stopListening),
+		);
+		scheduler.markDirty("resize");
+		return output;
+	}
+
+	// lint-unused-ignore: called by hosts outside this repository
+	/** Stop drawing into a render output target and release its GPU resources. */
+	public removeRenderOutputTarget(id: string): void {
+		const entry = this.renderOutputTargets.get(id);
+		if (!entry) return;
+
+		entry.destroy();
+		this.renderer.disposeCanvasTarget(entry.target);
+		entry.target.dispose();
+		this.renderOutputTargets.delete(id);
+	}
+
 	/**
 	 * Moves and zooms a canvas so `bounds` sits in the middle of it, filling
 	 * `ratio` of the room it has. `insets` are the CSS pixels along each edge
@@ -1953,15 +2058,20 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			.catch((e) => console.error("Failed to rebuild soft proof LUT:", e));
 	}
 
+	/**
+	 * Draw a frame on `target`. With `output`, the frame is that render output
+	 * target's: the document alone over its background color, with no UI.
+	 *
+	 * @returns Whether the frame was submitted.
+	 */
 	private renderTarget(
-		targetId: string,
+		target: CanvasTarget<RenderCanvas>,
 		strategy: RenderStrategy = RenderStrategy.full,
 		changedElements?: ChangedElements,
-	): void {
-		const entry = this.canvasTargets.get(targetId);
-		if (!entry) return;
-		if (entry.target.width === 0 || entry.target.height === 0) return;
-		if (!this.spatialIndex) return;
+		output?: RenderOutputTarget,
+	): boolean {
+		if (target.width === 0 || target.height === 0) return false;
+		if (!this.spatialIndex) return false;
 
 		// A blit frame is a gesture's or a held render's: it shows the cache
 		// while the scheduler keeps the `render` dirt for a later frame.
@@ -1974,12 +2084,15 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		}
 
 		const doc = snapshot(this.rendererStore.document) as Document;
-		const isActiveTarget = entry.target === this.getActiveTarget();
-		this.renderer.setCanvasTarget(entry.target);
+		const isActiveTarget = target === this.getActiveTarget();
+		const uiState = isActiveTarget
+			? this.rendererStore.uiOverlayState
+			: INACTIVE_TARGET_UI_OVERLAY_STATE;
+		this.renderer.setCanvasTarget(target);
 
-		this.renderer.render(
+		return this.renderer.render(
 			{
-				viewport: entry.target.getViewport(),
+				viewport: target.getViewport(),
 				document: doc,
 				strategy,
 				changedElements,
@@ -2012,10 +2125,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				blitStaleComposite:
 					strategy === RenderStrategy.viewportBlit &&
 					this.renderer.isDocumentRenderOnHold,
+				...output?.frameOptions,
 			},
-			isActiveTarget
-				? this.rendererStore.uiOverlayState
-				: INACTIVE_TARGET_UI_OVERLAY_STATE,
+			output ? null : uiState,
 		);
 	}
 
@@ -4421,6 +4533,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		for (const [id] of this.canvasTargets) {
 			this.removeCanvasTarget(id);
 		}
+		for (const [id] of this.renderOutputTargets) {
+			this.removeRenderOutputTarget(id);
+		}
 
 		this.renderer.destroy();
 		this.collaboration?.destroy();
@@ -4463,12 +4578,36 @@ class CanvasTargetEntry {
 		private stopWatchingPixelRatio: () => void,
 	) {}
 
+	public markDirty(reason: DirtyReason, changes?: ChangedElements): void {
+		this.scheduler.markDirty(reason, changes);
+	}
+
 	public destroy() {
 		this.scheduler.destroy();
 		this.resizeObserver.disconnect();
 		this.stopWatchingPixelRatio();
 		for (const unsub of this.valtioUnsubscribes) unsub();
 		this.ui.destroy();
+	}
+}
+
+class RenderOutputTargetEntry {
+	public constructor(
+		public output: RenderOutputTarget,
+		public target: CanvasTarget<RenderCanvas>,
+		public scheduler: RenderScheduler,
+		private stopListening: Array<() => void>,
+	) {}
+
+	public markDirty(reason: DirtyReason, changes?: ChangedElements): void {
+		if (EDITOR_VIEW_ONLY_REASONS.has(reason)) return;
+		this.scheduler.markDirty(reason, changes);
+	}
+
+	public destroy() {
+		this.scheduler.destroy();
+		for (const stop of this.stopListening) stop();
+		this.output.offAll();
 	}
 }
 

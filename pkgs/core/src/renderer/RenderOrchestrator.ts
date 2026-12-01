@@ -36,7 +36,7 @@ import {
 	type ShaderDataDefinitions,
 	type StructuredView,
 } from "../utils/wgpu-utils";
-import type { CanvasTarget } from "./CanvasTarget";
+import type { CanvasTarget, RenderCanvas } from "./CanvasTarget";
 import { type CanvasFrameTransaction, CanvasLayer } from "./canvas/CanvasLayer";
 import {
 	DEFAULT_PAN_MARGIN_PX,
@@ -291,10 +291,13 @@ export class RenderOrchestrator {
 
 	// Per-target resources
 	private targets = new Map<string, TargetData>();
-	private activeTarget: CanvasTarget | null = null;
-	private registeredTargets = new Set<CanvasTarget>();
+	private activeTarget: CanvasTarget<RenderCanvas> | null = null;
+	private registeredTargets = new Set<CanvasTarget<RenderCanvas>>();
 	/** Target ids that render documents other than the live one. @see initCanvasTarget */
 	private isolatedTargets = new Set<string>();
+	/** Targets another app composes: they draw at exactly their own pixels
+	 *  and show a region that never pans. */
+	private renderOutputTargets = new Set<string>();
 	/** Caches every target drawing the same document shares. */
 	private readonly documentScopes = new DocumentScopeRegistry();
 	/** Targets that rendered since the shared generators' frame clock last
@@ -452,10 +455,12 @@ export class RenderOrchestrator {
 	 * live one (timelapse replay). Engine-wide callbacks write their results
 	 * back into live editor state keyed by element id, and a replayed document
 	 * reuses those ids — so an isolated target is left unwired.
+	 * @param opts.renderOutput Marks a render output target, which draws at
+	 * exactly its pixels and never pans.
 	 */
 	public async initCanvasTarget(
-		target: CanvasTarget,
-		opts?: { isolated?: boolean },
+		target: CanvasTarget<RenderCanvas>,
+		opts?: { isolated?: boolean; renderOutput?: boolean },
 	): Promise<void> {
 		// Wait for any pending device re-initialization (e.g. HDR switch)
 		if (this.#pendingDeviceReInit) {
@@ -576,11 +581,15 @@ export class RenderOrchestrator {
 		);
 
 		// Device recovery re-inits every registered target without options, so
-		// the flag is remembered rather than taken from the argument each time.
+		// the flags are remembered rather than taken from the argument each time.
 		if (opts?.isolated) this.isolatedTargets.add(target.id);
+		if (opts?.renderOutput) this.renderOutputTargets.add(target.id);
 		const isolated = this.isolatedTargets.has(target.id);
 
-		canvasLayer.setPanMarginPx(this.panMarginPx);
+		// The margin is drawn for pans, which a render output target never makes.
+		canvasLayer.setPanMarginPx(
+			this.renderOutputTargets.has(target.id) ? 0 : this.panMarginPx,
+		);
 		if (this._onRequestRender && !isolated)
 			canvasLayer.setOnRequestRender(this._onRequestRender);
 		if (this._onRequestPartialRender && !isolated)
@@ -695,7 +704,7 @@ export class RenderOrchestrator {
 		}
 	}
 
-	public setCanvasTarget(target: CanvasTarget): void {
+	public setCanvasTarget(target: CanvasTarget<RenderCanvas>): void {
 		this.activeTarget = target;
 	}
 
@@ -709,11 +718,20 @@ export class RenderOrchestrator {
 		this.onDeviceRecoveryFailed = callbacks.onDeviceRecoveryFailed ?? null;
 	}
 
-	public render(request: FrameRequest, uiState: UIOverlayState): void {
-		if (!this.initialized || !this.activeTarget || !this.device) return;
+	/**
+	 * Draw a frame on the active target. A null `uiState` draws the document
+	 * alone, with no artboard outlines or tool overlays.
+	 *
+	 * @returns Whether the frame was submitted.
+	 */
+	public render(
+		request: FrameRequest,
+		uiState: UIOverlayState | null,
+	): boolean {
+		if (!this.initialized || !this.activeTarget || !this.device) return false;
 
 		const td = this.targets.get(this.activeTarget.id);
-		if (!td) return;
+		if (!td) return false;
 
 		const target = this.activeTarget;
 		target.updateSize();
@@ -726,18 +744,21 @@ export class RenderOrchestrator {
 		// real one. Its width and height stay fractional so both map the world
 		// to the same place. UILayer keeps the CSS viewport because its overlay
 		// sizes are in CSS pixels; its shaders read the device zoom from the
-		// shared uniforms.
+		// shared uniforms. A render output target keeps its full resolution:
+		// the app composing it relies on its pixel size.
+		const resolutionScale = this.renderOutputTargets.has(target.id)
+			? 1
+			: this.documentResolutionScale;
 		const canvasPixelRatio = canvasTexture.width / target.width;
-		td.canvasLayer.pixelRatio = canvasPixelRatio * this.documentResolutionScale;
-		td.canvasLayer.canvasPixelsPerDocumentPixel =
-			1 / this.documentResolutionScale;
+		td.canvasLayer.pixelRatio = canvasPixelRatio * resolutionScale;
+		td.canvasLayer.canvasPixelsPerDocumentPixel = 1 / resolutionScale;
 		td.canvasLayer.updateViewport(
 			{
 				...request.viewport,
 				zoom: request.viewport.zoom * td.canvasLayer.pixelRatio,
 			},
-			canvasTexture.width * this.documentResolutionScale,
-			canvasTexture.height * this.documentResolutionScale,
+			canvasTexture.width * resolutionScale,
+			canvasTexture.height * resolutionScale,
 		);
 		td.uiLayer.updateViewport(request.viewport, canvasPixelRatio);
 
@@ -766,15 +787,17 @@ export class RenderOrchestrator {
 		td.canvasLayer.encodeScene3DEditorView(encoder, canvasTexture, request);
 
 		try {
-			td.uiLayer.render(
-				encoder,
-				textureView,
-				uiState,
-				request.document.artboards,
-				canvasTexture.width,
-				canvasTexture.height,
-				this.profiler,
-			);
+			if (uiState) {
+				td.uiLayer.render(
+					encoder,
+					textureView,
+					uiState,
+					request.document.artboards,
+					canvasTexture.width,
+					canvasTexture.height,
+					this.profiler,
+				);
+			}
 
 			this.profiler?.resolve(encoder);
 			this.device.queue.submit([encoder.finish()]);
@@ -788,6 +811,7 @@ export class RenderOrchestrator {
 		// Deferred texture destroys are handled by OffscreenPresenter.resetFrame()
 		// at the start of the next frame, giving the GPU time to finish executing
 		// the command buffer that may still reference them.
+		return true;
 	}
 
 	public getDevice(): GPUDevice | null {
@@ -1087,6 +1111,7 @@ export class RenderOrchestrator {
 						strategy: "full",
 						disableViewportCulling: opts.disableViewportCulling ?? true,
 						isExport: true,
+						excludeDrafts: true,
 						preservesTargetCaches: !opts.targetId,
 						changedElements: opts.changedElements,
 						transientElements: opts.transientElements,
@@ -1909,7 +1934,7 @@ export class RenderOrchestrator {
 	 *
 	 * The CanvasTarget itself is owned by the caller and is not disposed here.
 	 */
-	public disposeCanvasTarget(target: CanvasTarget): void {
+	public disposeCanvasTarget(target: CanvasTarget<RenderCanvas>): void {
 		const td = this.targets.get(target.id);
 		if (td) {
 			td.canvasLayer.elements.destroyScene3DTextures();
@@ -1927,6 +1952,7 @@ export class RenderOrchestrator {
 		this.registeredTargets.delete(target);
 		this.documentScopes.dropIsolatedTarget(target.id);
 		this.isolatedTargets.delete(target.id);
+		this.renderOutputTargets.delete(target.id);
 		this.targetsInRenderCycle.delete(target.id);
 		// A remaining canvas that never renders would not become active again,
 		// which leaves exports without a target.

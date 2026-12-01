@@ -13,6 +13,15 @@ type CanvasTargetEventMap = {
 	sizeChanged: { width: number; height: number };
 };
 
+/** A canvas WebGPU can draw into, laid out on the page or not. */
+export type RenderCanvas = HTMLCanvasElement | OffscreenCanvas;
+
+/** Backing-store size in device pixels. */
+export interface PixelSize {
+	width: number;
+	height: number;
+}
+
 /**
  * Represents a single rendering target (canvas element) with its own viewport.
  *
@@ -23,13 +32,17 @@ type CanvasTargetEventMap = {
  * GPUCanvasContext is lazily initialized on first getContext() call
  * and cached for subsequent calls.
  */
-export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
+export class CanvasTarget<
+	C extends RenderCanvas = HTMLCanvasElement,
+> extends Emitter<CanvasTargetEventMap> {
 	public readonly id: string;
-	private readonly domElement: HTMLCanvasElement;
+	private readonly domElement: C;
 	/** Size in CSS pixels, the space pointer input and tools work in */
 	public width = 0;
 	public height = 0;
 	private readonly pixelRatioOverride: number | undefined;
+	/** Fixed backing-store size, in place of the laid-out size. */
+	private pixelSize: PixelSize | null;
 	/** Largest backing-store side the device can render to */
 	private maxPixelSize = Number.POSITIVE_INFINITY;
 
@@ -38,11 +51,16 @@ export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
 	private _viewport: Viewport;
 
 	public constructor(
-		canvas: HTMLCanvasElement,
+		canvas: C,
 		options?: {
 			id?: string;
 			viewport?: Viewport;
 			pixelRatio?: number;
+			/**
+			 * Draw at this many device pixels instead of the canvas's laid-out
+			 * size. An OffscreenCanvas has no layout, so it needs one.
+			 */
+			pixelSize?: PixelSize;
 		},
 	) {
 		super();
@@ -50,6 +68,7 @@ export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
 		this.domElement = canvas;
 		this._viewport = { ...(options?.viewport ?? createDefaultViewport()) };
 		this.pixelRatioOverride = options?.pixelRatio;
+		this.pixelSize = options?.pixelSize ? { ...options.pixelSize } : null;
 
 		this.updateSize();
 	}
@@ -63,7 +82,7 @@ export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
 		return this.pixelRatioOverride ?? (globalThis.devicePixelRatio || 1);
 	}
 
-	public get canvas(): HTMLCanvasElement {
+	public get canvas(): C {
 		return this.domElement;
 	}
 
@@ -133,10 +152,61 @@ export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
 		this._context = null;
 	}
 
-	/** Update width/height from the current canvas bounding rect and sync canvas backing store. */
+	/** Update width/height from the fixed pixel size or the canvas bounding rect, and sync the backing store. */
 	public updateSize(): void {
+		const size = this.pixelSize
+			? {
+					width: this.pixelSize.width,
+					height: this.pixelSize.height,
+					pixelWidth: this.pixelSize.width,
+					pixelHeight: this.pixelSize.height,
+				}
+			: this.measureLaidOutSize();
+		if (!size) return;
+
+		if (
+			this.width === size.width &&
+			this.height === size.height &&
+			this.domElement.width === size.pixelWidth &&
+			this.domElement.height === size.pixelHeight
+		) {
+			return;
+		}
+
+		this.width = size.width;
+		this.height = size.height;
+
+		this.domElement.width = size.pixelWidth;
+		this.domElement.height = size.pixelHeight;
+
+		this.emit("sizeChanged", { width: size.width, height: size.height });
+	}
+
+	/** Draw at this many device pixels from now on. */
+	public setPixelSize(size: PixelSize): void {
+		this.pixelSize = { ...size };
+		this.updateSize();
+	}
+
+	public dispose(): void {
+		if (this._disposed) return;
+		this.offAll();
+		this._disposed = true;
+		this._context?.unconfigure();
+		this._context = null;
+	}
+
+	/** CSS size from the page layout and the backing-store size it needs. */
+	private measureLaidOutSize(): {
+		width: number;
+		height: number;
+		pixelWidth: number;
+		pixelHeight: number;
+	} | null {
+		// An OffscreenCanvas has no layout to measure.
+		if (!("getBoundingClientRect" in this.domElement)) return null;
 		const rect = this.domElement.getBoundingClientRect();
-		if (rect.width === 0 || rect.height === 0) return;
+		if (rect.width === 0 || rect.height === 0) return null;
 
 		// A backing store at CSS resolution would be upscaled, and blurred, by
 		// the browser on high-density displays. One past the device's texture
@@ -146,31 +216,11 @@ export class CanvasTarget extends Emitter<CanvasTargetEventMap> {
 			this.pixelRatio,
 			this.maxPixelSize / Math.max(rect.width, rect.height),
 		);
-		const pixelWidth = Math.round(rect.width * ratio);
-		const pixelHeight = Math.round(rect.height * ratio);
-		if (
-			this.width === rect.width &&
-			this.height === rect.height &&
-			this.domElement.width === pixelWidth &&
-			this.domElement.height === pixelHeight
-		) {
-			return;
-		}
-
-		this.width = rect.width;
-		this.height = rect.height;
-
-		this.domElement.width = pixelWidth;
-		this.domElement.height = pixelHeight;
-
-		this.emit("sizeChanged", { width: rect.width, height: rect.height });
-	}
-
-	public dispose(): void {
-		if (this._disposed) return;
-		this.offAll();
-		this._disposed = true;
-		this._context?.unconfigure();
-		this._context = null;
+		return {
+			width: rect.width,
+			height: rect.height,
+			pixelWidth: Math.round(rect.width * ratio),
+			pixelHeight: Math.round(rect.height * ratio),
+		};
 	}
 }

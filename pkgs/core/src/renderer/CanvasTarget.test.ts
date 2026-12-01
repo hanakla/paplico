@@ -78,4 +78,48 @@ describe("CanvasTarget", () => {
 
 		expect(handler).not.toHaveBeenCalled();
 	});
+
+	describe("with a fixed pixel size", () => {
+		it("should size the canvas by the pixel size instead of its layout", () => {
+			const canvas = createCanvas();
+			const target = new CanvasTarget(canvas, {
+				pixelRatio: 2,
+				pixelSize: { width: 64, height: 32 },
+			});
+
+			expect({ width: canvas.width, height: canvas.height }).toEqual({
+				width: 64,
+				height: 32,
+			});
+			expect({ width: target.width, height: target.height }).toEqual({
+				width: 64,
+				height: 32,
+			});
+		});
+
+		it("should size a canvas that is not on the page", () => {
+			const canvas = document.createElement("canvas");
+
+			new CanvasTarget(canvas, { pixelSize: { width: 64, height: 32 } });
+
+			expect({ width: canvas.width, height: canvas.height }).toEqual({
+				width: 64,
+				height: 32,
+			});
+		});
+
+		it("should resize and report the new size", () => {
+			const canvas = createCanvas();
+			const target = new CanvasTarget(canvas, {
+				pixelSize: { width: 64, height: 32 },
+			});
+			const handler = vi.fn();
+			target.on("sizeChanged", handler);
+
+			target.setPixelSize({ width: 128, height: 64 });
+
+			expect(canvas.width).toBe(128);
+			expect(handler.mock.calls[0][0]).toEqual({ width: 128, height: 64 });
+		});
+	});
 });

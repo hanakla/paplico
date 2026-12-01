@@ -57,6 +57,17 @@ const OVERLAY_ONLY_REASONS: ReadonlySet<DirtyReason> = new Set([
 /** Dirty reasons that mean DOCUMENT CONTENT changed. Arriving without an
  *  element-id change set, they void the frame's tracking (every element may
  *  have changed); any other reason leaves the tracked set untouched. */
+/**
+ * Dirt that changes only how an editor canvas shows the document: its own
+ * view, its overlays and its editing dimming. A render output target shows
+ * none of these, and its own region changes reach it as "resize".
+ */
+export const EDITOR_VIEW_ONLY_REASONS: ReadonlySet<DirtyReason> = new Set([
+	...OVERLAY_ONLY_REASONS,
+	"viewport",
+	"editingScope",
+]);
+
 const DOCUMENT_CONTENT_REASONS: ReadonlySet<DirtyReason> = new Set([
 	"document",
 	"elementMove",
