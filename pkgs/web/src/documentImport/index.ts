@@ -1,7 +1,11 @@
 import type { Paplico } from "@paplico/core";
 import type { Document } from "@paplico/core/schema";
 import { documentImporters } from "#document-importers";
-import type { ResolvePlacedImage } from "@/dot-ai-import";
+
+/** Resolves the source of a placed image through the host filesystem. */
+export type ResolvePlacedImage = (
+	path: string,
+) => Promise<{ file: File; sourcePath: string } | null>;
 
 /** Converts a file written by another application into a Paplico document. */
 export interface DocumentImporter {
