@@ -51,7 +51,7 @@
 		"chevrotain": "^12.0.0"
 	},
 	"peerDependencies": {
-		"monaco-editor": "^0.55.1"
+		"monaco-editor": "^0.55.1 || ^0.58.0"
 	},
 	"peerDependenciesMeta": {
 		"monaco-editor": {
@@ -59,10 +59,10 @@
 		}
 	},
 	"devDependencies": {
-		"monaco-editor": "^0.55.1",
-		"tsdown": "^0.22.14",
+		"monaco-editor": "^0.58.0",
+		"tsdown": "^0.23.7",
 		"typescript": "^7.0.2",
-		"vite": "^8.1.5",
-		"vitest": "^4.1.10"
+		"vite": "^8.4.0",
+		"vitest": "^4.1.12"
 	}
 }

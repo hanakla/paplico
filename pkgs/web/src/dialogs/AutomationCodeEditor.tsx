@@ -19,10 +19,9 @@ import { useEventCallback } from "@/utils/hooks";
 // blocks and which is unreachable offline.
 self.MonacoEnvironment = {
 	getWorker: () =>
-		new Worker(
-			new URL("monaco-editor/esm/vs/editor/editor.worker", import.meta.url),
-			{ type: "module" },
-		),
+		new Worker(new URL("monaco-editor/editor/editor.worker", import.meta.url), {
+			type: "module",
+		}),
 };
 loader.config({ monaco });
 

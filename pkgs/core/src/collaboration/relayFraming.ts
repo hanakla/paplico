@@ -22,7 +22,7 @@ const CHUNK_HEADER_BYTES = 13;
 export function encodeFrames(
 	payload: Uint8Array,
 	maxChunkBytes = MAX_CHUNK_BYTES,
-): Uint8Array[] {
+): Uint8Array<ArrayBuffer>[] {
 	if (payload.length <= maxChunkBytes) {
 		const frame = new Uint8Array(1 + payload.length);
 		frame[0] = WHOLE_FRAME;

@@ -5,6 +5,9 @@ declare global {
 	const InfoTooltip: typeof import("/Users/hanak1a/ws/pap/pkgs/webgpu-devtools/src/components/InfoTooltip").InfoTooltip;
 	const InvalidMatchPattern: typeof import("wxt/utils/match-patterns").InvalidMatchPattern;
 	const MatchPattern: typeof import("wxt/utils/match-patterns").MatchPattern;
+	const ScrollArea: typeof import("/Users/hanak1a/ws/pap/pkgs/webgpu-devtools/src/components/ScrollArea").ScrollArea;
+	const Select: typeof import("/Users/hanak1a/ws/pap/pkgs/webgpu-devtools/src/components/Select").Select;
+	const SelectItem: typeof import("/Users/hanak1a/ws/pap/pkgs/webgpu-devtools/src/components/Select").SelectItem;
 	const browser: typeof import("wxt/browser").browser;
 	const createIframeUi: typeof import("wxt/utils/content-script-ui/iframe").createIframeUi;
 	const createIntegratedUi: typeof import("wxt/utils/content-script-ui/integrated").createIntegratedUi;
@@ -14,7 +17,7 @@ declare global {
 	const defineContentScript: typeof import("wxt/utils/define-content-script").defineContentScript;
 	const defineUnlistedScript: typeof import("wxt/utils/define-unlisted-script").defineUnlistedScript;
 	const defineWxtPlugin: typeof import("wxt/utils/define-wxt-plugin").defineWxtPlugin;
-	const fakeBrowser: typeof import("wxt/testing").fakeBrowser;
+	const fakeBrowser: typeof import("wxt/testing/fake-browser").fakeBrowser;
 	const getAppConfig: typeof import("wxt/utils/app-config").getAppConfig;
 	const injectScript: typeof import("wxt/utils/inject-script").injectScript;
 	const storage: typeof import("wxt/utils/storage").storage;
@@ -34,9 +37,9 @@ declare global {
 	import("wxt/browser");
 	// @ts-ignore
 	export type {
-		StorageArea,
 		WxtStorage,
 		WxtStorageItem,
+		StorageArea,
 		StorageItemKey,
 		StorageAreaChanges,
 		MigrationError,

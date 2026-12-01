@@ -50,6 +50,8 @@
   - Zooming a document with many masked elements redraws their masks faster.
 - **Text**
   - Text in a font that cannot be loaded draws with the fallback font instead of as tofu boxes. The text keeps naming its own font.
+- **Package**
+  - Depends on `three` 0.187 and `@pixiv/three-vrm` 3.6.1 instead of 0.185 and 3.5.5.
 
 ### Fixed
 

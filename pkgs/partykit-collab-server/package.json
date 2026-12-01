@@ -8,14 +8,14 @@
 		"deploy": "wrangler deploy"
 	},
 	"dependencies": {
-		"jose": "^6.2.8",
-		"lib0": "^0.2.117",
+		"jose": "^6.2.18",
+		"lib0": "^0.2.120",
 		"partyserver": "^0.5.10",
 		"y-partyserver": "^2.2.0",
 		"yjs": "^13.6.33"
 	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "^5.20261026.1",
-		"wrangler": "~4.153.0"
+		"@cloudflare/workers-types": "^5.20261129.1",
+		"wrangler": "~4.169.1"
 	}
 }

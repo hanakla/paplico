@@ -8,7 +8,7 @@ import {
 	type WorkerRunner,
 } from "@paplico/syrup";
 import * as monaco from "monaco-editor";
-import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+import editorWorker from "monaco-editor/editor/editor.worker?worker";
 import { createMockPaplicoRuntime, PAPLICO_DECLARATIONS } from "./paplicoMock";
 import { BRUSHES_MODULE_SOURCE, SAMPLES } from "./samples";
 import SyrupWorker from "./syrupWorker?worker";
@@ -20,7 +20,7 @@ import SyrupWorker from "./syrupWorker?worker";
 // The compiled-JS pane only needs Monarch highlighting. Disable the
 // TypeScript language service for "javascript" models so Monaco never
 // requests its dedicated ts.worker (we only ship the base editor worker).
-monaco.languages.typescript.javascriptDefaults.setModeConfiguration({
+monaco.typescript.javascriptDefaults.setModeConfiguration({
 	completionItems: false,
 	hovers: false,
 	documentSymbols: false,

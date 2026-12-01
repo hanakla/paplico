@@ -34,12 +34,9 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.11",
-		"lefthook": "^2.1.1",
-		"npm-run-all2": "^8.0.4",
+		"lefthook": "^2.2.4",
+		"npm-run-all2": "^9.1.0",
 		"ts-morph": "^28.0.0",
-		"tsx": "^4.23.12"
-	},
-	"resolutions": {
-		"@tauri-apps/api": "3.0.0-alpha.3"
+		"tsx": "^4.23.15"
 	}
 }

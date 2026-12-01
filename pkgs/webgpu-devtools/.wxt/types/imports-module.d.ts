@@ -4,9 +4,9 @@ declare module "#imports" {
 	export { browser, Browser } from "wxt/browser";
 	export {
 		storage,
-		StorageArea,
 		WxtStorage,
 		WxtStorageItem,
+		StorageArea,
 		StorageItemKey,
 		StorageAreaChanges,
 		MigrationError,
@@ -65,6 +65,8 @@ declare module "#imports" {
 		useContext,
 		useReducer,
 	} from "react";
-	export { fakeBrowser } from "wxt/testing";
+	export { fakeBrowser } from "wxt/testing/fake-browser";
 	export { InfoTooltip } from "../src/components/InfoTooltip";
+	export { ScrollArea } from "../src/components/ScrollArea";
+	export { Select, SelectItem } from "../src/components/Select";
 }

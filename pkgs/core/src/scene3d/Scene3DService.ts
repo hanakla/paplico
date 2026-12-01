@@ -135,18 +135,14 @@ export class Scene3DService implements Scene3DServiceApi {
 			scene.remove(this.shadowRig.group);
 		}
 
-		const padded = (await renderer.readRenderTargetPixelsAsync(
+		const data = (await renderer.readRenderTargetPixelsAsync(
 			target,
 			0,
 			0,
 			request.width,
 			request.height,
 		)) as Uint8Array;
-		return {
-			width: request.width,
-			height: request.height,
-			data: unpackRows(padded, request.width, request.height),
-		};
+		return { width: request.width, height: request.height, data };
 	}
 
 	public raycastNode(request: Scene3DRaycastRequest): string | null {
@@ -272,23 +268,6 @@ export class Scene3DService implements Scene3DServiceApi {
 }
 
 // Helpers
-
-/** Readback rows are padded to 256 bytes; repack them tightly. */
-function unpackRows(
-	padded: Uint8Array,
-	width: number,
-	height: number,
-): Uint8Array {
-	const rowBytes = width * 4;
-	const paddedRowBytes = Math.ceil(rowBytes / 256) * 256;
-	if (paddedRowBytes === rowBytes) return padded;
-	const data = new Uint8Array(rowBytes * height);
-	for (let y = 0; y < height; y++) {
-		const src = y * paddedRowBytes;
-		data.set(padded.subarray(src, src + rowBytes), y * rowBytes);
-	}
-	return data;
-}
 
 class ThreeSceneAdapter
 	implements SceneRuntimeAdapter<THREE.Scene, THREE.Object3D>
