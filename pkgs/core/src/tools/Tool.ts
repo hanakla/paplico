@@ -83,6 +83,12 @@ export interface PointerEventData {
 	 * sample so fast strokes lose no input between frames.
 	 */
 	coalesced?: readonly CoalescedPointerSample[];
+	/**
+	 * The input never reached a canvas, as with Paplico.dispatchDocumentPointer.
+	 * Its screen position is not on any canvas, so tools skip whatever reads
+	 * canvas pixels, such as the pen's long-press color pick.
+	 */
+	offCanvas?: boolean;
 	/** Development-only identity and timing for diagnosing duplicate input delivery. */
 	diagnostics?: {
 		eventId: number;

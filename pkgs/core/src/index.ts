@@ -8,6 +8,11 @@ export type {
 	PaplicoCommands,
 } from "./PaplicoCommands";
 export type { PaplicoSelection } from "./PaplicoSelection";
+export type {
+	DocumentPointerInput,
+	DocumentPointerPhase,
+	DocumentPointerSample,
+} from "./ui/DocumentPointerDispatcher";
 export {
 	defaultShortcutCommands,
 	formatKeySpec,

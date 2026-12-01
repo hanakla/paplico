@@ -606,6 +606,9 @@ export class RenderOrchestrator {
 		});
 
 		this.registeredTargets.add(target);
+		// Exports draw through the active target. A canvas that never renders,
+		// such as one of size 0, would otherwise leave them without one.
+		if (!isolated) this.activeTarget ??= target;
 		this.distributeGpuCacheBudget();
 	}
 
@@ -1925,7 +1928,14 @@ export class RenderOrchestrator {
 		this.documentScopes.dropIsolatedTarget(target.id);
 		this.isolatedTargets.delete(target.id);
 		this.targetsInRenderCycle.delete(target.id);
-		if (this.activeTarget === target) this.activeTarget = null;
+		// A remaining canvas that never renders would not become active again,
+		// which leaves exports without a target.
+		if (this.activeTarget === target) {
+			this.activeTarget =
+				this.registeredTargets
+					.values()
+					.find((t) => !this.isolatedTargets.has(t.id)) ?? null;
+		}
 	}
 
 	/** The scope `targetId` draws `documentId` with. @see DocumentScopeRegistry */

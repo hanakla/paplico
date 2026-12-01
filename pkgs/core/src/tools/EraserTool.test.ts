@@ -150,6 +150,29 @@ describe("EraserTool", () => {
 			expect(tool.getCurrentStroke()).toHaveLength(3);
 		});
 
+		it("should follow every sample of a coalesced move in order", () => {
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(500, 300, {
+					coalesced: [ev(450, 250), ev(500, 300)],
+				}),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(tool.getCurrentStroke()?.map(({ x, y }) => ({ x, y }))).toEqual([
+				{ x: 0, y: 0 },
+				{ x: 50, y: 50 },
+				{ x: 100, y: 0 },
+			]);
+		});
+
 		it("should clear stroke on pointer up", () => {
 			tool.onPointerDown(
 				ev(400, 300),

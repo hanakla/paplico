@@ -208,7 +208,9 @@ export class PenTool implements Tool {
 			startTime: event.timeStamp,
 			diagnostics: undefined,
 			lastCoalescedBatch: undefined,
-			longPressTimer: setTimeout(() => this.triggerLongPress(), LONG_PRESS_MS),
+			longPressTimer: event.offCanvas
+				? null
+				: setTimeout(() => this.triggerLongPress(), LONG_PRESS_MS),
 			holdTimer: this.brushHasTimedDabs()
 				? setInterval(() => this.injectHoldPoint(), HOLD_POINT_INTERVAL_MS)
 				: null,

@@ -11,10 +11,12 @@
   - Double-clicking a copy of a repeat with the select tool edits the repeat's objects on that copy, and every copy follows. Double-clicking another copy moves editing onto it.
   - A long press with the select tool lists every element under it, each group ahead of its children, in `toolSession` as `type: "element-candidates"`. `Paplico.pickElementCandidate` selects the chosen element and enters the groups that hold it.
   - Escape closes the candidate list of the select tool and the eyedropper.
+  - `Paplico.dispatchDocumentPointer` draws with the pen or eraser tool from presses, moves and releases positioned in world coordinates, for hosts whose pointer never reaches a Paplico canvas. `cancelDocumentPointer` drops the stroke, and a press on a canvas is ignored while the stroke is in progress.
 - **Elements**
   - `Group.isolated` keeps the blend modes of a group's children from what is under the group.
 - **Document**
   - `PaplicoSelection.selectElementInScope` selects an element at any depth and moves the editing scope onto the groups that hold it.
+  - `Paplico.getDocumentSnapshot()` returns the document as a plain object that later edits do not change, such as one to post to a worker.
 - **Filters**
   - The `scribble` filter replaces a filled shape with a zig-zag hatching across its area, drawn with the shape's fill. On a stroke, it hatches the band the stroke covers and paints it with the stroke's color. It is ported from VectorCraft under the MIT License.
   - The `frost-glass` filter can round the element's edge into a lens. `bevel` sets the width of the rounded edge, `refraction` how far the backdrop bends there, `aberration` how far its colors split, and `highlight` how bright the edge shines.
@@ -60,6 +62,8 @@
   - Fix a host being disconnected when a guest joins a device-to-device session with a large document. The relay refuses messages above 32 MiB, so the document is now sent in pieces of 8 MiB. A guest on an older version cannot read these messages.
 - **Document**
   - Fix grouping selected objects doing nothing while editing a mask.
+- **Export**
+  - Fix exports returning nothing from a Paplico whose canvas has a width or height of 0, such as one kept out of the page.
 - **Renderer**
   - Fix a mask that a frame could not draw staying empty on the frames after it.
   - Fix the canvas taking a little more GPU memory at every redraw of a document with artboards.
@@ -68,6 +72,7 @@
   - Path edit tool: fix a click selecting an anchor of an unselected path where a clip group hides it.
   - Path edit tool: fix dragging a corner radius or corner shape handle changing the selected corners of other paths by a different amount than the dragged corner.
   - Eraser tool: fix the eraser leaving ink where it passed over a brush stroke that folds back on itself, and erasing parts of a long stroke far from where it passed.
+  - Eraser tool: fix a fast curved drag erasing along a straight line instead of along the curve.
   - Eraser tool: fix the eraser leaving ink under it on a geometric stroke wider than the eraser, most of all across the stroke and next to its ends and corners.
   - Eraser tool: fix the eraser stopping short of where the pointer was released, by up to an eighth of its width.
   - Eraser tool: fix the dabs of a brush stroke moving and changing their random variation after the eraser cuts the stroke in two. Pieces cut before this version are drawn with their dabs within about 2 units of where the uncut stroke had them.

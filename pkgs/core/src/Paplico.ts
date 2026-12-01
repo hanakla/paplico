@@ -155,6 +155,11 @@ import {
 import type { FontLoader } from "./typography/fonts/FontLoader";
 import { FontManager } from "./typography/fonts/FontManager";
 import { TextInteraction } from "./typography/TextInteraction";
+import {
+	DocumentPointerDispatcher,
+	type DocumentPointerInput,
+	type DocumentPointerPhase,
+} from "./ui/DocumentPointerDispatcher";
 import { PaplicoUI } from "./ui/PaplicoUI";
 import {
 	type ExtractedAppearance,
@@ -347,6 +352,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private lastFontMissingKey: string | null = null;
 	private fontMissingRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private _isDrawing = false;
+	private readonly documentPointer = new DocumentPointerDispatcher({
+		getTool: () => this.tool,
+		isDrawing: () => this._isDrawing,
+		setDrawing: (drawing) => {
+			this._isDrawing = drawing;
+		},
+		requestRender: () => this.markDirty("selection"),
+	});
 	private activeTarget: CanvasTarget | null = null;
 	public readonly textToolController: TextToolController | null = null;
 	private timelapseRecorder: TimelapseRecorder = new TimelapseRecorder((id) =>
@@ -2442,6 +2455,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.yjsProvider;
 	}
 
+	// lint-unused-ignore: called by hosts outside this repository
+	/**
+	 * The document as a plain object, for hosts that read it outside Valtio
+	 * (e.g. to post it to a worker). It does not follow later edits: call
+	 * again to read them. `uiState.document` is the live proxy.
+	 */
+	public getDocumentSnapshot(): Document {
+		// structuredClone cannot read through a Valtio proxy, so it copies the
+		// snapshot instead.
+		return structuredClone(snapshot(this.rendererStore.document)) as Document;
+	}
+
 	// ===== Collaboration (Dynamic) =====
 
 	/**
@@ -2669,6 +2694,30 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	// ===== Tool Management =====
+
+	// lint-unused-ignore: called by hosts outside this repository
+	/**
+	 * Draw with the pen or eraser tool from input positioned on the document,
+	 * for hosts whose pointer never reaches a Paplico canvas. While a stroke
+	 * from either this or a canvas is in progress, presses from the other are
+	 * ignored.
+	 *
+	 * @returns false when the input was not handed to the tool: the current
+	 *  tool is neither pen nor eraser, another stroke is in progress, or a
+	 *  move/up arrived without a down.
+	 */
+	public dispatchDocumentPointer(
+		phase: DocumentPointerPhase,
+		input: DocumentPointerInput,
+	): boolean {
+		return this.documentPointer.dispatch(phase, input);
+	}
+
+	// lint-unused-ignore: called by hosts outside this repository
+	/** Drop the stroke started by dispatchDocumentPointer without committing it. */
+	public cancelDocumentPointer(): void {
+		this.documentPointer.cancel();
+	}
 
 	/**
 	 * Run a per-layer hit test from the frontmost pickable layer backwards and
@@ -3653,6 +3702,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		toolType: ToolType,
 		previousToolType = this.currentToolType,
 	): void {
+		// The tool a dispatched stroke was started on is replaced below. A host
+		// may never send the stroke's release, which would keep drawing set.
+		this.documentPointer.cancel();
+
 		// Collected before onCancel below wipes the path-edit vertex selection
 		const vertexSelectedElementIds =
 			toolType === "select" && this.tool instanceof PathEditTool

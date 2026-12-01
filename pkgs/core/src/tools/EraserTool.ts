@@ -284,25 +284,31 @@ export class EraserTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		if (!this.currentStroke) return;
+		const stroke = this.currentStroke;
+		if (!stroke) return;
 
-		const worldPos = screenToWorld(
-			event.x,
-			event.y,
-			viewport,
-			canvasWidth,
-			canvasHeight,
-		);
+		// A fast move carries several samples. Erasing along only the last one
+		// would cut a straight chord across a curve.
+		const samples = event.coalesced?.length ? event.coalesced : [event];
+		for (const sample of samples) {
+			const worldPos = screenToWorld(
+				sample.x,
+				sample.y,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
 
-		// 距離ベース間引き: 前のポイントから最小距離未満の場合はスキップ
-		const last = this.currentStroke[this.currentStroke.length - 1];
-		const dx = worldPos.x - last.x;
-		const dy = worldPos.y - last.y;
-		if (dx * dx + dy * dy < this.minMoveDistance * this.minMoveDistance) {
-			return;
+			// Skip samples closer to the previous point than minMoveDistance
+			const last = stroke[stroke.length - 1];
+			const dx = worldPos.x - last.x;
+			const dy = worldPos.y - last.y;
+			if (dx * dx + dy * dy < this.minMoveDistance * this.minMoveDistance) {
+				continue;
+			}
+
+			stroke.push(worldPos);
 		}
-
-		this.currentStroke.push(worldPos);
 	}
 
 	public onPointerUp(

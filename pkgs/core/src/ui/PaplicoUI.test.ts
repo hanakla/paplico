@@ -594,6 +594,62 @@ describe("PaplicoUI pen input passthrough", () => {
 	});
 });
 
+describe("PaplicoUI stroke from another source", () => {
+	it("should ignore a press while the tool draws a stroke the canvas did not start", () => {
+		const harness = createHarness("pen", 10);
+		harness.startStrokeElsewhere();
+
+		dispatchPointer(harness.canvas, "pointerdown", {
+			clientX: 100,
+			clientY: 100,
+		});
+		dispatchPointer(harness.canvas, "pointermove", {
+			clientX: 120,
+			clientY: 100,
+		});
+		dispatchPointer(harness.canvas, "pointerup", {
+			clientX: 120,
+			clientY: 100,
+		});
+
+		expect(harness.tool.onPointerDown).not.toHaveBeenCalled();
+		expect(harness.tool.onPointerMove).not.toHaveBeenCalled();
+		expect(harness.tool.onPointerUp).not.toHaveBeenCalled();
+	});
+
+	it("should not activate the view on a press it ignores", () => {
+		const harness = createHarness("pen", 10);
+		harness.deactivate();
+		harness.startStrokeElsewhere();
+
+		dispatchPointer(harness.canvas, "pointerdown", {
+			clientX: 100,
+			clientY: 100,
+		});
+
+		expect(harness.activateTarget).not.toHaveBeenCalled();
+	});
+
+	it("should drop a held-back touch press when the stroke began meanwhile", () => {
+		vi.useFakeTimers();
+		try {
+			const harness = createHarness("pen", 10);
+
+			dispatchPointer(harness.canvas, "pointerdown", {
+				pointerType: "touch",
+				clientX: 100,
+				clientY: 300,
+			});
+			harness.startStrokeElsewhere();
+			vi.advanceTimersByTime(150);
+
+			expect(harness.tool.onPointerDown).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
 describe("PaplicoUI double click", () => {
 	it("should still deliver pointerdown so the second press can start a drag", () => {
 		const harness = createHarness("path-edit", 10);
@@ -873,6 +929,7 @@ function createHarness(
 	const viewport: Viewport = { x: 0, y: 0, zoom, rotation: 0 };
 	const color: RawRGBA = { r: 0, g: 0, b: 0, a: 1 };
 	let isActive = true;
+	let drawing = false;
 	const activateTarget = vi.fn(() => {
 		isActive = true;
 	});
@@ -882,7 +939,7 @@ function createHarness(
 		setViewport,
 		getCanvasSize: () => ({ width: 800, height: 600 }),
 		getTool: () => tool,
-		isDrawing: () => false,
+		isDrawing: () => drawing,
 		setDrawing,
 		isActiveTarget: () => isActive,
 		activateTarget,
@@ -910,6 +967,9 @@ function createHarness(
 		activateTarget,
 		deactivate: () => {
 			isActive = false;
+		},
+		startStrokeElsewhere: () => {
+			drawing = true;
 		},
 	};
 }

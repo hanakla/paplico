@@ -410,6 +410,15 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 	// --- Pointer Events ---
 
 	private handlePointerDown(e: PointerEvent): void {
+		// The tool is already drawing a stroke this canvas did not start, such
+		// as one from Paplico.dispatchDocumentPointer or on another canvas. The
+		// press must not activate this canvas either: the stroke's canvas then
+		// stops receiving its moves and release.
+		if (this.gesture.type === "idle" && this.callbacks.isDrawing()) {
+			e.preventDefault();
+			return;
+		}
+
 		// Skip canvas focus when an overlay element owns focus (e.g. text
 		// editing textarea), so iOS does not dismiss/re-show the keyboard.
 		if (!this.callbacks.isToolManagingFocus?.()) {
@@ -583,6 +592,10 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		rect: DOMRect,
 		viewport: Viewport,
 	): void {
+		// A stroke from another source began while this press was held back,
+		// as a touch waiting to settle.
+		if (this.callbacks.isDrawing()) return;
+
 		// Double-click detection
 		const now = Date.now();
 		const x = e.clientX - rect.left;
