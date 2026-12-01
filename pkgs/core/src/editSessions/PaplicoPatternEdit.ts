@@ -22,6 +22,11 @@
 
 import { ref } from "valtio";
 import type { UndoManager } from "yjs";
+import {
+	beginUndoGroup,
+	endUndoGroup,
+	stopUndoCapture,
+} from "../collaboration/undoGroup";
 import type { YjsProvider } from "../collaboration/YjsProvider";
 import type { RendererState } from "../renderer/types";
 import { buildPatternEditOverlay } from "../renderer/ui/builders/patternEdit";
@@ -177,7 +182,17 @@ export class PaplicoPatternEdit {
 
 	/** Close the open session history entry so the next edit starts a new one. */
 	public stopCapture(): void {
-		this.sessionUndoManager?.stopCapturing();
+		if (this.sessionUndoManager) stopUndoCapture(this.sessionUndoManager);
+	}
+
+	/** Merge every session edit until endUndoGroup into one history entry. */
+	public beginUndoGroup(): void {
+		if (this.sessionUndoManager) beginUndoGroup(this.sessionUndoManager);
+	}
+
+	/** Close the group beginUndoGroup opened. */
+	public endUndoGroup(): void {
+		if (this.sessionUndoManager) endUndoGroup(this.sessionUndoManager);
 	}
 
 	/**

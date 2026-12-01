@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Document**
+  - `commands.beginUndoGroup()` and `endUndoGroup()` make every edit between them one undo step, however far apart in time, for a host whose single operation reaches Paplico as several.
 - **Renderer**
   - `Paplico.addRenderOutputTarget` draws the document into a canvas for another app to compose, such as the texture of a 3D surface. It shows a world region at a pixel size the app sets and changes with `setViewport`, over a transparent or given `backgroundColor`, with no artboard outlines, tool overlays or editing dimming, and draws in-progress strokes too. The canvas may be an `OffscreenCanvas` or one that is not on the page, and its `rendered` event fires right after each frame. 3D scenes kept out of exports stay out of it unless `includeDrafts` is set. `removeRenderOutputTarget` stops it.
 

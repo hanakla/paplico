@@ -297,6 +297,8 @@ interface CommandContext {
 		undo: () => boolean;
 		redo: () => boolean;
 		stopCapture: () => void;
+		beginUndoGroup: () => void;
+		endUndoGroup: () => void;
 	} | null;
 }
 
@@ -307,6 +309,9 @@ export class PaplicoCommands {
 	private readonly filterLookup: FilterCapabilityLookup = {
 		getHandler: (processor) => this.ctx.filterHandlerLookup?.(processor),
 	};
+	/** The history the open undo group is in, so endUndoGroup closes it there
+	 *  even after an editing session began or ended. */
+	private undoGroupHistory: { endUndoGroup: () => void } | null = null;
 
 	public constructor(private ctx: CommandContext) {}
 
@@ -5629,6 +5634,29 @@ export class PaplicoCommands {
 		const session = this.ctx.getSessionHistory?.();
 		if (session) session.stopCapture();
 		else this.ctx.yjsProvider.stopUndoCapture();
+	}
+
+	// lint-unused-ignore: called by hosts outside this repository
+	/**
+	 * Make every edit until endUndoGroup one undo step, however far apart in
+	 * time, for a host whose single operation reaches Paplico as several, such
+	 * as a drag split across the faces of a 3D surface. The group opens in the
+	 * editing session's history when one is open. Groups do not nest: calling
+	 * this again closes the open group first. A group with no edits leaves no
+	 * step. Always call endUndoGroup, or every later edit joins the step.
+	 */
+	public beginUndoGroup(): void {
+		this.endUndoGroup();
+		const history = this.ctx.getSessionHistory?.() ?? this.ctx.yjsProvider;
+		history.beginUndoGroup();
+		this.undoGroupHistory = history;
+	}
+
+	// lint-unused-ignore: called by hosts outside this repository
+	/** Close the group beginUndoGroup opened. No-op when none is open. */
+	public endUndoGroup(): void {
+		this.undoGroupHistory?.endUndoGroup();
+		this.undoGroupHistory = null;
 	}
 
 	public addPaths(

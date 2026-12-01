@@ -54,6 +54,12 @@ import {
 	yMapToObject,
 } from "./extractDocumentFromYDoc";
 import { encodeSegments, encodeStrokeWidths } from "./pathFieldCodec";
+import {
+	beginUndoGroup,
+	endUndoGroup,
+	stopUndoCapture,
+	UNDO_CAPTURE_TIMEOUT_MS,
+} from "./undoGroup";
 
 /** Origin of the rewrite migrateRoomSchema makes, kept out of the undo history. */
 const ROOM_SCHEMA_MIGRATION_ORIGIN = Symbol("room-schema-migration");
@@ -421,7 +427,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				this.yAppearancePresets,
 			],
 			{
-				captureTimeout: 500,
+				captureTimeout: UNDO_CAPTURE_TIMEOUT_MS,
 			},
 		);
 
@@ -2109,7 +2115,17 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 * Stop undo capture grouping so subsequent edits become a new stack item.
 	 */
 	public stopUndoCapture(): void {
-		this.undoManager.stopCapturing();
+		stopUndoCapture(this.undoManager);
+	}
+
+	/** Merge every edit until endUndoGroup into one history entry. */
+	public beginUndoGroup(): void {
+		beginUndoGroup(this.undoManager);
+	}
+
+	/** Close the group beginUndoGroup opened. */
+	public endUndoGroup(): void {
+		endUndoGroup(this.undoManager);
 	}
 
 	/**
@@ -2151,7 +2167,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		return new UndoManager(
 			[this.yObjects, this.yLayers, this.yArtboards, this.yDefs],
 			{
-				captureTimeout: 500,
+				captureTimeout: UNDO_CAPTURE_TIMEOUT_MS,
 				trackedOrigins: new Set(trackedOrigins),
 			},
 		);

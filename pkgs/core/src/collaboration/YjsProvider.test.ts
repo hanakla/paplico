@@ -3484,6 +3484,26 @@ describe("YjsProvider", () => {
 			).toEqual(ROTATED);
 		});
 	});
+
+	describe("undo groups", () => {
+		it("should keep an edit after an undo inside a group out of the older steps", () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.addLayer(layer("first"));
+			provider.stopUndoCapture();
+
+			provider.beginUndoGroup();
+			provider.addLayer(layer("grouped"));
+			provider.undo();
+			provider.addLayer(layer("after-undo"));
+			provider.undo();
+
+			const ids = provider.ydoc
+				.getArray<Y.Map<unknown>>("layers")
+				.toArray()
+				.map((yLayer) => yLayer.get("id"));
+			expect(ids).toEqual(["first"]);
+		});
+	});
 });
 
 /** Add "layer-1" holding empty paths with the given ids. */
@@ -3540,4 +3560,15 @@ function foldSyncedDocument(base: YjsProviderCallbacks) {
 		} satisfies YjsProviderCallbacks,
 	};
 	return synced;
+}
+
+function layer(id: string) {
+	return {
+		id,
+		name: id,
+		visible: true,
+		locked: false,
+		opacity: 1,
+		elementIds: [],
+	};
 }

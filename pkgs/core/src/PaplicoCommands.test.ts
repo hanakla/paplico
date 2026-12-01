@@ -4205,6 +4205,8 @@ describe("undo/redo routing", () => {
 			undo: () => boolean;
 			redo: () => boolean;
 			stopCapture: () => void;
+			beginUndoGroup: () => void;
+			endUndoGroup: () => void;
 		} | null,
 	) {
 		const providerUndo = vi.fn();
@@ -4240,6 +4242,8 @@ describe("undo/redo routing", () => {
 			undo: vi.fn(() => true),
 			redo: vi.fn(() => true),
 			stopCapture: vi.fn(),
+			beginUndoGroup: vi.fn(),
+			endUndoGroup: vi.fn(),
 		};
 		const { commands, providerUndo } = makeCommands(session);
 
@@ -4254,6 +4258,8 @@ describe("undo/redo routing", () => {
 			undo: vi.fn(() => true),
 			redo: vi.fn(() => true),
 			stopCapture: vi.fn(),
+			beginUndoGroup: vi.fn(),
+			endUndoGroup: vi.fn(),
 		};
 		const { commands, providerRedo } = makeCommands(session);
 
@@ -4262,6 +4268,64 @@ describe("undo/redo routing", () => {
 		expect(session.redo).toHaveBeenCalledTimes(1);
 		expect(providerRedo).not.toHaveBeenCalled();
 	});
+});
+
+describe("undo groups", () => {
+	it("should close a group in the session history it opened in after the session ended", () => {
+		const session = {
+			undo: vi.fn(() => true),
+			redo: vi.fn(() => true),
+			stopCapture: vi.fn(),
+			beginUndoGroup: vi.fn(),
+			endUndoGroup: vi.fn(),
+		};
+		let openSession: typeof session | null = session;
+		const { commands, provider } = makeGroupCommands(() => openSession);
+
+		commands.beginUndoGroup();
+		openSession = null;
+		commands.endUndoGroup();
+
+		expect(session.beginUndoGroup).toHaveBeenCalledOnce();
+		expect(session.endUndoGroup).toHaveBeenCalledOnce();
+		expect(provider.endUndoGroup).not.toHaveBeenCalled();
+	});
+
+	it("should close the open group before opening another", () => {
+		const { commands, provider } = makeGroupCommands(() => null);
+
+		commands.beginUndoGroup();
+		commands.beginUndoGroup();
+
+		expect(provider.endUndoGroup).toHaveBeenCalledOnce();
+		expect(provider.beginUndoGroup).toHaveBeenCalledTimes(2);
+	});
+
+	it("should do nothing when no group is open", () => {
+		const { commands, provider } = makeGroupCommands(() => null);
+
+		commands.endUndoGroup();
+
+		expect(provider.endUndoGroup).not.toHaveBeenCalled();
+	});
+
+	function makeGroupCommands(
+		getSessionHistory: ConstructorParameters<
+			typeof PaplicoCommands
+		>[0]["getSessionHistory"],
+	) {
+		const provider = { beginUndoGroup: vi.fn(), endUndoGroup: vi.fn() };
+		const commands = new PaplicoCommands({
+			store: {
+				document: { layers: [], objects: {} },
+			} as unknown as RendererState,
+			yjsProvider: provider as unknown as YjsProvider,
+			spatial: {} as unknown as SpatialIndex,
+			isReadonly: () => false,
+			getSessionHistory,
+		});
+		return { commands, provider };
+	}
 });
 
 describe("deleteSelectedGradientStop", () => {
