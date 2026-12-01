@@ -51,7 +51,6 @@ Yarn 4のmonorepoです。
 | `pkgs/syrup`                  | Syrupスクリプト言語: パーサ・型検査器・JSエミッタ・ワーカーサンドボックス |
 | `pkgs/avif-hdr`               | AVIF HDRのエンコード/デコード                                             |
 | `pkgs/partykit-collab-server` | クラウド共同編集モード用のPartyServerサーバ                               |
-| `pkgs/webgpu-devtools`        | WebGPUパイプラインを調査するブラウザ拡張                                  |
 
 ## はじめかた
 
@@ -140,7 +139,6 @@ User Input → Tool → PaplicoCommands → YjsProvider → Yjs Doc
 | `pkgs/web`                            | AGPL-3.0-or-later | [LICENSE](./pkgs/web/LICENSE)                                          |
 | `pkgs/desktop`                        | AGPL-3.0-or-later | [LICENSE](./pkgs/desktop/LICENSE)                                      |
 | `pkgs/partykit-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partykit-collab-server/LICENSE)                       |
-| `pkgs/webgpu-devtools`                | AGPL-3.0-or-later | [LICENSE](./pkgs/webgpu-devtools/LICENSE)                              |
 | `pkgs/syrup`                          | MIT               | [LICENSE](./pkgs/syrup/LICENSE)                                        |
 | `pkgs/tauri-plugin-query-local-fonts` | MIT               | [LICENSE](./pkgs/tauri-plugin-query-local-fonts/LICENSE)               |
 | `pkgs/avif-hdr`                       | BSD-2-Clause      | [LICENSE](./pkgs/avif-hdr/LICENSE)、[PATENTS](./pkgs/avif-hdr/PATENTS) |

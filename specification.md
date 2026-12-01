@@ -62,8 +62,7 @@ pkgs/
 ├── desktop/                # Tauri v2 のデスクトップ・iOS ラッパー。Rust は src-tauri/
 ├── syrup/                  # @paplico/syrup - Syrup スクリプト言語。Paplico に依存しない
 ├── avif-hdr/               # @paplico/avif-hdr - Pure TypeScript の AVIF HDR エンコーダ
-├── partykit-collab-server/ # cloud モード用の PartyServer サーバー
-└── webgpu-devtools/        # WebGPU パイプラインを調べる WXT ブラウザ拡張
+└── partykit-collab-server/ # cloud モード用の PartyServer サーバー
 ```
 
 **重要：描画エンジンは `pkgs/core/src/` に実装する。**

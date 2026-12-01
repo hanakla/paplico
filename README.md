@@ -51,7 +51,6 @@ This is a Yarn 4 monorepo:
 | `pkgs/syrup`                  | Syrup scripting language: parser, type checker, JS emitter, worker sandbox |
 | `pkgs/avif-hdr`               | AVIF HDR encode/decode                                                     |
 | `pkgs/partykit-collab-server` | PartyServer server for cloud collaboration mode                            |
-| `pkgs/webgpu-devtools`        | Browser extension for inspecting the WebGPU pipeline                       |
 
 ## Getting Started
 
@@ -140,7 +139,6 @@ Each package carries its own license. Read the license file of the package you u
 | `pkgs/web`                            | AGPL-3.0-or-later | [LICENSE](./pkgs/web/LICENSE)                                          |
 | `pkgs/desktop`                        | AGPL-3.0-or-later | [LICENSE](./pkgs/desktop/LICENSE)                                      |
 | `pkgs/partykit-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partykit-collab-server/LICENSE)                       |
-| `pkgs/webgpu-devtools`                | AGPL-3.0-or-later | [LICENSE](./pkgs/webgpu-devtools/LICENSE)                              |
 | `pkgs/syrup`                          | MIT               | [LICENSE](./pkgs/syrup/LICENSE)                                        |
 | `pkgs/tauri-plugin-query-local-fonts` | MIT               | [LICENSE](./pkgs/tauri-plugin-query-local-fonts/LICENSE)               |
 | `pkgs/avif-hdr`                       | BSD-2-Clause      | [LICENSE](./pkgs/avif-hdr/LICENSE), [PATENTS](./pkgs/avif-hdr/PATENTS) |
