@@ -1322,6 +1322,33 @@ describe("PaplicoCommands", () => {
 			]);
 		});
 
+		it("should subtract the front paths from the back one with its look whatever the selection order", () => {
+			const { store, commands, sync } = createStackedPathCommands();
+
+			store.selectedElementIds = ["middle", "front", "back"];
+			const compoundId = commands.createCompoundPathFromSelection("subtract");
+			sync();
+
+			const compound = store.document.objects[compoundId ?? ""] as CompoundPath;
+			expect(compound.sources.map((s) => s.id)).toEqual([
+				"back",
+				"middle",
+				"front",
+			]);
+			expect(compound.opacity).toBe(0.25);
+		});
+
+		it("should take the look of the frontmost path for a union whatever the selection order", () => {
+			const { store, commands, sync } = createStackedPathCommands();
+
+			store.selectedElementIds = ["middle", "front", "back"];
+			const compoundId = commands.createCompoundPathFromSelection("union");
+			sync();
+
+			const compound = store.document.objects[compoundId ?? ""] as CompoundPath;
+			expect(compound.opacity).toBe(0.75);
+		});
+
 		it("should make the compound the new clip when uniting a clip group's clip path with a child path", () => {
 			const { store, commands, sync, groupId } = createClipGroupCommands();
 
@@ -5548,6 +5575,17 @@ function createProviderCommands(spatialOverrides: Partial<SpatialIndex> = {}) {
 
 	provider.addLayer(createLayer("layer", []));
 	return { provider, store, commands, sync };
+}
+
+/** Layer holding "back", "middle" and "front" in that stacking order, each with its own opacity. */
+function createStackedPathCommands() {
+	const fixture = createProviderCommands();
+	const opacities = { back: 0.25, middle: 0.5, front: 0.75 };
+	for (const [id, opacity] of Object.entries(opacities)) {
+		fixture.provider.addElement("layer", { ...createPath(id), opacity });
+	}
+	fixture.sync();
+	return fixture;
 }
 
 /** A clip group of "clip" (its clip path), "a" and "other" in layer "layer". */

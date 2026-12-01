@@ -1454,17 +1454,28 @@ export class PaplicoCommands {
 		);
 		if (!owner.ok) return null;
 
-		const sources = selectedPaths.map((p) => ({ id: p.id, op: operation }));
-		const firstPath = selectedPaths[0];
+		// The backmost path is the base the others act on, so a subtract cuts the
+		// front paths out of the back one whatever order they were selected in.
+		const orderedPaths = orderSourcesByContainer(
+			this.ctx.store.document,
+			owner.parentId,
+			selectedPaths,
+		);
+		const sources = orderedPaths.map((p) => ({ id: p.id, op: operation }));
+		// A subtract keeps what is left of the back path, so it keeps that path's
+		// look. The other operations take the look of the frontmost path.
+		const appearancePath =
+			operation === "subtract" ? orderedPaths[0] : orderedPaths.at(-1);
+		if (!appearancePath) return null;
 
 		const compoundPathId = `compound-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 		const compoundPath: CompoundPath = {
 			type: "compound-path",
 			id: compoundPathId,
 			sources,
-			filters: firstPath.filters ? [...firstPath.filters] : [],
-			opacity: firstPath.opacity,
-			blendMode: firstPath.blendMode,
+			filters: appearancePath.filters ? [...appearancePath.filters] : [],
+			opacity: appearancePath.opacity,
+			blendMode: appearancePath.blendMode,
 			transform: createIdentityTransform(),
 		};
 
