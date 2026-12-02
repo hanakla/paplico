@@ -31,7 +31,8 @@ type GroupIsolationReason =
 	| "clip"
 	| "opacity"
 	| "filter"
-	| "isolation";
+	| "isolation"
+	| "knockout";
 
 export type GroupCompositionPlan =
 	| { kind: "passthrough" }
@@ -48,6 +49,8 @@ export interface GroupCompositionFacts {
 	hasFilter: boolean;
 	/** The group keeps its children's blend modes from what is under it. */
 	isIsolated: boolean;
+	/** Children knock out what was drawn before them inside this group. */
+	isKnockout: boolean;
 	dependsOnBackdrop: boolean;
 }
 
@@ -91,6 +94,7 @@ export function planGroupComposition(
 	if (facts.hasOpacity) reasons.push("opacity");
 	if (facts.hasFilter) reasons.push("filter");
 	if (facts.isIsolated) reasons.push("isolation");
+	if (facts.isKnockout) reasons.push("knockout");
 
 	if (facts.dependsOnBackdrop) {
 		return { kind: "backdrop-dependent", reasons };

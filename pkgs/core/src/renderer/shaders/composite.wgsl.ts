@@ -136,15 +136,23 @@ export const COMPOSITE_SHADER = /* wgsl */ `
 		// rendering would see.  When baseTexture is a 1x1 transparent dummy
 		// (normal compositing), the computation collapses to just dstRGB.
 		let baseA = clamp(basePremul.a, 0.0, 1.0);
+		let isKnockout = compositeUniforms.compositionMode == 2u;
 		let mergedA = dstA + baseA * (1.0 - dstA);
 		let mergedPremulRGB = dstPremultiplied.rgb + basePremul.rgb * (1.0 - dstA);
-		let blendBase = mergedPremulRGB / max(mergedA, 0.001);
+		// Knockout removes dest, so blend against the parent backdrop (base)
+		// alone rather than dest over base.
+		let blendBaseA = select(mergedA, baseA, isKnockout);
+		let blendBase = select(
+			mergedPremulRGB / max(mergedA, 0.001),
+			unpremultiply(basePremul),
+			isKnockout,
+		);
 		let blended = applyBlendMode(blendBase, srcRGB, compositeUniforms.blendMode);
 		// W3C compositing weights the blend result by the backdrop alpha
 		// (Cs' = (1 - ab) * Cs + ab * B(Cb, Cs)): where the backdrop is
 		// transparent the source color passes through unchanged instead of
 		// blending against the black reconstructed base.
-		let effectiveSrc = mix(srcRGB, blended, mergedA);
+		let effectiveSrc = mix(srcRGB, blended, blendBaseA);
 
 		if (compositeUniforms.compositionMode == 1u) {
 			// alpha-lock (source-atop): draw only where dest has alpha, preserve dest alpha
@@ -153,7 +161,7 @@ export const COMPOSITE_SHADER = /* wgsl */ `
 			return vec4f(outRGB * outA, outA);
 		}
 
-		if (compositeUniforms.compositionMode == 2u) {
+		if (isKnockout) {
 			// knockout: the source's shape removes dest, whatever its opacity
 			let keptA = dstA * (1.0 - clamp(srcPremultiplied.a, 0.0, 1.0));
 			let outA = srcA + keptA;

@@ -12,6 +12,7 @@ import type { FilterCapabilityLookup } from "./filterCapabilities";
  */
 
 import {
+	type AnyArtObject,
 	type CubicBezierSegment,
 	colorToRawRGBA,
 	type FillAppearance,
@@ -85,15 +86,15 @@ type DrawableAppearance = FillAppearance | StrokeAppearance;
  * so it gets the deformed geometry too.
  */
 export function collectDrawableAppearances(
-	path: Path,
+	element: Pick<AnyArtObject, "filters">,
 	filterRenderer: FilterCapabilityLookup,
 ): DrawableAppearance[] {
 	// A render-replacing appearance (e.g. extrude3d) draws the element itself
 	// through the filter system, so the flat geometry pass draws nothing.
-	if (isElementRenderReplaced(path, filterRenderer)) return [];
+	if (isElementRenderReplaced(element, filterRenderer)) return [];
 
 	return dropOccludedFills(
-		localAppearances(path.filters).filter(
+		localAppearances(element.filters).filter(
 			(f) =>
 				(f.processor === "fill" || f.processor === "stroke") &&
 				isFilterEnabled(f),

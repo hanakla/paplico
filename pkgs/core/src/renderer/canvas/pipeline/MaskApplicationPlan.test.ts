@@ -241,6 +241,7 @@ function groupFacts(
 		hasOpacity: false,
 		hasFilter: false,
 		isIsolated: false,
+		isKnockout: false,
 		dependsOnBackdrop: false,
 		...overrides,
 	};

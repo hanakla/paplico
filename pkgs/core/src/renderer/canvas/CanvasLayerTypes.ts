@@ -358,6 +358,7 @@ export type RenderElementsFn = (
 	compositeContext?: CompositeRenderContext,
 	localBoundsCache?: LocalBoundsCache,
 	parentPreFilters?: Filter[],
+	knockoutMode?: boolean,
 ) => GPURenderPassEncoder;
 
 /** Which of a group's own appearances to draw: those below its content or

@@ -54,6 +54,7 @@ import {
 	aabbOfQuad,
 	hasNormalBlending,
 	interactiveBakeDensity,
+	isKnockoutGroup,
 } from "../CanvasLayer.helpers";
 import {
 	type BlitLayer,
@@ -1575,7 +1576,8 @@ export class OffscreenPresenter {
 			const deferredMasks =
 				this.canDeferWorldMasks(childMasks) &&
 				!needsWashIsolation &&
-				hasNormalBlending(child)
+				hasNormalBlending(child) &&
+				!isKnockoutGroup(group)
 					? childMasks
 					: undefined;
 
@@ -1631,6 +1633,7 @@ export class OffscreenPresenter {
 			const colorBakeReservation =
 				child.type === "path" &&
 				hasNormalBlending(child) &&
+				!isKnockoutGroup(group) &&
 				!childNeedsPostPass &&
 				groupPreFilters.length === 0 &&
 				childMasks.length > 1 &&
@@ -1837,8 +1840,17 @@ export class OffscreenPresenter {
 		// that and not against the part of the frame being drawn.
 		const savedDrawRegion = this.deps.viewportState.drawRegion;
 		this.deps.viewportState.drawRegion = null;
-		const finalPassEncoder = this.deps.renderElements(
+		const beforePass = this.deps.renderGroupAppearances(
 			offscreenPassEncoder,
+			group,
+			"before",
+			1.0,
+			"offscreen",
+			elementsMap,
+			groupCompositeContext,
+		);
+		const childrenPass = this.deps.renderElements(
+			beforePass,
 			childElements,
 			childFilteredTextures,
 			elementsMap,
@@ -1849,6 +1861,16 @@ export class OffscreenPresenter {
 			groupCompositeContext,
 			localBoundsCache,
 			groupPreFilters.length > 0 ? groupPreFilters : undefined,
+			isKnockoutGroup(group),
+		);
+		const finalPassEncoder = this.deps.renderGroupAppearances(
+			childrenPass,
+			group,
+			"after",
+			1.0,
+			"offscreen",
+			elementsMap,
+			groupCompositeContext,
 		);
 		this.deps.viewportState.drawRegion = savedDrawRegion;
 
@@ -3347,6 +3369,8 @@ export class OffscreenPresenter {
 			"offscreen",
 			offscreenCompositeContext,
 			localBoundsCache,
+			undefined,
+			isKnockoutGroup(group),
 		);
 		const finalPassEncoder = this.deps.renderGroupAppearances(
 			childrenPass,

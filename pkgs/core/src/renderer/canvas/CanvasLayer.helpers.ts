@@ -1,7 +1,9 @@
 import {
 	type AnyArtObject,
 	type BoundingBox,
+	type CompositionMode,
 	type Filter,
+	type Group,
 	getContainerChildIds,
 	isGroup,
 	type Viewport,
@@ -243,6 +245,21 @@ export function hasNormalBlending(element: AnyArtObject): boolean {
 		(element.blendMode ?? "normal") === "normal" &&
 		(element.compositionMode ?? "normal") === "normal"
 	);
+}
+
+/** Whether `element` is a knockout group (its children knock out earlier
+ *  siblings inside the group rather than the group knocking out its parent). */
+export function isKnockoutGroup(element: AnyArtObject): element is Group {
+	return isGroup(element) && element.compositionMode === "knockout";
+}
+
+/** Effective composition mode with which `element` composites onto its parent:
+ *  a knockout group composites normally onto its parent unless nested in an
+ *  outer knockout group. */
+export function ownCompositionModeOf(element: AnyArtObject): CompositionMode {
+	return isKnockoutGroup(element)
+		? "normal"
+		: (element.compositionMode ?? "normal");
 }
 
 /**

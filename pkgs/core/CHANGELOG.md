@@ -4,10 +4,18 @@
 
 ### Added
 
+- **Color**
+  - Setting `compositionMode: "knockout"` on a `Group` makes its children and their appearances knock out what was drawn before them inside the group, revealing what lies beneath the group.
 - **Document**
   - `commands.beginUndoGroup()` and `endUndoGroup()` make every edit between them one undo step, however far apart in time, for a host whose single operation reaches Paplico as several.
 - **Renderer**
   - `Paplico.addRenderOutputTarget` draws the document into a canvas for another app to compose, such as the texture of a 3D surface. It shows a world region at a pixel size the app sets and changes with `setViewport`, over a transparent or given `backgroundColor`, with no artboard outlines, tool overlays or editing dimming, and draws in-progress strokes too. The canvas may be an `OffscreenCanvas` or one that is not on the page, and its `rendered` event fires right after each frame. 3D scenes kept out of exports stay out of it unless `includeDrafts` is set. `removeRenderOutputTarget` stops it.
+
+### Fixed
+
+- **Renderer**
+  - Fix a knocked-out or blended element with a geometry sub-filter such as `path-offset` being clipped at its un-deformed bounding box.
+  - Fix a 0%-opacity fill or stroke on a knocked-out element failing to punch through earlier shapes.
 
 ## [0.13.0] - 2026-12-02
 
@@ -53,6 +61,7 @@
   - Text tool touch type: dragging a corner handle stretches the selected characters' width and height apart with `CharOverride.scaleX` and `scaleY` instead of scaling their size. Shift+drag scales their size. `getCharTouchSelection()` and `setCharTouchValues()` read and write the two values.
   - Text tool touch type: `setCharTouchValues()` calls in quick succession, such as a scrubbed field, merge into one undo step instead of one step each.
   - 3D scene tool: a press on empty space deselects the node on release without a drag instead of on press.
+  - Path edit tool: the corner radius handle draws as a filled blue circle and the corner shape handle as a blue-outlined diamond, instead of a green-outlined circle and an orange-outlined diamond.
 - **Elements**
   - A group with an opacity of its own lets the blend modes of its children reach what is under the group instead of only what the group holds. Set `Group.isolated` to keep them inside the group.
   - A mesh warp deforms what the shape filters of its children make, such as a path offset, instead of applying those filters to the warped shape.

@@ -311,6 +311,92 @@ describe("Appearance blend modes inside containers", () => {
 	});
 });
 
+describe("Knockout groups", () => {
+	it("replaces earlier children instead of accumulating opacity and reveals the backdrop below", async () => {
+		const { overlap, bottomOnly } = await renderKnockoutOverlapAndSample();
+		// Red 50% below blue 50% in a knockout group over white:
+		// overlap must be pure 50% blue over white (~128, 128, 255), with no red bleed from the lower child.
+		expect(overlap[0]).toBeGreaterThan(110);
+		expect(overlap[0]).toBeLessThan(145);
+		expect(overlap[1]).toBeGreaterThan(110);
+		expect(overlap[1]).toBeLessThan(145);
+		expect(overlap[2]).toBeGreaterThan(240);
+		// Non-overlapping area of the lower child stays 50% red over white (~255, 128, 128).
+		expect(bottomOnly[0]).toBeGreaterThan(240);
+		expect(bottomOnly[2]).toBeLessThan(145);
+	});
+
+	it("lets a 0%-opacity path-offset fill punch through earlier siblings to reveal what is below the group", async () => {
+		const { gap, inner, sibling } = await renderKnockoutOffsetCutoutAndSample();
+		// Gap punched by the 0%-opacity +20px offset fill reveals the red rect beneath the group.
+		expect(gap[0]).toBeGreaterThan(235);
+		expect(gap[2]).toBeLessThan(20);
+		// Inner fill of the upper child stays solid blue.
+		expect(inner[0]).toBeLessThan(20);
+		expect(inner[2]).toBeGreaterThan(235);
+		// Uncut area of the lower sibling stays solid green.
+		expect(sibling[1]).toBeGreaterThan(235);
+		expect(sibling[0]).toBeLessThan(20);
+	});
+
+	it("does not clip a child's path-offset sub-filter at the flat group bbox", async () => {
+		const box = await renderKnockoutOffsetExtentAndMeasure();
+		// 100x100 rect with +20px path-offset expands to ~140x140.
+		expect(box.width).toBeGreaterThan(130);
+		expect(box.height).toBeGreaterThan(130);
+	});
+
+	it("blends a multiply child against the parent backdrop rather than the knocked-out sibling", async () => {
+		const { overlap } = await renderKnockoutMultiplyBackdropAndSample();
+		// Red backdrop under a non-isolated knockout group containing a white sibling
+		// and a blue multiply child: blue × red = black (not blue × white = blue).
+		expect(overlap[0]).toBeLessThan(20);
+		expect(overlap[1]).toBeLessThan(20);
+		expect(overlap[2]).toBeLessThan(20);
+	});
+
+	it("knocks out earlier siblings on the same layer to reveal the lower layer", async () => {
+		const { gap, inner } = await renderTopLevelKnockoutLayerAndSample();
+		// Lower layer is solid red; upper layer has green rect + knockout rect with 0% +20px offset fill.
+		expect(gap[0]).toBeGreaterThan(235);
+		expect(gap[1]).toBeLessThan(20);
+		expect(inner[2]).toBeGreaterThan(235);
+		expect(inner[0]).toBeLessThan(20);
+	});
+
+	it("applies opacity once and preserves full knockout coverage for a nested normal group", async () => {
+		const { overlap } = await renderNestedNormalGroupInKnockoutAndSample();
+		// Red 100% below a nested normal group (opacity 0.5) holding a blue 100% rect:
+		// group bakes at full coverage then knocks out at 0.5 over white -> ~128, 128, 255 (not squared 0.25 or leaking red).
+		expect(overlap[0]).toBeGreaterThan(110);
+		expect(overlap[0]).toBeLessThan(145);
+		expect(overlap[1]).toBeGreaterThan(110);
+		expect(overlap[1]).toBeLessThan(145);
+		expect(overlap[2]).toBeGreaterThan(240);
+	});
+
+	it("projects the parent backdrop when only a child's appearance uses a non-normal blend mode", async () => {
+		const { overlap } = await renderKnockoutAppearanceBlendBackdropAndSample();
+		// Red backdrop under a non-isolated knockout group containing a white sibling
+		// and a path (blendMode: normal) with a blue multiply fill: blue × red = black.
+		expect(overlap[0]).toBeLessThan(20);
+		expect(overlap[1]).toBeLessThan(20);
+		expect(overlap[2]).toBeLessThan(20);
+	});
+
+	it("knocks out with a blurred 0%-opacity stroke sub-filter", async () => {
+		const { edge, far } = await renderKnockoutBlurredStrokeCutoutAndSample();
+		// Red backdrop under a knockout group holding a green sibling and a blue rect
+		// with a 0%-opacity outside stroke + blur(10) sub-filter.
+		// Just outside the blue rect, the blurred stroke softens/knocks out the green
+		// sibling so red shows through; far away the green sibling stays untouched.
+		expect(edge[0]).toBeGreaterThan(80);
+		expect(edge[1]).toBeLessThan(200);
+		expect(far[1]).toBeGreaterThan(235);
+		expect(far[0]).toBeLessThan(20);
+	});
+});
+
 function spraying(strength: number): Filter {
 	return {
 		uid: generateUid("filter"),
@@ -1430,4 +1516,431 @@ function rectSegments(
 		lineSegment(x + w / 2, y - h / 2, x - w / 2, y - h / 2, false),
 		lineSegment(x - w / 2, y - h / 2, x - w / 2, y + h / 2, false, true),
 	];
+}
+
+function pathOffsetSubFilter(offset: number): Filter {
+	return {
+		uid: generateUid("offset"),
+		processor: "path-offset",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: { offset, joinType: "miter" },
+		},
+	};
+}
+
+async function renderDocPixels(doc: Document) {
+	const { renderer, canvas } = await createTestRenderer();
+	const viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
+	const texture = await renderWithViewport(renderer, canvas, doc, viewport);
+	const device = renderer.getDevice();
+	if (!device) throw new Error("Test renderer has no device");
+	const pixels = await captureTexturePixels(device, texture, 800, 600);
+	texture.destroy();
+	const at = (x: number, y: number) => {
+		const i = (y * 800 + x) * 4;
+		return [pixels[i], pixels[i + 1], pixels[i + 2]] as const;
+	};
+	return { pixels, at };
+}
+
+async function renderKnockoutOverlapAndSample() {
+	const doc = createDefaultDocument("knockout-overlap-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bottom: Path = {
+		type: "path",
+		id: generateUid("bottom"),
+		opacity: 0.5,
+		blendMode: "normal",
+		segments: rectSegments(-30, 0, 140, 140),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const top: Path = {
+		type: "path",
+		id: generateUid("top"),
+		opacity: 0.5,
+		blendMode: "normal",
+		segments: rectSegments(30, 0, 140, 140),
+		filters: [solidFill(0, 0, 1)],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [bottom.id, top.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bottom, top, group]) doc.objects[el.id] = el;
+	layer.elementIds.push(group.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	// Center (400, 300) is inside both rects; (330, 300) is bottom-only.
+	return { overlap: at(400, 300), bottomOnly: at(330, 300) };
+}
+
+async function renderKnockoutOffsetCutoutAndSample() {
+	const doc = createDefaultDocument("knockout-offset-cutout-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bgRed: Path = {
+		type: "path",
+		id: generateUid("bg"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 400, 300),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const siblingGreen: Path = {
+		type: "path",
+		id: generateUid("sibling"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 260, 200),
+		filters: [solidFill(0, 1, 0)],
+		transform: createDefaultTransform(),
+	};
+	const cutoutFill: FillAppearance = {
+		...solidFill(0, 0, 0),
+		opacity: 0,
+		subFilters: [pathOffsetSubFilter(20)],
+	};
+	const upperBlue: Path = {
+		type: "path",
+		id: generateUid("upper"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [cutoutFill, solidFill(0, 0, 1)],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [siblingGreen.id, upperBlue.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bgRed, siblingGreen, upperBlue, group]) {
+		doc.objects[el.id] = el;
+	}
+	layer.elementIds.push(bgRed.id, group.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	// upperBlue covers world x -50..50 (screen 350..450); offset gap covers 450..470; siblingGreen covers to 530.
+	return { inner: at(400, 300), gap: at(460, 300), sibling: at(500, 300) };
+}
+
+async function renderKnockoutOffsetExtentAndMeasure() {
+	const doc = createDefaultDocument("knockout-offset-extent-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const offsetRed: FillAppearance = {
+		...solidFill(1, 0, 0),
+		opacity: 1,
+		subFilters: [pathOffsetSubFilter(20)],
+	};
+	const rect: Path = {
+		type: "path",
+		id: generateUid("rect"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [offsetRed],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [rect.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [rect, group]) doc.objects[el.id] = el;
+	layer.elementIds.push(group.id);
+	doc.layers = [layer];
+	const { pixels } = await renderDocPixels(doc);
+	return redBBox(pixels, 800, 600);
+}
+
+async function renderKnockoutMultiplyBackdropAndSample() {
+	const doc = createDefaultDocument("knockout-multiply-backdrop-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bgRed: Path = {
+		type: "path",
+		id: generateUid("bg"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 300, 200),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const whiteSibling: Path = {
+		type: "path",
+		id: generateUid("white"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 200, 150),
+		filters: [solidFill(1, 1, 1)],
+		transform: createDefaultTransform(),
+	};
+	const multiplyBlue: Path = {
+		type: "path",
+		id: generateUid("blue"),
+		opacity: 1,
+		blendMode: "multiply",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [solidFill(0, 0, 1)],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [whiteSibling.id, multiplyBlue.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bgRed, whiteSibling, multiplyBlue, group]) {
+		doc.objects[el.id] = el;
+	}
+	layer.elementIds.push(bgRed.id, group.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	return { overlap: at(400, 300) };
+}
+
+async function renderTopLevelKnockoutLayerAndSample() {
+	const doc = createDefaultDocument("knockout-top-level-layer-vrt");
+	const lowerLayer = createDefaultLayer("layer-lower", "Lower");
+	const upperLayer = createDefaultLayer("layer-upper", "Upper");
+	const bgRed: Path = {
+		type: "path",
+		id: generateUid("bg"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 400, 300),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const siblingGreen: Path = {
+		type: "path",
+		id: generateUid("sibling"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 260, 200),
+		filters: [solidFill(0, 1, 0)],
+		transform: createDefaultTransform(),
+	};
+	const cutoutFill: FillAppearance = {
+		...solidFill(0, 0, 0),
+		opacity: 0,
+		subFilters: [pathOffsetSubFilter(20)],
+	};
+	const upperBlue: Path = {
+		type: "path",
+		id: generateUid("upper"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [cutoutFill, solidFill(0, 0, 1)],
+		transform: createDefaultTransform(),
+	};
+	for (const el of [bgRed, siblingGreen, upperBlue]) doc.objects[el.id] = el;
+	lowerLayer.elementIds.push(bgRed.id);
+	upperLayer.elementIds.push(siblingGreen.id, upperBlue.id);
+	doc.layers = [lowerLayer, upperLayer];
+	const { at } = await renderDocPixels(doc);
+	return { inner: at(400, 300), gap: at(460, 300) };
+}
+
+async function renderNestedNormalGroupInKnockoutAndSample() {
+	const doc = createDefaultDocument("knockout-nested-normal-group-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bottomRed: Path = {
+		type: "path",
+		id: generateUid("bottom"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 200, 200),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const innerBlue: Path = {
+		type: "path",
+		id: generateUid("inner"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 120, 120),
+		filters: [solidFill(0, 0, 1)],
+		transform: createDefaultTransform(),
+	};
+	const nestedNormal: Group = {
+		type: "group",
+		id: generateUid("nested"),
+		opacity: 0.5,
+		blendMode: "normal",
+		childIds: [innerBlue.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	const outerKnockout: Group = {
+		type: "group",
+		id: generateUid("outer"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [bottomRed.id, nestedNormal.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bottomRed, innerBlue, nestedNormal, outerKnockout]) {
+		doc.objects[el.id] = el;
+	}
+	layer.elementIds.push(outerKnockout.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	return { overlap: at(400, 300) };
+}
+
+async function renderKnockoutAppearanceBlendBackdropAndSample() {
+	const doc = createDefaultDocument("knockout-app-blend-backdrop-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bgRed: Path = {
+		type: "path",
+		id: generateUid("bg"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 300, 200),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const whiteSibling: Path = {
+		type: "path",
+		id: generateUid("white"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 200, 150),
+		filters: [solidFill(1, 1, 1)],
+		transform: createDefaultTransform(),
+	};
+	const multiplyFill: FillAppearance = {
+		...solidFill(0, 0, 1),
+		blendMode: "multiply",
+	};
+	const childPath: Path = {
+		type: "path",
+		id: generateUid("child"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [multiplyFill],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [whiteSibling.id, childPath.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bgRed, whiteSibling, childPath, group]) {
+		doc.objects[el.id] = el;
+	}
+	layer.elementIds.push(bgRed.id, group.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	return { overlap: at(400, 300) };
+}
+
+async function renderKnockoutBlurredStrokeCutoutAndSample() {
+	const doc = createDefaultDocument("knockout-blurred-stroke-vrt");
+	const layer = createDefaultLayer("layer-bg", "Background");
+	const bgRed: Path = {
+		type: "path",
+		id: generateUid("bg"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 400, 300),
+		filters: [solidFill(1, 0, 0)],
+		transform: createDefaultTransform(),
+	};
+	const siblingGreen: Path = {
+		type: "path",
+		id: generateUid("sibling"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 300, 220),
+		filters: [solidFill(0, 1, 0)],
+		transform: createDefaultTransform(),
+	};
+	const blurredCutoutStroke: StrokeAppearance = {
+		uid: generateUid("stroke"),
+		processor: "stroke",
+		opacity: 0,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				strokeColor: {
+					type: "solid",
+					color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
+				},
+				brushSettings: {
+					...createStrokeBrushSettings(10),
+					stroking: {
+						lineCap: "round",
+						lineJoin: "round",
+						miterLimit: 4,
+						align: "outside",
+					},
+				},
+			},
+		},
+		subFilters: [blur(10)],
+	};
+	const upperBlue: Path = {
+		type: "path",
+		id: generateUid("upper"),
+		opacity: 1,
+		blendMode: "normal",
+		segments: rectSegments(0, 0, 100, 100),
+		filters: [solidFill(0, 0, 1), blurredCutoutStroke],
+		transform: createDefaultTransform(),
+	};
+	const group: Group = {
+		type: "group",
+		id: generateUid("group"),
+		opacity: 1,
+		blendMode: "normal",
+		compositionMode: "knockout",
+		childIds: [siblingGreen.id, upperBlue.id],
+		transform: createDefaultTransform(),
+		filters: [],
+	};
+	for (const el of [bgRed, siblingGreen, upperBlue, group]) {
+		doc.objects[el.id] = el;
+	}
+	layer.elementIds.push(bgRed.id, group.id);
+	doc.layers = [layer];
+	const { at } = await renderDocPixels(doc);
+	// upperBlue right edge is x=50 (screen 450); blurred stroke knocks out around 455; sibling extends to 550.
+	return { edge: at(456, 300), far: at(520, 300) };
 }

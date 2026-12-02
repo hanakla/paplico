@@ -25,6 +25,7 @@ import { findGuideOwner } from "../../document/elementGeometry/guideOutlines";
 import {
 	childPreFilters,
 	geometryFilters,
+	subtreeHasPreFilter,
 	withInheritedPreFilters,
 } from "../../document/elementGeometry/preFilters";
 import {
@@ -36,6 +37,7 @@ import {
 	type Artboard,
 	type BoundingBox,
 	type BrushSettings,
+	type CompositionMode,
 	type CubicBezierSegment,
 	type DefEntry,
 	type Document,
@@ -51,6 +53,7 @@ import {
 	type ImageObject,
 	isBlend,
 	isCompoundPath,
+	isFilterEnabled,
 	isGroup,
 	isIdentityTransform,
 	isMesh,
@@ -121,6 +124,8 @@ import {
 	expandRenderFilterWithAncestors,
 	hasNormalBlending,
 	interactiveBakeDensity,
+	isKnockoutGroup,
+	ownCompositionModeOf,
 	STORE_DIM_QUANTUM,
 	splitGroupAppearances,
 	unionBoundingBoxes,
@@ -800,6 +805,8 @@ export class CanvasLayer {
 	> = new Map();
 	/** Frame-local GPU resources addressed by PlannedMask.key. */
 	private maskEntriesByKey = new Map<string, AssignedMask>();
+	/** Per-frame memo for `subtreeHasPreFilter` walks in `deformedWorldBounds`. */
+	private preFilterAnswers = new Map<AnyArtObject, boolean>();
 
 	/** Bounds inputs captured while assigning masks, reused by
 	 *  {@link applyPostMasks} to size the bake of an unfiltered element. */
@@ -1555,6 +1562,7 @@ export class CanvasLayer {
 					hasOpacity: (element.opacity ?? 1) !== 1,
 					hasFilter: filterPlanIds.has(element.id),
 					isIsolated: element.isolated === true,
+					isKnockout: isKnockoutGroup(element),
 					dependsOnBackdrop: this.backdropDrivers.some((driver) =>
 						driver.hasInlineComposite(element),
 					),
@@ -2985,6 +2993,7 @@ export class CanvasLayer {
 		// Container routes (group offscreen) resolve wash filter plans through
 		// this while the frame renders.
 		this.activeFramePlan = framePlan;
+		this.preFilterAnswers.clear();
 		this.elementHierarchy.ensureParents(framePlan.elementsMap);
 		this.filterSpread = collectFilterSpread(
 			framePlan.filterPlans.values(),
@@ -6263,7 +6272,7 @@ export class CanvasLayer {
 				atlasCopySources.set(elementId, {
 					compute:
 						(element.blendMode ?? "normal") !== "normal" ||
-						(element.compositionMode ?? "normal") !== "normal",
+						ownCompositionModeOf(element) !== "normal",
 					existing,
 					masks,
 				});
@@ -7692,6 +7701,7 @@ export class CanvasLayer {
 		compositeContext?: CompositeRenderContext,
 		localBoundsCache?: LocalBoundsCache,
 		parentPreFilters?: Filter[],
+		knockoutMode: boolean = false,
 	): GPURenderPassEncoder {
 		if (!this.viewportState.current) return passEncoder;
 
@@ -7755,6 +7765,7 @@ export class CanvasLayer {
 				elementBounds,
 				elementsMap,
 				parentMatrix,
+				parentPreFilters,
 			);
 			// An extrude appearance projects a 3D solid that extends past the flat
 			// footprint (depth/rotation/perspective); cull against the solid's
@@ -7764,6 +7775,7 @@ export class CanvasLayer {
 				element,
 				elementBounds,
 				filteredTextures.get(element.id),
+				elementsMap,
 			);
 			// A null viewportBounds marks an offscreen / cull-disabled pass (group
 			// bake, def rasterize, transform-preserving render). Those render into
@@ -8031,7 +8043,13 @@ export class CanvasLayer {
 				filteredData = undefined;
 			}
 			const blendMode = element.blendMode ?? "normal";
-			const compositionMode = element.compositionMode ?? "normal";
+			const ownCompositionMode = ownCompositionModeOf(element);
+			const compositionMode: CompositionMode =
+				ownCompositionMode !== "normal"
+					? ownCompositionMode
+					: knockoutMode
+						? "knockout"
+						: "normal";
 			const needsComposite =
 				compositeContext !== undefined &&
 				this.compositeState.captureTexture != null &&
@@ -8145,6 +8163,32 @@ export class CanvasLayer {
 				const compositeCtx = compositeContext!;
 				const captureTexture = this.compositeState.captureTexture!;
 
+				// A knocked-out vector element composites each drawable appearance
+				// individually at full shape coverage (with its own post sub-filters
+				// such as blur applied before knockout), so appearances knock out
+				// both earlier siblings and earlier appearances on the same element —
+				// including 0%-opacity fills/strokes used as cutouts.
+				if (
+					(isPath(element) || isCompoundPath(element)) &&
+					compositionMode === "knockout"
+				) {
+					const knockoutPass = this.compositeKnockoutAppearances(
+						activePass,
+						element,
+						cullBounds,
+						elementsMap,
+						parentPreFilters,
+						effectiveAlpha,
+						blendMode,
+						compositeCtx,
+						captureTexture,
+					);
+					if (knockoutPass) {
+						activePass = knockoutPass;
+					}
+					continue;
+				}
+
 				// End the active pass before offscreen rendering on the same encoder
 				activePass.end();
 
@@ -8167,8 +8211,26 @@ export class CanvasLayer {
 						skipElementIds,
 						localBoundsCache,
 						outerMasksForBlend,
+						element.isolated ? undefined : compositeCtx,
+						compositeCtx.backdrop && {
+							parent: compositeCtx.backdrop,
+							alpha: effectiveAlpha,
+						},
 					);
 					sourceSurface = clipResult;
+				} else if (isGroup(element)) {
+					const result = this.bakeGroupToSurface(
+						element,
+						cullBounds,
+						elementsMap,
+						localBoundsCache,
+						effectiveAlpha,
+						compositeCtx,
+					);
+					if (result?.coverage?.kind === "frame-owned") {
+						result.coverage.release();
+					}
+					sourceSurface = this.applySubtreeMasksToSurface(element.id, result);
 				} else {
 					// Size the offscreen texture to the extrude solid (cullBounds),
 					// not the flat footprint — otherwise the 3D solid's overhang is
@@ -8180,53 +8242,22 @@ export class CanvasLayer {
 						cullBounds,
 						elementsMap,
 					);
-					const masks = this.resolveSubtreeMasks(element.id);
-					const masked =
-						result && masks.length > 0
-							? this.offscreen.applyWorldMasksToTexture(
-									this.activeEncoder!,
-									result,
-									masks,
-									surfaceDensity(result),
-								)
-							: null;
-					if (result && masked) releaseRenderSurface(result);
-					sourceSurface = masked ?? result;
+					sourceSurface = this.applySubtreeMasksToSurface(element.id, result);
 				}
 				if (!sourceSurface) {
 					activePass = compositeCtx.restartPass();
 					continue;
 				}
 
-				this.restoreViewportUniformsToGPU();
-				this.captureBlendBackdrop(compositeCtx, sourceSurface.placement.bounds);
-				activePass = compositeCtx.restartPass();
-				const source = createCompositeSourceSurface(
-					sourceSurface.texture.texture,
-					{
-						kind: "world-aabb",
-						bounds: sourceSurface.placement.bounds,
-						uvRect: sourceSurface.placement.uvRect,
-					},
-				);
-				this.composite.compositeSurfaceToCanvas({
-					passEncoder: activePass,
-					source,
-					backdrop: createBlendBackdrop(
-						captureTexture,
-						compositeContext?.baseTexture,
-						source.placement,
-					),
+				activePass = this.compositeSurfaceToTarget(
+					sourceSurface,
+					compositeCtx,
+					captureTexture,
 					blendMode,
-					placementOpacity: createPlacementOpacity(effectiveAlpha),
+					effectiveAlpha,
 					compositionMode,
-				});
-				releaseRenderSurface(sourceSurface);
-				activePass.setPipeline(this.strokePipeline);
-				activePass.setBindGroup(0, this.viewportBinding.active.bindGroup);
-				activePass.setBindGroup(1, this.transformsBindGroup!);
-				activePass.setBindGroup(2, this.dummyGradientBindGroup);
-				activePass.setBindGroup(3, this.renderState.currentMaskBindGroup);
+				);
+				this.restoreStrokePipelineBindings(activePass);
 			} else if (isPath(element)) {
 				// A group's pre-filters propagate to every child, so fold them in
 				// before anything inspects or resolves this path.
@@ -8378,40 +8409,40 @@ export class CanvasLayer {
 				if (
 					groupCompositionPlan?.kind === "isolated" &&
 					groupCompositionPlan.reasons.every(
-						(reason) => reason === "opacity" || reason === "isolation",
+						(reason) =>
+							reason === "opacity" ||
+							reason === "isolation" ||
+							reason === "knockout" ||
+							(reason === "mask" && isKnockoutGroup(element)),
 					) &&
 					compositeContext
 				) {
 					activePass.end();
 					// Opacity alone does not isolate the group: its children
 					// blend against what the target holds beneath them.
-					const isolated = this.offscreen.renderGroupToTexture(
-						this.activeEncoder!,
+					const baked = this.bakeGroupToSurface(
 						element,
-						brandWorldBBox(cullBounds),
+						cullBounds,
 						elementsMap,
 						localBoundsCache,
-						undefined,
-						null,
-						null,
-						false,
-						compositeContext.backdrop && {
-							parent: compositeContext.backdrop,
-							alpha: effectiveAlpha,
-						},
-						element.isolated ? undefined : compositeContext,
+						effectiveAlpha,
+						compositeContext,
 					);
+					const masked = this.applySubtreeMasksToSurface(element.id, baked);
+					const finalSurface = masked
+						? { ...masked, coverage: baked?.coverage }
+						: baked;
 					activePass = compositeContext.restartPass();
-					if (isolated) {
+					if (finalSurface) {
 						activePass = this.blitBakeWithCoverage(
 							activePass,
-							isolated,
+							finalSurface,
 							effectiveAlpha,
 							compositeContext,
 						);
-						releaseRenderSurface(isolated);
-						if (isolated.coverage?.kind === "frame-owned") {
-							isolated.coverage.release();
+						releaseRenderSurface(finalSurface);
+						if (finalSurface.coverage?.kind === "frame-owned") {
+							finalSurface.coverage.release();
 						}
 					}
 					continue;
@@ -8515,6 +8546,7 @@ export class CanvasLayer {
 					compositeContext,
 					localBoundsCache,
 					effectivePreFilters,
+					isKnockoutGroup(element) || knockoutMode,
 				);
 				activePass = this.renderGroupAppearances(
 					activePass,
@@ -8560,25 +8592,36 @@ export class CanvasLayer {
 		flat: WorldBBox,
 		elementsMap: Map<string, AnyArtObject>,
 		parentMatrix?: ElementTransform | null,
+		parentPreFilters?: Filter[],
 	): WorldBBox {
-		const deforms = localAppearances(element.filters).some((f) =>
-			isGeometryFilter(f, this.filterRenderer),
-		);
+		const hasInherited = (parentPreFilters?.length ?? 0) > 0;
+		const deforms =
+			hasInherited ||
+			subtreeHasPreFilter(
+				element,
+				elementsMap,
+				this.filterRenderer,
+				this.preFilterAnswers,
+			);
+		const target = hasInherited
+			? withInheritedPreFilters(element, parentPreFilters)
+			: element;
 		// Under a transformed container the box is rebuilt from the local
 		// bounds: a parent transform applied on top of `flat`, an axis-aligned
 		// box, would enclose more than the element.
 		if (parentMatrix && !isIdentityTransform(parentMatrix)) {
 			return planBoundsOf(
-				element,
+				target,
 				elementsMap,
 				deforms ? this.filterRenderer : null,
 				this.elementHierarchy.localBounds,
 				parentMatrix,
+				hasInherited ? undefined : this.preFilterAnswers,
 			);
 		}
 		if (!deforms) return flat;
 		const deformed = calculatePreFilteredElementBounds(
-			element,
+			target,
 			elementsMap,
 			this.filterRenderer,
 		);
@@ -8596,6 +8639,198 @@ export class CanvasLayer {
 		});
 	}
 
+	private applySubtreeMasksToSurface(
+		elementId: string,
+		surface: RasterizedRenderSurface | null,
+	): RenderSurface | null {
+		if (!surface) return null;
+		const masks = this.resolveSubtreeMasks(elementId);
+		if (masks.length === 0) return surface;
+		const masked = this.offscreen.applyWorldMasksToTexture(
+			this.activeEncoder!,
+			surface,
+			masks,
+			surfaceDensity(surface),
+		);
+		if (!masked) return surface;
+		releaseRenderSurface(surface);
+		return masked;
+	}
+
+	private bakeGroupToSurface(
+		group: Group,
+		cullBounds: WorldBBox,
+		elementsMap: Map<string, AnyArtObject>,
+		localBoundsCache: LocalBoundsCache | undefined,
+		effectiveAlpha: number,
+		compositeCtx: CompositeRenderContext,
+	) {
+		return this.offscreen.renderGroupToTexture(
+			this.activeEncoder!,
+			group,
+			brandWorldBBox(cullBounds),
+			elementsMap,
+			localBoundsCache,
+			undefined,
+			null,
+			null,
+			false,
+			compositeCtx.backdrop && {
+				parent: compositeCtx.backdrop,
+				alpha: effectiveAlpha,
+			},
+			group.isolated ? undefined : compositeCtx,
+		);
+	}
+
+	private compositeSurfaceToTarget(
+		surface: RenderSurface,
+		compositeCtx: CompositeRenderContext,
+		captureTexture: GPUTexture,
+		blendMode: AnyArtObject["blendMode"],
+		opacity: number,
+		compositionMode: CompositionMode,
+	): GPURenderPassEncoder {
+		this.restoreViewportUniformsToGPU();
+		this.captureBlendBackdrop(compositeCtx, surface.placement.bounds);
+		const pass = compositeCtx.restartPass();
+		const source = createCompositeSourceSurface(surface.texture.texture, {
+			kind: "world-aabb",
+			bounds: surface.placement.bounds,
+			uvRect: surface.placement.uvRect,
+		});
+		this.composite.compositeSurfaceToCanvas({
+			passEncoder: pass,
+			source,
+			backdrop: createBlendBackdrop(
+				captureTexture,
+				compositeCtx.baseTexture,
+				source.placement,
+			),
+			blendMode,
+			placementOpacity: createPlacementOpacity(opacity),
+			compositionMode,
+		});
+		releaseRenderSurface(surface);
+		return pass;
+	}
+
+	private restoreStrokePipelineBindings(
+		passEncoder: GPURenderPassEncoder,
+	): void {
+		passEncoder.setPipeline(this.strokePipeline);
+		passEncoder.setBindGroup(0, this.viewportBinding.active.bindGroup);
+		passEncoder.setBindGroup(1, this.transformsBindGroup!);
+		passEncoder.setBindGroup(2, this.dummyGradientBindGroup);
+		passEncoder.setBindGroup(3, this.renderState.currentMaskBindGroup);
+	}
+
+	/**
+	 * Composite each drawable appearance of a knocked-out path or compound path
+	 * individually at full shape coverage, applying per-appearance post
+	 * sub-filters (such as blur) before knockout compositing. Returns the
+	 * reopened pass encoder, or null when there are no drawable appearances.
+	 */
+	private compositeKnockoutAppearances(
+		activePass: GPURenderPassEncoder,
+		element: AnyArtObject,
+		cullBounds: WorldBBox,
+		elementsMap: Map<string, AnyArtObject>,
+		parentPreFilters: Filter[] | undefined,
+		effectiveAlpha: number,
+		blendMode: AnyArtObject["blendMode"],
+		compositeCtx: CompositeRenderContext,
+		captureTexture: GPUTexture,
+	): GPURenderPassEncoder | null {
+		const effectiveElement = withInheritedPreFilters(element, parentPreFilters);
+		const drawableApps = collectDrawableAppearances(
+			effectiveElement,
+			this.filterRenderer,
+		);
+		if (drawableApps.length === 0) return null;
+
+		const ownPreFilters = geometryFilters(
+			effectiveElement,
+			this.filterRenderer,
+		);
+		let pass = activePass;
+		let passOpen = true;
+		for (const app of drawableApps) {
+			if (passOpen) {
+				pass.end();
+				passOpen = false;
+			}
+			const enabledSubFilters = (app.subFilters ?? []).filter(isFilterEnabled);
+			const preSubFilters = enabledSubFilters.filter((sf) =>
+				isGeometryFilter(sf, this.filterRenderer),
+			);
+			const postSubFilters = enabledSubFilters.filter(
+				(sf) => !!this.filterRenderer.getHandler(sf.processor)?.postProcess,
+			);
+			const subExpansion =
+				postSubFilters.length > 0
+					? this.filterRenderer.calculateExpansion(postSubFilters, cullBounds)
+					: 0;
+			const appBounds =
+				subExpansion > 0
+					? brandWorldBBox(expandBounds(cullBounds, subExpansion))
+					: cullBounds;
+
+			const virtualElement = {
+				...effectiveElement,
+				filters: [
+					...ownPreFilters,
+					...preSubFilters,
+					{ ...app, opacity: 1, subFilters: [] },
+				],
+			} as AnyArtObject;
+			let result = this.offscreen.renderElementToTexture(
+				this.activeEncoder!,
+				virtualElement,
+				appBounds,
+				elementsMap,
+			);
+			if (result && postSubFilters.length > 0) {
+				const filteredTexture = this.filterRenderer.applyFilters(
+					result.texture.texture,
+					postSubFilters,
+					this.activeEncoder!,
+					undefined,
+					result.effectiveZoom,
+					brandWorldBBox(result.placement.bounds),
+				).texture;
+				if (filteredTexture !== result.texture.texture) {
+					result = {
+						...replaceRenderSurface(result, {
+							texture: createFrameTextureRef(filteredTexture, (texture) =>
+								this.offscreen.deferDestroy(texture),
+							),
+							placement: result.placement,
+						}),
+						effectiveZoom: result.effectiveZoom,
+					};
+				}
+			}
+			const surface = this.applySubtreeMasksToSurface(element.id, result);
+			if (!surface) continue;
+
+			pass = this.compositeSurfaceToTarget(
+				surface,
+				compositeCtx,
+				captureTexture,
+				app.blendMode !== "normal" ? app.blendMode : blendMode,
+				effectiveAlpha * app.opacity,
+				"knockout",
+			);
+			passOpen = true;
+		}
+		if (!passOpen) {
+			pass = compositeCtx.restartPass();
+		}
+		this.restoreStrokePipelineBindings(pass);
+		return pass;
+	}
+
 	/**
 	 * Union `flat` with the world AABB of everything the element actually paints
 	 * beyond its flat geometry: a filter's expanded coverage (blur/drop-shadow/
@@ -8608,19 +8843,27 @@ export class CanvasLayer {
 		element: AnyArtObject,
 		flat: WorldBBox,
 		filtered: FilteredTextureInfo | undefined,
+		elementsMap?: Map<string, AnyArtObject>,
 	): WorldBBox {
 		const renderReplaced = isElementRenderReplaced(
 			element,
 			this.filterRenderer,
 		);
 		const spread = this.filterSpread.get(element.id);
+		const knockoutSubMargin =
+			elementsMap &&
+			(isKnockoutGroup(element) || ownCompositionModeOf(element) === "knockout")
+				? this.knockoutSubFilterExpansion(element, elementsMap, flat)
+				: 0;
 		// No render-replacing appearance, no filtered coverage and no planned
 		// filter spread → flat is exact.
-		if (!renderReplaced && !filtered && !spread) return flat;
-		let minX = flat.minX;
-		let minY = flat.minY;
-		let maxX = flat.maxX;
-		let maxY = flat.maxY;
+		if (!renderReplaced && !filtered && !spread && knockoutSubMargin <= 0) {
+			return flat;
+		}
+		let minX = flat.minX - knockoutSubMargin;
+		let minY = flat.minY - knockoutSubMargin;
+		let maxX = flat.maxX + knockoutSubMargin;
+		let maxY = flat.maxY + knockoutSubMargin;
 		const union = (b: {
 			minX: number;
 			minY: number;
@@ -8656,6 +8899,41 @@ export class CanvasLayer {
 			width: maxX - minX,
 			height: maxY - minY,
 		});
+	}
+
+	/** Max expansion margin of appearance post sub-filters (e.g. blur on a
+	 *  0%-opacity cutout stroke) handled at draw time inside a knockout group. */
+	private knockoutSubFilterExpansion(
+		element: AnyArtObject,
+		elementsMap: Map<string, AnyArtObject>,
+		bounds: WorldBBox,
+	): number {
+		let maxMargin = 0;
+		const inspect = (el: AnyArtObject): void => {
+			for (const app of localAppearances(el.filters)) {
+				if (!isFilterEnabled(app) || !app.subFilters?.length) continue;
+				const postSubs = app.subFilters.filter(
+					(sf) =>
+						isFilterEnabled(sf) &&
+						!!this.filterRenderer.getHandler(sf.processor)?.postProcess,
+				);
+				if (postSubs.length > 0) {
+					maxMargin = Math.max(
+						maxMargin,
+						this.filterRenderer.calculateExpansion(postSubs, bounds),
+					);
+				}
+			}
+		};
+		if (isGroup(element)) {
+			for (const childId of element.childIds) {
+				const child = elementsMap.get(childId);
+				if (child) inspect(child);
+			}
+		} else {
+			inspect(element);
+		}
+		return maxMargin;
 	}
 
 	/**
@@ -10011,6 +10289,7 @@ function buildMaskAssignment(
 			hasOpacity: (element.opacity ?? 1) !== 1,
 			hasFilter: filterPlanIds.has(element.id),
 			isIsolated: element.isolated === true,
+			isKnockout: isKnockoutGroup(element),
 			dependsOnBackdrop: dependsOnBackdrop(element),
 		});
 
@@ -10231,7 +10510,8 @@ function collectIsolatingGroups(
 			(groupHasOwnMask(element) ||
 				element.clipPathId != null ||
 				(element.opacity ?? 1) !== 1 ||
-				element.isolated === true),
+				element.isolated === true ||
+				isKnockoutGroup(element)),
 	);
 }
 

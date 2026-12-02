@@ -120,13 +120,13 @@ function classifyElementInner(
 		// text's classification accounts for).
 		return "skip";
 	}
-	if (element.opacity <= 0) return "skip";
 	if (element.isGuide) return "skip";
 	if (element.type === "scene3d") {
 		return element.includeInExport === true ? "raster" : "skip";
 	}
 
 	if ((element.compositionMode ?? "normal") !== "normal") return "raster";
+	if (element.opacity <= 0) return "skip";
 
 	const composed = ancestorTransform
 		? composeTransforms(ancestorTransform, element.transform)

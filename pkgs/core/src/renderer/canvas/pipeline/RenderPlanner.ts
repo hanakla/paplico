@@ -35,6 +35,8 @@ import type { FrameRequest, TransientElementEntry } from "../../types";
 import {
 	collectExternallyReferencedIds,
 	expandRenderFilter,
+	isKnockoutGroup,
+	ownCompositionModeOf,
 	unionBoundingBoxes,
 } from "../CanvasLayer.helpers";
 import {
@@ -191,7 +193,7 @@ export function buildPassPlan(
 				continue;
 			}
 			const blendMode = element.blendMode ?? "normal";
-			const compositionMode = element.compositionMode ?? "normal";
+			const compositionMode = ownCompositionModeOf(element);
 			if (blendMode !== "normal" || compositionMode !== "normal") {
 				segments.push({
 					elements: run,
@@ -316,12 +318,14 @@ function checkCompositingNeeded(
 				(element.compositionMode ?? "normal") !== "normal"
 			) {
 				anyElementNeedsCompositing = true;
-				// alpha-lock needs a transparent-background render target to
-				// see actual element alpha, so force layer-level compositing.
-				if ((element.compositionMode ?? "normal") !== "normal") {
+				// alpha-lock and element-level knockout need a transparent-background
+				// render target to see actual element alpha, so force layer-level
+				// compositing. A knockout group already isolates itself onto its own
+				// transparent target and composites onto the layer normally.
+				if (ownCompositionModeOf(element) !== "normal") {
 					anyLayerNeedsCompositing = true;
+					break;
 				}
-				break;
 			}
 			if (isGroup(element)) {
 				for (const childId of element.childIds) {
@@ -330,7 +334,7 @@ function checkCompositingNeeded(
 				}
 			}
 		}
-		if (anyElementNeedsCompositing) break;
+		if (anyLayerNeedsCompositing) break;
 	}
 
 	return {
@@ -348,6 +352,7 @@ function classifyElementFilters(
 	bounds: WorldBBox,
 	filterHandlers: ReadonlyMap<string, FilterHandler>,
 	skipBackdropFilters: boolean,
+	inKnockoutGroup = false,
 ): {
 	filterPlan: ElementFilterPlan | null;
 	backdropEntry: BackdropElementEntry | null;
@@ -503,13 +508,23 @@ function classifyElementFilters(
 		}
 	}
 
+	// Knocked-out vector elements composite each appearance individually at
+	// draw time (applying per-appearance post sub-filters and blend modes
+	// against the live knockout target and parent backdrop). Skip building a
+	// pre-pass per-appearance accumulator plan unless element-level post-filters
+	// or wash strokes require one.
+	const isKnockedOutVector =
+		(element.type === "path" || element.type === "compound-path") &&
+		(ownCompositionModeOf(element) === "knockout" ||
+			(ownCompositionModeOf(element) === "normal" && inKnockoutGroup));
+
 	if (
 		postFilters.length === 0 &&
-		!hasAnySubFilters &&
-		!hasNonNormalAppearanceBlend &&
-		!hasWashStroke
+		!hasWashStroke &&
+		(isKnockedOutVector || (!hasAnySubFilters && !hasNonNormalAppearanceBlend))
 	) {
-		// Only pre-filters or appearance filters — rendered inline, no offscreen pass needed
+		// Only pre-filters or appearance filters — rendered inline (or via
+		// per-appearance knockout at draw time), no offscreen pre-pass needed
 		return { filterPlan: null, backdropEntry: null };
 	}
 
@@ -660,6 +675,8 @@ function collectPlanCandidates(
 	parentMatrix: ElementTransform | null = null,
 	/** Geometry filters the enclosing groups hand down, innermost first. */
 	parentPreFilters?: Filter[],
+	/** True when this call walks the direct children of a knockout group. */
+	inKnockoutGroup = false,
 ): void {
 	const {
 		elementsMap,
@@ -695,6 +712,7 @@ function collectPlanCandidates(
 			elementBounds,
 			filterHandlers,
 			skipBackdropFilters,
+			inKnockoutGroup,
 		);
 
 		if (filterPlan || backdropEntry) {
@@ -724,6 +742,7 @@ function collectPlanCandidates(
 				placeElement(parentMatrix, element),
 				// `element` already carries the inherited filters after its own.
 				geometryFilters(element, handlerLookup),
+				isKnockoutGroup(element),
 			);
 		} else if (isRepeat(element)) {
 			// Repeat sources are absorbed (referenced only by `sourceIds`, on no
@@ -1006,11 +1025,17 @@ export function scanBlendingFlags(
 	const stack = [...elements];
 	while (stack.length > 0) {
 		const el = stack.pop()!;
-		if ((el.compositionMode ?? "normal") !== "normal") {
+		if (ownCompositionModeOf(el) !== "normal") {
 			// Implies hasBlendingElement — nothing further to learn.
 			return { hasCompositionModeElement: true, hasBlendingElement: true };
 		}
-		if ((el.blendMode ?? "normal") !== "normal") {
+		if (
+			(el.blendMode ?? "normal") !== "normal" ||
+			isKnockoutGroup(el) ||
+			localAppearances(el.filters).some(
+				(f) => isFilterEnabled(f) && f.blendMode !== "normal",
+			)
+		) {
 			hasBlendingElement = true;
 		}
 		if (isGroup(el)) {
