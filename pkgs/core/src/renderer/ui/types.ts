@@ -21,14 +21,6 @@ export interface SelectionUIData {
 	keyObjectSegments?: WorldBezierSegment[][];
 	/** Draw the bounding box dashed (mesh warp container selections). */
 	boundsDashed?: boolean;
-	/**
-	 * Index `0..3` (nw, ne, se, sw in `quad` order) of the corner whose outer
-	 * rotation zone is hovered, paired with the world-space arc radius.
-	 */
-	hoveredRotateCorner?: {
-		index: 0 | 1 | 2 | 3;
-		radius: number;
-	};
 }
 
 export interface ControlPointHandle {

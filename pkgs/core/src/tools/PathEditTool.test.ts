@@ -3092,42 +3092,6 @@ describe("PathEditTool", () => {
 			expect(tool.getCursor()).toBe("ew-resize");
 		});
 
-		it("should show the corner rotation arc only while hovering a vertex frame corner zone", () => {
-			selectAllAnchors();
-
-			// ne corner is at world (212, 12) = screen (612, 288); +10px out = (622, 278).
-			tool.onPointerMove(
-				ev(622, 278),
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-			const hoverCall = ctx.uiSetOverlay.mock.calls
-				.filter(([key]) => key === "path-edit/vertex-frame")
-				.at(-1);
-			expect(
-				hoverCall?.[1]?.primitives.some(
-					(p) => p.kind === "polyline" && !p.closed,
-				),
-			).toBe(true);
-
-			// Pressing to rotate clears the hover arc.
-			tool.onPointerDown(
-				ev(622, 278),
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-			const downCall = ctx.uiSetOverlay.mock.calls
-				.filter(([key]) => key === "path-edit/vertex-frame")
-				.at(-1);
-			expect(
-				downCall?.[1]?.primitives.some(
-					(p) => p.kind === "polyline" && !p.closed,
-				),
-			).toBe(false);
-		});
-
 		function click(
 			x: number,
 			y: number,

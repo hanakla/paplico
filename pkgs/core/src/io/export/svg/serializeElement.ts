@@ -18,7 +18,6 @@ import {
 	type ElementTransform,
 	type FillAppearance,
 	type FillColor,
-	type Filter,
 	type Group,
 	getTransform,
 	type ImageObject,
@@ -48,10 +47,9 @@ import {
 	reconstructSegmentsFromWorld,
 	transformSegmentsToWorld,
 } from "../../../utils/geometry/space/worldSegments";
-import { isPaintAppearance, splitAppearanceCopies } from "./appearanceCopies";
+import { splitAppearanceCopies } from "./appearanceCopies";
 import {
 	type ClassifyOptions,
-	classifyElement,
 	planLayerItems,
 	resolveStrokeOutlineShape,
 } from "./classify";
@@ -78,7 +76,6 @@ import type { RasterChunkResult } from "./rasterChunk";
 import type { SvgDocumentBuilder, SvgNode } from "./svgBuilder";
 import {
 	collectSvgFilterChain,
-	isSvgNativeFilter,
 	svgFilterPrimitives,
 } from "./svgFilterPrimitives";
 
@@ -109,14 +106,6 @@ export interface SerializeContext {
 		elementIds: string[],
 		backdropIds?: readonly string[],
 	): Promise<RasterChunkResult | null>;
-	/** Render a synthetic single-element document (e.g. a blurred cutout
-	 *  appearance inside a knockout group) to a PNG chunk, optionally zeroing
-	 *  RGB to pure black for use inside an SVG <mask>. */
-	renderRasterOverride?: (
-		overrideDoc: Document,
-		elementIds: string[],
-		silhouetteBlack?: boolean,
-	) => Promise<RasterChunkResult | null>;
 	/** Base <pattern> id per DefEntry id; null = unusable def. */
 	patternBaseIds: Map<string, string | null>;
 	/** Lazily-allocated shared defs (luminance-invert filter for inverted masks). */
@@ -614,18 +603,11 @@ async function serializeGroup(
 	const svgFilter = registerSvgFilter(group, ctx, ancestor);
 	const childCullBounds = innerCullBounds(svgFilter, ctx.cullBounds);
 	if (childCullBounds === null) return null;
-	const children =
-		group.compositionMode === "knockout"
-			? await serializeKnockoutChildren(
-					childIds,
-					{ ...ctx, cullBounds: childCullBounds },
-					composed,
-				)
-			: await serializePlanItems(
-					childIds,
-					{ ...ctx, cullBounds: childCullBounds },
-					composed,
-				);
+	const children = await serializePlanItems(
+		childIds,
+		{ ...ctx, cullBounds: childCullBounds },
+		composed,
+	);
 	if (children.length === 0) return null;
 
 	const attrs: Record<string, string | number> = {};
@@ -638,295 +620,6 @@ async function serializeGroup(
 	}
 
 	return wrapElement(children, group, ctx, composed, attrs, true, svgFilter);
-}
-
-interface KnockoutUnit {
-	visibleNode: SvgNode | null;
-	silhouetteNode: SvgNode | null;
-}
-
-/**
- * Serialize a knockout group's children using SVG <mask> elements: each unit
- * (element or individual fill/stroke appearance) is masked by a white rect
- * minus the pure-black silhouettes of every unit stacked above it. Vector
- * units emit vector black silhouettes; raster units (e.g. blurred 0%-opacity
- * cutout strokes) rasterize at full coverage with RGB zeroed to black and
- * embed as <image> inside the shared <defs> silhouette.
- */
-async function serializeKnockoutChildren(
-	childIds: readonly string[],
-	ctx: SerializeContext,
-	ancestor: ElementTransform,
-): Promise<SvgNode[]> {
-	const units: KnockoutUnit[] = [];
-	for (const childId of childIds) {
-		const child = ctx.document.objects[childId];
-		if (!child || child.visible === false) continue;
-
-		if (child.type === "path" || child.type === "compound-path") {
-			const enabledFilters = localAppearances(child.filters).filter(
-				isFilterEnabled,
-			);
-			const nonPaint = enabledFilters.filter((f) => !isPaintAppearance(f));
-			const hasElementPostFilter = nonPaint.some(
-				(f) =>
-					isSvgNativeFilter(f.processor) ||
-					ctx.classify.filterKind(f) !== "geometry",
-			);
-			if (!hasElementPostFilter) {
-				const paintApps = enabledFilters.filter(isPaintAppearance);
-				for (const app of paintApps) {
-					const effectiveOpacity = child.opacity * app.opacity;
-					const effectiveBlend =
-						app.blendMode !== "normal" ? app.blendMode : child.blendMode;
-					const singleBase: Path | CompoundPath = {
-						...child,
-						opacity: effectiveOpacity,
-						blendMode: effectiveBlend,
-						compositionMode: "normal",
-						filters: [
-							...nonPaint,
-							{
-								...app,
-								opacity: 1,
-								blendMode: "normal",
-								subFilters: undefined,
-							},
-							...(app.subFilters ?? []),
-						],
-					};
-					const coverageEl: Path | CompoundPath = {
-						...singleBase,
-						opacity: 1,
-						blendMode: "normal",
-					};
-					const cls = classifyElement(coverageEl, ctx.classify, ancestor);
-
-					let visibleNode: SvgNode | null = null;
-					if (effectiveOpacity > 0) {
-						visibleNode =
-							cls !== "raster"
-								? await serializeVectorElement(singleBase, ctx, ancestor)
-								: await rasterizeOverrideElement(
-										singleBase,
-										ctx,
-										ancestor,
-										false,
-									);
-					}
-
-					let silhouetteNode: SvgNode | null = null;
-					if (cls !== "raster") {
-						const blackEl: Path | CompoundPath = {
-							...coverageEl,
-							filters: [
-								...nonPaint,
-								toBlackSilhouetteAppearance(app),
-								...(app.subFilters ?? []),
-							],
-						};
-						silhouetteNode = await serializeVectorElement(
-							blackEl,
-							ctx,
-							ancestor,
-						);
-					} else {
-						silhouetteNode = await rasterizeOverrideElement(
-							coverageEl,
-							ctx,
-							ancestor,
-							true,
-						);
-					}
-					if (visibleNode || silhouetteNode) {
-						units.push({ visibleNode, silhouetteNode });
-					}
-				}
-				continue;
-			}
-		}
-
-		// Non-vector-path children or elements with element-level post-filters:
-		// serialize visibly as one unit and rasterize their full-coverage black
-		// silhouette for masking earlier siblings.
-		let visibleNode: SvgNode | null = null;
-		if (child.opacity > 0) {
-			const planned = await serializePlanItems([child.id], ctx, ancestor);
-			if (planned.length === 1) {
-				visibleNode = planned[0];
-			} else if (planned.length > 1) {
-				visibleNode = { tag: "g", attrs: {}, children: planned };
-			}
-		}
-		const coverageChild: AnyArtObject = {
-			...child,
-			opacity: 1,
-			blendMode: "normal",
-			compositionMode: "normal",
-		};
-		const silhouetteNode = await rasterizeOverrideElement(
-			coverageChild,
-			ctx,
-			ancestor,
-			true,
-		);
-		if (visibleNode || silhouetteNode) {
-			units.push({ visibleNode, silhouetteNode });
-		}
-	}
-
-	if (units.length === 0) return [];
-
-	// Define each upper unit's black silhouette once in <defs> so lower masks
-	// share it via <use> without duplicating path data or PNG data URLs.
-	const silhouetteIds: Array<string | null> = units.map(() => null);
-	for (let j = 1; j < units.length; j++) {
-		const silhouette = units[j].silhouetteNode;
-		if (!silhouette) continue;
-		const id = ctx.builder.allocId("ko");
-		ctx.builder.addDef({
-			tag: "g",
-			attrs: { id },
-			children: [silhouette],
-		});
-		silhouetteIds[j] = id;
-	}
-
-	const output: SvgNode[] = [];
-	for (let i = 0; i < units.length; i++) {
-		const visible = units[i].visibleNode;
-		if (!visible) continue;
-		const upperIds: string[] = [];
-		for (let j = i + 1; j < units.length; j++) {
-			const sid = silhouetteIds[j];
-			if (sid) upperIds.push(sid);
-		}
-		if (upperIds.length === 0) {
-			output.push(visible);
-			continue;
-		}
-		const maskId = ctx.builder.allocId("mask");
-		ctx.builder.addDef({
-			tag: "mask",
-			attrs: {
-				id: maskId,
-				maskUnits: "userSpaceOnUse",
-				x: 0,
-				y: 0,
-				width: ctx.viewBox.width,
-				height: ctx.viewBox.height,
-			},
-			children: [
-				{
-					tag: "rect",
-					attrs: {
-						x: 0,
-						y: 0,
-						width: ctx.viewBox.width,
-						height: ctx.viewBox.height,
-						fill: "#ffffff",
-					},
-				},
-				...upperIds.map(
-					(id): SvgNode => ({
-						tag: "use",
-						attrs: { "xlink:href": `#${id}` },
-					}),
-				),
-			],
-		});
-		output.push({
-			tag: "g",
-			attrs: { mask: `url(#${maskId})` },
-			children: [visible],
-		});
-	}
-	return output;
-}
-
-function toBlackSilhouetteAppearance(app: Filter): Filter {
-	const black = {
-		type: "solid" as const,
-		color: { type: "rgb" as const, r: 0, g: 0, b: 0, a: 1 },
-	};
-	if (app.processor === "fill") {
-		const fillApp = app as FillAppearance;
-		return {
-			...fillApp,
-			opacity: 1,
-			blendMode: "normal",
-			subFilters: undefined,
-			paramData: {
-				...fillApp.paramData,
-				params: { ...fillApp.paramData.params, fill: black },
-			},
-		};
-	}
-	const strokeApp = app as StrokeAppearance;
-	return {
-		...strokeApp,
-		opacity: 1,
-		blendMode: "normal",
-		subFilters: undefined,
-		paramData: {
-			...strokeApp.paramData,
-			params: { ...strokeApp.paramData.params, strokeColor: black },
-		},
-	};
-}
-
-async function rasterizeOverrideElement(
-	element: AnyArtObject,
-	ctx: SerializeContext,
-	ancestor: ElementTransform,
-	silhouetteBlack: boolean,
-): Promise<SvgNode | null> {
-	if (!ctx.renderRasterOverride) return null;
-	const syntheticId = ctx.builder.allocId("ko");
-	const placed: AnyArtObject = {
-		...element,
-		id: syntheticId,
-		transform: composeAncestor(ancestor, getTransform(element)),
-	};
-	const overrideDoc: Document = {
-		...ctx.document,
-		id: `${ctx.document.id}::${syntheticId}`,
-		objects: { ...ctx.document.objects, [syntheticId]: placed },
-		layers: [
-			{
-				id: `${syntheticId}-layer`,
-				name: "Knockout",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [syntheticId],
-			},
-		],
-	};
-	const chunk = await ctx.renderRasterOverride(
-		overrideDoc,
-		[syntheticId],
-		silhouetteBlack,
-	);
-	if (!chunk) return null;
-	const topLeft = ctx.mapper.point({
-		x: chunk.bounds.minX,
-		y: chunk.bounds.maxY,
-	});
-	return {
-		tag: "image",
-		attrs: {
-			x: topLeft.x,
-			y: topLeft.y,
-			width: chunk.bounds.width,
-			height: chunk.bounds.height,
-			preserveAspectRatio: "none",
-			...(!silhouetteBlack && element.blendMode !== "normal"
-				? { style: `mix-blend-mode:${element.blendMode}` }
-				: {}),
-			"xlink:href": chunk.dataUrl,
-		},
-	};
 }
 
 async function registerClipPath(

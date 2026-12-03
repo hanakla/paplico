@@ -125,11 +125,7 @@ function classifyElementInner(
 		return element.includeInExport === true ? "raster" : "skip";
 	}
 
-	const isKnockoutGroup =
-		element.type === "group" && element.compositionMode === "knockout";
-	if (!isKnockoutGroup && (element.compositionMode ?? "normal") !== "normal") {
-		return "raster";
-	}
+	if ((element.compositionMode ?? "normal") !== "normal") return "raster";
 	if (element.opacity <= 0) return "skip";
 
 	const composed = ancestorTransform
@@ -289,16 +285,6 @@ function classifyElementInner(
 			// renderer; the serializer walks children untouched, so bake is
 			// not possible here yet.
 			if (needsBake) return "raster";
-			// SVG <mask> implicitly isolates what it masks, so a non-isolated
-			// knockout group whose descendants blend against what lies beneath
-			// the group must fall back to raster.
-			if (
-				element.compositionMode === "knockout" &&
-				!element.isolated &&
-				hasBlendedDescendant(element, opts.document.objects)
-			) {
-				return "raster";
-			}
 			if (element.clipPathId) {
 				const clipSource = opts.document.objects[element.clipPathId];
 				if (
@@ -546,31 +532,4 @@ function samplesBackdrop(
 				(f.applyToBackdrop === true || opts.filterNeedsBackdrop(f)),
 		) ?? false
 	);
-}
-
-function hasBlendedDescendant(
-	group: Extract<AnyArtObject, { type: "group" }>,
-	objects: Readonly<Record<string, AnyArtObject>>,
-): boolean {
-	const stack = [...group.childIds];
-	while (stack.length > 0) {
-		const id = stack.pop();
-		if (!id || id === group.clipPathId) continue;
-		const el = objects[id];
-		if (!el || el.visible === false) continue;
-		if ((el.blendMode ?? "normal") !== "normal") return true;
-		if (
-			localAppearances(el.filters).some(
-				(f) => isFilterEnabled(f) && (f.blendMode ?? "normal") !== "normal",
-			)
-		) {
-			return true;
-		}
-		if (el.type === "group") {
-			for (const cid of el.childIds) {
-				if (cid !== el.clipPathId) stack.push(cid);
-			}
-		}
-	}
-	return false;
 }

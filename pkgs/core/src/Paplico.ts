@@ -328,7 +328,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private canvasTargets = new Map<string, CanvasTargetEntry>();
 	private renderOutputTargets = new Map<string, RenderOutputTargetEntry>();
 	private primaryTargetId: string | null = null;
-	private _virtualShiftKey = false;
 	/** Whether a loaded resource still has to drop the cached composite frame.
 	 *  A gesture keeps blitting the cache, so the drop waits for the first
 	 *  frame that re-renders. */
@@ -1124,17 +1123,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.canvasTargets.get(this.primaryTargetId)?.ui ?? null;
 	}
 
-	public get virtualShiftKey(): boolean {
-		return this._virtualShiftKey;
-	}
-
-	public setVirtualShiftKey(pressed: boolean): void {
-		this._virtualShiftKey = pressed;
-		for (const { ui } of this.canvasTargets.values()) {
-			ui.setVirtualShiftKey(pressed);
-		}
-	}
-
 	public startRendering(): void {
 		if (this.renderChangeSubscriber.isStarted()) return;
 		this.renderChangeSubscriber.start();
@@ -1687,7 +1675,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.findArtboardAtPoint(worldX, worldY)?.id ?? null;
 			},
 		});
-		ui.setVirtualShiftKey(this._virtualShiftKey);
 
 		ui.on("toolCursorUpdate", (data) => {
 			this.setUIOverlay(
@@ -3860,14 +3847,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.rendererStore.toolSession = null;
 			const prevOverlays = this.rendererStore.uiOverlayState.overlays;
 			this.rendererStore.uiOverlayState.overlays = {};
-			// Selection and guide overlays survive tool switches; carry them
-			// across the wholesale clear. The per-tool branches below still
-			// clear selection overlays when needed.
+			// Selection overlays survive tool switches (the historical typed
+			// fields were never cleared here); carry them across the wholesale
+			// clear. The per-tool branches below still clear them when needed.
 			for (const key of [
 				OVERLAY_KEYS.sysSelection,
 				OVERLAY_KEYS.sysArtboardSelection,
-				OVERLAY_KEYS.sysGuides,
-				OVERLAY_KEYS.sysPerspectiveGuides,
 			]) {
 				const entry = prevOverlays?.[key];
 				if (entry) this.rendererStore.uiOverlayState.overlays[key] = entry;

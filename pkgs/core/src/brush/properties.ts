@@ -16,7 +16,6 @@ export type BrushPropertyGroup =
 	| "scatter"
 	| "color"
 	| "grain"
-	| "bristle"
 	| "mixing"
 	| "wet";
 
@@ -36,8 +35,7 @@ const TWO_PI = Math.PI * 2;
 /**
  * Single source of truth for property domains, default bases, clamp ranges
  * and UI grouping. Wet-group properties are evaluated only while wet.enabled
- * and bristleContact only while settings.bristle is set (the evaluator skips
- * them entirely otherwise).
+ * (the evaluator skips them entirely otherwise).
  */
 export const BRUSH_PROPERTY_REGISTRY: Record<
 	BrushPropertyId,
@@ -67,13 +65,6 @@ export const BRUSH_PROPERTY_REGISTRY: Record<
 	valShift: { domain: "offset", base: 0, min: -1, max: 1, group: "color" },
 	grainStrength: { domain: "scale", base: 1, min: 0, max: 1, group: "grain" },
 	hardness: { domain: "scale", base: 1, min: 0, max: 1, group: "tip" },
-	bristleContact: {
-		domain: "offset",
-		base: 1,
-		min: 0,
-		max: 1,
-		group: "bristle",
-	},
 	colorRate: { domain: "scale", base: 0.5, min: 0, max: 1, group: "mixing" },
 	alphaRate: { domain: "scale", base: 0.5, min: 0, max: 1, group: "mixing" },
 	smudgeLength: { domain: "scale", base: 0.5, min: 0, max: 1, group: "mixing" },

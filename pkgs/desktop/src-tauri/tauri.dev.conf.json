@@ -1,6 +1,5 @@
 {
 	"$schema": "https://schema.tauri.app/config/3",
-	"productName": "Paplico (dev)",
 	"identifier": "la.hanak.paplico-app.dev",
 	"app": {
 		"windows": [
@@ -12,7 +11,7 @@
 				"minHeight": 600,
 				"dragDropEnabled": true,
 				"titleBarStyle": "Overlay",
-				"hiddenTitle": true,
+				"hiddenTitle": false,
 				"userAgent": "PaplicoDesktop",
 				"trafficLightPosition": { "x": 16, "y": 24 }
 			}

@@ -29,10 +29,7 @@ export const DAB_FIELD_OFFSETS = {
 	motionAccel: 15,
 	/** pack2x16snorm(hueShift, satShift); zero bits mean no shift. */
 	packedColorShift0: 16,
-	/**
-	 * pack2x16snorm(valShift, 1 - bristleContact). The second half holds how
-	 * far the bristles are lifted, so zero bits mean every bristle touches.
-	 */
+	/** pack2x16snorm(valShift, 0). */
 	packedColorShift1: 17,
 	/** Quantized falloff LUT layer: round(hardness * 31), 0..31. */
 	hardnessLutIndex: 18,

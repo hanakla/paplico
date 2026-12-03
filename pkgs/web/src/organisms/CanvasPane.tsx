@@ -34,10 +34,10 @@ export function CanvasPane({
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const firedCanvasReadyRef = useRef(false);
 	const attachedRef = useRef(false);
-	// Stays null until this pane's canvas target exists: overlays resolve the
-	// target on mount, and `targetId` still names the target being replaced.
-	const [activeTargetId, setActiveTargetId] = useState<string | null>(null);
-	const activeTargetIdRef = useRef<string | null>(null);
+	const [activeTargetId, setActiveTargetId] = useState<string | null>(
+		targetId ?? null,
+	);
+	const activeTargetIdRef = useRef<string | null>(targetId ?? null);
 	const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 	const [isDeviceRecovering, setIsDeviceRecovering] = useState(false);
 	const { currentTargetId } = useSnapshot(uiState);

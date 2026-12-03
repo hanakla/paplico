@@ -46,7 +46,6 @@ export async function renderRasterChunk(
 	clipBounds: BoundingBox,
 	scale: number,
 	backdropIds: readonly string[] = [],
-	silhouetteBlack = false,
 ): Promise<RasterChunkResult | null> {
 	const bounds = renderer.computeElementsExportBounds(elementIds, document);
 	if (!bounds) return null;
@@ -77,14 +76,6 @@ export async function renderRasterChunk(
 		const backdrop = await render([...backdropIds]);
 		if (!backdrop) return null;
 		subtractBackdrop(imageData, backdrop);
-	}
-	if (silhouetteBlack) {
-		const { data } = imageData;
-		for (let i = 0; i < data.length; i += 4) {
-			data[i] = 0;
-			data[i + 1] = 0;
-			data[i + 2] = 0;
-		}
 	}
 
 	const blob = await imageDataToBlob(imageData);

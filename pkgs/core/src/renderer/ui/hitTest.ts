@@ -1,11 +1,7 @@
 import type { Viewport } from "../../schema";
 import { DEVICE_CURVE_TOLERANCE_PX } from "../../utils/geometry/measure/curveTolerance";
 import { screenToWorld } from "../../utils/geometry/space/coordinates";
-import {
-	arePointsCoincident,
-	flattenBezierContours,
-	isPointInFillContour,
-} from "./fillTessellation";
+import { flattenBezierContour, isPointInFillContour } from "./fillTessellation";
 import {
 	resolveScreenOffset,
 	resolveSizeDim,
@@ -232,12 +228,16 @@ function hitTestBezierPath(
 	if (
 		prim.fill &&
 		prim.closed &&
-		flattenBezierContours(
-			prim.segments,
-			0,
-			0,
-			DEVICE_CURVE_TOLERANCE_PX / zoom,
-		).some((contour) => isPointInFillContour(contour, x, y))
+		isPointInFillContour(
+			flattenBezierContour(
+				prim.segments,
+				0,
+				0,
+				DEVICE_CURVE_TOLERANCE_PX / zoom,
+			),
+			x,
+			y,
+		)
 	) {
 		return true;
 	}
@@ -246,31 +246,9 @@ function hitTestBezierPath(
 	const hw = resolveStrokeHalfWidth(prim.stroke.width, zoom);
 	const maxDist = hw + tolerance;
 
-	const hitsClosingEdge = (
-		end: { x: number; y: number } | null,
-		start: { x: number; y: number } | null,
-	): boolean =>
-		prim.closed === true &&
-		end !== null &&
-		start !== null &&
-		!arePointsCoincident(end, start) &&
-		distanceToSegment(x, y, end.x, end.y, start.x, start.y) <= maxDist;
-
 	let prevEnd: { x: number; y: number } | null = null;
-	let subpathStart: { x: number; y: number } | null = null;
 	for (const seg of prim.segments) {
 		const p0 = seg.start ?? prevEnd ?? seg.end;
-		if (
-			prevEnd !== null &&
-			seg.start !== undefined &&
-			!arePointsCoincident(seg.start, prevEnd)
-		) {
-			if (hitsClosingEdge(prevEnd, subpathStart)) return true;
-			subpathStart = p0;
-		} else if (subpathStart === null) {
-			subpathStart = p0;
-		}
-
 		let lastX = p0.x;
 		let lastY = p0.y;
 		for (let i = 1; i <= BEZIER_HIT_STEPS; i++) {
@@ -290,7 +268,7 @@ function hitTestBezierPath(
 		}
 		prevEnd = seg.end;
 	}
-	return hitsClosingEdge(prevEnd, subpathStart);
+	return false;
 }
 
 function distanceToSegment(

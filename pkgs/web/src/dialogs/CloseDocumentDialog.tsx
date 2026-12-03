@@ -4,34 +4,14 @@ import { AlertDialog } from "@/components/AlertDialog";
 import { Button } from "@/components/Button";
 import { toastManager } from "@/components/Toast";
 import { translateStatic, useTranslation } from "@/locales";
-import { autoSaveState } from "@/stores/autoSave";
 import {
 	documentSessionState,
 	overwriteDocumentFile,
 } from "@/stores/documentSessionStore";
-import { documentManagerState, saveDocument } from "@/stores/documentStore";
 import { reportError } from "@/utils/errorReporting";
 import { useEventCallback } from "@/utils/hooks";
 
-type CloseDocumentChoice = "save" | "discard" | "discardAll" | "cancel";
-type CloseDocumentMode = "file" | "inApp" | "both";
-
-export function getUnsavedAppChanges(): { inApp: boolean; file: boolean } {
-	const isRoom = documentSessionState.source.kind === "room";
-	const inApp =
-		!isRoom &&
-		documentManagerState.currentDocumentId !== null &&
-		(autoSaveState.hasUnsavedChanges || autoSaveState.isSaving);
-	const file =
-		documentSessionState.fileHandle !== null &&
-		documentSessionState.hasUnsavedFileChanges;
-	return { inApp, file };
-}
-
-export function hasUnsavedAppChanges(): boolean {
-	const { inApp, file } = getUnsavedAppChanges();
-	return inApp || file;
-}
+type CloseDocumentChoice = "save" | "discard" | "cancel";
 
 /**
  * Settles whether the open document may be closed. The app keeps its own copy
@@ -58,70 +38,18 @@ export async function confirmCloseDocument(paplico: Paplico): Promise<boolean> {
 	}
 }
 
-/**
- * Settles whether the app window may be closed. Prompts when either the linked
- * file or the in-app copy has unsaved edits. `onDiscardAll` offers a choice to
- * quit without asking the other windows.
- */
-export async function confirmCloseApp(
-	paplico: Paplico,
-	documentName: string,
-	{ onDiscardAll }: { onDiscardAll?: () => void } = {},
-): Promise<boolean> {
-	const { inApp, file } = getUnsavedAppChanges();
-	if (!inApp && !file) return true;
-
-	const { fileHandle } = documentSessionState;
-	const mode: CloseDocumentMode =
-		file && inApp ? "both" : file ? "file" : "inApp";
-	const displayName = file && fileHandle ? fileHandle.file.name : documentName;
-
-	const choice = await CloseDocumentDialog.call({
-		fileName: displayName,
-		mode,
-		canDiscardAll: onDiscardAll != null,
-	});
-	if (choice === "discardAll") onDiscardAll?.();
-	if (choice !== "save") return choice !== "cancel";
-
-	try {
-		if (file && fileHandle) {
-			await overwriteDocumentFile(paplico, fileHandle);
-		}
-		if (inApp) {
-			await saveInAppDocument(paplico);
-		}
-		return true;
-	} catch (cause) {
-		reportError({ code: "SAVE_FAILED", cause });
-		return false;
-	}
-}
-
 export const CloseDocumentDialog = createCallable<
-	{ fileName: string; mode?: CloseDocumentMode; canDiscardAll?: boolean },
+	{ fileName: string },
 	CloseDocumentChoice
->(({ call, fileName, mode = "file", canDiscardAll = false }) => {
+>(({ call, fileName }) => {
 	const t = useTranslation();
 
 	const handleSave = useEventCallback(() => call.end("save"));
 	const handleDiscard = useEventCallback(() => call.end("discard"));
-	const handleDiscardAll = useEventCallback(() => call.end("discardAll"));
 	const handleCancel = useEventCallback(() => call.end("cancel"));
 	const handleOpenChange = useEventCallback((open: boolean) => {
 		if (!open) call.end("cancel");
 	});
-
-	const descriptionKey =
-		mode === "both"
-			? "closeDocumentDialog.descriptionBoth"
-			: mode === "inApp"
-				? "closeDocumentDialog.descriptionInApp"
-				: "closeDocumentDialog.description";
-	const saveKey =
-		mode === "inApp"
-			? "closeDocumentDialog.saveInApp"
-			: "closeDocumentDialog.save";
 
 	return (
 		<AlertDialog.Root open onOpenChange={handleOpenChange}>
@@ -131,23 +59,23 @@ export const CloseDocumentDialog = createCallable<
 					<AlertDialog.Title>
 						{t("closeDocumentDialog.title", { name: fileName })}
 					</AlertDialog.Title>
-					<AlertDialog.Description>{t(descriptionKey)}</AlertDialog.Description>
+					<AlertDialog.Description>
+						{t("closeDocumentDialog.description")}
+					</AlertDialog.Description>
 					<div className="flex items-center gap-2">
-						<div className="mr-auto flex items-center gap-2">
-							<Button $variant="ghost" $size="sm" onClick={handleDiscard}>
-								{t("closeDocumentDialog.discard")}
-							</Button>
-							{canDiscardAll && (
-								<Button $variant="ghost" $size="sm" onClick={handleDiscardAll}>
-									{t("closeDocumentDialog.discardAll")}
-								</Button>
-							)}
-						</div>
+						<Button
+							$variant="ghost"
+							$size="sm"
+							className="mr-auto"
+							onClick={handleDiscard}
+						>
+							{t("closeDocumentDialog.discard")}
+						</Button>
 						<Button $variant="ghost" $size="sm" onClick={handleCancel}>
 							{t("common.cancel")}
 						</Button>
 						<Button $variant="default" $size="sm" onClick={handleSave}>
-							{t(saveKey)}
+							{t("closeDocumentDialog.save")}
 						</Button>
 					</div>
 				</AlertDialog.Popup>
@@ -155,17 +83,3 @@ export const CloseDocumentDialog = createCallable<
 		</AlertDialog.Root>
 	);
 });
-
-async function saveInAppDocument(paplico: Paplico): Promise<void> {
-	const documentId = documentManagerState.currentDocumentId;
-	if (!documentId) return;
-
-	// Cleared before exporting so edits made during the write mark it again
-	autoSaveState.hasUnsavedChanges = false;
-	try {
-		await saveDocument(documentId, await paplico.exportDocument());
-	} catch (error) {
-		autoSaveState.hasUnsavedChanges = true;
-		throw error;
-	}
-}

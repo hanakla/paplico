@@ -39,7 +39,7 @@
 		"@std/yaml": "jsr:^1.0.12",
 		"@supabase/supabase-js": "^2.119.2",
 		"@tailwindcss/postcss": "^4.3.5",
-		"@tanstack/react-virtual": "^3.14.28",
+		"@tanstack/react-virtual": "^3.14.30",
 		"@tauri-apps/api": "3.0.0-alpha.3",
 		"@tauri-apps/plugin-deep-link": "3.0.0-alpha.3",
 		"@tauri-apps/plugin-dialog": "3.0.0-alpha.4",

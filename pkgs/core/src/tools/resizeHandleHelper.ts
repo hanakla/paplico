@@ -31,11 +31,6 @@ import {
 	type SelectionFrame,
 } from "../utils/geometry/space/selectionFrame";
 
-export type RotateCornerIndex = 0 | 1 | 2 | 3;
-
-/** Screen-pixel radius of the curved hover arc outside a hovered corner. */
-const ROTATE_ARC_RADIUS_PX = 14;
-
 /**
  * The selection overlay's data for `frame`. Every selection refresh builds
  * its data here, so the frame, its handles and its outlines never depend on
@@ -48,11 +43,8 @@ export function createSelectionUIData(
 	extras: Pick<
 		SelectionUIData,
 		"pathSegments" | "keyObjectSegments" | "boundsDashed"
-	> & {
-		hoveredRotateCorner?: RotateCornerIndex | null;
-	},
+	>,
 ): SelectionUIData {
-	const { hoveredRotateCorner, ...rest } = extras;
 	return {
 		bounds: frameWorldBounds(frame),
 		quad: frameCorners(frame),
@@ -60,16 +52,7 @@ export function createSelectionUIData(
 		rotationHandle: includeHandles
 			? createRotationHandle(frame, zoom)
 			: undefined,
-		hoveredRotateCorner:
-			includeHandles &&
-			hoveredRotateCorner !== null &&
-			hoveredRotateCorner !== undefined
-				? {
-						index: hoveredRotateCorner,
-						radius: ROTATE_ARC_RADIUS_PX / zoom,
-					}
-				: undefined,
-		...rest,
+		...extras,
 	};
 }
 
@@ -253,37 +236,9 @@ export function hitTestRotationHandle(
 }
 
 /**
- * Index `0..3` (nw, ne, se, sw in `frameCorners` order) of the corner whose
- * outer rotation zone contains `(worldX, worldY)`, or `null` if none.
- * The band is square (Chebyshev distance) to match the square resize handle
- * it surrounds.
- */
-export function hitTestRotationCorner(
-	worldX: number,
-	worldY: number,
-	frame: SelectionFrame,
-	viewport: Viewport,
-): RotateCornerIndex | null {
-	// Must match hitTestResizeHandle's half size so the zones don't overlap
-	const handleHalf = 12 / viewport.zoom / 2;
-	const rotationMargin = 14 / viewport.zoom;
-	const corners = frameCorners(frame);
-	for (let i = 0; i < corners.length; i++) {
-		const corner = corners[i];
-		const chebyshev = Math.max(
-			Math.abs(worldX - corner.x),
-			Math.abs(worldY - corner.y),
-		);
-		if (chebyshev > handleHalf && chebyshev <= handleHalf + rotationMargin) {
-			return i as RotateCornerIndex;
-		}
-	}
-	return null;
-}
-
-/**
  * Whether a point grabs the frame for rotation: the rotation handle, or the
- * band just outside each corner handle.
+ * band just outside each corner handle. The band is square (Chebyshev
+ * distance) to match the square resize handle it surrounds.
  */
 export function hitTestRotationZone(
 	worldX: number,
@@ -292,7 +247,17 @@ export function hitTestRotationZone(
 	viewport: Viewport,
 ): boolean {
 	if (hitTestRotationHandle(worldX, worldY, frame, viewport)) return true;
-	return hitTestRotationCorner(worldX, worldY, frame, viewport) !== null;
+
+	// Must match hitTestResizeHandle's half size so the zones don't overlap
+	const handleHalf = 12 / viewport.zoom / 2;
+	const rotationMargin = 14 / viewport.zoom;
+	return frameCorners(frame).some((corner) => {
+		const chebyshev = Math.max(
+			Math.abs(worldX - corner.x),
+			Math.abs(worldY - corner.y),
+		);
+		return chebyshev > handleHalf && chebyshev <= handleHalf + rotationMargin;
+	});
 }
 
 /**

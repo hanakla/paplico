@@ -2,9 +2,6 @@ import type { UIPrimitive } from "../primitives";
 import type { UITheme } from "../theme";
 import type { SelectionUIData } from "../types";
 
-const ROTATE_ARC_SWEEP = 0.65;
-const ROTATE_ARC_SEGMENTS = 10;
-
 /** Selection overlay: path outlines, bounding box, resize + rotation handles. */
 export function buildSelectionOverlay(
 	data: SelectionUIData,
@@ -95,35 +92,6 @@ export function buildSelectionOverlay(
 			radius: { screen: sizePx / 2 },
 			fill: { color: theme.colors.white },
 			stroke: { color: theme.colors.selectionBounds, width: sw },
-		});
-	}
-
-	// Curved hover arc outside a corner when the pointer enters its turning zone.
-	if (data.hoveredRotateCorner) {
-		const { index, radius } = data.hoveredRotateCorner;
-		const corner = data.quad[index];
-		const midX = (data.quad[0].x + data.quad[2].x) / 2;
-		const midY = (data.quad[0].y + data.quad[2].y) / 2;
-		const dx = corner.x - midX;
-		const dy = corner.y - midY;
-		const outward = dx === 0 && dy === 0 ? Math.PI / 4 : Math.atan2(dy, dx);
-		const points = Array.from(
-			{ length: ROTATE_ARC_SEGMENTS + 1 },
-			(_, step) => {
-				const angle =
-					outward -
-					ROTATE_ARC_SWEEP +
-					(step / ROTATE_ARC_SEGMENTS) * (ROTATE_ARC_SWEEP * 2);
-				return {
-					x: corner.x + Math.cos(angle) * radius,
-					y: corner.y + Math.sin(angle) * radius,
-				};
-			},
-		);
-		prims.push({
-			kind: "polyline",
-			points,
-			stroke: { color: theme.colors.hover, width: theme.strokeWidth.hover },
 		});
 	}
 

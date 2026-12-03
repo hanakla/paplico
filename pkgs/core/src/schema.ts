@@ -1882,7 +1882,6 @@ export type BrushPropertyId =
 	| "valShift"
 	| "grainStrength"
 	| "hardness"
-	| "bristleContact"
 	| "colorRate"
 	| "alphaRate"
 	| "smudgeLength"
@@ -1946,16 +1945,6 @@ export interface GrainConfig {
 	scale: number;
 	mode: "multiply" | "subtract";
 	randomOffsetPerStroke: boolean;
-}
-
-/**
- * Splits the dab into bristle streaks running along the stroke. Each bristle
- * has its own length, and the `bristleContact` property decides how short a
- * bristle may be and still reach the canvas.
- */
-export interface BristleConfig {
-	/** Number of bristles across the dab. */
-	count: number;
 }
 
 /** CSP-style watercolor edge. Stroke-level; ignored while wet.enabled (exclusive). */
@@ -2041,7 +2030,6 @@ export interface BrushSettings {
 	ribbon?: RibbonConfig;
 	stroking?: BrushStroking;
 	grain?: GrainConfig;
-	bristle?: BristleConfig;
 	wetEdge?: WetEdgeConfig;
 	mixing?: MixingConfig;
 	wet?: WetConfig;

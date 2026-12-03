@@ -83,11 +83,8 @@ import {
 	getResizeCursor,
 	getResizeSnapTargets,
 	hitTestResizeHandle,
-	hitTestRotationCorner,
-	hitTestRotationHandle,
 	hitTestRotationZone,
 	type ResizedBounds,
-	type RotateCornerIndex,
 	rotationAbout,
 	rotationDragAngle,
 } from "./resizeHandleHelper";
@@ -213,8 +210,6 @@ export class SelectTool implements Tool {
 	private selectedFrame: SelectionFrame | null = null;
 	/** Extrude gizmo handle under the cursor (highlight + rebuilt on change). */
 	private hoveredExtrudeHandle: ExtrudeGizmoHandle | null = null;
-	/** Corner index whose outer rotation zone is hovered while idle. */
-	private hoveredRotateCorner: RotateCornerIndex | null = null;
 	private shiftKey = false;
 	private altKey = false;
 	/** Drag start threshold of the current press, from its pointer type */
@@ -293,10 +288,6 @@ export class SelectTool implements Tool {
 					rotationCenter: center,
 					rotationStartAngle: Math.atan2(worldY - center.y, worldX - center.x),
 				};
-				if (this.hoveredRotateCorner !== null) {
-					this.hoveredRotateCorner = null;
-					this.context.uiUpdateSelectionUI(this.createSelectionUI(frame));
-				}
 				return;
 			}
 
@@ -396,7 +387,6 @@ export class SelectTool implements Tool {
 
 		if (selectedIds.length === 0) {
 			this.selectedFrame = null;
-			this.hoveredRotateCorner = null;
 			this.context.uiRefreshSelectionUI(true);
 			return;
 		}
@@ -407,13 +397,7 @@ export class SelectTool implements Tool {
 			(id) => this.context.getWorldGeometryBounds(id),
 		);
 
-		if (this.selectedFrame && this.hoveredRotateCorner !== null) {
-			this.context.uiUpdateSelectionUI(
-				this.createSelectionUI(this.selectedFrame),
-			);
-		} else {
-			this.context.uiRefreshSelectionUI(true);
-		}
+		this.context.uiRefreshSelectionUI(true);
 	}
 
 	/** The single selected Repeat, or null. */
@@ -840,7 +824,6 @@ export class SelectTool implements Tool {
 
 		if (this.dragState.mode === "idle") {
 			this.updateExtrudeGizmoHover(event);
-			this.updateRotateCornerHover(event, hoverWorld.x, hoverWorld.y, viewport);
 			this.context.uiSetHoveredElement(
 				this.findHoverTarget(event, hoverWorld.x, hoverWorld.y, viewport),
 			);
@@ -1470,21 +1453,12 @@ export class SelectTool implements Tool {
 
 	public onPointerLeave(): void {
 		this.context.uiSetHoveredElement(null);
-		if (this.hoveredRotateCorner !== null) {
-			this.hoveredRotateCorner = null;
-			if (this.selectedFrame) {
-				this.context.uiUpdateSelectionUI(
-					this.createSelectionUI(this.selectedFrame),
-				);
-			}
-		}
 	}
 
 	public onCancel(): void {
 		this.cancelLongPress();
 		this.closeCandidates();
 		this.dragState = { mode: "idle" };
-		this.hoveredRotateCorner = null;
 		this.updateSnapLineOverlay([]);
 		this.updateMarqueeOverlay(null);
 		this.context.uiSetHoveredElement(null);
@@ -1862,47 +1836,7 @@ export class SelectTool implements Tool {
 			boundsDashed: shouldDashSelectionBounds(
 				selectedIds.map((id) => this.context.getElement(id) ?? undefined),
 			),
-			hoveredRotateCorner:
-				this.dragState.mode === "idle" ? this.hoveredRotateCorner : null,
 		});
-	}
-
-	private updateRotateCornerHover(
-		event: PointerEventData,
-		worldX: number,
-		worldY: number,
-		viewport: Viewport,
-	): void {
-		const next = this.findHoveredRotateCorner(event, worldX, worldY, viewport);
-		if (next === this.hoveredRotateCorner) return;
-		this.hoveredRotateCorner = next;
-		if (this.selectedFrame) {
-			this.context.uiUpdateSelectionUI(
-				this.createSelectionUI(this.selectedFrame),
-			);
-		}
-	}
-
-	private findHoveredRotateCorner(
-		event: PointerEventData,
-		worldX: number,
-		worldY: number,
-		viewport: Viewport,
-	): RotateCornerIndex | null {
-		if (!this.selectedFrame || this.context.isReadonly()) return null;
-		if (this.context.getSelectedElementIds().length === 0) return null;
-		// Extrude / repeat gizmos sit on top of the selection box and take priority.
-		const overlayHit = this.context.uiHitTest({ x: event.x, y: event.y });
-		if (
-			overlayHit?.overlayKey === OVERLAY_KEYS.selectExtrudeGizmo ||
-			overlayHit?.overlayKey === OVERLAY_KEYS.repeatHandles
-		) {
-			return null;
-		}
-		if (hitTestRotationHandle(worldX, worldY, this.selectedFrame, viewport)) {
-			return null;
-		}
-		return hitTestRotationCorner(worldX, worldY, this.selectedFrame, viewport);
 	}
 
 	private collectOutlines(element: AnyArtObject): WorldBezierSegment[][] {
