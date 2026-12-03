@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Tools**
+  - `Paplico.setVirtualShiftKey` applies the virtual Shift state to every canvas view and keeps it across view reattachments, and `Paplico.virtualShiftKey` reads it.
 - **Color**
   - Setting `compositionMode: "knockout"` on a `Group` makes its children and their appearances knock out what was drawn before them inside the group, revealing what lies beneath the group.
 - **Document**
