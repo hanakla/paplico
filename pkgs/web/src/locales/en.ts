@@ -1444,8 +1444,14 @@ export const en = {
 		title: "Save changes to {{name}}?",
 		description:
 			"Your changes stay in the app's documents even if you don't save them.",
+		descriptionInApp:
+			"There are changes not yet saved in the app. Closing without saving will discard them.",
+		descriptionBoth:
+			"There are changes not yet saved to the file or in the app. Closing without saving will discard them.",
 		save: "Save and Close",
+		saveInApp: "Save in App and Close",
 		discard: "Close Without Saving",
+		discardAll: "Quit Without Saving Any",
 	},
 	saveOptionsDialog: {
 		title: "Save Options",

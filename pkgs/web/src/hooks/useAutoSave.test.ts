@@ -46,8 +46,10 @@ describe("useAutoSave", () => {
 		renderHook(() => useAutoSave(engine.paplico, { onSaveEnd, onSaveStart }));
 
 		engine.edit();
+		expect(autoSaveState.hasUnsavedChanges).toBe(true);
 		await act(() => vi.advanceTimersByTimeAsync(AUTO_SAVE_INTERVAL_MS));
 
+		expect(autoSaveState.hasUnsavedChanges).toBe(false);
 		expect(onSaveStart).toHaveBeenCalledOnce();
 		expect(onSaveEnd).toHaveBeenCalledOnce();
 		const calls = vi.mocked(saveDocument).mock.calls;
