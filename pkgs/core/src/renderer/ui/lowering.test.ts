@@ -538,6 +538,71 @@ describe("lowering", () => {
 			]);
 			expect(strokes.length).toBe(4 * F);
 		});
+
+		it("should split disconnected subpaths into separate closed contours without bridging them", () => {
+			const strokes = lower([
+				{
+					kind: "bezierPath",
+					stroke: { color: BLUE, width: { screen: 1 } },
+					segments: [
+						// Subpath 1: (0,0) → (10,0) → (10,10) → (0,10) → (0,0)
+						straightBezier(0, 0, 10, 0),
+						straightBezier(10, 0, 10, 10),
+						straightBezier(10, 10, 0, 10),
+						straightBezier(0, 10, 0, 0),
+						// Subpath 2: (20,20) → (30,20) → (30,30) → (20,30) → (20,20)
+						straightBezier(20, 20, 30, 20),
+						straightBezier(30, 20, 30, 30),
+						straightBezier(30, 30, 20, 30),
+						straightBezier(20, 30, 20, 20),
+					],
+				},
+			]);
+			expect(strokes.length).toBe(8 * F);
+
+			const endpoints = Array.from({ length: 8 }, (_, i) => [
+				strokes[i * F],
+				strokes[i * F + 1],
+				strokes[i * F + 6],
+				strokes[i * F + 7],
+			]);
+			expect(endpoints).toEqual([
+				[0, 0, 10, 0],
+				[10, 0, 10, 10],
+				[10, 10, 0, 10],
+				[0, 10, 0, 0],
+				[20, 20, 30, 20],
+				[30, 20, 30, 30],
+				[30, 30, 20, 30],
+				[20, 30, 20, 20],
+			]);
+
+			// Seam corners share a miter vector between last and first edges of each subpath.
+			expect([strokes[MITER], strokes[MITER + 1]]).toEqual([
+				strokes[3 * F + MITER + 2],
+				strokes[3 * F + MITER + 3],
+			]);
+			expect([strokes[4 * F + MITER], strokes[4 * F + MITER + 1]]).toEqual([
+				strokes[7 * F + MITER + 2],
+				strokes[7 * F + MITER + 3],
+			]);
+		});
+
+		it("should close a bezier loop within floating-point tolerance without a degenerate segment", () => {
+			const strokes = lower([
+				{
+					kind: "bezierPath",
+					stroke: { color: BLUE, width: { screen: 1 } },
+					segments: [
+						straightBezier(0, 0, 10, 0),
+						straightBezier(10, 0, 10, 10),
+						straightBezier(10, 10, 0, 10),
+						straightBezier(0, 10, 1e-9, -1e-9),
+					],
+				},
+			]);
+			expect(strokes.length).toBe(4 * F);
+		});
 	});
 
 	describe("hitOnly primitives", () => {

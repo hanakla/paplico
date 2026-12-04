@@ -480,6 +480,21 @@ describe("migrateBrushSettingsToV2", () => {
 	});
 
 	describe("v2 invariants", () => {
+		it("should keep the bristle config and bound its count", () => {
+			const v2 = migrateBrushSettingsToV2({
+				version: 2,
+				engine: "dab",
+				strokeOpacity: 1,
+				paintMode: "buildup",
+				properties: { bristleContact: { base: 0.5 } },
+				tip: { kind: "procedural", hardness: 1, angleMode: "fixed" },
+				bristle: { count: 100_000 },
+				randomSeed: 0,
+			});
+			expect(v2.bristle).toEqual({ count: 256 });
+			expect(v2.properties.bristleContact?.base).toBe(0.5);
+		});
+
 		it("should force wash paint mode when wet is enabled", () => {
 			const v2 = migrateBrushSettingsToV2({
 				version: 2,

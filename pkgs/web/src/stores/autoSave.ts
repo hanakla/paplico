@@ -8,6 +8,7 @@ export const autoSaveState = proxy({
 	isSlowDocument: false,
 	lastSaveTimestamp: 0,
 	isSaving: false,
+	hasUnsavedChanges: false,
 	nextSaveAt: 0,
 	saveCount: 0,
 });

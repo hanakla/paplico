@@ -89,6 +89,11 @@ export function writeSinglePathMeta(
 	data[offset + 21] = ribbon.uvOffset;
 	data[offset + 22] = ribbon.aspectRatio;
 	data[offset + 23] = ribbon.stampAngle;
+
+	// Bristle lengths are per stroke: only how far the bristles reach is
+	// modulated per dab.
+	data[offset + 24] = u32AsF32(settings.bristle?.count ?? 0);
+	data[offset + 25] = u32AsF32((settings.randomSeed ^ 0xc2b2ae35) >>> 0);
 }
 
 /** The flat numeric fields of a PathMeta entry that derive from the

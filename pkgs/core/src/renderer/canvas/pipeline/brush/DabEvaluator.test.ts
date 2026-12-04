@@ -364,6 +364,68 @@ describe("evaluateDabs", () => {
 		});
 	});
 
+	describe("bristle contact", () => {
+		it("should lift the bristles further where pressure is lighter", () => {
+			const settings = dabSettings({
+				bristle: { count: 8 },
+				properties: {
+					size: { base: 10 },
+					spacing: { base: 0.2 },
+					flow: { base: 1 },
+					bristleContact: {
+						base: 0,
+						curves: [
+							{
+								input: "pressure",
+								points: [
+									[0, 0.25],
+									[1, 1],
+								],
+							},
+						],
+					},
+				},
+			});
+			const result = evaluateDabs(
+				[lineSegment({ startPressure: 0, endPressure: 1 })],
+				settings,
+			);
+
+			expect(readDabBristleLift(result.data, 0)).toBeCloseTo(0.75, 3);
+			expect(readDabBristleLift(result.data, result.count - 1)).toBeCloseTo(
+				0,
+				3,
+			);
+		});
+
+		it("should keep every bristle in contact when the property is not set", () => {
+			const result = evaluateDabs(
+				[lineSegment()],
+				dabSettings({ bristle: { count: 8 } }),
+			);
+
+			expect(readDabBristleLift(result.data, 0)).toBe(0);
+		});
+
+		it("should leave the color shift untouched while lifting bristles", () => {
+			const result = evaluateDabs(
+				[lineSegment()],
+				dabSettings({
+					bristle: { count: 8 },
+					properties: {
+						size: { base: 10 },
+						spacing: { base: 0.2 },
+						flow: { base: 1 },
+						bristleContact: { base: 0.4 },
+					},
+				}),
+			);
+
+			expect(readDabColorShift(result.data, 0).value).toBe(0);
+			expect(readDabBristleLift(result.data, 0)).toBeCloseTo(0.6, 3);
+		});
+	});
+
 	describe("wet field coefficients", () => {
 		it("should pack the five field coefficients when wet is enabled", () => {
 			const settings = dabSettings({
@@ -921,6 +983,13 @@ function readDabColorShift(
 	);
 	const [value] = unpack(readDabField(data, dabIndex, "packedColorShift1"));
 	return { hue, saturation, value };
+}
+
+/** Unpack how far the evaluator lifted the bristles of a dab, 0..1. */
+function readDabBristleLift(data: Float32Array, dabIndex: number): number {
+	const packed = readDabField(data, dabIndex, "packedColorShift1");
+	const bits = new Uint32Array(new Float32Array([packed]).buffer)[0];
+	return (bits >>> 16) / 32767;
 }
 
 /** Unpack the five 6-bit wet field coefficients from a dab. */
