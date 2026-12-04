@@ -3,7 +3,7 @@
  * reads the path meta buffer.
  */
 /** Float count of the PathMeta struct below; CPU writers stride by this. */
-export const PATH_META_FLOATS = 26;
+export const PATH_META_FLOATS = 24;
 
 /**
  * The PathMeta layout and the color it resolves, shared by every stroke
@@ -42,10 +42,6 @@ struct PathMeta {
 	ribbonAspectRatio: f32,
 	/** Ribbon stamp rotation, radians. */
 	ribbonStampAngle: f32,
-	/** Bristles across the dab; 0 = no bristle streaks. */
-	bristleCount: u32,
-	/** Per-stroke seed of the bristle lengths. */
-	bristleSeed: u32,
 }
 
 // OKLab perceptual gradient stop sampling — the ONE copy for dab rendering.

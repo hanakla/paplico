@@ -1,11 +1,9 @@
 mod allowed_path;
-mod app_quit;
 mod automation_file_system;
 mod documents;
 mod launch_files;
 mod linked_files;
 
-use app_quit::AppQuitState;
 use automation_file_system::AutomationFileSystemState;
 use launch_files::LaunchFilesState;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -32,12 +30,6 @@ pub fn run() {
         .plugin(tauri_plugin_paplico_query_local_fonts::init())
         .manage(AutomationFileSystemState::default())
         .manage(LaunchFilesState::default())
-        .manage(AppQuitState::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                app_quit::on_window_destroyed(window);
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             automation_file_system::automation_open_files,
             automation_file_system::automation_save_file,
@@ -49,9 +41,6 @@ pub fn run() {
             automation_file_system::automation_revoke_access,
             launch_files::take_launch_files,
             open_new_window,
-            app_quit::app_quit_pending_count,
-            app_quit::app_quit_cancel,
-            app_quit::app_quit_discarding_all,
             linked_files::read_linked_image,
             linked_files::stat_linked_images,
             documents::documents_list_metas,
@@ -80,22 +69,16 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| match event {
-            #[cfg(desktop)]
-            tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
-                if !app.webview_windows().is_empty() {
-                    api.prevent_exit();
-                    app_quit::request(app);
-                }
-            }
+        .run(|app, event| {
             #[cfg(target_os = "macos")]
-            tauri::RunEvent::Opened { urls } => {
+            if let tauri::RunEvent::Opened { urls } = event {
                 launch_files::open_files(
                     app,
                     urls.into_iter().filter_map(|url| url.to_file_path().ok()),
                 );
             }
-            _ => {}
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
         });
 }
 
@@ -103,17 +86,12 @@ pub fn run() {
 fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 
-    let quit = MenuItemBuilder::new(format!("Quit {}", app.package_info().name))
-        .id("quit")
-        .accelerator("CmdOrCtrl+Q")
-        .build(app)?;
-
     let app_menu = SubmenuBuilder::new(app, &app.package_info().name)
         .hide()
         .hide_others()
         .show_all()
         .separator()
-        .item(&quit)
+        .quit()
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, "Edit")
@@ -157,9 +135,6 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
     app.on_menu_event(move |app, event| {
         let id = event.id().0.as_str();
         match id {
-            "quit" => {
-                app_quit::request(app);
-            }
             "reload" | "force-reload" => {
                 if let Some(window) = focused_window(app) {
                     window.eval("location.reload()").ok();

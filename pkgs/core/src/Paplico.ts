@@ -3860,14 +3860,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.rendererStore.toolSession = null;
 			const prevOverlays = this.rendererStore.uiOverlayState.overlays;
 			this.rendererStore.uiOverlayState.overlays = {};
-			// Selection and guide overlays survive tool switches; carry them
-			// across the wholesale clear. The per-tool branches below still
-			// clear selection overlays when needed.
+			// Selection overlays survive tool switches (the historical typed
+			// fields were never cleared here); carry them across the wholesale
+			// clear. The per-tool branches below still clear them when needed.
 			for (const key of [
 				OVERLAY_KEYS.sysSelection,
 				OVERLAY_KEYS.sysArtboardSelection,
-				OVERLAY_KEYS.sysGuides,
-				OVERLAY_KEYS.sysPerspectiveGuides,
 			]) {
 				const entry = prevOverlays?.[key];
 				if (entry) this.rendererStore.uiOverlayState.overlays[key] = entry;

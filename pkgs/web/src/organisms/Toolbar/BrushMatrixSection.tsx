@@ -40,7 +40,6 @@ export const BrushMatrixSection = memo(function BrushMatrixSection({
 	const wetEnabled = settings.wet?.enabled === true;
 	const mixingEnabled = settings.mixing?.enabled === true;
 	const backdropBlurEnabled = settings.backdropBlur?.enabled === true;
-	const bristleEnabled = settings.bristle != null;
 
 	const handlePropertyChange = useEventCallback(
 		(propertyId: BrushPropertyId, next: BrushPropertyConfig) => {
@@ -73,19 +72,6 @@ export const BrushMatrixSection = memo(function BrushMatrixSection({
 			},
 		});
 	});
-
-	const handleBristleToggle = useEventCallback((checked: boolean) => {
-		onChange({
-			...settings,
-			bristle: checked ? DEFAULT_BRISTLE_CONFIG : undefined,
-		});
-	});
-
-	const handleBristleCountChange = useEventCallback(
-		(_key: string, value: number) => {
-			onChange({ ...settings, bristle: { count: value } });
-		},
-	);
 
 	const handleBackdropBlurToggle = useEventCallback((checked: boolean) => {
 		// A blur stroke paints no pigment, so there is nothing for the wet
@@ -218,36 +204,11 @@ export const BrushMatrixSection = memo(function BrushMatrixSection({
 				</div>
 			))}
 
-			{/* Only the dab engine draws bristle streaks and runs the mix pass,
-			    the wet layer and the backdrop blur: the solid-line and ribbon
-			    renderers ignore them all, so their switches would do nothing. */}
+			{/* Only the dab engine runs the mix pass, the wet layer and the
+			    backdrop blur: the solid-line and ribbon renderers ignore them
+			    all, so their switches would do nothing. */}
 			{settings.engine !== "dab" ? null : (
 				<>
-					<GatedSection
-						title={t("brushGroup.bristle")}
-						enabled={bristleEnabled}
-						onToggle={handleBristleToggle}
-					>
-						<PlainRow
-							label={t("toolbar.bristleCount")}
-							min={1}
-							max={64}
-							step={1}
-							fractionDigits={0}
-							value={settings.bristle?.count ?? DEFAULT_BRISTLE_CONFIG.count}
-							valueKey="count"
-							onValueChange={handleBristleCountChange}
-						/>
-						{propertiesOfGroup("bristle").map((propertyId) => (
-							<BrushPropertyRow
-								key={propertyId}
-								propertyId={propertyId}
-								config={settings.properties[propertyId]}
-								onChange={handlePropertyChange}
-							/>
-						))}
-					</GatedSection>
-
 					<GatedSection
 						title={t("brushGroup.backdropBlur")}
 						enabled={backdropBlurEnabled}
@@ -401,8 +362,6 @@ const DEFAULT_WET_CONFIG = {
 	grainScale: 1,
 } as const;
 
-const DEFAULT_BRISTLE_CONFIG = { count: 16 } as const;
-
 const DEFAULT_BACKDROP_BLUR_CONFIG = {
 	enabled: false,
 	radius: 0.5,
@@ -467,7 +426,6 @@ function PlainRow<Key extends string>({
 	min,
 	max,
 	step,
-	fractionDigits = 2,
 	value,
 	valueKey,
 	onValueChange,
@@ -476,7 +434,6 @@ function PlainRow<Key extends string>({
 	min: number;
 	max: number;
 	step: number;
-	fractionDigits?: number;
 	value: number;
 	valueKey: Key;
 	onValueChange: (key: Key, value: number) => void;
@@ -499,7 +456,7 @@ function PlainRow<Key extends string>({
 				className="flex-1"
 			/>
 			<span className="w-9 shrink-0 text-right font-mono text-xs tabular-nums text-foreground">
-				{value.toFixed(fractionDigits)}
+				{value.toFixed(2)}
 			</span>
 		</div>
 	);

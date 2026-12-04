@@ -1,5 +1,5 @@
 import type { Paplico } from "@paplico/core";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSnapshot } from "valtio";
 import { AUTO_SAVE_SLOW_INTERVAL_MS } from "@/configs";
 import { autoSaveState, shouldExtendInterval } from "@/stores/autoSave";
@@ -39,15 +39,17 @@ export function useAutoSave(
 	// record to be saved under.
 	const documentId = source.kind === "room" ? null : currentDocumentId;
 
+	const hasUnsavedRevisionRef = useRef(false);
+
 	const saveRevisionNow = useEventCallback(async () => {
 		if (!paplico || !documentId || autoSaveState.isSaving) return;
-		if (!autoSaveState.hasUnsavedChanges) {
+		if (!hasUnsavedRevisionRef.current) {
 			markSaveAttempted();
 			return;
 		}
 
 		// Cleared before exporting so edits made during the save mark the next one
-		autoSaveState.hasUnsavedChanges = false;
+		hasUnsavedRevisionRef.current = false;
 		autoSaveState.isSaving = true;
 		onSaveStart?.();
 		const start = performance.now();
@@ -66,7 +68,7 @@ export function useAutoSave(
 				await saveDocument(documentId, doc);
 				resolveBanner("AUTOSAVE_FAILED");
 			} catch (cause) {
-				autoSaveState.hasUnsavedChanges = true;
+				hasUnsavedRevisionRef.current = true;
 				reportError({ code: "AUTOSAVE_FAILED", channel: "banner", cause });
 			}
 			await saveRevision(documentId, doc, thumbnail);
@@ -80,7 +82,7 @@ export function useAutoSave(
 			autoSaveState.saveCount++;
 			resolveBanner("REVISION_SAVE_FAILED");
 		} catch (cause) {
-			autoSaveState.hasUnsavedChanges = true;
+			hasUnsavedRevisionRef.current = true;
 			reportError({ code: "REVISION_SAVE_FAILED", channel: "banner", cause });
 		} finally {
 			autoSaveState.isSaving = false;
@@ -91,7 +93,6 @@ export function useAutoSave(
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: saveRevisionNow is stable (useEventCallback)
 	useEffect(() => {
-		autoSaveState.hasUnsavedChanges = false;
 		if (!paplico || !documentId) return;
 
 		const now = Date.now();
@@ -101,7 +102,7 @@ export function useAutoSave(
 		let intervalTimer: ReturnType<typeof setTimeout> | null = null;
 
 		const unsubscribe = paplico.getYjsProvider().on("update", () => {
-			autoSaveState.hasUnsavedChanges = true;
+			hasUnsavedRevisionRef.current = true;
 		});
 
 		const scheduleNext = () => {
@@ -115,7 +116,6 @@ export function useAutoSave(
 
 		return () => {
 			unsubscribe();
-			autoSaveState.hasUnsavedChanges = false;
 
 			if (intervalTimer != null) {
 				clearTimeout(intervalTimer);

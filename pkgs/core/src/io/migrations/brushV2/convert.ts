@@ -5,7 +5,6 @@ import {
 } from "../../../brush/properties";
 import type {
 	BackdropBlurConfig,
-	BristleConfig,
 	BrushArtSource,
 	BrushCurve,
 	BrushEngineKind,
@@ -32,9 +31,6 @@ import {
 
 /** Max control points per curve (design §3-3). */
 const MAX_CURVE_POINTS = 16;
-
-/** Upper bound of BristleConfig.count. */
-const MAX_BRISTLE_COUNT = 256;
 
 /**
  * Single v2 gate: accepts v1 unions, the legacy flat shape and v2 values and
@@ -372,8 +368,6 @@ function sanitizeV2(r: Record<string, unknown>): BrushSettings {
 	if (stroking) result.stroking = stroking;
 	const grain = sanitizeGrain(r.grain);
 	if (grain) result.grain = grain;
-	const bristle = sanitizeBristle(r.bristle);
-	if (bristle) result.bristle = bristle;
 	const wetEdge = sanitizeWetEdge(r.wetEdge);
 	if (wetEdge) result.wetEdge = wetEdge;
 	const mixing = sanitizeMixing(r.mixing);
@@ -516,13 +510,6 @@ function sanitizeGrain(raw: unknown): GrainConfig | undefined {
 		scale: clamp(num(raw.scale, 1), 0.05, 1000),
 		mode: raw.mode === "subtract" ? "subtract" : "multiply",
 		randomOffsetPerStroke: raw.randomOffsetPerStroke === true,
-	};
-}
-
-function sanitizeBristle(raw: unknown): BristleConfig | undefined {
-	if (!isRecord(raw)) return undefined;
-	return {
-		count: clamp(Math.round(num(raw.count, 16)), 1, MAX_BRISTLE_COUNT),
 	};
 }
 

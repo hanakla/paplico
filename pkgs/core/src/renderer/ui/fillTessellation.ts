@@ -15,37 +15,16 @@ interface FillTriangle {
 	boundaryMask: number;
 }
 
-const CONTOUR_POINT_EPS = 1e-6;
-
-export function arePointsCoincident(a: FillPoint, b: FillPoint): boolean {
-	return (
-		Math.abs(a.x - b.x) <= CONTOUR_POINT_EPS &&
-		Math.abs(a.y - b.y) <= CONTOUR_POINT_EPS
-	);
-}
-
-export function flattenBezierContours(
+export function flattenBezierContour(
 	segments: BezierPathPrimitive["segments"],
 	ox: number,
 	oy: number,
 	curveTolerance: number,
-): FillPoint[][] {
-	const contours: FillPoint[][] = [];
-	let current: FillPoint[] = [];
+): FillPoint[] {
+	const points: FillPoint[] = [];
 	let previousEnd: FillPoint | null = null;
-
 	for (const segment of segments) {
 		const start = segment.start ?? previousEnd ?? segment.end;
-		const startsNewSubpath =
-			current.length > 0 &&
-			previousEnd !== null &&
-			segment.start !== undefined &&
-			!arePointsCoincident(segment.start, previousEnd);
-		if (startsNewSubpath) {
-			contours.push(current);
-			current = [];
-		}
-
 		const flattened = flattenCubicBezier(
 			start,
 			segment.cp1,
@@ -53,13 +32,12 @@ export function flattenBezierContours(
 			segment.end,
 			{ curveTolerance },
 		);
-		for (let i = current.length === 0 ? 0 : 2; i < flattened.length; i += 2) {
-			current.push({ x: flattened[i] + ox, y: flattened[i + 1] + oy });
+		for (let i = points.length === 0 ? 0 : 2; i < flattened.length; i += 2) {
+			points.push({ x: flattened[i] + ox, y: flattened[i + 1] + oy });
 		}
 		previousEnd = segment.end;
 	}
-	if (current.length > 0) contours.push(current);
-	return contours;
+	return points;
 }
 
 export function isPointInFillContour(
@@ -110,13 +88,12 @@ function normalizeContour(input: readonly FillPoint[]): FillPoint[] {
 	const points: FillPoint[] = [];
 	for (const point of input) {
 		const previous = points.at(-1);
-		if (previous && arePointsCoincident(previous, point)) continue;
+		if (previous?.x === point.x && previous.y === point.y) continue;
 		points.push(point);
 	}
-	while (
-		points.length > 1 &&
-		arePointsCoincident(points[0], points[points.length - 1])
-	) {
+	const first = points[0];
+	const last = points.at(-1);
+	if (points.length > 1 && first.x === last?.x && first.y === last.y) {
 		points.pop();
 	}
 	return points;

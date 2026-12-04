@@ -107,7 +107,7 @@ export function buildBrushDabShader({
 	let aa = clamp((1.0 - dist) / max(fwidth(dist), 1e-4), 0.0, 1.0);
 	let layer = i32(dab.hardnessLutIndex + 0.5);
 	let lutAlpha = textureSample(falloffLut, tipSampler, vec2f(clamp(rr, 0.0, 1.0), 0.5), layer).r;
-	let tipAlpha = lutAlpha * aa;
+	let texAlpha = lutAlpha * aa;
 	let texRgb = vec3f(0.0);
 	let colorMode = 0u; // procedural tips are always tinted`
 			: /* wgsl */ `
@@ -128,13 +128,13 @@ export function buildBrushDabShader({
 			: "let texColor = textureSampleLevel(brushTexture, tipSampler, in.uv, i32(textureLayerOf(dab)), tipLod);"
 	}
 	let colorMode = (pm.gradientMode >> 16u) & 1u;
-	var tipAlpha: f32;
+	var texAlpha: f32;
 	var texRgb: vec3f;
 	if colorMode == 1u {
-		tipAlpha = texColor.a;
+		texAlpha = texColor.a;
 		texRgb = texColor.rgb;
 	} else {
-		tipAlpha = (texColor.r + texColor.g + texColor.b) / 3.0;
+		texAlpha = (texColor.r + texColor.g + texColor.b) / 3.0;
 		texRgb = vec3f(0.0);
 	}`;
 
@@ -184,64 +184,6 @@ fn textureLayerOf(dab: DabInstance) -> u32 {
 	return dab.packedMeta >> ${STAMP_TEXTURE_LAYER_SHIFT}u;
 }
 
-/** Length of one bristle, 0..1: a PCG hash of its index and the stroke seed. */
-fn bristleLength(index: u32, seed: u32) -> f32 {
-	var h = index * 747796405u + seed;
-	h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-	h = (h >> 22u) ^ h;
-	return f32(h >> 8u) / 16777216.0;
-}
-
-/** How much of one bristle reaches the canvas while the bundle is lifted by
- *  lift. A bristle about to lose contact fades out over
- *  BRISTLE_CONTACT_FADE so a pressure change never pops a streak. */
-fn bristleContactOf(index: u32, seed: u32, lift: f32) -> f32 {
-	let threshold = lift * (1.0 + BRISTLE_CONTACT_FADE);
-	return clamp(
-		(bristleLength(index, seed) - threshold) / BRISTLE_CONTACT_FADE + 1.0,
-		0.0,
-		1.0,
-	);
-}
-
-/**
- * Coverage of the bristle streak under this fragment. across is the
- * position across the stroke in -1..1 and acrossWidth its screen-space
- * derivative. Returns 1 for a stroke without bristles.
- */
-fn bristleCoverage(
-	dab: DabInstance,
-	pm: PathMeta,
-	across: f32,
-	acrossWidth: f32,
-) -> f32 {
-	if pm.bristleCount == 0u {
-		return 1.0;
-	}
-	let lift = clamp(unpack2x16snorm(bitcast<u32>(dab.packedColorShift1)).y, 0.0, 1.0);
-	let count = f32(pm.bristleCount);
-	let position = clamp((across * 0.5 + 0.5) * count, 0.0, count - 0.001);
-	let index = u32(position);
-	let own = bristleContactOf(index, pm.bristleSeed, lift);
-
-	// Blend into the neighbouring bristle over one pixel at the boundary.
-	let pixel = max(acrossWidth * 0.5 * count, 1e-6);
-	let inBristle = fract(position);
-	let nearLower = inBristle < 0.5;
-	let neighbourIndex = u32(clamp(
-		i32(index) + select(1, -1, nearLower),
-		0,
-		i32(pm.bristleCount) - 1,
-	));
-	let neighbour = bristleContactOf(neighbourIndex, pm.bristleSeed, lift);
-	let edgeDistance = min(inBristle, 1.0 - inBristle) / pixel;
-	let streak = mix(neighbour, own, clamp(0.5 + edgeDistance, 0.5, 1.0));
-
-	// Bristles narrower than a pixel cannot be resolved: fall back to the
-	// share of the bundle that touches, so a zoomed-out stroke keeps its tone.
-	return mix(streak, 1.0 - lift, clamp(pixel - 0.5, 0.0, 1.0));
-}
-
 struct VertexOutput {
 	@builtin(position) position: vec4f,
 	@location(0) uv: vec2f,
@@ -262,8 +204,6 @@ struct VertexOutput {
 
 /** Smallest tip resolution (texels across) a dab is ever sampled at. */
 const MIN_TIP_TEXELS: f32 = 8.0;
-/** Range of bristle length over which a bristle fades out of contact. */
-const BRISTLE_CONTACT_FADE: f32 = 0.15;
 
 @vertex
 fn vs_main(
@@ -342,12 +282,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 	let dab = dabs[in.instanceIndex];
 	let pm = pathMetas[pathIndexOf(dab)];
 ${tipSample}
-	let texAlpha = tipAlpha * bristleCoverage(
-		dab,
-		pm,
-		in.normalizedStrokeDistance,
-		fwidth(in.normalizedStrokeDistance),
-	);
 
 	let resolved = resolveDabColor(
 		dab,
@@ -474,12 +408,6 @@ ${
 		: ""
 }
 ${tipSample}
-	let texAlpha = tipAlpha * bristleCoverage(
-		dab,
-		pm,
-		in.normalizedStrokeDistance,
-		fwidth(in.normalizedStrokeDistance),
-	);
 	let widthFade = strokeWidthCoverage(
 		in.normalizedStrokeDistance,
 		in.side1Width,

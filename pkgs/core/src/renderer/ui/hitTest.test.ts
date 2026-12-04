@@ -215,32 +215,6 @@ describe("hitTestOverlays", () => {
 			expect(hit(filled, screenAt(0, 0))?.hitId).toBe("filled-bezier");
 			expect(hit(filled, screenAt(30, 0))).toBeNull();
 		});
-
-		it("should hit the implicit closing stroke edge of a closed bezierPath per subpath", () => {
-			const closedStroke = single({
-				kind: "bezierPath",
-				closed: true,
-				stroke: { color: RED, width: 2 },
-				segments: [
-					// Subpath 1: 3 edges of a square, omitting (-20, 20) → (-20, -20)
-					straightBezier(-20, -20, 20, -20),
-					straightBezier(20, -20, 20, 20),
-					straightBezier(20, 20, -20, 20),
-					// Subpath 2: 3 edges of a second square, omitting (60, 20) → (60, -20)
-					straightBezier(60, -20, 100, -20),
-					straightBezier(100, -20, 100, 20),
-					straightBezier(100, 20, 60, 20),
-				],
-				hitId: "closed-stroke",
-			});
-
-			// Implicit closing edge of subpath 1 at (-20, 0)
-			expect(hit(closedStroke, screenAt(-20, 0))?.hitId).toBe("closed-stroke");
-			// Implicit closing edge of subpath 2 at (60, 0)
-			expect(hit(closedStroke, screenAt(60, 0))?.hitId).toBe("closed-stroke");
-			// Gap between subpaths must not register a bridge hit
-			expect(hit(closedStroke, screenAt(40, 0))).toBeNull();
-		});
 	});
 
 	describe("arrow", () => {

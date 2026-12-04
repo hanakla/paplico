@@ -103,7 +103,6 @@ export const ja = {
 		paintMode: "重ね方",
 		paintModeBuildup: "重なるほど濃く",
 		paintModeWash: "均一に塗る",
-		bristleCount: "毛の本数",
 		backdropBlurRadius: "ぼかしの半径",
 		mixingSampleRadius: "拾う範囲",
 		mixingSampleTrail: "拾う位置",
@@ -1446,14 +1445,8 @@ export const ja = {
 	closeDocumentDialog: {
 		title: "{{name}} への変更を保存しますか？",
 		description: "保存しなくても、変更はアプリ内のドキュメントに残ります。",
-		descriptionInApp:
-			"アプリ内に保存されていない変更があります。保存せずに閉じると変更は失われます。",
-		descriptionBoth:
-			"ファイルにもアプリ内にも保存されていない変更があります。保存せずに閉じると変更は失われます。",
 		save: "ファイルに保存して閉じる",
-		saveInApp: "アプリ内に保存して閉じる",
 		discard: "保存せずに閉じる",
-		discardAll: "すべて保存せずに終了",
 	},
 	saveOptionsDialog: {
 		title: "保存オプション",
@@ -1670,7 +1663,6 @@ export const ja = {
 		valShift: "明度のずれ",
 		grainStrength: "紙目の強さ",
 		hardness: "硬さ",
-		bristleContact: "毛の当たり",
 		colorRate: "絵の具の量",
 		alphaRate: "絵の具の濃さ",
 		smudgeLength: "伸びる距離",
@@ -1710,7 +1702,6 @@ export const ja = {
 		scatter: "散布",
 		color: "色のゆらぎ",
 		grain: "紙",
-		bristle: "毛筋",
 		backdropBlur: "下の絵をぼかす",
 		mixing: "下の色と混ぜる",
 		wet: "水彩",

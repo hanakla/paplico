@@ -73,7 +73,6 @@ import { useCurrentDocumentName } from "@/hooks/useDocumentQueries";
 import { useLayoutMode } from "@/hooks/useLayoutMode";
 import { useLinkedFileWatcher } from "@/hooks/useLinkedFileWatcher";
 import { useMenuActions } from "@/hooks/useMenuActions";
-import { useUnsavedCloseGuard } from "@/hooks/useUnsavedCloseGuard";
 import { createAutomationFileSystem } from "@/infra/automationFileSystem";
 import { getBuiltinProfileBytes } from "@/infra/builtinIccProfiles";
 import { db } from "@/infra/documentDB.web";
@@ -221,10 +220,7 @@ export default function Page() {
 		el.classList.toggle("notch-right", notchSide === "right");
 	}, [notchSide]);
 
-	const currentDocumentName = useCurrentDocumentName();
-	useUnsavedCloseGuard(paplico, currentDocumentName);
-
-	const windowTitle = `${currentDocumentName}￤Paplico`;
+	const windowTitle = `${useCurrentDocumentName()}￤Paplico`;
 	useEffect(() => {
 		if (IS_TAURI_ENV) void tauriSetWindowTitle(windowTitle);
 	}, [windowTitle]);
