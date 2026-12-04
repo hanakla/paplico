@@ -35,7 +35,6 @@ export class RenderOutputTarget extends Emitter<RenderOutputTargetEventMap> {
 	readonly #maxPixelSize: number;
 	#region: RenderOutputRegion;
 
-
 	/**
 	 * @throws RangeError when the size is not whole pixels within the GPU's
 	 * limit or does not fit the region's aspect ratio, or when the background
