@@ -118,7 +118,7 @@ export function buildPathEditOverlay(
 					: theme.colors.pathSuperellipseFill;
 				const outlineColor: RGBA = handle.selected
 					? theme.colors.pathSuperellipseOutlineSelected
-					: theme.colors.pathSuperellipseOutline;
+					: theme.colors.pathAnchorOutline;
 				// Outline lines batch with the stem lines; fill draws last.
 				lines.push({
 					kind: "diamond",
@@ -143,7 +143,7 @@ export function buildPathEditOverlay(
 					fill: {
 						color: handle.selected
 							? theme.colors.pathCornerRadiusFillSelected
-							: theme.colors.pathCornerRadiusFill,
+							: theme.colors.pathAnchorOutline,
 					},
 				});
 				circleStrokes.push({
@@ -154,7 +154,7 @@ export function buildPathEditOverlay(
 					stroke: {
 						color: handle.selected
 							? theme.colors.pathCornerRadiusOutlineSelected
-							: theme.colors.pathCornerRadiusOutline,
+							: theme.colors.pathAnchorOutline,
 						width: sw,
 					},
 				});
