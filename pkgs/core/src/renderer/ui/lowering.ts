@@ -1,7 +1,8 @@
 import { DEVICE_CURVE_TOLERANCE_PX } from "../../utils/geometry/measure/curveTolerance";
 import {
+	arePointsCoincident,
 	type FillPoint,
-	flattenBezierContour,
+	flattenBezierContours,
 	triangulateFillContour,
 } from "./fillTessellation";
 import type {
@@ -547,6 +548,26 @@ function lowerPolyline(
 }
 
 /** Dash every edge of a polyline on its own, the closing edge included. */
+function dedupePolylinePoints(
+	points: ReadonlyArray<FillPoint>,
+	closed: boolean,
+): FillPoint[] {
+	const pts: FillPoint[] = [];
+	for (const point of points) {
+		const prev = pts.at(-1);
+		if (prev && arePointsCoincident(prev, point)) continue;
+		pts.push(point);
+	}
+	while (
+		closed &&
+		pts.length > 2 &&
+		arePointsCoincident(pts[0], pts[pts.length - 1])
+	) {
+		pts.pop();
+	}
+	return pts;
+}
+
 function writeDashedPolylineStroke(
 	scratch: LoweringScratch,
 	points: ReadonlyArray<FillPoint>,
@@ -558,11 +579,13 @@ function writeDashedPolylineStroke(
 	ox: number,
 	oy: number,
 ): void {
+	const pts = dedupePolylinePoints(points, closed);
+	if (pts.length < 2) return;
 	const [r, g, b, a] = color;
-	const edgeCount = closed ? points.length : points.length - 1;
+	const edgeCount = closed ? pts.length : pts.length - 1;
 	for (let i = 0; i < edgeCount; i++) {
-		const p0 = points[i];
-		const p1 = points[(i + 1) % points.length];
+		const p0 = pts[i];
+		const p1 = pts[(i + 1) % pts.length];
 		writeDashedLineInstances(
 			scratch,
 			p0.x + ox,
@@ -591,24 +614,32 @@ function lowerBezierPath(
 
 	// Flatten on the CPU with the canvas layer's device-space tolerance, so
 	// overlay outlines match document paths at every zoom.
-	lowerPolyline(
-		{
-			kind: "polyline",
-			points: flattenBezierContour(
-				prim.segments,
-				ox,
-				oy,
-				DEVICE_CURVE_TOLERANCE_PX / zoom,
-			),
-			closed: prim.closed,
-			fill: prim.closed ? prim.fill : undefined,
-			stroke: prim.stroke,
-		},
-		zoom,
-		0,
-		0,
-		scratch,
-	);
+	for (const points of flattenBezierContours(
+		prim.segments,
+		ox,
+		oy,
+		DEVICE_CURVE_TOLERANCE_PX / zoom,
+	)) {
+		const last = points.at(-1);
+		const isClosedLoop =
+			prim.closed === true ||
+			(points.length >= 3 &&
+				last !== undefined &&
+				arePointsCoincident(points[0], last));
+		lowerPolyline(
+			{
+				kind: "polyline",
+				points,
+				closed: isClosedLoop,
+				fill: prim.closed ? prim.fill : undefined,
+				stroke: prim.stroke,
+			},
+			zoom,
+			0,
+			0,
+			scratch,
+		);
+	}
 }
 
 function lowerArc(
@@ -907,13 +938,7 @@ function writePolylineStroke(
 	ox: number,
 	oy: number,
 ): void {
-	const pts = points.filter(
-		(p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y,
-	);
-	const last = pts.at(-1);
-	if (closed && pts.length > 2 && last?.x === pts[0].x && last.y === pts[0].y) {
-		pts.pop();
-	}
+	const pts = dedupePolylinePoints(points, closed);
 	if (pts.length < 2) return;
 
 	const segCount = closed ? pts.length : pts.length - 1;

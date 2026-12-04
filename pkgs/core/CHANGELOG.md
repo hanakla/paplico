@@ -17,9 +17,12 @@
 
 ### Fixed
 
+- **Elements**
+  - Fix guides and perspective guides disappearing when switching tools until the document changes.
 - **Renderer**
   - Fix a knocked-out or blended element with a geometry sub-filter such as `path-offset` being clipped at its un-deformed bounding box.
   - Fix a 0%-opacity fill or stroke on a knocked-out element failing to punch through earlier shapes.
+  - Fix multi-subpath UI outlines such as compound paths and text glyphs drawing a stray line between subpaths and leaving a subpath unclosed.
 
 ## [0.13.0] - 2026-12-02
 
