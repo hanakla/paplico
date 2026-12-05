@@ -11,6 +11,7 @@ import {
 	createSelectionUIData,
 	getResizeCursor,
 	hitTestResizeHandle,
+	hitTestRotationCorner,
 	hitTestRotationHandle,
 } from "./resizeHandleHelper";
 
@@ -108,6 +109,23 @@ describe("frame handles", () => {
 		expect(data.bounds.maxX).toBeCloseTo(0);
 		expect(data.handles).toEqual([]);
 		expect(data.rotationHandle).toBeUndefined();
+		expect(data.hoveredRotateCorner).toBeUndefined();
+	});
+
+	it("should identify the hovered rotation corner and size its arc by zoom", () => {
+		const viewport: Viewport = { x: 0, y: 0, zoom: 2, rotation: 0 };
+		const frame = worldFrame(box100);
+		// ne corner is (100, 100); at zoom 2 handleHalf is 3 and margin is 7.
+		expect(hitTestRotationCorner(105, 105, frame, viewport)).toBe(1);
+		// Inside the resize handle itself -> null.
+		expect(hitTestRotationCorner(101, 101, frame, viewport)).toBeNull();
+		// On the top rotation handle -> null.
+		expect(hitTestRotationCorner(50, 112, frame, viewport)).toBeNull();
+
+		const withCorner = createSelectionUIData(frame, 2, true, {
+			hoveredRotateCorner: 1,
+		});
+		expect(withCorner.hoveredRotateCorner).toEqual({ index: 1, radius: 7 });
 	});
 });
 

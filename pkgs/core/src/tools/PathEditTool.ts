@@ -135,8 +135,11 @@ import {
 	createSelectionUIData,
 	getResizeCursor,
 	hitTestResizeHandle,
+	hitTestRotationCorner,
+	hitTestRotationHandle,
 	hitTestRotationZone,
 	type ResizedBounds,
+	type RotateCornerIndex,
 	rotationAbout,
 	rotationDragAngle,
 } from "./resizeHandleHelper";
@@ -406,6 +409,8 @@ export class PathEditTool implements Tool {
 	private vertexFrame: SelectionFrame | null = null;
 	/** Cursor of the vertex frame part under the hovering pointer. */
 	private vertexFrameCursor: string | null = null;
+	/** Corner index whose outer rotation zone is hovered while idle. */
+	private hoveredRotateCorner: RotateCornerIndex | null = null;
 	private hover: HoverTarget = NO_HOVER;
 
 	public constructor(context: ToolContext) {
@@ -1116,7 +1121,19 @@ export class PathEditTool implements Tool {
 
 		if (ds.mode === "idle") {
 			this.vertexFrameCursor = this.vertexFrameCursorAt(event, world, viewport);
-			this.updateHover(event, world, viewport, canvasWidth, canvasHeight);
+			const nextRotateCorner = this.vertexFrameRotateCornerAt(world, viewport);
+			const rotateCornerChanged = nextRotateCorner !== this.hoveredRotateCorner;
+			this.hoveredRotateCorner = nextRotateCorner;
+			const hoverChanged = this.updateHover(
+				event,
+				world,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
+			if (rotateCornerChanged && !hoverChanged) {
+				this.refreshVertexFrameOverlay(viewport.zoom);
+			}
 			return;
 		}
 
@@ -2059,10 +2076,18 @@ export class PathEditTool implements Tool {
 
 	public onPointerLeave(): void {
 		this.context.uiSetHoveredElement(null);
-		if (this.hover === NO_HOVER) return;
+		this.vertexFrameCursor = null;
+		const hadRotateCorner = this.hoveredRotateCorner !== null;
+		this.hoveredRotateCorner = null;
+		const hadHover = this.hover !== NO_HOVER;
 		this.hover = NO_HOVER;
 		const vp = this.context.getViewport();
-		if (vp) this.updatePathEditUI(vp.viewport, vp.canvasWidth, vp.canvasHeight);
+		if (!vp) return;
+		if (hadHover) {
+			this.updatePathEditUI(vp.viewport, vp.canvasWidth, vp.canvasHeight);
+		} else if (hadRotateCorner) {
+			this.refreshVertexFrameOverlay(vp.viewport.zoom);
+		}
 	}
 
 	public onCancel(): void {
@@ -2074,6 +2099,8 @@ export class PathEditTool implements Tool {
 		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
 		this.dragState = { mode: "idle" };
+		this.vertexFrameCursor = null;
+		this.hoveredRotateCorner = null;
 		this.hover = NO_HOVER;
 		this.context.uiSetHoveredElement(null);
 		this.clearSelection();
@@ -3868,10 +3895,10 @@ export class PathEditTool implements Tool {
 					: null;
 		const hoverPath = this.buildHoverPathUIData();
 		this.vertexFrame = this.currentVertexFrame(viewport.zoom);
-		this.updateVertexFrameOverlay(
-			this.vertexFrame &&
-				createSelectionUIData(this.vertexFrame, viewport.zoom, true, {}),
-		);
+		if (!this.vertexFrame) {
+			this.hoveredRotateCorner = null;
+		}
+		this.refreshVertexFrameOverlay(viewport.zoom);
 
 		if (
 			this.selectedPaths.size === 0 &&
@@ -4066,6 +4093,10 @@ export class PathEditTool implements Tool {
 				startY: world.y,
 				hasMoved: false,
 			};
+			if (this.hoveredRotateCorner !== null) {
+				this.hoveredRotateCorner = null;
+				this.refreshVertexFrameOverlay(viewport.zoom);
+			}
 			return true;
 		}
 
@@ -4079,6 +4110,10 @@ export class PathEditTool implements Tool {
 			targets,
 			hasMoved: false,
 		};
+		if (this.hoveredRotateCorner !== null) {
+			this.hoveredRotateCorner = null;
+			this.refreshVertexFrameOverlay(viewport.zoom);
+		}
 		return true;
 	}
 
@@ -4121,7 +4156,7 @@ export class PathEditTool implements Tool {
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
-	): void {
+	): boolean {
 		const target = this.findHoverTarget(
 			event,
 			world,
@@ -4134,10 +4169,11 @@ export class PathEditTool implements Tool {
 			target.handleKey === this.hover.handleKey &&
 			target.elementId === this.hover.elementId
 		) {
-			return;
+			return false;
 		}
 		this.hover = target;
 		this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
+		return true;
 	}
 
 	/**
@@ -4233,6 +4269,29 @@ export class PathEditTool implements Tool {
 	 * The cursor the vertex frame offers under a hovering pointer, or null off
 	 * the frame. Path handles drawn over the frame win, as they do on press.
 	 */
+	private refreshVertexFrameOverlay(zoom: number): void {
+		this.updateVertexFrameOverlay(
+			this.vertexFrame &&
+				createSelectionUIData(this.vertexFrame, zoom, true, {
+					hoveredRotateCorner:
+						this.dragState.mode === "idle" ? this.hoveredRotateCorner : null,
+				}),
+		);
+	}
+
+	private vertexFrameRotateCornerAt(
+		world: Point,
+		viewport: Viewport,
+	): RotateCornerIndex | null {
+		if (!this.vertexFrame || this.vertexFrameCursor !== "crosshair") {
+			return null;
+		}
+		if (hitTestRotationHandle(world.x, world.y, this.vertexFrame, viewport)) {
+			return null;
+		}
+		return hitTestRotationCorner(world.x, world.y, this.vertexFrame, viewport);
+	}
+
 	private vertexFrameCursorAt(
 		event: PointerEventData,
 		world: Point,

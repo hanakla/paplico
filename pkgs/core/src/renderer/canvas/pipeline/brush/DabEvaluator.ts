@@ -268,6 +268,7 @@ export function evaluateDabs(
 		settings.properties.hueShift != null ||
 		settings.properties.satShift != null ||
 		settings.properties.valShift != null;
+	const bristleEnabled = settings.bristle != null;
 	const pathIndex = options.pathIndex ?? 0;
 	const variantCount = options.variantCount ?? 0;
 
@@ -414,8 +415,15 @@ export function evaluateDabs(
 					evalBrushProperty(baked, "satShift", inputs),
 				),
 			);
+		}
+		if (colorDynamic || bristleEnabled) {
 			data[off + DAB_FIELD_OFFSETS.packedColorShift1] = u32AsFloat(
-				pack2x16snorm(evalBrushProperty(baked, "valShift", inputs), 0),
+				pack2x16snorm(
+					colorDynamic ? evalBrushProperty(baked, "valShift", inputs) : 0,
+					bristleEnabled
+						? 1 - evalBrushProperty(baked, "bristleContact", inputs)
+						: 0,
+				),
 			);
 		}
 		data[off + DAB_FIELD_OFFSETS.hardnessLutIndex] =

@@ -202,6 +202,16 @@ export class SVGExporter implements IExporter {
 					rasterScale,
 					backdropIds,
 				),
+			renderRasterOverride: (overrideDoc, elementIds, silhouetteBlack) =>
+				renderRasterChunk(
+					renderer,
+					overrideDoc,
+					elementIds,
+					artboardBounds,
+					rasterScale,
+					[],
+					silhouetteBlack,
+				),
 			patternBaseIds: new Map(),
 			state: { invertFilterId: null },
 		};

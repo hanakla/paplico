@@ -102,6 +102,7 @@ export const en = {
 		paintMode: "Layering",
 		paintModeBuildup: "Builds up",
 		paintModeWash: "Even coat",
+		bristleCount: "Bristle count",
 		backdropBlurRadius: "Blur radius",
 		mixingSampleRadius: "Pickup area",
 		mixingSampleTrail: "Pickup position",
@@ -1444,8 +1445,14 @@ export const en = {
 		title: "Save changes to {{name}}?",
 		description:
 			"Your changes stay in the app's documents even if you don't save them.",
+		descriptionInApp:
+			"There are changes not yet saved in the app. Closing without saving will discard them.",
+		descriptionBoth:
+			"There are changes not yet saved to the file or in the app. Closing without saving will discard them.",
 		save: "Save and Close",
+		saveInApp: "Save in App and Close",
 		discard: "Close Without Saving",
+		discardAll: "Quit Without Saving Any",
 	},
 	saveOptionsDialog: {
 		title: "Save Options",
@@ -1666,6 +1673,7 @@ export const en = {
 		valShift: "Brightness shift",
 		grainStrength: "Grain strength",
 		hardness: "Hardness",
+		bristleContact: "Bristle contact",
 		colorRate: "Paint amount",
 		alphaRate: "Paint density",
 		smudgeLength: "Smudge length",
@@ -1705,6 +1713,7 @@ export const en = {
 		scatter: "Scatter",
 		color: "Colour variation",
 		grain: "Paper",
+		bristle: "Bristles",
 		backdropBlur: "Blur what is underneath",
 		mixing: "Mixing with what is underneath",
 		wet: "Watercolour",

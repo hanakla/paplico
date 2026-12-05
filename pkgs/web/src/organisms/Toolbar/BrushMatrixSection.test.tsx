@@ -125,6 +125,47 @@ describe("BrushMatrixSection", () => {
 		}
 	});
 
+	it("should split the stroke into sixteen bristles when bristles are switched on", () => {
+		const onChange = vi.fn();
+		const view = render(
+			<BrushMatrixSection settings={dabBrush()} onChange={onChange} />,
+		);
+
+		expect(view.queryByText("Bristle contact")).toBeNull();
+
+		fireEvent.click(view.getByRole("switch", { name: "Bristles" }));
+
+		const next: BrushSettings = onChange.mock.calls[0][0];
+		expect(next.bristle).toEqual({ count: 16 });
+	});
+
+	it("should show the bristle settings once bristles are on", () => {
+		const settings = dabBrush();
+		settings.bristle = { count: 24 };
+
+		const view = render(
+			<BrushMatrixSection settings={settings} onChange={vi.fn()} />,
+		);
+
+		expect(view.getByText("Bristle count")).toBeTruthy();
+		expect(view.getByText("24")).toBeTruthy();
+		expect(view.getByText("Bristle contact")).toBeTruthy();
+	});
+
+	it("should stop drawing bristles when they are switched off", () => {
+		const onChange = vi.fn();
+		const settings = dabBrush();
+		settings.bristle = { count: 24 };
+		const view = render(
+			<BrushMatrixSection settings={settings} onChange={onChange} />,
+		);
+
+		fireEvent.click(view.getByRole("switch", { name: "Bristles" }));
+
+		const next: BrushSettings = onChange.mock.calls[0][0];
+		expect(next.bristle).toBeUndefined();
+	});
+
 	it("should not offer tip properties for a brush that has no tip", () => {
 		const settings = dabBrush();
 		settings.engine = "ribbon";

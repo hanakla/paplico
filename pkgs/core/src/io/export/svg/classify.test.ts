@@ -658,6 +658,57 @@ describe("classifyElement", () => {
 		expect(classifyElement(el, makeOptions([el]))).toBe("raster");
 	});
 
+	it("should classify knockout groups as pure unless non-isolated with blended descendants", () => {
+		const group = (partial: Partial<Group>): Group => ({
+			type: "group",
+			id: `group-${uidCounter++}`,
+			opacity: 1,
+			blendMode: "normal",
+			transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+			childIds: [],
+			...partial,
+		});
+		const plainChild = basePath({ id: "c-plain", filters: [solidFill()] });
+		const blendedChild = basePath({
+			id: "c-blend",
+			blendMode: "multiply",
+			filters: [solidFill()],
+		});
+		const plainGroup = group({
+			id: "g-ko-plain",
+			compositionMode: "knockout",
+			childIds: [plainChild.id],
+		});
+		expect(
+			classifyElement(plainGroup, makeOptions([plainGroup, plainChild])),
+		).toBe("pure");
+
+		const nonIsolatedBlended = group({
+			id: "g-ko-noniso-blend",
+			compositionMode: "knockout",
+			childIds: [blendedChild.id],
+		});
+		expect(
+			classifyElement(
+				nonIsolatedBlended,
+				makeOptions([nonIsolatedBlended, blendedChild]),
+			),
+		).toBe("raster");
+
+		const isolatedBlended = group({
+			id: "g-ko-iso-blend",
+			compositionMode: "knockout",
+			isolated: true,
+			childIds: [blendedChild.id],
+		});
+		expect(
+			classifyElement(
+				isolatedBlended,
+				makeOptions([isolatedBlended, blendedChild]),
+			),
+		).toBe("pure");
+	});
+
 	it("should rasterize texts whose fills blend on their own", () => {
 		const text = textElement({
 			filters: [{ ...solidFill(), blendMode: "multiply" }],
