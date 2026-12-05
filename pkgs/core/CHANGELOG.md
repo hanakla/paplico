@@ -8,6 +8,7 @@
 
 - **Tools**
   - `Paplico.setVirtualShiftKey` applies the virtual Shift state to every canvas view and keeps it across view reattachments, and `Paplico.virtualShiftKey` reads it.
+  - The select tool and path-edit tool show a curved rotation arc outside a bounding-box corner while the pointer hovers its rotation zone.
 - **Color**
   - Setting `compositionMode: "knockout"` on a `Group` makes its children and their appearances knock out what was drawn before them inside the group, revealing what lies beneath the group.
 - **Document**

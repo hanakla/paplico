@@ -278,3 +278,32 @@ describe("buildFontMissingOutlines", () => {
 		expect(first.height).toBe(20);
 	});
 });
+
+describe("buildSelectionOverlay rotation corner arc", () => {
+	it("draws an outward hover arc at the hovered corner", () => {
+		const prims = buildSelectionOverlay(
+			{
+				...UI_FIXTURE_DATA.selection,
+				hoveredRotateCorner: { index: 1, radius: 14 },
+			},
+			UI_THEME,
+		);
+		const arcs = prims.filter(
+			(p) =>
+				p.kind === "polyline" &&
+				!p.closed &&
+				p.stroke?.color === UI_THEME.colors.hover,
+		);
+		expect(arcs).toHaveLength(1);
+		const arc = arcs[0];
+		if (arc.kind !== "polyline") throw new Error("expected polyline");
+		expect(arc.points).toHaveLength(11);
+		expect(arc.stroke?.width).toBe(UI_THEME.strokeWidth.hover);
+		const ne = UI_FIXTURE_DATA.selection.quad[1];
+		const mid = arc.points[5];
+		// Midpoint of the arc sits 14 units outward (+x, +y) from the ne corner.
+		expect(Math.hypot(mid.x - ne.x, mid.y - ne.y)).toBeCloseTo(14);
+		expect(mid.x).toBeGreaterThan(ne.x);
+		expect(mid.y).toBeGreaterThan(ne.y);
+	});
+});
