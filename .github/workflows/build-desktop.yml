@@ -83,7 +83,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libx11-dev libxkbcommon-dev librsvg2-dev patchelf
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: matrix.platform != 'ubuntu-latest'
         with:
           python-version: "3.x"
