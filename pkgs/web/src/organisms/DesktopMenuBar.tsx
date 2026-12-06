@@ -17,6 +17,7 @@ import {
 	Gauge,
 	Grid2x2,
 	Group,
+	House,
 	ImageDown,
 	ImagePlus,
 	Link,
@@ -82,6 +83,7 @@ export function DesktopMenuBar({
 	onSaveRevision,
 	isSplitView,
 	onToggleSplitView,
+	onShowHomeDialog,
 }: {
 	paplico: Paplico | null;
 	connectedRoomId: string | null;
@@ -105,6 +107,8 @@ export function DesktopMenuBar({
 
 	isSplitView: boolean;
 	onToggleSplitView: () => void;
+	/** Opens the dialog a launch with no document starts from. */
+	onShowHomeDialog: () => void;
 }) {
 	const layoutMode = useLayoutMode();
 	const menuBarObstacleRef = useCanvasObstacle("menubar");
@@ -200,6 +204,11 @@ export function DesktopMenuBar({
 						</span>
 					}
 				>
+					<Menubar.Item onClick={onShowHomeDialog} disabled={!paplico}>
+						<House size={16} />
+						{t("menubar.home")}
+					</Menubar.Item>
+					<Menubar.Separator />
 					{IS_TAURI_ENV && (
 						<>
 							<Menubar.Item onClick={tauriOpenNewWindow}>

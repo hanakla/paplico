@@ -554,6 +554,7 @@ pkgs/web/
     ├── scripting/         # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── components/        # Reusable only UI components (Button, Slider, Dialog, etc.)
     ├── dialogs/           # Modal dialogs (SignInDialog, OAuth providers, etc.)
+    ├── feats/             # Non-UI logic of one app feature, one folder per feature (deviceLobby: finding the account's other devices and handing a session's key over)
     ├── hooks/             # Domain-logic hooks ONLY (useUserSession, useFontPreview, etc.). Generic UI utility hooks go in utils/hooks.ts
     ├── infra/             # App-level platform-dependent infrastructure: native fs/dialog/path access, IndexedDB (documents, brush presets), Supabase, OS-installed resource enumeration (e.g. system ICC profiles). Tauri-vs-browser impls split via `.tauri.ts`/`.web.ts` suffixes or dynamic import. Engine business logic (color, renderer, tools, …) must NOT enumerate/read files itself — it receives bytes from here
     ├── locales/           # i18n translations (en.ts, ja.ts)

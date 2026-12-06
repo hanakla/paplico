@@ -21,10 +21,13 @@ export const SignInDialog = memo(function SignInDialog({
 	open,
 	onOpenChange,
 	onSignInComplete,
+	title,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSignInComplete?: () => void;
+	/** What the account is for. Defaults to joining a room. */
+	title?: string;
 }) {
 	const { isSignedIn, authenticate } = useUserSession();
 	const wasOpenRef = useRef(false);
@@ -63,7 +66,7 @@ export const SignInDialog = memo(function SignInDialog({
 				{/* Header */}
 				<div className="flex items-center justify-between px-4 py-3 border-b border-border/30">
 					<Dialog.Title className="text-sm font-medium mb-0">
-						{t("auth.signInRequired")}
+						{title ?? t("auth.signInRequired")}
 					</Dialog.Title>
 					<Dialog.Close
 						className={twm(

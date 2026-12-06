@@ -273,7 +273,10 @@ export const NewDocumentDialog = createCallable<
 
 	return (
 		<Dialog.Root open onOpenChange={onOpenChange}>
-			<Dialog.Content className="w-[480px] max-h-[80vh] p-0 flex flex-col">
+			<Dialog.Content
+				fullScreenOnMobile
+				className="w-[480px] max-h-[80vh] p-0 flex flex-col"
+			>
 				{/* Header */}
 				<div className="flex items-center justify-between px-4 py-3 border-b border-border/30">
 					<Dialog.Title className="text-sm font-medium mb-0">

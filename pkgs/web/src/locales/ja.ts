@@ -36,6 +36,7 @@ export const ja = {
 		pixelPreview: "ピクセルプレビュー",
 		splitView: "分割ビュー",
 		documentSettings: "ドキュメント設定",
+		home: "ホーム",
 		devMenu: "開発",
 		chatSubmenu: "チャット",
 		emulateDisconnect: "切断をエミュレート",
@@ -1339,6 +1340,32 @@ export const ja = {
 		stabilization: "手ブレ補正",
 		undo: "元に戻す",
 		redo: "やり直し",
+	},
+	lobbySessions: {
+		heading: "同じアカウントの端末",
+		hostingRoom: "キャンバスを開いています",
+		hostingCompanion: "コンパニオンを待っています",
+		connect: "つなぐ",
+		failed:
+			"つなげませんでした。相手の端末でPaplicoが開いたままか確かめてください",
+		unnamedDevice: "名前のわからない端末",
+	},
+	homeDialog: {
+		create: "絵を描く",
+		open: "開く",
+		connect: "つなぐ",
+		connectDescription: "自分の他の端末とつなぎます",
+		showCompanionCode: "コンパニオンのコードを出す",
+		signIn: "サインイン",
+		signInDescription:
+			"サインインすると、同じアカウントの端末がコードなしでここに並びます",
+		join: "参加",
+		joinDescription: "他の人のルームに入ります",
+		joinPlaceholder: "ルームIDか招待リンク",
+		joinAction: "参加",
+		inRoomNotice:
+			"ルームにつないでいるあいだは、ほかのドキュメントやルームに移れません。Paplico メニューから接続を切ると選べるようになります",
+		joinUnreadable: "入力されたリンクから、参加先を読み取れませんでした",
 	},
 	auth: {
 		signInRequired: "ルームへの参加にはアカウントが必要です",

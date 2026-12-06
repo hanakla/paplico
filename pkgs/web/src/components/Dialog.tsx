@@ -46,9 +46,12 @@ function DialogTrigger({
 function DialogContent({
 	children,
 	className,
+	fullScreenOnMobile = false,
 }: {
 	children: ReactNode;
 	className?: string;
+	/** Fills the screen on a phone-width viewport instead of floating over it. */
+	fullScreenOnMobile?: boolean;
 }) {
 	return (
 		<BUIDialog.Portal>
@@ -71,6 +74,13 @@ function DialogContent({
 					"transition-all duration-150",
 					"data-[starting-style]:opacity-0 data-[starting-style]:scale-95",
 					"data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+					fullScreenOnMobile && [
+						"max-sm:inset-0 max-sm:translate-x-0 max-sm:translate-y-0",
+						"max-sm:w-full max-sm:max-w-none max-sm:h-full max-sm:max-h-none",
+						"max-sm:rounded-none max-sm:border-0",
+						// The status bar and the home indicator sit over a full-screen dialog.
+						"max-sm:pt-safe-top max-sm:pb-safe-bottom",
+					],
 					className,
 				)}
 			>

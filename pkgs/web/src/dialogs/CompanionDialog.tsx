@@ -6,14 +6,21 @@ import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
 import { SessionQrCode } from "@/components/SessionQrCode";
 import { scanCompanionCode } from "@/dialogs/scanCompanionCode";
+import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
 import { useTranslation } from "@/locales";
 import {
 	companionHostState,
 	startCompanionSession,
 	stopCompanionSession,
 } from "@/organisms/CompanionHost";
-import { openCompanionRemote } from "@/organisms/CompanionRemoteModal";
+import {
+	openCompanionRemote,
+	openCompanionRemoteWithSecret,
+} from "@/organisms/CompanionRemoteModal";
+import { LobbySessionList } from "@/organisms/LobbySessionList";
 import { useEventCallback } from "@/utils/hooks";
+
+const COMPANION_SESSION_KINDS = ["companion"] as const;
 
 /**
  * Hands out the code that turns another device into a remote for this one.
@@ -44,6 +51,13 @@ export const CompanionDialog = createCallable<Record<never, never>, void>(
 			openCompanionRemote(result.credentials);
 			call.end();
 		});
+
+		/** The same direction with no code: a device of this account is on offer. */
+		const handleConnectSession = useEventCallback(
+			async (secret: SessionSecret) => {
+				if (await openCompanionRemoteWithSecret(secret)) call.end();
+			},
+		);
 
 		const handleStop = useEventCallback(() => {
 			stopCompanionSession();
@@ -122,11 +136,17 @@ export const CompanionDialog = createCallable<Record<never, never>, void>(
 								</p>
 							</>
 						) : (
-							<p className="text-xs text-muted-foreground">
-								{scanFailed
-									? t("companion.notInviteCode")
-									: t("companion.intro")}
-							</p>
+							<>
+								<p className="text-xs text-muted-foreground">
+									{scanFailed
+										? t("companion.notInviteCode")
+										: t("companion.intro")}
+								</p>
+								<LobbySessionList
+									kinds={COMPANION_SESSION_KINDS}
+									onConnect={handleConnectSession}
+								/>
+							</>
 						)}
 					</div>
 

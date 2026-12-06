@@ -36,6 +36,7 @@ export const en = {
 		pixelPreview: "Pixel Preview",
 		splitView: "Split View",
 		documentSettings: "Document Settings",
+		home: "Home",
 		devMenu: "Development",
 		chatSubmenu: "Chat",
 		emulateDisconnect: "Emulate Disconnection",
@@ -1337,6 +1338,32 @@ export const en = {
 		stabilization: "Stabilization",
 		undo: "Undo",
 		redo: "Redo",
+	},
+	lobbySessions: {
+		heading: "Devices on your account",
+		hostingRoom: "Has a canvas open",
+		hostingCompanion: "Waiting for a companion",
+		connect: "Connect",
+		failed:
+			"Couldn't connect. Check that Paplico is still open on the other device",
+		unnamedDevice: "Unnamed device",
+	},
+	homeDialog: {
+		create: "Draw",
+		open: "Open",
+		connect: "Connect",
+		connectDescription: "Link up with your other devices",
+		showCompanionCode: "Show a companion code",
+		signIn: "Sign in",
+		signInDescription:
+			"Sign in to see devices on the same account here, no code needed",
+		join: "Join",
+		joinDescription: "Enter someone else's room",
+		joinPlaceholder: "Room ID or invite link",
+		joinAction: "Join",
+		inRoomNotice:
+			"You can't move to another document or room while connected to one. Disconnect from the Paplico menu to choose these",
+		joinUnreadable: "That link does not say which room to join",
 	},
 	auth: {
 		signInRequired: "Account required to join a room",

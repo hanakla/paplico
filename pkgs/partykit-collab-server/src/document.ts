@@ -8,12 +8,12 @@
  * - Readonly enforcement, kick, and room closure
  */
 
-import { createRemoteJWKSet, type JWTPayload, jwtVerify } from "jose";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import type { Connection, ConnectionContext, WSMessage } from "partyserver";
 import { YServer } from "y-partyserver";
 import * as Y from "yjs";
+import { authenticateRequest } from "./auth";
 import { verifyRoomToken } from "./roomToken";
 
 const CollabMessage = {
@@ -31,12 +31,6 @@ const SNAPSHOT_CHUNK_KEY_PREFIX = "snapshot:";
 /** Durable Object storage holds at most 2 MiB per value. */
 const SNAPSHOT_CHUNK_BYTES = 1024 * 1024;
 
-/**
- * Kept across requests so jose's key cache saves a JWKS fetch per connection.
- * SUPABASE_URL is only readable from env, so it is created on first use.
- */
-let supabaseJwks: ReturnType<typeof createRemoteJWKSet> | undefined;
-
 interface RoomMetadata {
 	createdBy: string;
 	createdAt: string;
@@ -44,17 +38,6 @@ interface RoomMetadata {
 
 interface ConnectionState {
 	readonly?: boolean;
-}
-
-interface SupabaseJWTPayload extends JWTPayload {
-	sub: string;
-	email?: string;
-	user_metadata?: {
-		full_name?: string;
-		avatar_url?: string;
-		user_name?: string;
-	};
-	role?: string;
 }
 
 export class DocumentServer extends YServer {
@@ -75,25 +58,8 @@ export class DocumentServer extends YServer {
 		roomId: string,
 		env: Env,
 	): Promise<Request | Response> {
-		const url = new URL(request.url);
-		const token = url.searchParams.get("token");
-
-		if (!token) {
-			return new Response("Authentication required", { status: 401 });
-		}
-
-		if (!env.SUPABASE_URL) {
-			console.error("SUPABASE_URL is not set");
-			return new Response("Server misconfigured", { status: 500 });
-		}
-
-		supabaseJwks ??= createRemoteJWKSet(
-			new URL("/auth/v1/.well-known/jwks.json", env.SUPABASE_URL),
-		);
-		const user = await verifySupabaseToken(token, supabaseJwks);
-		if (!user) {
-			return new Response("Invalid authentication token", { status: 403 });
-		}
+		const user = await authenticateRequest(request, env);
+		if (user instanceof Response) return user;
 
 		const roomSigningSecret = env.ROOM_SIGNING_SECRET;
 		if (!roomSigningSecret) {
@@ -104,7 +70,7 @@ export class DocumentServer extends YServer {
 		// Only the creator holds a room token, which proves our API issued the
 		// room id. Guests joining an existing room come without one, so whether
 		// it is required is decided in onConnect, where room storage is readable.
-		const roomToken = url.searchParams.get("roomToken");
+		const roomToken = new URL(request.url).searchParams.get("roomToken");
 		if (
 			roomToken &&
 			!(await verifyRoomToken(roomId, roomToken, roomSigningSecret))
@@ -316,35 +282,6 @@ export class DocumentServer extends YServer {
 		return new Response(JSON.stringify(meta), {
 			headers: { ...corsHeaders, "Content-Type": "application/json" },
 		});
-	}
-}
-
-// --- JWT verification helpers ---
-
-interface VerifiedUser {
-	userId: string;
-	name?: string;
-	imageUrl?: string;
-}
-
-async function verifySupabaseToken(
-	token: string,
-	jwks: ReturnType<typeof createRemoteJWKSet>,
-): Promise<VerifiedUser | null> {
-	try {
-		const { payload } = await jwtVerify<SupabaseJWTPayload>(token, jwks);
-
-		if (!payload.sub) return null;
-
-		return {
-			userId: payload.sub,
-			name:
-				payload.user_metadata?.full_name ?? payload.user_metadata?.user_name,
-			imageUrl: payload.user_metadata?.avatar_url,
-		};
-	} catch (e) {
-		console.error("JWT verification failed:", e);
-		return null;
 	}
 }
 

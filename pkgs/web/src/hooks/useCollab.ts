@@ -311,6 +311,13 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			if (!isReconnect) setRoomDocumentSession();
 
 			encryptedRoomCredentials = roomKey ? { roomId, roomKey } : null;
+			if (collabState.publishedRoomId !== roomId) {
+				// The session this device hosted ended with the connection
+				// replaced above, so nothing may go on announcing it.
+				collabState.isRoomOwner = false;
+				collabState.publishedRoomId = null;
+				collabState.inviteUrl = null;
+			}
 			collabState.connectedRoomId = roomId;
 			collabState.isEncryptedRoom = isEncryptedRoom;
 			// The document still has to travel from a peer, and until it lands

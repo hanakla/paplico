@@ -12,12 +12,16 @@ import { OAUTH_PROVIDERS, type OAuthStrategy } from "@/auth/oauthProviders";
 import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
 import { SessionQrCode } from "@/components/SessionQrCode";
+import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";
+import { LobbySessionList } from "@/organisms/LobbySessionList";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
 
 const isCloudMode = process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud";
+
+const ROOM_SESSION_KINDS = ["room"] as const;
 
 export const PublishRoomDialog = createCallable<
 	{
@@ -39,6 +43,11 @@ export const PublishRoomDialog = createCallable<
 		 * for encrypted (device-to-device) sessions.
 		 */
 		onScanCode?: () => void;
+		/**
+		 * Enters a canvas another device of the account has open, with the way
+		 * in that device handed over. Only offered for encrypted sessions.
+		 */
+		onConnectSession?: (secret: SessionSecret) => void;
 	},
 	void
 >(
@@ -49,6 +58,7 @@ export const PublishRoomDialog = createCallable<
 		inviteUrl: initialInviteUrl,
 		onPublish,
 		onScanCode,
+		onConnectSession,
 	}) => {
 		const { isSignedIn, authenticate } = useUserSession();
 		const needsPublishSignIn = isCloudMode && !encrypted && !isSignedIn;
@@ -96,6 +106,11 @@ export const PublishRoomDialog = createCallable<
 		const handleScanCode = useEventCallback(() => {
 			call.end();
 			onScanCode?.();
+		});
+
+		const handleConnectSession = useEventCallback((secret: SessionSecret) => {
+			call.end();
+			onConnectSession?.(secret);
 		});
 
 		const handleOpenChange = useEventCallback((open: boolean) => {
@@ -211,9 +226,17 @@ export const PublishRoomDialog = createCallable<
 						) : encrypted ? (
 							// Read-only makes no sense when the point is to reach your own
 							// other device, so this path only explains what will happen.
-							<p className="text-xs text-muted-foreground">
-								{t("connectRoomDialog.connectOtherDevicesIntro")}
-							</p>
+							<>
+								<p className="text-xs text-muted-foreground">
+									{t("connectRoomDialog.connectOtherDevicesIntro")}
+								</p>
+								{onConnectSession && (
+									<LobbySessionList
+										kinds={ROOM_SESSION_KINDS}
+										onConnect={handleConnectSession}
+									/>
+								)}
+							</>
 						) : (
 							<>
 								<p className="text-xs text-muted-foreground">

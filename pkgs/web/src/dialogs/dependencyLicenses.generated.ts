@@ -119,7 +119,7 @@ export const DEPENDENCY_LICENSES: DependencyLicense[] = [
 	},
 	{
 		name: "@tanstack/react-virtual",
-		version: "3.14.29",
+		version: "3.14.30",
 		license: "MIT",
 		url: "https://github.com/TanStack/virtual",
 	},

@@ -34,6 +34,31 @@ export function detectMobileDevice(): boolean {
 	);
 }
 
+/**
+ * Names this device the way its owner would tell it from their others. Empty
+ * when the user agent gives nothing to go by.
+ */
+export function describeDevice(): string {
+	// The desktop build replaces the user agent, so the platform is read too.
+	const { userAgent, platform } = navigator;
+
+	if (userAgent.includes("iPhone")) return "iPhone";
+	if (userAgent.includes("Android")) return "Android";
+	if (userAgent.includes("iPad")) return "iPad";
+	if (platform.startsWith("Mac")) {
+		// Safari on iPadOS reports itself as a Mac.
+		return !detectMacOSTauri() && navigator.maxTouchPoints > 1 ? "iPad" : "Mac";
+	}
+	if (platform.startsWith("Win") || userAgent.includes("Windows")) {
+		return "Windows";
+	}
+	if (platform.startsWith("Linux") || userAgent.includes("Linux")) {
+		return "Linux";
+	}
+
+	return "";
+}
+
 /** Tells whether the app runs in the iOS or Android Tauri build. */
 export function detectTauriMobile(): boolean {
 	return IS_TAURI_ENV && /iPhone|iPad|Android/.test(navigator.userAgent);

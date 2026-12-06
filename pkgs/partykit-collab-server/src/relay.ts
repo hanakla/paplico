@@ -24,6 +24,10 @@ const PEER_LEFT_PREFIX = "left:";
 
 export class RelayServer extends Server {
 	public onMessage(sender: Connection, message: WSMessage) {
+		// Strings are this party's own voice, so one sent by a client would
+		// reach the others as a notice the relay never gave.
+		if (typeof message === "string") return;
+
 		this.broadcast(message, [sender.id]);
 	}
 

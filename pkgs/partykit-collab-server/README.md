@@ -7,6 +7,7 @@ Yjs document synchronization and Supabase JWT authentication at the edge.
 | ---------------------- | ---------------- | ------------------------------------------- |
 | `/parties/main/:room`  | `DocumentServer` | Yjs sync, room metadata, document snapshots |
 | `/parties/relay/:room` | `RelayServer`    | Stateless relay for E2EE sessions           |
+| `/parties/lobby/:user` | `LobbyServer`    | Relay between one account's devices         |
 
 ## Deployment
 

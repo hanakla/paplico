@@ -1,8 +1,10 @@
 "use client";
 
+import { importRoomKey } from "@paplico/core/collaboration";
 import { memo } from "react";
-import { proxy, useSnapshot } from "valtio";
+import { proxy, subscribe, useSnapshot } from "valtio";
 import { Dialog } from "@/components/Dialog";
+import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
 import {
 	type CompanionCredentials,
 	useCompanionClient,
@@ -27,6 +29,41 @@ let remoteCredentials: CompanionCredentials | null = null;
 export function openCompanionRemote(credentials: CompanionCredentials): void {
 	remoteCredentials = credentials;
 	remoteState.open = true;
+}
+
+/**
+ * Same, from a room and key as they travel between devices. Resolves to false
+ * when the key is not one, which a scanned code can carry.
+ */
+export async function openCompanionRemoteWithSecret(
+	secret: SessionSecret,
+): Promise<boolean> {
+	try {
+		openCompanionRemote({
+			roomId: secret.roomId,
+			roomKey: await importRoomKey(secret.encodedKey),
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Resolves once the remote is closed, at once when it is not open. */
+export function waitForCompanionRemoteClose(): Promise<void> {
+	return new Promise((resolve) => {
+		if (!remoteState.open) {
+			resolve();
+			return;
+		}
+
+		const unsubscribe = subscribe(remoteState, () => {
+			if (remoteState.open) return;
+
+			unsubscribe();
+			resolve();
+		});
+	});
 }
 
 function closeCompanionRemote(): void {

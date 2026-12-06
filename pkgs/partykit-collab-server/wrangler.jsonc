@@ -8,10 +8,12 @@
 			// Binding names become the /parties/:party segment, so these keep the
 			// main and relay paths the clients already connect to.
 			{ "name": "Main", "class_name": "DocumentServer" },
-			{ "name": "Relay", "class_name": "RelayServer" }
+			{ "name": "Relay", "class_name": "RelayServer" },
+			{ "name": "Lobby", "class_name": "LobbyServer" }
 		]
 	},
 	"migrations": [
-		{ "tag": "v1", "new_sqlite_classes": ["DocumentServer", "RelayServer"] }
+		{ "tag": "v1", "new_sqlite_classes": ["DocumentServer", "RelayServer"] },
+		{ "tag": "v2", "new_sqlite_classes": ["LobbyServer"] }
 	]
 }

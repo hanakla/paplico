@@ -170,7 +170,15 @@ const domFS: IFileSystem = new (class DomFS implements IFileSystem {
 			return file && ({ handle: null, file } as FileHandle);
 		}
 
-		const [result] = await showOpenFilePicker({ id, types });
+		// Closing the picker without choosing rejects instead of resolving
+		const [result] = await showOpenFilePicker({ id, types }).catch(
+			(error: unknown) => {
+				if (error instanceof DOMException && error.name === "AbortError") {
+					return [];
+				}
+				throw error;
+			},
+		);
 		if (!result) return null;
 
 		return {

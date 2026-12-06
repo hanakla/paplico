@@ -14,6 +14,7 @@ import {
 	Gauge,
 	Grid2x2,
 	Group,
+	House,
 	ImageDown,
 	ImagePlus,
 	Link,
@@ -64,6 +65,8 @@ type MobileMenuProps = {
 	onOpenTimelapseDialog: () => void;
 	isSplitView: boolean;
 	onToggleSplitView: () => void;
+	/** Opens the dialog a launch with no document starts from. */
+	onShowHomeDialog: () => void;
 };
 
 export namespace MobileMenuSheet {
@@ -91,6 +94,7 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 	onOpenTimelapseDialog,
 	isSplitView,
 	onToggleSplitView,
+	onShowHomeDialog,
 	onClose,
 }: MobileMenuProps & { onClose: () => void }) {
 	const t = useTranslation();
@@ -145,6 +149,11 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 	return (
 		<Accordion.Root multiple defaultValue={[]}>
 			<MenuSection value="paplico" label="Paplico">
+				<MenuItem onClick={item(onShowHomeDialog)}>
+					<House size={16} />
+					{t("menubar.home")}
+				</MenuItem>
+				<MenuSeparator />
 				{/* Reaching your own other devices */}
 				<MenuItem
 					onClick={item(onOpenConnectOtherDevicesDialog)}

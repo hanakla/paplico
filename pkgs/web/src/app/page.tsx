@@ -40,6 +40,7 @@ import { DisconnectedDialog } from "@/dialogs/DisconnectedDialog";
 import { DocumentListDialog } from "@/dialogs/DocumentListDialog";
 import { DocumentSettingsDialog } from "@/dialogs/DocumentSettingsDialog";
 import { ExportDialog } from "@/dialogs/ExportDialog";
+import { HomeDialog, type HomeDialogResult } from "@/dialogs/HomeDialog";
 import { LicensesDialog } from "@/dialogs/LicensesDialog";
 import {
 	NewDocumentDialog,
@@ -69,6 +70,7 @@ import {
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { useCanvasObstacle } from "@/hooks/useCanvasObstacle";
 import { getEncryptedRoomCredentials, useCollab } from "@/hooks/useCollab";
+import { useDeviceLobbyHost } from "@/hooks/useDeviceLobby";
 import { useCurrentDocumentName } from "@/hooks/useDocumentQueries";
 import { useLayoutMode } from "@/hooks/useLayoutMode";
 import { useLinkedFileWatcher } from "@/hooks/useLinkedFileWatcher";
@@ -94,6 +96,8 @@ import { CompanionHost } from "@/organisms/CompanionHost";
 import {
 	CompanionRemoteModal,
 	openCompanionRemote,
+	openCompanionRemoteWithSecret,
+	waitForCompanionRemoteClose,
 } from "@/organisms/CompanionRemoteModal";
 import { DesktopMenuBar } from "@/organisms/DesktopMenuBar";
 import { EditingScopeBreadcrumb } from "@/organisms/EditingScopeBreadcrumb";
@@ -195,6 +199,7 @@ export default function Page() {
 	});
 
 	const collab = useCollab(paplicoRef);
+	useDeviceLobbyHost(collab.inviteUrl);
 
 	useEffect(() => {
 		if (!paplico) return;
@@ -203,6 +208,7 @@ export default function Page() {
 
 	useEffect(() => {
 		if (documentSessionSnap.source.kind === "initial") return;
+		HomeDialog.end({ action: "cancel" });
 		NewDocumentDialog.end({ action: "cancel" });
 	}, [documentSessionSnap.source.kind]);
 
@@ -229,7 +235,22 @@ export default function Page() {
 		if (IS_TAURI_ENV) void tauriSetWindowTitle(windowTitle);
 	}, [windowTitle]);
 
+	/**
+	 * Enters the room an invite names. One with a key connects straight away;
+	 * one without goes through the dialog, which asks what such a room needs.
+	 */
+	const openInvite = useEventCallback((invite: InviteTarget) => {
+		if (invite.encodedKey) {
+			setPendingInvite(invite);
+			return;
+		}
+
+		setInitialRoomId(invite.roomId);
+		setConnectRoomDialogOpen(true);
+	});
+
 	// Handle ?room=xxx URL parameter - open connect dialog with prefilled room ID
+	// biome-ignore lint/correctness/useExhaustiveDependencies: useEventCallback keeps a stable reference
 	useEffect(() => {
 		const params = new URLSearchParams(window.location.search);
 		const roomParam = params.get("room");
@@ -256,26 +277,12 @@ export default function Page() {
 			});
 		}
 
-		if (encodedRoomKey) {
-			setPendingInvite({ roomId: roomParam, encodedKey: encodedRoomKey });
-			return;
-		}
-
-		setInitialRoomId(roomParam);
-		setConnectRoomDialogOpen(true);
+		openInvite({ roomId: roomParam, encodedKey: encodedRoomKey ?? undefined });
 	}, []);
 
 	const handleJoinRoomDeepLink = useEventCallback((e: Event) => {
 		const invite = parseInvite((e as CustomEvent<string>).detail);
-		if (!invite) return;
-
-		if (invite.encodedKey) {
-			setPendingInvite(invite);
-			return;
-		}
-
-		setInitialRoomId(invite.roomId);
-		setConnectRoomDialogOpen(true);
+		if (invite) openInvite(invite);
 	});
 
 	const connectPendingInvite = useEventCallback(async () => {
@@ -454,6 +461,59 @@ export default function Page() {
 		}
 	});
 
+	/**
+	 * Applies what the home dialog was closed for. Resolves to true when the
+	 * choice now rests with another dialog or a connection under way, neither
+	 * of which the home dialog should talk over.
+	 */
+	const applyHomeResult = useEventCallback(
+		async (result: HomeDialogResult, p: Paplico): Promise<boolean> => {
+			if (result.action === "newDocument") {
+				const created = await NewDocumentDialog.call({
+					hdrSupported: p.uiState.hdrSupported,
+				});
+				await applyNewDocumentResult(created);
+				return created.action === "openRecents";
+			}
+
+			if (result.action === "openRecents") {
+				setDocumentListDialogOpen(true);
+				return true;
+			}
+
+			if (result.action === "openFile") {
+				await menuActions.handleImport();
+				return false;
+			}
+
+			if (result.action === "scanCode") return handleScanInviteCode();
+
+			if (result.action === "connectRoom") {
+				setPendingInvite(result.secret);
+				return true;
+			}
+
+			if (result.action === "connectCompanion") {
+				await openCompanionSession(result.secret);
+				return false;
+			}
+
+			if (result.action === "showCompanionCode") {
+				await CompanionDialog.call({});
+				return false;
+			}
+
+			if (result.action === "joinRoom") {
+				return enterSessionFromText(result.invite, {
+					acceptBareRoomId: true,
+					unreadableMessage: t("homeDialog.joinUnreadable"),
+				});
+			}
+
+			return false;
+		},
+	);
+
 	const handlePrimaryCanvasReady = useEventCallback(
 		async (canvas: HTMLCanvasElement) => {
 			if (initializedRef.current) return;
@@ -511,40 +571,33 @@ export default function Page() {
 					"room",
 				);
 
+				const primary = p.getPrimaryTarget();
+				if (primary) setPrimaryTargetId(primary.id);
+
+				// Before the home dialog, because connecting from it needs the
+				// engine in place: a companion code and a joined room both do.
+				setPaplico(p);
+
 				if (!roomParam && !devDoc) {
-					// Show new document dialog repeatedly until a document is loaded,
+					// Show the home dialog repeatedly until a document is loaded,
 					// here or by a file the OS handed to the app
 					while (
 						!documentManagerState.currentDocumentId &&
 						documentSessionState.source.kind === "initial"
 					) {
-						const result = await NewDocumentDialog.call({
-							hdrSupported: p.uiState.hdrSupported,
+						const result = await HomeDialog.call({
+							canReplaceDocument: true,
+							dismissible: false,
 						});
 
-						// Opening hands the choice to another dialog or to a file,
-						// neither of which this loop should talk over
-						if (
-							result.action === "openRecents" ||
-							result.action === "openFile"
-						) {
-							await applyNewDocumentResult(result);
-							break;
-						}
-
 						try {
-							await applyNewDocumentResult(result);
+							if (await applyHomeResult(result, p)) break;
 						} catch (cause) {
 							// The loop re-opens the dialog while no document is loaded
 							reportError({ code: "DOCUMENT_CREATE_FAILED", cause });
 						}
 					}
 				}
-
-				const primary = p.getPrimaryTarget();
-				if (primary) setPrimaryTargetId(primary.id);
-
-				setPaplico(p);
 			} catch (err) {
 				reportError({
 					code: codeFromError(err, "PAPLICO_INIT_FAILED"),
@@ -593,43 +646,78 @@ export default function Page() {
 			inviteUrl: collab.inviteUrl,
 			onPublish: handleConnectOtherDevices,
 			onScanCode: handleScanInviteCode,
+			onConnectSession: setPendingInvite,
 		});
 	});
 
-	const handleScanInviteCode = useEventCallback(async () => {
-		const scanned = await ScanInviteDialog.call({});
-		if (!scanned) return;
+	/**
+	 * Enters the session a scanned or typed text names, saying so when it names
+	 * none. Resolves to true when it is taking this device into a room.
+	 */
+	const enterSessionFromText = useEventCallback(
+		async (
+			text: string,
+			{
+				acceptBareRoomId,
+				unreadableMessage,
+			}: { acceptBareRoomId: boolean; unreadableMessage: string },
+		): Promise<boolean> => {
+			// An invite link with a key is what parseSessionCode reads. What it
+			// will not read is an invite to a room with no key, handled below.
+			const code = parseSessionCode(text);
+			if (code?.kind === "room") {
+				setPendingInvite({ roomId: code.roomId, encodedKey: code.encodedKey });
+				return true;
+			}
+			// A companion code makes this device a remote, which opens no room.
+			if (code?.kind === "companion" && (await openCompanionSession(code))) {
+				return false;
+			}
 
-		// The QR carries an invite link, which parseSessionCode reads. What it
-		// will not read is an invite to a room with no key, handled below.
-		const code = parseSessionCode(scanned);
-		if (code?.kind === "room") {
-			setPendingInvite({ roomId: code.roomId, encodedKey: code.encodedKey });
-			return;
-		}
+			const invite =
+				!code && (acceptBareRoomId || URL.canParse(text))
+					? parseInvite(text)
+					: null;
+			if (!invite) {
+				await DisconnectedDialog.call({
+					title: t("connectRoomDialog.connectFailedTitle"),
+					description: unreadableMessage,
+				});
+				return false;
+			}
+
+			openInvite(invite);
+			return true;
+		},
+	);
+
+	/**
+	 * Turns this device into the remote of a companion session and waits for
+	 * the remote to close, so the dialog the caller shows next does not land on
+	 * top of it. Resolves to false when the key is not one.
+	 */
+	const openCompanionSession = useEventCallback(
+		async (
+			secret: Parameters<typeof openCompanionRemoteWithSecret>[0],
+		): Promise<boolean> => {
+			if (!(await openCompanionRemoteWithSecret(secret))) return false;
+
+			await waitForCompanionRemoteClose();
+			return true;
+		},
+	);
+
+	/** Resolves to true when what was read is taking this device into a room. */
+	const handleScanInviteCode = useEventCallback(async (): Promise<boolean> => {
+		const scanned = await ScanInviteDialog.call({});
+		if (!scanned) return false;
 
 		// A camera reads anything, so only a real invite URL may pass — the bare
 		// room id fallback of parseInvite would turn a random QR into garbage.
-		const invite = code
-			? null
-			: URL.canParse(scanned)
-				? parseInvite(scanned)
-				: null;
-		if (!invite) {
-			await DisconnectedDialog.call({
-				title: t("connectRoomDialog.connectFailedTitle"),
-				description: t("connectRoomDialog.scanNotInviteCode"),
-			});
-			return;
-		}
-
-		if (invite.encodedKey) {
-			setPendingInvite(invite);
-			return;
-		}
-
-		setInitialRoomId(invite.roomId);
-		setConnectRoomDialogOpen(true);
+		return enterSessionFromText(scanned, {
+			acceptBareRoomId: false,
+			unreadableMessage: t("connectRoomDialog.scanNotInviteCode"),
+		});
 	});
 	const handleOpenCompanionDialog = useEventCallback(() => {
 		CompanionDialog.call({});
@@ -694,6 +782,23 @@ export default function Page() {
 	const handleOpenTimelapseDialog = useEventCallback(() => {
 		setTimelapseDialogOpen(true);
 	});
+	const handleShowHomeDialog = useEventCallback(async () => {
+		if (!paplico) return;
+
+		const result = await HomeDialog.call({
+			canReplaceDocument: collab.connectedRoomId == null,
+			dismissible: true,
+		});
+		// A document may be open here, unlike at launch, and making a new one
+		// asks about it first.
+		if (result.action === "newDocument") {
+			await handleNewDocument();
+			return;
+		}
+
+		await applyHomeResult(result, paplico);
+	});
+
 	const handleToggleSplitView = useEventCallback(() => {
 		setIsSplitView((prev) => !prev);
 	});
@@ -987,6 +1092,7 @@ export default function Page() {
 							onSaveRevision={autoSave.save}
 							isSplitView={isSplitView}
 							onToggleSplitView={handleToggleSplitView}
+							onShowHomeDialog={handleShowHomeDialog}
 						/>
 
 						<div className="relative flex-1">
@@ -1059,6 +1165,7 @@ export default function Page() {
 												onOpenTimelapseDialog: handleOpenTimelapseDialog,
 												isSplitView,
 												onToggleSplitView: handleToggleSplitView,
+												onShowHomeDialog: handleShowHomeDialog,
 											}}
 										/>
 									</div>
@@ -1181,6 +1288,7 @@ export default function Page() {
 						paplico={paplico ?? null}
 					/>
 
+					<HomeDialog.Root />
 					{/* New Document Dialog */}
 					<NewDocumentDialog.Root />
 					<ConfirmDialog.Root />

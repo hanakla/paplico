@@ -1,25 +1,39 @@
 /**
  * Worker entry for Paplico collaboration (cloud mode).
  *
- * Routes /parties/main/:room to the document server and /parties/relay/:room
- * to the end-to-end encrypted relay. Only the document server authenticates
- * at the edge; the relay is gated by the room key its clients hold.
+ * Routes /parties/main/:room to the document server, /parties/relay/:room to
+ * the end-to-end encrypted relay and /parties/lobby/:user to the lobby of one
+ * account's devices. The document server and the lobby authenticate at the
+ * edge; the relay is gated by the room key its clients hold.
  */
 
 import { routePartykitRequest } from "partyserver";
 import { DocumentServer } from "./document";
+import { LobbyServer } from "./lobby";
 
 export { DocumentServer } from "./document";
+export { LobbyServer } from "./lobby";
 export { RelayServer } from "./relay";
 
 export default {
 	async fetch(request, env) {
 		return (
 			(await routePartykitRequest(request, env, {
-				onBeforeConnect: (req, lobby) =>
-					lobby.className === "Main"
-						? DocumentServer.onBeforeConnect(req, lobby.name, env)
-						: undefined,
+				onBeforeConnect: (req, lobby) => {
+					if (lobby.className === "Main") {
+						return DocumentServer.onBeforeConnect(req, lobby.name, env);
+					}
+					if (lobby.className === "Lobby") {
+						return LobbyServer.onBeforeConnect(req, lobby.name, env);
+					}
+				},
+				onBeforeRequest: (req, lobby) => {
+					// Devices only ever reach the lobby over a socket, and a plain
+					// request would wake a lobby up without proving whose it is.
+					if (lobby.className === "Lobby") {
+						return new Response("Not Found", { status: 404 });
+					}
+				},
 			})) ?? new Response("Not Found", { status: 404 })
 		);
 	},
