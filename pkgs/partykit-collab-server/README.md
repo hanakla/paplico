@@ -37,10 +37,22 @@ Supabase must sign session tokens with an asymmetric key, such as ES256. A share
 
 ```bash
 npx wrangler login
-npx wrangler deploy --var SUPABASE_URL:https://<project-ref>.supabase.co
+yarn deploy      # paplico-collab
+yarn deploy:dev  # paplico-collab-dev
 ```
 
-Add `--env dev` to deploy `paplico-collab-dev` instead.
+Each script reads `SUPABASE_URL` from a file next to `wrangler.jsonc` and passes it to the Worker.
+A deploy without it removes the variable, and the Worker then refuses every connection.
+The files are not checked in:
+
+| Script            | File        |
+| ----------------- | ----------- |
+| `yarn deploy`     | `.env.prod` |
+| `yarn deploy:dev` | `.env.dev`  |
+
+```
+SUPABASE_URL=https://<project-ref>.supabase.co
+```
 
 ## Local Development
 

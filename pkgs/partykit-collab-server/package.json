@@ -5,8 +5,8 @@
 	"license": "AGPL-3.0-or-later",
 	"scripts": {
 		"dev": "wrangler dev --port 1999",
-		"deploy": "wrangler deploy",
-		"deploy:dev": "wrangler deploy --env dev"
+		"deploy": "dotenvx run --env-file=.env.prod -- sh -c 'wrangler deploy --var SUPABASE_URL:$SUPABASE_URL \"$@\"' --",
+		"deploy:dev": "dotenvx run --env-file=.env.dev -- sh -c 'wrangler deploy --env dev --var SUPABASE_URL:$SUPABASE_URL \"$@\"' --"
 	},
 	"dependencies": {
 		"jose": "^6.2.18",
@@ -17,6 +17,7 @@
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^5.20261129.1",
+		"@dotenvx/dotenvx": "^2.38.2",
 		"wrangler": "~4.169.1"
 	}
 }
