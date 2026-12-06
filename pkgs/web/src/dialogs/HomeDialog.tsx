@@ -19,6 +19,7 @@ import type { SessionKind } from "@/feats/deviceLobby/lobbyProtocol";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";
 import { LobbySessionList } from "@/organisms/LobbySessionList";
+import { UserMenu } from "@/organisms/UserMenu";
 import { useEventCallback } from "@/utils/hooks";
 
 /** What the dialog was closed for. Each is left to whoever opened it. */
@@ -127,11 +128,14 @@ export const HomeDialog = createCallable<
 					<Dialog.Title className="text-sm font-medium mb-0">
 						Paplico
 					</Dialog.Title>
-					{dismissible && (
-						<Dialog.Close className="p-1 rounded hover:bg-foreground/10 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent">
-							<X size={16} />
-						</Dialog.Close>
-					)}
+					<div className="flex items-center gap-2">
+						<UserMenu />
+						{dismissible && (
+							<Dialog.Close className="p-1 rounded hover:bg-foreground/10 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent">
+								<X size={16} />
+							</Dialog.Close>
+						)}
+					</div>
 				</div>
 
 				{!canReplaceDocument && (
