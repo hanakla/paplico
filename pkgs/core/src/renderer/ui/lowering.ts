@@ -23,13 +23,15 @@ import type { RGBA } from "./theme";
  * Lowering: pure functions turning UIPrimitives into ordered fill-triangle and
  * stroke-bezier instance streams.
  *
- * Instance layout (18 floats): p0(2) cp1(2) cp2(2) p1(2) color(4)
- * halfWidth0(1) halfWidth1(1) miter0(2) miter1(2). A zero miter keeps the
- * curve normal; polyline joints store a shared miter vector instead.
+ * Instance layout (19 floats): p0(2) cp1(2) cp2(2) p1(2) color(4)
+ * halfWidth0(1) halfWidth1(1) miter0(2) miter1(2) cap(1). A zero miter keeps
+ * the curve normal; polyline joints store a shared miter vector instead.
  */
 
-export const BEZIER_INSTANCE_FLOATS = 18;
 const MITER_OFFSET = 14;
+/** 1 when the instance ends in round caps, 0 for butt ends. */
+export const CAP_OFFSET = MITER_OFFSET + 4;
+export const BEZIER_INSTANCE_FLOATS = CAP_OFFSET + 1;
 // SVG's default miter limit. Sharper joints keep each segment's own normal.
 const MITER_LIMIT = 4;
 // A miter vector (na + nb) / (1 + na·nb) has length sqrt(2 / (1 + na·nb)).
@@ -345,6 +347,7 @@ function lowerRect(
 					hw,
 					prim.stroke.dash.length / zoom,
 					prim.stroke.dash.gap / zoom,
+					prim.stroke.cap === "round",
 				);
 			}
 			return;
@@ -362,7 +365,7 @@ function lowerRect(
 /**
  * Emit one stroke instance per dash along the segment. Dash/gap are world
  * units (screen px already divided by zoom); the last dash is clipped to the
- * segment end.
+ * segment end. `roundCaps` marks each dash to end in half discs.
  */
 function writeDashedLineInstances(
 	scratch: LoweringScratch,
@@ -377,9 +380,11 @@ function writeDashedLineInstances(
 	hw: number,
 	dashLen: number,
 	gapLen: number,
+	roundCaps: boolean,
 ): void {
 	const len = Math.hypot(x2 - x1, y2 - y1);
 	const period = dashLen + gapLen;
+	const cap = roundCaps ? 1 : 0;
 	if (len < 1e-9 || period <= 0) {
 		const off = scratch.allocStroke(1);
 		writeLineInstance(
@@ -394,6 +399,7 @@ function writeDashedLineInstances(
 			b,
 			a,
 			hw,
+			cap,
 		);
 		return;
 	}
@@ -417,6 +423,7 @@ function writeDashedLineInstances(
 			b,
 			a,
 			hw,
+			cap,
 		);
 	}
 }
@@ -536,6 +543,7 @@ function lowerPolyline(
 				hw,
 				prim.stroke.dash.length / zoom,
 				prim.stroke.dash.gap / zoom,
+				prim.stroke.cap === "round",
 				ox,
 				oy,
 			);
@@ -582,6 +590,7 @@ function writeDashedPolylineStroke(
 	hw: number,
 	dashLen: number,
 	gapLen: number,
+	roundCaps: boolean,
 	ox: number,
 	oy: number,
 ): void {
@@ -605,6 +614,7 @@ function writeDashedPolylineStroke(
 			hw,
 			dashLen,
 			gapLen,
+			roundCaps,
 		);
 	}
 }
@@ -921,7 +931,10 @@ function writeFillContour(
 
 // --- Instance write helpers ---
 
-/** Write a degenerate cubic bezier instance (straight line). */
+/**
+ * Write a degenerate cubic bezier instance (straight line). `cap` 1 ends it in
+ * round caps.
+ */
 function writeLineInstance(
 	data: Float32Array,
 	offset: number,
@@ -934,6 +947,7 @@ function writeLineInstance(
 	b: number,
 	a: number,
 	halfWidth: number,
+	cap = 0,
 ): void {
 	data[offset] = x1;
 	data[offset + 1] = y1; // p0
@@ -949,7 +963,8 @@ function writeLineInstance(
 	data[offset + 11] = a;
 	data[offset + 12] = halfWidth;
 	data[offset + 13] = halfWidth;
-	data.fill(0, offset + MITER_OFFSET, offset + BEZIER_INSTANCE_FLOATS);
+	data.fill(0, offset + MITER_OFFSET, offset + CAP_OFFSET);
+	data[offset + CAP_OFFSET] = cap;
 }
 
 /**

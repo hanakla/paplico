@@ -32,10 +32,16 @@ interface StrokeStyle {
 	width: Dim;
 	/**
 	 * Dash pattern in screen px (`length` drawn, `gap` skipped). Honored by
-	 * straight-edge rect strokes (cornerRadius 0) and polyline strokes; other
-	 * primitives render solid.
+	 * rect, circle, polyline and bezierPath strokes; line, diamond and arc
+	 * strokes render solid.
 	 */
 	dash?: { length: number; gap: number };
+	/**
+	 * Shape of each dash end, honored wherever `dash` is. "round" adds a half
+	 * disc of the stroke width at both ends, so a zero-length dash draws a dot.
+	 * Omitted = "butt".
+	 */
+	cap?: "butt" | "round";
 }
 
 interface PrimBase {

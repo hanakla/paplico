@@ -13,6 +13,7 @@ import type { UIOverlayState } from "../types";
 import { buildArtboardOverlay } from "./builders/artboard";
 import {
 	BEZIER_INSTANCE_FLOATS,
+	CAP_OFFSET,
 	FILL_TRIANGLE_INSTANCE_FLOATS,
 	LoweringScratch,
 	lowerScene,
@@ -348,6 +349,7 @@ export class UILayer {
 				{ shaderLocation: 7, offset: 52, format: "float32" }, // halfWidth1
 				{ shaderLocation: 8, offset: 56, format: "float32x2" }, // miter0
 				{ shaderLocation: 9, offset: 64, format: "float32x2" }, // miter1
+				{ shaderLocation: 10, offset: CAP_OFFSET * 4, format: "float32" }, // cap
 			],
 		};
 		return createGeometryPipeline({

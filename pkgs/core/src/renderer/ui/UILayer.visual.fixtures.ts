@@ -652,6 +652,58 @@ export const UI_OVERLAY_FIXTURES: UIOverlayFixture[] = [
 			},
 		},
 	},
+	{
+		name: "round-dash",
+		state: {
+			overlays: {
+				// Synthetic test-only key; production keys come from OVERLAY_KEYS.
+				["round-dash" as OverlayKey]: {
+					primitives: [
+						// Zero-length dashes with round ends: a row of dots.
+						{
+							kind: "polyline",
+							points: [
+								{ x: -150, y: -60 },
+								{ x: 150, y: -60 },
+							],
+							stroke: {
+								color: [0.2, 0.5, 1, 1],
+								width: 6,
+								dash: { length: 0, gap: 14 },
+								cap: "round",
+							},
+						},
+						// Slanted dashes with round ends next to the same dashes butt-ended.
+						{
+							kind: "polyline",
+							points: [
+								{ x: -150, y: -10 },
+								{ x: 150, y: 30 },
+							],
+							stroke: {
+								color: [0.9, 0.3, 0.2, 1],
+								width: 4,
+								dash: { length: 12, gap: 10 },
+								cap: "round",
+							},
+						},
+						{
+							kind: "polyline",
+							points: [
+								{ x: -150, y: 60 },
+								{ x: 150, y: 60 },
+							],
+							stroke: {
+								color: [0.1, 0.7, 0.4, 1],
+								width: 4,
+								dash: { length: 12, gap: 10 },
+							},
+						},
+					],
+				},
+			},
+		},
+	},
 ];
 
 /** Wrap pre-built primitives as a single-entry generic overlays channel. */

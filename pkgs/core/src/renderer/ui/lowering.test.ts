@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	BEZIER_INSTANCE_FLOATS,
+	CAP_OFFSET,
 	FILL_TRIANGLE_INSTANCE_FLOATS,
 	type LoweredRun,
 	LoweringScratch,
@@ -292,6 +293,25 @@ describe("lowering", () => {
 			]);
 		});
 
+		it("should give every dash round ends when the cap is round", () => {
+			const out = lower([
+				{
+					kind: "rect",
+					cx: 5,
+					cy: 5,
+					width: { world: 10 },
+					height: { world: 10 },
+					stroke: {
+						color: RED,
+						width: { world: 1 },
+						dash: { length: 3, gap: 2 },
+						cap: "round",
+					},
+				},
+			]);
+			expect(capFlags(out)).toEqual(Array(8).fill(1));
+		});
+
 		it("should render solid when no dash is set", () => {
 			const out = lower([
 				{
@@ -467,6 +487,27 @@ describe("lowering", () => {
 		it("should leave the closing edge out of an open polyline", () => {
 			const out = lower([dashed(false)]);
 			expect(out.length).toBe(6 * BEZIER_INSTANCE_FLOATS);
+		});
+
+		it("should give every dash round ends when the cap is round", () => {
+			const out = lower([roundCapped(dashed(false))]);
+			expect(capFlags(out)).toEqual(Array(6).fill(1));
+		});
+
+		it("should keep butt ends when no cap is set", () => {
+			const out = lower([dashed(false)]);
+			expect(capFlags(out)).toEqual(Array(6).fill(0));
+		});
+
+		it("should draw a zero-length dash as a dot at the start of each period", () => {
+			// Dash 0 + gap 5 (period 5) at zoom 1 → dots at 0 and 5 on each edge.
+			const dotted = roundCapped(dashed(false), { length: 0, gap: 5 });
+			const out = lower([dotted]);
+			expect(out.length).toBe(6 * BEZIER_INSTANCE_FLOATS);
+			const o1 = BEZIER_INSTANCE_FLOATS;
+			expect([out[o1], out[o1 + 1], out[o1 + 6], out[o1 + 7]]).toEqual([
+				5, 10, 5, 10,
+			]);
 		});
 	});
 
@@ -724,6 +765,24 @@ function arc(radius: number, startAngle: number, endAngle: number) {
 		endAngle,
 		stroke: { color: RED, width: 1.5 },
 	} satisfies UIPrimitive;
+}
+
+function roundCapped(
+	prim: UIPrimitive,
+	dash?: { length: number; gap: number },
+): UIPrimitive {
+	if (prim.kind !== "polyline" || !prim.stroke) throw new Error("not a stroke");
+	return {
+		...prim,
+		stroke: { ...prim.stroke, dash: dash ?? prim.stroke.dash, cap: "round" },
+	};
+}
+
+function capFlags(out: Float32Array): number[] {
+	return Array.from(
+		{ length: out.length / BEZIER_INSTANCE_FLOATS },
+		(_, i) => out[i * BEZIER_INSTANCE_FLOATS + CAP_OFFSET],
+	);
 }
 
 function instanceColor(out: Float32Array, index: number): RGBA {

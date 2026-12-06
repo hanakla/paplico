@@ -16,7 +16,7 @@
  *   - t:    parametric position along the curve (0..1)
  *   - side: lateral offset direction (-1 or +1)
  *
- * Vertex buffer 1 (stepMode: instance): per bezier segment data (18 floats).
+ * Vertex buffer 1 (stepMode: instance): per bezier segment data (19 floats).
  *   - halfWidth0/halfWidth1 enable variable-width strokes:
  *     - Constant width (outlines): halfWidth0 == halfWidth1
  *     - Tapered fills (diamonds):  halfWidth0 != halfWidth1
@@ -24,6 +24,10 @@
  *   - miter0/miter1 replace the curve normal at polyline joints. Adjacent line
  *     instances store the same miter vector at their shared vertex, so their
  *     quads meet on one edge. A zero vector keeps the curve normal.
+ *   - cap = 1 gives a line instance round ends: the quad reaches half a width
+ *     past both ends, and the fragment measures the distance to the segment
+ *     instead of to the infinite line. A zero-length instance draws a dot.
+ *     A round-capped instance ignores its miters.
  *
  * All UI shapes (outlines, filled rectangles, filled circles, diamonds) are
  * represented as cubic bezier segments and rendered through this single pipeline.
@@ -55,6 +59,7 @@ struct InstanceInput {
   @location(7) halfWidth1: f32,       // half-width at t=1 (end)
   @location(8) miter0:     vec2<f32>, // offset direction at t=0, or zero
   @location(9) miter1:     vec2<f32>, // offset direction at t=1, or zero
+  @location(10) cap:       f32,       // 1 = round ends, 0 = butt ends
 }
 
 struct VertexOutput {
@@ -64,6 +69,11 @@ struct VertexOutput {
   @location(1) distPx: f32,
   // Half-width of the visible stroke core, in screen pixels.
   @location(2) coreHalfWidthPx: f32,
+  // Screen-pixel distance past the start (x) and the end (y) of a round-capped
+  // line, negative inside. Butt ends leave both far negative.
+  @location(3) pastEndsPx: vec2<f32>,
+  // Alpha factor of a sub-pixel stroke, applied once more past a round end.
+  @location(4) capAlphaScale: f32,
 }
 
 @vertex
@@ -90,17 +100,27 @@ fn vertexMain(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
            + 2.0 * mt * t   * (instance.cp2 - instance.cp1)
            + t2              * (instance.p1  - instance.cp2);
 
+  let chord = instance.p1 - instance.p0;
   var tangFinal = tang;
   let tangLen = length(tang);
   if (tangLen < 0.00001) {
     // Degenerate bezier (e.g. p0==cp1 or cp2==p1): tangent is zero at endpoints.
     // Fall back to chord direction p0→p1.
-    tangFinal = instance.p1 - instance.p0;
+    tangFinal = chord;
   }
   let finalLen = length(tangFinal);
+  let roundCap = instance.cap > 0.5;
+  // Direction the round caps extend along; a zero-length dot picks any.
+  let chordLen = length(chord);
+  var capDir = vec2<f32>(1.0, 0.0);
+  if (chordLen > 0.00001) {
+    capDir = chord / chordLen;
+  }
   var normal = vec2<f32>(0.0, 0.0);
   if (finalLen > 0.00001) {
     normal = vec2<f32>(-tangFinal.y, tangFinal.x) / finalLen;
+  } else if (roundCap) {
+    normal = vec2<f32>(-capDir.y, capDir.x);
   }
 
   // Linearly interpolate half-width along the curve (enables tapered fills)
@@ -123,11 +143,31 @@ fn vertexMain(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
   let chordWeight = 3.0 * mt * t2 + t3;
   let miter = mix(instance.miter0, instance.miter1, chordWeight);
   var offsetDir = normal;
-  if (dot(miter, miter) > 0.0) {
+  // Round ends measure along the chord, which needs offsets square to it.
+  if (!roundCap && dot(miter, miter) > 0.0) {
     offsetDir = miter;
   }
 
-  let worldPos = pos + offsetDir * side * (quadHwPx / uniforms.zoom);
+  var center = pos;
+  var pastEnds = vec2<f32>(-1.0e6, -1.0e6);
+  if (roundCap) {
+    // The bezier sum drifts off the chord by float error, which folds the
+    // collapsed middle quads of a dot over its end quads; the chord does not.
+    center = instance.p0 + chord * chordWeight;
+    // Stretch the end vertices past each end so the half discs fit.
+    let reach = quadHwPx / uniforms.zoom;
+    if (t <= 0.0) {
+      center = center - capDir * reach;
+    } else if (t >= 1.0) {
+      center = center + capDir * reach;
+    }
+    pastEnds = vec2<f32>(
+      dot(instance.p0 - center, capDir),
+      dot(center - instance.p1, capDir),
+    ) * uniforms.zoom;
+  }
+
+  let worldPos = center + offsetDir * side * (quadHwPx / uniforms.zoom);
 
   let relX = (worldPos.x - uniforms.viewportX) * uniforms.zoom;
   let relY = (worldPos.y - uniforms.viewportY) * uniforms.zoom;
@@ -140,6 +180,8 @@ fn vertexMain(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
   output.color           = vec4<f32>(instance.color.rgb, instance.color.a * alphaScale);
   output.distPx          = side * quadHwPx;
   output.coreHalfWidthPx = coreHwPx;
+  output.pastEndsPx      = pastEnds;
+  output.capAlphaScale   = alphaScale;
   return output;
 }
 
@@ -147,8 +189,18 @@ fn vertexMain(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   // Box-filter coverage: linear 1px ramp centered on the true stroke edge,
   // symmetric inside/outside. Distances are already in pixels, no fwidth.
-  let coverage = clamp(input.coreHalfWidthPx - abs(input.distPx) + 0.5, 0.0, 1.0);
-  let a = input.color.a * coverage;
+  // Past a round end, the distance runs to the end point instead.
+  let past = max(max(input.pastEndsPx.x, input.pastEndsPx.y), 0.0);
+  var dist = abs(input.distPx);
+  // color.a already thins a sub-pixel stroke by its width. A cap's area
+  // shrinks with the square of the width, so it thins once more.
+  var capScale = 1.0;
+  if (past > 0.0) {
+    dist = length(vec2<f32>(past, input.distPx));
+    capScale = input.capAlphaScale;
+  }
+  let coverage = clamp(input.coreHalfWidthPx - dist + 0.5, 0.0, 1.0);
+  let a = input.color.a * coverage * capScale;
   return vec4f(input.color.rgb * a, a);
 }
 `;
