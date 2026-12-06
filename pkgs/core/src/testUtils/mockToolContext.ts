@@ -78,6 +78,7 @@ export function createMockToolContext(
 		elementToggleSelect: vi.fn(),
 		elementsMove: vi.fn(),
 		elementsResize: vi.fn(),
+		elementsReflect: vi.fn(),
 		elementsRotate: vi.fn(),
 		uiUpdateSelectionUI: vi.fn(),
 		selectionSelectMultiple: vi.fn(),

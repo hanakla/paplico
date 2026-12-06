@@ -30,6 +30,7 @@ export const OVERLAY_KEYS = {
 	meshDeformHandles: "mesh-deform/handles",
 	freeTransformHandles: "free-transform/handles",
 	skewHandles: "skew/handles",
+	reflectAxis: "reflect/axis",
 	strokeWidthHandles: "stroke-width/handles",
 	gradientHandles: "gradient/handles",
 	scene3dGizmo: "scene3d/gizmo",

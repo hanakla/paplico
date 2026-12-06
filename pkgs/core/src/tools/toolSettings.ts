@@ -38,6 +38,7 @@ export type ToolType =
 	| "mesh-deform"
 	| "skew"
 	| "free-transform"
+	| "reflect"
 	| "bucket-fill"
 	| "stroke-width-edit"
 	| "eyedropper"

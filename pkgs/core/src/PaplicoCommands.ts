@@ -213,6 +213,7 @@ import {
 	IDENTITY_AFFINE,
 	invertAffine,
 	isIdentityAffine,
+	reflectionAffine,
 } from "./utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
@@ -2986,10 +2987,7 @@ export class PaplicoCommands {
 
 	/**
 	 * Resize elements by mapping the selection frame's box onto `newBounds` in
-	 * the frame's space. Each element bakes the map into its own space (see
-	 * applyElementResize). Descendants of selected groups are left out, since
-	 * their group carries the map down to them. A locked element is skipped;
-	 * a locked element inside a resized container takes the map with it.
+	 * the frame's space.
 	 */
 	public resizeElements(
 		elementIds: string[],
@@ -2997,35 +2995,11 @@ export class PaplicoCommands {
 		newBounds: BoundingBox,
 		flip: AxisFlip = { x: false, y: false },
 	): void {
-		if (this.cannotMutate()) return;
-
-		const targetIds = filterOutContainerDescendants(
+		this.mapElementsInFrame(
 			elementIds,
-			this.ctx.store.document.objects,
+			frame,
+			createResizeAffine(frame.bounds, newBounds, flip),
 		);
-		const inFrame = createResizeAffine(frame.bounds, newBounds, flip);
-		// The map in the world: into the frame's space, resized, and back out.
-		const inWorld = mapWithin(
-			inFrame,
-			invertAffine(elementTransformToAffine(frame.matrix)),
-		);
-		// Group resize fans out into one updateElement per descendant; a single
-		// transaction keeps it to one Yjs→Valtio sync per commit instead of one
-		// full-document sync per element.
-		this.transact(() => {
-			for (const id of targetIds) {
-				const element = this.ctx.store.document.objects[id];
-				if (!element || this.isElementLocked(id)) continue;
-				// The frame's own element takes the resize as it is; any other
-				// element takes it through its own world matrix.
-				const world = this.ctx.spatial.getElementWorldMatrix(id);
-				const map =
-					frame.elementId === id || !world
-						? inFrame
-						: mapWithin(inWorld, elementTransformToAffine(world));
-				this.applyElementResize(element, map);
-			}
-		});
 	}
 
 	/**
@@ -3038,6 +3012,69 @@ export class PaplicoCommands {
 			this.ctx.spatial.getWorldGeometryBounds(id),
 		);
 		if (frame) this.resizeElements(elementIds, frame, frame.bounds, flip);
+	}
+
+	/**
+	 * Mirror elements across the world line through `origin` that runs at
+	 * `angle` radians from the world X axis.
+	 */
+	public reflectElements(
+		elementIds: string[],
+		origin: Point,
+		angle: number,
+	): void {
+		const frame = worldSelectionFrame(elementIds, (id) =>
+			this.ctx.spatial.getWorldGeometryBounds(id),
+		);
+		if (frame) {
+			this.mapElementsInFrame(
+				elementIds,
+				frame,
+				reflectionAffine(origin, angle),
+			);
+		}
+	}
+
+	/**
+	 * Bake `inFrame`, an affine in the frame's space, into the elements. Each
+	 * element bakes the map into its own space (see applyElementResize).
+	 * Descendants of selected groups are left out, since their group carries
+	 * the map down to them. A locked element is skipped; a locked element
+	 * inside a mapped container takes the map with it.
+	 */
+	private mapElementsInFrame(
+		elementIds: string[],
+		frame: SelectionFrame,
+		inFrame: Affine2D,
+	): void {
+		if (this.cannotMutate()) return;
+
+		const targetIds = filterOutContainerDescendants(
+			elementIds,
+			this.ctx.store.document.objects,
+		);
+		// The map in the world: into the frame's space, mapped, and back out.
+		const inWorld = mapWithin(
+			inFrame,
+			invertAffine(elementTransformToAffine(frame.matrix)),
+		);
+		// A group map fans out into one updateElement per descendant; a single
+		// transaction keeps it to one Yjs→Valtio sync per commit instead of one
+		// full-document sync per element.
+		this.transact(() => {
+			for (const id of targetIds) {
+				const element = this.ctx.store.document.objects[id];
+				if (!element || this.isElementLocked(id)) continue;
+				// The frame's own element takes the map as it is; any other
+				// element takes it through its own world matrix.
+				const world = this.ctx.spatial.getElementWorldMatrix(id);
+				const map =
+					frame.elementId === id || !world
+						? inFrame
+						: mapWithin(inWorld, elementTransformToAffine(world));
+				this.applyElementResize(element, map);
+			}
+		});
 	}
 
 	/**

@@ -43,6 +43,26 @@ export function affineToElementTransform(m: Affine2D): ElementTransform {
 	);
 }
 
+/**
+ * The mirror across the line through `origin` that runs at `angle` radians
+ * from the X axis.
+ */
+export function reflectionAffine(
+	origin: { x: number; y: number },
+	angle: number,
+): Affine2D {
+	const cos = Math.cos(2 * angle);
+	const sin = Math.sin(2 * angle);
+	return {
+		a: cos,
+		b: sin,
+		c: sin,
+		d: -cos,
+		e: origin.x - cos * origin.x - sin * origin.y,
+		f: origin.y - sin * origin.x + cos * origin.y,
+	};
+}
+
 /** Compose two affines so the result maps p -> outer(inner(p)). */
 export function composeAffine(outer: Affine2D, inner: Affine2D): Affine2D {
 	return {

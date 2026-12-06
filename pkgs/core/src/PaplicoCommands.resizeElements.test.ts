@@ -249,6 +249,49 @@ describe("PaplicoCommands.resizeElements", () => {
 		});
 	});
 
+	describe("reflecting a rotated element across a slanted line", () => {
+		it("should mirror its outline across that line", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, []),
+				transform: { ...createIdentityTransform(), x: 5, rotation: 0.5 },
+			});
+			const before = f.worldCorners("p");
+			const origin = { x: 12, y: -8 };
+			const angle = Math.PI / 4;
+
+			f.commands.reflectElements(["p"], origin, angle);
+
+			// Across the 45° line through `origin`, (x, y) lands on
+			// (origin.x + (y - origin.y), origin.y + (x - origin.x)).
+			f.worldCorners("p").forEach((corner, i) => {
+				expect(corner.x).toBeCloseTo(origin.x + before[i].y - origin.y, 6);
+				expect(corner.y).toBeCloseTo(origin.y + before[i].x - origin.x, 6);
+			});
+		});
+	});
+
+	describe("reflecting a path with a one-sided stroke width", () => {
+		it("should keep the thick side on the mirrored side", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, []),
+				strokeWidths: [
+					{ t: 0, side1: 6, side2: 1 },
+					{ t: 1, side1: 4, side2: 2 },
+				],
+			});
+
+			f.commands.reflectElements(["p"], { x: 0, y: 0 }, 1.2);
+
+			// A mirror turns the left of travel into the right of travel.
+			expect((f.element("p") as Path).strokeWidths).toEqual([
+				{ t: 0, side1: 1, side2: 6 },
+				{ t: 1, side1: 2, side2: 4 },
+			]);
+		});
+	});
+
 	describe("resizing a group that holds a rotated compound path", () => {
 		it("should scale the compound path in place with its siblings", () => {
 			const f = createFixture();

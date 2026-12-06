@@ -5,6 +5,7 @@ import {
 	isSameShape,
 	SHAPE_PRESETS,
 	type ShapeOption,
+	type ToolType,
 } from "@paplico/core/tools";
 import { debounce } from "es-toolkit";
 import {
@@ -12,6 +13,7 @@ import {
 	Box,
 	Circle,
 	Eraser,
+	FlipHorizontal2,
 	Frame,
 	Grid3x3,
 	GripVertical,
@@ -73,6 +75,12 @@ import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
 import { MobileMenuSheet } from "../MobileMenuSheet";
 import { BrushDesignerPanel, BrushSettingsPanel } from "./BrushTools";
+
+/** The tools the "変形" (Transform) group holds. */
+type TransformToolType = Extract<
+	ToolType,
+	"free-transform" | "mesh-deform" | "skew" | "reflect"
+>;
 
 export function Toolbar({
 	className,
@@ -317,8 +325,8 @@ export function Toolbar({
 		return () => document.removeEventListener("pointerdown", handler);
 	}, [shapePanelOpen]);
 
-	// Transform group (mesh-deform + skew), mirrors the shape group. Unlike
-	// shape (one id + sub-type), these are two sibling ToolTypes, so the flyout
+	// Transform group, mirrors the shape group. Unlike shape (one id +
+	// sub-type), these are sibling ToolTypes, so the flyout
 	// switches currentTool and the group remembers the last-used member.
 	const transformButtonRef = useRef<HTMLButtonElement>(null);
 	const transformPanelRef = useRef<HTMLDivElement>(null);
@@ -327,22 +335,20 @@ export function Toolbar({
 	);
 	const transformLongPressed = useRef(false);
 	const [transformPanelOpen, setTransformPanelOpen] = useState(false);
-	const [lastTransformTool, setLastTransformTool] = useState<
-		"free-transform" | "mesh-deform" | "skew"
-	>("free-transform");
+	const [lastTransformTool, setLastTransformTool] =
+		useState<TransformToolType>("free-transform");
 
 	const isTransformTool =
 		snap.currentTool === "free-transform" ||
 		snap.currentTool === "mesh-deform" ||
-		snap.currentTool === "skew";
+		snap.currentTool === "skew" ||
+		snap.currentTool === "reflect";
 
 	// Track group membership changed outside the flyout too (keyboard cycle),
 	// so the group button's icon and re-entry target follow the active tool.
 	useEffect(() => {
 		if (isTransformTool) {
-			setLastTransformTool(
-				snap.currentTool as "free-transform" | "mesh-deform" | "skew",
-			);
+			setLastTransformTool(snap.currentTool as TransformToolType);
 		}
 	}, [isTransformTool, snap.currentTool]);
 
@@ -370,7 +376,7 @@ export function Toolbar({
 	});
 
 	const handleTransformToolSelect = useEventCallback(
-		(type: "free-transform" | "mesh-deform" | "skew") => {
+		(type: TransformToolType) => {
 			setLastTransformTool(type);
 			tools.setCurrentTool(type);
 			setTransformPanelOpen(false);
@@ -606,6 +612,8 @@ export function Toolbar({
 							>
 								{lastTransformTool === "skew" ? (
 									<Italic size={16} />
+								) : lastTransformTool === "reflect" ? (
+									<FlipHorizontal2 size={16} />
 								) : lastTransformTool === "mesh-deform" ? (
 									<Grid3x3 size={16} />
 								) : (
@@ -981,20 +989,20 @@ function getShapeLabel(
 	}
 }
 
-/** Flyout for the "変形" (Transform) group: pick mesh-deform or skew. */
+/** Flyout for the "変形" (Transform) group: pick one of its tools. */
 function TransformSettingsPanel({
 	tooltipSide,
 	onSelect,
 }: {
 	tooltipSide: "left" | "right";
-	onSelect: (type: "free-transform" | "mesh-deform" | "skew") => void;
+	onSelect: (type: TransformToolType) => void;
 }) {
 	const t = useTranslation();
 	const { tools } = usePaplico();
 	const snap = useSnapshot(tools.state);
 
 	const options: Array<{
-		type: "free-transform" | "mesh-deform" | "skew";
+		type: TransformToolType;
 		icon: typeof Square;
 		label: string;
 	}> = [
@@ -1005,6 +1013,11 @@ function TransformSettingsPanel({
 		},
 		{ type: "mesh-deform", icon: Grid3x3, label: t("toolbar.meshDeformTool") },
 		{ type: "skew", icon: Italic, label: t("toolbar.skewTool") },
+		{
+			type: "reflect",
+			icon: FlipHorizontal2,
+			label: t("toolbar.reflectTool"),
+		},
 	];
 
 	return (

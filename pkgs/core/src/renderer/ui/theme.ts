@@ -81,6 +81,8 @@ export const UI_THEME = {
 	dash: {
 		/** Selection bounding box of container-like elements (mesh warp) */
 		selectionBounds: { length: 4, gap: 3 },
+		/** Dotted mirror axis of the reflect tool */
+		reflectAxis: { length: 2, gap: 4 },
 	},
 	colors: {
 		// --- Shared ---

@@ -237,6 +237,7 @@ const TOOL_TYPES: ReadonlySet<string> = new Set(
 		"mesh-deform": true,
 		skew: true,
 		"free-transform": true,
+		reflect: true,
 		"bucket-fill": true,
 		"stroke-width-edit": true,
 		eyedropper: true,

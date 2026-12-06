@@ -29,6 +29,7 @@ import type {
 	FontSource,
 	Layer,
 	Path,
+	Point,
 	Scene3DCamera,
 	Scene3DDef,
 	Scene3DNode,
@@ -92,6 +93,8 @@ export type ToolContextOptions = {
 		newBounds: BoundingBox,
 		flip?: AxisFlip,
 	) => void;
+	/** Mirror across the world line through `origin` at `angle` radians. */
+	elementsReflect: (elementIds: string[], origin: Point, angle: number) => void;
 	elementsRotate: (
 		elementIds: string[],
 		angleDeg: number,

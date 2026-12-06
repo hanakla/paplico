@@ -70,6 +70,7 @@ export const defaultShortcutCommands = {
 	"paplico.tool.meshDeform": "paplico.tool.meshDeform",
 	"paplico.tool.skew": "paplico.tool.skew",
 	"paplico.tool.freeTransform": "paplico.tool.freeTransform",
+	"paplico.tool.reflect": "paplico.tool.reflect",
 	"paplico.tool.transformCycle": "paplico.tool.transformCycle",
 	"paplico.toggleColorTarget": "paplico.toggleColorTarget",
 	"paplico.swapColors": "paplico.swapColors",

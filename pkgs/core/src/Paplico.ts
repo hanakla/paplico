@@ -144,6 +144,7 @@ import { MeshDeformTool } from "./tools/MeshDeformTool";
 import { PathEditTool } from "./tools/PathEditTool";
 import { PathTool } from "./tools/PathTool";
 import { type PenStrokeRecord, PenTool } from "./tools/PenTool";
+import { ReflectTool } from "./tools/ReflectTool";
 import { createSelectionUIData } from "./tools/resizeHandleHelper";
 import { Scene3DController } from "./tools/Scene3DController";
 import { Scene3DTool } from "./tools/Scene3DTool";
@@ -860,6 +861,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.updateToolState({ currentTool: "free-transform" });
 			return true;
 		});
+		s.registerCommand(Cmds["paplico.tool.reflect"], "Tools", () => {
+			this.updateToolState({ currentTool: "reflect" });
+			return true;
+		});
 		// Cycle through the transform group (shape-tool style repeated presses):
 		// entering from any other tool starts at the group default. mesh-deform
 		// needs a selection (it bounces to select otherwise), so it is skipped
@@ -867,8 +872,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		s.registerCommand(Cmds["paplico.tool.transformCycle"], "Tools", () => {
 			const cycle: ToolType[] =
 				this.rendererStore.selectedElementIds.length > 0
-					? ["free-transform", "mesh-deform", "skew"]
-					: ["free-transform", "skew"];
+					? ["free-transform", "mesh-deform", "skew", "reflect"]
+					: ["free-transform", "skew", "reflect"];
 			const index = cycle.indexOf(this.toolSettings.currentTool);
 			this.updateToolState({
 				currentTool:
@@ -3060,6 +3065,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			elementsResize: (ids, frame, newBounds, flip) => {
 				this.commands.resizeElements(ids, frame, newBounds, flip);
 			},
+			elementsReflect: (ids, origin, angle) => {
+				this.commands.reflectElements(ids, origin, angle);
+			},
 			elementsRotate: (ids, angleDeg, cx, cy) => {
 				this.commands.rotateElements(ids, angleDeg, cx, cy);
 			},
@@ -4097,6 +4105,13 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
 
 			this.tool = new FreeTransformTool(this.toolContext);
+		} else if (toolType === "reflect") {
+			if (!this.rendererStore.currentLayerId) {
+				this.tools.setCurrentTool("select");
+				return;
+			}
+			// Reflect activates without a selection; clicking an object selects it.
+			this.tool = new ReflectTool(this.toolContext);
 		} else if (toolType === "bucket-fill") {
 			this.tool = new BucketFillTool(this.toolContext, {
 				gapClosing: this.toolSettings.bucketFillGapClosing,

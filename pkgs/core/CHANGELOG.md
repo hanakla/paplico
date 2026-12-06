@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Tools**
+  - A reflect tool mirrors the selection across an axis aimed by a drag from a reference point, which a click places. Shift holds the axis to 45° steps.
+- **Document**
+  - `commands.reflectElements` mirrors elements across a world line through a given point at a given angle.
+
 ### Changed
 
 - **Breaking API changes**

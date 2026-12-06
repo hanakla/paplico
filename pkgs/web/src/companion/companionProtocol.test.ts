@@ -481,6 +481,7 @@ const TOOL_TYPES_UNDER_TEST = Object.keys({
 	"mesh-deform": true,
 	skew: true,
 	"free-transform": true,
+	reflect: true,
 	"bucket-fill": true,
 	"stroke-width-edit": true,
 	eyedropper: true,

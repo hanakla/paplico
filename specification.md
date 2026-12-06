@@ -898,9 +898,9 @@ interface Tool {
 - timeStamp
 - `coalesced`：`getCoalescedEvents()` のサンプル列。古い順に入る。
 
-**ツール一覧：16種**
+**ツール一覧：17種**
 
-> `pen` / `path` / `path-edit` / `select` / `eraser` / `shape` / `text` / `gradient` / `mesh-deform` / `free-transform` / `skew` / `artboard` / `bucket-fill` / `eyedropper` / `stroke-width-edit` / `scene3d`
+> `pen` / `path` / `path-edit` / `select` / `eraser` / `shape` / `text` / `gradient` / `mesh-deform` / `free-transform` / `skew` / `reflect` / `artboard` / `bucket-fill` / `eyedropper` / `stroke-width-edit` / `scene3d`
 
 ツールは、エンジンを直接参照しない。操作は、すべて `ToolContext` を通す。`ToolContext` は、ツールがエンジンに頼むことをコールバックとしてまとめたものである。対象は、ドキュメントの変更、選択、ヒットテスト、スナップ、オーバーレイ、テキスト編集、ビューポートなどである。
 
@@ -1003,9 +1003,9 @@ input knot は、入力中のプレビューのために足すアンカーであ
 | `M` | シェイプ。押すたびに、矩形、三角形、楕円、直線、星、渦巻きの順に切り替わる。ほかのツールから切り替えたときは、矩形から始まる。 |
 | `L` | 楕円シェイプ |
 | `Shift+W` | 線幅編集 |
-| `D` | 変形ツールを順に切り替える。順番は free-transform、mesh-deform、skew である。選択がないときは、mesh-deform を飛ばす。 |
+| `D` | 変形ツールを順に切り替える。順番は free-transform、mesh-deform、skew、reflect である。選択がないときは、mesh-deform を飛ばす。 |
 
-`paplico.tool.shapeRect`、`paplico.tool.freeTransform`、`paplico.tool.meshDeform`、`paplico.tool.skew` は、コマンドとして登録してある。ただし既定のキーは持たない。
+`paplico.tool.shapeRect`、`paplico.tool.freeTransform`、`paplico.tool.meshDeform`、`paplico.tool.skew`、`paplico.tool.reflect` は、コマンドとして登録してある。ただし既定のキーは持たない。
 
 **グローバル**
 

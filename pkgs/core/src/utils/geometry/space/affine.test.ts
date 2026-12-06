@@ -7,6 +7,7 @@ import {
 	applyAffineToPoint,
 	composeAffine,
 	elementTransformToAffine,
+	reflectionAffine,
 	transformBetween,
 } from "./affine";
 import { applyTransformToPoint } from "./coordinates";
@@ -70,5 +71,34 @@ describe("transformBetween", () => {
 			expect(carried.x).toBeCloseTo(previewed.x, 9);
 			expect(carried.y).toBeCloseTo(previewed.y, 9);
 		}
+	});
+});
+
+describe("reflectionAffine", () => {
+	it("should mirror left and right across a vertical line", () => {
+		const m = reflectionAffine({ x: 10, y: 4 }, Math.PI / 2);
+		const p = applyAffineToPoint(m, { x: 15, y: 3 });
+		expect(p.x).toBeCloseTo(5);
+		expect(p.y).toBeCloseTo(3);
+	});
+
+	it("should swap the axes across a 45 degree line", () => {
+		const m = reflectionAffine({ x: 0, y: 0 }, Math.PI / 4);
+		const p = applyAffineToPoint(m, { x: 1, y: 0 });
+		expect(p.x).toBeCloseTo(0);
+		expect(p.y).toBeCloseTo(1);
+	});
+
+	it("should keep points on the line in place", () => {
+		const origin = { x: -3, y: 7 };
+		const angle = 0.4;
+		const m = reflectionAffine(origin, angle);
+		const onLine = {
+			x: origin.x + 20 * Math.cos(angle),
+			y: origin.y + 20 * Math.sin(angle),
+		};
+		const p = applyAffineToPoint(m, onLine);
+		expect(p.x).toBeCloseTo(onLine.x);
+		expect(p.y).toBeCloseTo(onLine.y);
 	});
 });
