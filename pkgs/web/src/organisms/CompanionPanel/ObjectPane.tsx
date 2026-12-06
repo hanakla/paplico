@@ -7,6 +7,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { BlendMode, CompositionMode, Filter } from "@paplico/core/schema";
 import {
+	Bookmark,
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
@@ -15,10 +16,11 @@ import {
 	Trash2,
 } from "lucide-react";
 import { memo, useState } from "react";
-import type {
-	CompanionCommand,
-	CompanionFilter,
-	CompanionState,
+import {
+	type CompanionAppearance,
+	type CompanionCommand,
+	type CompanionState,
+	isCompanionPresetRef,
 } from "@/companion/companionProtocol";
 import { Drawer } from "@/components/Drawer";
 import { SimpleSelect } from "@/components/SimpleSelect";
@@ -167,10 +169,10 @@ export const ObjectPane = memo(function ObjectPane({
 							strategy={verticalListSortingStrategy}
 						>
 							<ul className="flex flex-col gap-2">
-								{displayedFilters.map((filter, index) => (
-									<FilterRow
-										key={filter.uid}
-										filter={filter}
+								{displayedFilters.map((entry, index) => (
+									<AppearanceRow
+										key={entry.uid}
+										entry={entry}
 										displayIndex={index}
 										displayCount={displayedFilters.length}
 										onCommand={onCommand}
@@ -211,13 +213,17 @@ export const ObjectPane = memo(function ObjectPane({
 	);
 });
 
-const FilterRow = memo(function FilterRow({
-	filter,
+/**
+ * One row of the stack. A preset ref gets the same switch, removal and moves as
+ * a filter, but no controls: its filters belong to the preset, not the object.
+ */
+const AppearanceRow = memo(function AppearanceRow({
+	entry,
 	displayIndex,
 	displayCount,
 	onCommand,
 }: {
-	filter: CompanionFilter;
+	entry: CompanionAppearance;
 	displayIndex: number;
 	displayCount: number;
 	onCommand: (command: CompanionCommand) => void;
@@ -231,7 +237,7 @@ const FilterRow = memo(function FilterRow({
 		transform,
 		transition,
 		isDragging,
-	} = useSortable({ id: filter.uid });
+	} = useSortable({ id: entry.uid });
 
 	const canMoveUp = displayIndex > 0;
 	const canMoveDown = displayIndex < displayCount - 1;
@@ -241,11 +247,11 @@ const FilterRow = memo(function FilterRow({
 	});
 
 	const handleEnabledChange = useEventCallback((enabled: boolean) => {
-		onCommand({ type: "updateFilter", filterUid: filter.uid, enabled });
+		onCommand({ type: "updateFilter", filterUid: entry.uid, enabled });
 	});
 
 	const handleRemove = useEventCallback(() => {
-		onCommand({ type: "removeFilter", filterUid: filter.uid });
+		onCommand({ type: "removeFilter", filterUid: entry.uid });
 	});
 
 	// Display index → array index: the list is drawn last-applied first, so a
@@ -256,7 +262,7 @@ const FilterRow = memo(function FilterRow({
 	const handleMoveUp = useEventCallback(() => {
 		onCommand({
 			type: "moveFilter",
-			filterUid: filter.uid,
+			filterUid: entry.uid,
 			toIndex: arrayIndex + 1,
 		});
 	});
@@ -264,23 +270,22 @@ const FilterRow = memo(function FilterRow({
 	const handleMoveDown = useEventCallback(() => {
 		onCommand({
 			type: "moveFilter",
-			filterUid: filter.uid,
+			filterUid: entry.uid,
 			toIndex: arrayIndex - 1,
 		});
 	});
 
 	const handleParamsUpdate = useEventCallback(
 		(params: Record<string, unknown>) => {
-			onCommand({ type: "updateFilter", filterUid: filter.uid, params });
+			onCommand({ type: "updateFilter", filterUid: entry.uid, params });
 		},
 	);
 
-	const nameKey = getFilterNameKey(filter.processor);
-
+	const presetRef = isCompanionPresetRef(entry) ? entry : null;
 	// The controls read the host's own filter shape, and paramData crossed the
 	// wire whole precisely so it still is one. Only its static type was widened
 	// on the way, because the protocol cannot name every processor's params.
-	const schemaFilter = filter as unknown as Filter;
+	const schemaFilter = presetRef ? null : (entry as unknown as Filter);
 
 	return (
 		<li
@@ -310,14 +315,20 @@ const FilterRow = memo(function FilterRow({
 					className="flex-1 min-w-0 min-h-11 flex items-center gap-2 px-3 text-sm text-left"
 				>
 					{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-					<span className="truncate">
-						{nameKey ? t(nameKey) : filter.processor}
+					{presetRef && <Bookmark size={16} className="shrink-0 text-accent" />}
+					<span
+						className={twm(
+							"truncate",
+							presetRef?.name === null && "text-muted-foreground",
+						)}
+					>
+						{getAppearanceName(entry, t)}
 					</span>
 				</button>
 				<div className="size-11 flex items-center justify-center shrink-0">
 					<Switch
 						aria-label={t("companion.toggleAppearance")}
-						checked={filter.enabled}
+						checked={entry.enabled}
 						onCheckedChange={handleEnabledChange}
 					/>
 				</div>
@@ -354,11 +365,11 @@ const FilterRow = memo(function FilterRow({
 				</div>
 			)}
 
-			{expanded && (
+			{expanded && schemaFilter && (
 				<div
 					className={twm(
 						"px-3 pb-3 space-y-2 overflow-x-auto",
-						!filter.enabled && "opacity-50",
+						!entry.enabled && "opacity-50",
 					)}
 				>
 					<FilterEffectControls
@@ -370,6 +381,19 @@ const FilterRow = memo(function FilterRow({
 		</li>
 	);
 });
+
+/** The label the host's appearance panel gives the same row. */
+function getAppearanceName(
+	entry: CompanionAppearance,
+	t: ReturnType<typeof useTranslation>,
+): string {
+	if (isCompanionPresetRef(entry)) {
+		return entry.name ?? t("filterPanel.presetMissing");
+	}
+
+	const nameKey = getFilterNameKey(entry.processor);
+	return nameKey ? t(nameKey) : entry.processor;
+}
 
 /** The same processor→name mapping the host's filter panel labels its rows
  *  with; null for a processor this build has no name for. */

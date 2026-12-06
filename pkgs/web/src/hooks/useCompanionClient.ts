@@ -1,10 +1,12 @@
 import { throttle } from "es-toolkit";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CompanionChannel } from "@/companion/CompanionChannel";
-import type {
-	CompanionCommand,
-	CompanionFilter,
-	CompanionState,
+import {
+	type CompanionAppearance,
+	type CompanionCommand,
+	type CompanionFilter,
+	type CompanionState,
+	isCompanionPresetRef,
 } from "@/companion/companionProtocol";
 import { useEventCallback } from "@/utils/hooks";
 
@@ -316,15 +318,19 @@ function applyLocally(
 		case "addFilter":
 			return state;
 		case "updateFilter":
-			return patchFilter(state, command.filterUid, (filter) => ({
-				...filter,
-				...(command.enabled !== undefined
-					? { enabled: command.enabled }
-					: null),
-				paramData: command.params
-					? mergeParams(filter.paramData, command.params)
-					: filter.paramData,
-			}));
+			return patchFilter(state, command.filterUid, (entry) => {
+				const enabled = command.enabled ?? entry.enabled;
+				// A preset ref has no params of its own; only its switch moves.
+				if (isCompanionPresetRef(entry)) return { ...entry, enabled };
+
+				return {
+					...entry,
+					enabled,
+					paramData: command.params
+						? mergeParams(entry.paramData, command.params)
+						: entry.paramData,
+				};
+			});
 		case "removeFilter":
 			if (!state.selection) return state;
 			return {
@@ -439,7 +445,7 @@ function patchElement(
 function patchFilter(
 	state: CompanionState,
 	filterUid: string,
-	patch: (filter: CompanionFilter) => CompanionFilter,
+	patch: (entry: CompanionAppearance) => CompanionAppearance,
 ): CompanionState {
 	if (!state.selection) return state;
 	return {

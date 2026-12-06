@@ -368,6 +368,74 @@ describe("companionProtocol", () => {
 				message,
 			);
 		});
+
+		it("should accept a state whose selection carries a preset ref", () => {
+			const message: CompanionMessage = {
+				type: "state",
+				state: {
+					...SAMPLE_STATE,
+					selection: {
+						count: 1,
+						opacity: 1,
+						blendMode: "normal",
+						compositionMode: "normal",
+						filters: [
+							{
+								type: "preset",
+								uid: "ref-1",
+								name: "Shadow",
+								enabled: false,
+							},
+							{
+								type: "preset",
+								uid: "ref-2",
+								name: null,
+								enabled: true,
+							},
+						],
+					},
+				},
+			};
+
+			expect(decodeCompanionMessage(encodeCompanionMessage(message))).toEqual(
+				message,
+			);
+		});
+
+		// The panel draws a row as a preset ref by its type alone. A filter that
+		// claims that type and is let through would be drawn from fields it lacks.
+		it("should reject a filter that names itself a preset ref", () => {
+			const payload = {
+				type: "state",
+				state: {
+					...SAMPLE_STATE,
+					selection: {
+						count: 1,
+						opacity: 1,
+						blendMode: "normal",
+						compositionMode: "normal",
+						filters: [
+							{
+								type: "preset",
+								uid: "filter-1",
+								processor: "fill",
+								enabled: true,
+								opacity: 1,
+								blendMode: "normal",
+								paramData: {},
+								name: { not: "a string" },
+							},
+						],
+					},
+				},
+			};
+
+			expect(
+				decodeCompanionMessage(
+					new TextEncoder().encode(JSON.stringify(payload)),
+				),
+			).toBe(null);
+		});
 	});
 
 	describe("every tool the host can be on", () => {

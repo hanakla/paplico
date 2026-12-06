@@ -55,8 +55,13 @@ type CompanionSelection = {
 	opacity: number;
 	blendMode: BlendMode;
 	compositionMode: CompositionMode;
-	filters: CompanionFilter[];
+	/** The object's own stack in the order it is applied, preset refs included,
+	 *  so a position here is a position in the object's filters. */
+	filters: CompanionAppearance[];
 };
+
+/** One row of the stack: a filter or a preset ref. */
+export type CompanionAppearance = CompanionFilter | CompanionPresetRef;
 
 /**
  * A filter on the selected object, as far as a remote needs it.
@@ -73,6 +78,18 @@ export type CompanionFilter = {
 	opacity: number;
 	blendMode: BlendMode;
 	paramData: Record<string, unknown>;
+};
+
+/**
+ * A preset ref on the selected object. Carries the preset's name because the
+ * preset lives in the document, which the remote does not hold.
+ */
+type CompanionPresetRef = {
+	type: "preset";
+	uid: string;
+	/** Null when the document no longer has the preset. */
+	name: string | null;
+	enabled: boolean;
 };
 
 type CompanionLanguage = "ja" | "en";
@@ -143,10 +160,8 @@ export type CompanionCommand =
 	 * distance from where it was picked up.
 	 *
 	 * toIndex is a position in `CompanionSelection.filters` — the order the
-	 * filters are applied in, with preset refs left out — not the reversed order
-	 * a panel displays and NOT an index into the element's own filters. The
-	 * panel that reverses for display converts before sending, and the host maps
-	 * the position back to the element's filters before reordering.
+	 * filters are applied in — not the reversed order a panel displays. The
+	 * panel that reverses for display converts before sending.
 	 */
 	| { type: "moveFilter"; filterUid: string; toIndex: number }
 	/**
@@ -393,7 +408,26 @@ function isCompanionSelection(value: unknown): value is CompanionSelection {
 		typeof value.compositionMode === "string" &&
 		COMPOSITION_MODES.has(value.compositionMode) &&
 		Array.isArray(value.filters) &&
-		value.filters.every(isCompanionFilter)
+		// Split on `type` alone, the same test the panel draws rows by, so an
+		// entry that names itself a preset ref is never let through as a filter.
+		value.filters.every((entry) =>
+			isRecord(entry) && entry.type === "preset"
+				? isCompanionPresetRef(entry)
+				: isCompanionFilter(entry),
+		)
+	);
+}
+
+/** Tells a preset ref row from a filter row, on the wire and in the panel. */
+export function isCompanionPresetRef(
+	value: unknown,
+): value is CompanionPresetRef {
+	return (
+		isRecord(value) &&
+		value.type === "preset" &&
+		typeof value.uid === "string" &&
+		(value.name === null || typeof value.name === "string") &&
+		typeof value.enabled === "boolean"
 	);
 }
 

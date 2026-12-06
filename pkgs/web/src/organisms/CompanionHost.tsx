@@ -8,10 +8,10 @@ import {
 	generateRoomId,
 	generateRoomKey,
 } from "@paplico/core/collaboration";
-import { localAppearances } from "@paplico/core/document";
 import {
 	DEFAULT_COMPOSITION_MODE,
 	type FillColor,
+	isAppearancePresetRef,
 	type StrokeColor,
 } from "@paplico/core/schema";
 import { throttle } from "es-toolkit";
@@ -241,6 +241,7 @@ function useHostState(
 	const toolSnap = useSnapshot(paplico.tools.state);
 	const uiSnap = useSnapshot(paplico.uiState);
 	const selectedElement = useFirstSelectedElement(paplico.uiState);
+	const appearancePresets = uiSnap.document.appearancePresets;
 
 	const selection = useMemo(
 		() =>
@@ -251,27 +252,41 @@ function useHostState(
 						blendMode: selectedElement.blendMode ?? "normal",
 						compositionMode:
 							selectedElement.compositionMode ?? DEFAULT_COMPOSITION_MODE,
-						filters: localAppearances(selectedElement.filters).map(
-							(filter) => ({
-								uid: filter.uid,
-								processor: filter.processor,
-								// Absent means on, which is the host's own reading of it.
-								enabled: filter.enabled !== false,
-								opacity: filter.opacity,
-								blendMode: filter.blendMode,
+						filters: (selectedElement.filters ?? []).map((entry) => {
+							// Absent means on, which is the host's own reading of it.
+							const enabled = entry.enabled !== false;
+
+							if (isAppearancePresetRef(entry)) {
+								return {
+									type: "preset" as const,
+									uid: entry.uid,
+									name:
+										appearancePresets?.find(
+											(preset) => preset.uid === entry.presetUid,
+										)?.name ?? null,
+									enabled,
+								};
+							}
+
+							return {
+								uid: entry.uid,
+								processor: entry.processor,
+								enabled,
+								opacity: entry.opacity,
+								blendMode: entry.blendMode,
 								// ParamData is `{ version, params }` — a record in all but name,
 								// which is why the structural conversion needs spelling out.
 								// The wire carries it whole because only the processor knows
 								// what is inside.
-								paramData: filter.paramData as unknown as Record<
+								paramData: entry.paramData as unknown as Record<
 									string,
 									unknown
 								>,
-							}),
-						),
+							};
+						}),
 					}
 				: null,
-		[selectedElement, uiSnap.selectedElementIds.length],
+		[selectedElement, uiSnap.selectedElementIds.length, appearancePresets],
 	);
 
 	const selectedElementIds = uiSnap.selectedElementIds;
@@ -501,11 +516,13 @@ function useCommandApplier(
 			}
 
 			case "moveFilter": {
-				// The remote was shown the filters without the preset refs.
+				// The remote is shown the whole stack, so the shown list is the
+				// stack itself; mapShownMove still clamps a destination drawn
+				// against an older, longer list.
 				const filters = selectedElementFilters(uiState);
 				const move = mapShownMove(
 					filters,
-					localAppearances(filters),
+					filters,
 					(filter) => filter.uid === command.filterUid,
 					command.toIndex,
 				);
