@@ -48,7 +48,7 @@ function dragEnd(activeId: string, overId: string | null) {
 }
 
 describe("useFilterPanelDragDrop preset drags", () => {
-	it("should insert a document preset ref before the row when dropped above its center", () => {
+	it("should insert a document preset ref after the row in the array when dropped above its center", () => {
 		const { commands, hook } = setup();
 
 		act(() =>
@@ -58,11 +58,11 @@ describe("useFilterPanelDragDrop preset drags", () => {
 
 		expect(commands.insertAppearancePresetRef.mock.calls[0]).toEqual([
 			"ap-1",
-			1,
+			2,
 		]);
 	});
 
-	it("should insert after the row when dropped below its center", () => {
+	it("should insert before the row in the array when dropped below its center", () => {
 		const { commands, hook } = setup();
 
 		act(() =>
@@ -72,7 +72,7 @@ describe("useFilterPanelDragDrop preset drags", () => {
 
 		expect(commands.insertAppearancePresetRef.mock.calls[0]).toEqual([
 			"ap-1",
-			1,
+			0,
 		]);
 	});
 
@@ -91,7 +91,7 @@ describe("useFilterPanelDragDrop preset drags", () => {
 		expect(addLibraryPresetToDocument.mock.calls[0]).toEqual(["lib-1"]);
 		expect(commands.insertAppearancePresetRef.mock.calls[0]).toEqual([
 			"doc-uid",
-			0,
+			1,
 		]);
 	});
 

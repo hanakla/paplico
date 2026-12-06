@@ -18,7 +18,7 @@ import type {
 	StrokeWidthPoint,
 	Viewport,
 } from "../schema";
-import { getFirstStroke } from "../utils/elementQuery";
+import { getTopStroke } from "../utils/elementQuery";
 import {
 	composeStrokeErasure,
 	erasureForBoundary,
@@ -682,7 +682,7 @@ export class StrokeWidthEditTool implements Tool {
 	}
 
 	private getStrokeAppearance(): StrokeAppearance | undefined {
-		return getFirstStroke(this.targetPath?.filters);
+		return getTopStroke(this.targetPath?.filters);
 	}
 
 	private getBrushHalfSize(): number {

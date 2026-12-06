@@ -22,6 +22,7 @@ import type {
 	CompanionCommand,
 	CompanionState,
 } from "@/companion/companionProtocol";
+import { mapShownMove } from "@/companion/mapShownMove";
 import { webOrigin } from "@/configs";
 import { usePaplico, usePaplicoMaybe } from "@/contexts/PaplicoContext";
 import { useFirstSelectedElement } from "@/hooks/paplico/useFirstSelectedElement";
@@ -500,45 +501,28 @@ function useCommandApplier(
 			}
 
 			case "moveFilter": {
-				const fromIndex = findFilterIndex(uiState, command.filterUid);
-				if (fromIndex < 0) break;
-
-				// The remote drew its destination against the list it last saw, which
-				// may have lost filters since. Clamped rather than dropped: the end of
-				// the list is where a drop past the end was aiming.
-				const toIndex = clamp(
+				// The remote was shown the filters without the preset refs.
+				const filters = selectedElementFilters(uiState);
+				const move = mapShownMove(
+					filters,
+					localAppearances(filters),
+					(filter) => filter.uid === command.filterUid,
 					command.toIndex,
-					selectedElementFilters(uiState).length - 1,
 				);
-				if (fromIndex === toIndex) break;
-
-				commands.reorderFilter(fromIndex, toIndex);
+				if (move) commands.reorderFilter(move.fromIndex, move.toIndex);
 				break;
 			}
 
 			case "moveLayer": {
-				// Companion indices count only the layers the remote was shown, and
-				// that list leaves the session's transient layers out. Both ends of
-				// the move are worked out in that space and then mapped back, so a
-				// transient layer between them cannot shift the destination.
-				const visibleLayers = uiState.document.layers.filter(
-					(layer) => layer.transientKind == null,
-				);
-				const fromVisibleIndex = visibleLayers.findIndex(
+				// The remote was shown the layers without the session's transient ones.
+				const { layers } = uiState.document;
+				const move = mapShownMove(
+					layers,
+					layers.filter((layer) => layer.transientKind == null),
 					(layer) => layer.id === command.layerId,
+					command.toIndex,
 				);
-				if (fromVisibleIndex < 0) break;
-
-				const toVisibleIndex = clamp(command.toIndex, visibleLayers.length - 1);
-				if (fromVisibleIndex === toVisibleIndex) break;
-
-				const documentIndexOf = (visibleIndex: number) =>
-					uiState.document.layers.indexOf(visibleLayers[visibleIndex]);
-
-				commands.reorderLayers(
-					documentIndexOf(fromVisibleIndex),
-					documentIndexOf(toVisibleIndex),
-				);
+				if (move) commands.reorderLayers(move.fromIndex, move.toIndex);
 				break;
 			}
 
@@ -567,11 +551,6 @@ function useCommandApplier(
 				break;
 		}
 	});
-}
-
-/** A destination the remote drew against an older list, brought back in range. */
-function clamp(index: number, maxIndex: number): number {
-	return Math.min(Math.max(index, 0), maxIndex);
 }
 
 /**

@@ -22,7 +22,7 @@ import {
 	type StrokeWidthPoint,
 	type Viewport,
 } from "../schema";
-import { getFirstStroke } from "../utils/elementQuery";
+import { getTopStroke } from "../utils/elementQuery";
 import {
 	interpolateStrokeWidths,
 	sliceStrokeWidths,
@@ -862,7 +862,7 @@ function computeErasureAdjustment(
  * distance apart.
  */
 function collectStrokeStamps(path: Path, brushHalfSize: number): StrokeStamps {
-	const settings = getFirstStroke(path.filters)?.paramData.params.brushSettings;
+	const settings = getTopStroke(path.filters)?.paramData.params.brushSettings;
 	if (settings?.engine !== "dab") {
 		return {
 			stamps: collectBandStamps(
@@ -1669,7 +1669,7 @@ function simplifyStrokeWidths(
 
 /** Extract brush half-size from a path's stroke appearance filter. */
 function getBrushHalfSize(path: Path): number {
-	const strokeFilter = getFirstStroke(path.filters);
+	const strokeFilter = getTopStroke(path.filters);
 	const size =
 		readStoredBrushSize(strokeFilter?.paramData.params.brushSettings) ?? 2;
 	return size / 2;

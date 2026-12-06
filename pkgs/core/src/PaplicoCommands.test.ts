@@ -3717,28 +3717,9 @@ describe("PaplicoCommands", () => {
 
 	describe("updateSelectedElementsStrokeColor", () => {
 		it("should keep the existing appearance's opacity, blend mode and sub-filters", () => {
-			const path = createPath("path-1");
-			path.filters = [existingStrokeAppearance()];
-			const layer = createLayer("layer-1", [path.id]);
-			const updateElement = vi.fn();
-
-			const commands = new PaplicoCommands({
-				store: {
-					currentLayerId: layer.id,
-					selectedElementIds: [path.id],
-					editingScopeStack: [],
-					document: { layers: [layer], objects: { [path.id]: path } },
-				} as unknown as RendererState,
-				yjsProvider: {
-					updateElement,
-					transact: vi.fn((fn: () => void) => fn()),
-					isAnimationUndoMode: vi.fn(() => false),
-				} as unknown as YjsProvider,
-				spatial: {
-					isElementLocked: () => false,
-				} as unknown as SpatialIndex,
-				isReadonly: () => false,
-			});
+			const { commands, updateElement } = createSelectedPathCommands([
+				existingStrokeAppearance(),
+			]);
 
 			commands.updateSelectedElementsStrokeColor({
 				type: "solid",
@@ -3755,6 +3736,49 @@ describe("PaplicoCommands", () => {
 				type: "solid",
 				color: toRGBColor({ r: 1, g: 0, b: 0, a: 0.5 }),
 			});
+		});
+
+		it("should recolor the stroke painted last when there are several", () => {
+			const { commands, updateElement } = createSelectedPathCommands([
+				{ ...existingStrokeAppearance(), uid: "stroke-bottom" },
+				{ ...existingStrokeAppearance(), uid: "stroke-top" },
+			]);
+			const red = {
+				type: "solid",
+				color: toRGBColor({ r: 1, g: 0, b: 0, a: 1 }),
+			} as const;
+
+			commands.updateSelectedElementsStrokeColor(red);
+
+			const [bottom, top] = updateElement.mock.calls[0][2]
+				.filters as StrokeAppearance[];
+			expect(top.paramData.params.strokeColor).toEqual(red);
+			expect(bottom.paramData.params.strokeColor).toEqual(
+				existingStrokeAppearance().paramData.params.strokeColor,
+			);
+		});
+	});
+
+	describe("updateSelectedElementsFill", () => {
+		it("should recolor the fill painted last when there are several", () => {
+			const { commands, updateElement } = createSelectedPathCommands([
+				solidFillAppearance("fill-bottom"),
+				solidFillAppearance("fill-top"),
+			]);
+			const red = {
+				type: "solid",
+				color: toRGBColor({ r: 1, g: 0, b: 0, a: 1 }),
+			} as const;
+
+			commands.updateSelectedElementsFill(red);
+
+			const [bottom, top] = updateElement.mock.calls[0][2]
+				.filters as FillAppearance[];
+			expect(top.uid).toBe("fill-top");
+			expect(top.paramData.params.fill).toEqual(red);
+			expect(bottom.paramData.params.fill).toEqual(
+				solidFillAppearance("fill-bottom").paramData.params.fill,
+			);
 		});
 	});
 
@@ -3992,6 +4016,48 @@ describe("PaplicoCommands.removeUnusedFiles", () => {
 		expect(provider.canUndo()).toBe(true);
 	});
 });
+
+function solidFillAppearance(uid: string): FillAppearance {
+	return {
+		uid,
+		processor: "fill",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				fill: { type: "solid", color: toRGBColor({ r: 0, g: 0, b: 1, a: 1 }) },
+			},
+		},
+	};
+}
+
+/** Commands with one path selected, carrying `filters`, on an unlocked layer. */
+function createSelectedPathCommands(filters: Filter[]) {
+	const path = createPath("path-1");
+	path.filters = filters;
+	const layer = createLayer("layer-1", [path.id]);
+	const updateElement = vi.fn();
+
+	const commands = new PaplicoCommands({
+		store: {
+			currentLayerId: layer.id,
+			selectedElementIds: [path.id],
+			editingScopeStack: [],
+			document: { layers: [layer], objects: { [path.id]: path } },
+		} as unknown as RendererState,
+		yjsProvider: {
+			updateElement,
+			transact: vi.fn((fn: () => void) => fn()),
+			isAnimationUndoMode: vi.fn(() => false),
+		} as unknown as YjsProvider,
+		spatial: {
+			isElementLocked: () => false,
+		} as unknown as SpatialIndex,
+		isReadonly: () => false,
+	});
+	return { commands, updateElement };
+}
 
 function existingStrokeAppearance(): StrokeAppearance {
 	return {

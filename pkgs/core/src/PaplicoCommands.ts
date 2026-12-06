@@ -2402,7 +2402,8 @@ export class PaplicoCommands {
 			if (!element) continue;
 
 			const filters = [...(element.filters ?? [])];
-			const strokeIdx = filters.findIndex(
+			// The stroke the color palette shows, as read by getTopStroke
+			const strokeIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "stroke",
 			);
 
@@ -2457,7 +2458,8 @@ export class PaplicoCommands {
 			if (!element) continue;
 
 			const filters = [...(element.filters ?? [])];
-			const fillIdx = filters.findIndex(
+			// The fill the color palette shows, as read by getTopFill
+			const fillIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "fill",
 			);
 
@@ -2625,10 +2627,10 @@ export class PaplicoCommands {
 			if (!element) continue;
 
 			const filters = [...(element.filters ?? [])];
-			const strokeIdx = filters.findIndex(
+			const strokeIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "stroke",
 			);
-			const fillIdx = filters.findIndex(
+			const fillIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "fill",
 			);
 
@@ -2670,7 +2672,7 @@ export class PaplicoCommands {
 			}
 
 			// Fill → Stroke (recalculate strokeIdx after possible splice)
-			const newStrokeIdx = filters.findIndex(
+			const newStrokeIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "stroke",
 			);
 			if (oldFillColor) {
@@ -2755,7 +2757,7 @@ export class PaplicoCommands {
 			if (!element) continue;
 
 			const filters = [...(element.filters ?? [])];
-			const strokeIdx = filters.findIndex(
+			const strokeIdx = filters.findLastIndex(
 				(f) => !isAppearancePresetRef(f) && f.processor === "stroke",
 			);
 			if (strokeIdx < 0) continue;

@@ -17,22 +17,26 @@ import {
 } from "../schema";
 
 /**
- * Get the first StrokeAppearance from a filters array, or undefined.
+ * The StrokeAppearance painted last, which the appearance panel lists topmost
+ * among the strokes, or undefined. The color palette edits this one.
  * Preset refs are ignored; callers resolve them beforehand when needed.
  */
-export function getFirstStroke(
+export function getTopStroke(
 	filters: readonly FilterEntry[] | undefined,
 ): StrokeAppearance | undefined {
-	return localAppearances(filters).find((f) => f.processor === "stroke") as
+	return localAppearances(filters).findLast((f) => f.processor === "stroke") as
 		| StrokeAppearance
 		| undefined;
 }
 
-/** Get the first FillAppearance from a filters array, or undefined */
-export function getFirstFill(
+/**
+ * The FillAppearance painted last, which the appearance panel lists topmost
+ * among the fills, or undefined. The color palette edits this one.
+ */
+export function getTopFill(
 	filters: readonly FilterEntry[] | undefined,
 ): FillAppearance | undefined {
-	return localAppearances(filters).find((f) => f.processor === "fill") as
+	return localAppearances(filters).findLast((f) => f.processor === "fill") as
 		| FillAppearance
 		| undefined;
 }
@@ -91,8 +95,8 @@ export interface ExtractedAppearance {
 
 /** Extract appearance properties from an element for eyedropper copying */
 export function extractAppearance(element: AnyArtObject): ExtractedAppearance {
-	const strokeAppearance = getFirstStroke(element.filters) ?? null;
-	const fillAppearance = getFirstFill(element.filters) ?? null;
+	const strokeAppearance = getTopStroke(element.filters) ?? null;
+	const fillAppearance = getTopFill(element.filters) ?? null;
 	const allFilters = localAppearances(element.filters).filter(
 		(f) => f.processor !== "content",
 	);

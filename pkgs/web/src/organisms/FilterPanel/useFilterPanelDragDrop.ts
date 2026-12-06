@@ -220,10 +220,12 @@ function presetDropIndex(
 	if (overId === STACK_DROP_ID) return uidToIndex.size;
 	const overIndex = uidToIndex.get(overId);
 	if (overIndex == null) return null;
+	// The stack is drawn last-applied first, so the slot above a row comes
+	// after it in the array and the slot below comes before it.
 	return landedIndicator?.overId === overId &&
 		landedIndicator.position === "after"
-		? overIndex + 1
-		: overIndex;
+		? overIndex
+		: overIndex + 1;
 }
 
 function isPresetDragId(id: string): boolean {

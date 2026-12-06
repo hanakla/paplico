@@ -142,10 +142,11 @@ export type CompanionCommand =
 	 * A destination, not a step: a row dropped after a drag lands an arbitrary
 	 * distance from where it was picked up.
 	 *
-	 * toIndex is a position in the ARRAY the host holds — the order the filters
-	 * are applied in — not the reversed order a panel displays. The panel that
-	 * reverses for display converts before sending, so the two ends never argue
-	 * about which way "up" points.
+	 * toIndex is a position in `CompanionSelection.filters` — the order the
+	 * filters are applied in, with preset refs left out — not the reversed order
+	 * a panel displays and NOT an index into the element's own filters. The
+	 * panel that reverses for display converts before sending, and the host maps
+	 * the position back to the element's filters before reordering.
 	 */
 	| { type: "moveFilter"; filterUid: string; toIndex: number }
 	/**

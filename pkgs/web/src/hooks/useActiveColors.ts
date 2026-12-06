@@ -5,7 +5,7 @@ import {
 	type StrokeColor,
 	type StrokeGradientMode,
 } from "@paplico/core/schema";
-import { getFirstFill, getFirstStroke } from "@paplico/core/utils";
+import { getTopFill, getTopStroke } from "@paplico/core/utils";
 import { isEqual } from "es-toolkit";
 import { useMemo } from "react";
 import { useSnapshot } from "valtio";
@@ -68,9 +68,9 @@ export function useActiveColors(): ActiveColors {
 	} = useMemo(() => {
 		const [first, ...others] = selectedElements;
 		const getFill = (element: AnyArtObject) =>
-			getFirstFill(element.filters)?.paramData.params.fill;
+			getTopFill(element.filters)?.paramData.params.fill;
 		const getStroke = (element: AnyArtObject) =>
-			getFirstStroke(element.filters)?.paramData.params.strokeColor;
+			getTopStroke(element.filters)?.paramData.params.strokeColor;
 		const fill = first
 			? getFill(first)
 			: snap.fillAppearance?.paramData.params.fill;
@@ -141,7 +141,7 @@ export function useActiveColors(): ActiveColors {
 	const handleStrokeGradientModeChange = useEventCallback(
 		(mode: StrokeGradientMode) => {
 			if (selectedElements.length === 0) return;
-			const strokeApp = getFirstStroke(selectedElements[0]?.filters);
+			const strokeApp = getTopStroke(selectedElements[0]?.filters);
 			const sc = strokeApp?.paramData.params.strokeColor as
 				| StrokeColor
 				| undefined;

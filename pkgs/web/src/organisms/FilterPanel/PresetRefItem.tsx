@@ -155,7 +155,7 @@ export const PresetRefItem = memo(function PresetRefItem({
 
 					{open && preset && (
 						<div className="pb-1 pl-9 pr-2">
-							{preset.filters.map((filter) => (
+							{preset.filters.toReversed().map((filter) => (
 								<div
 									key={filter.uid}
 									className="flex items-center gap-1.5 py-0.5 type-label text-muted-foreground"

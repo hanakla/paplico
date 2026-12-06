@@ -209,15 +209,15 @@ export function FilterPanel() {
 		return map;
 	}, [filters]);
 
-	// Display in array order (top = first applied)
-	const reversedFilters = useMemo(
-		() => filters.map((f, i) => ({ filter: f, originalIndex: i })),
+	// Topmost-painted first, the same way the layer panel lists elements
+	const displayedFilters = useMemo(
+		() => filters.map((f, i) => ({ filter: f, originalIndex: i })).toReversed(),
 		[filters],
 	);
 
 	const sortableIds = useMemo(
-		() => reversedFilters.map(({ filter }) => filter.uid),
-		[reversedFilters],
+		() => displayedFilters.map(({ filter }) => filter.uid),
+		[displayedFilters],
 	);
 
 	// Lookup: sub-filter uid → { filterIndex, subIndex }
@@ -469,7 +469,7 @@ export function FilterPanel() {
 								items={sortableIds}
 								strategy={verticalListSortingStrategy}
 							>
-								{reversedFilters.map(({ filter, originalIndex }, i) =>
+								{displayedFilters.map(({ filter, originalIndex }, i) =>
 									isAppearancePresetRef(filter) ? (
 										<PresetRefItem
 											key={filter.uid}

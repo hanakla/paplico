@@ -209,6 +209,35 @@ describe("useActiveColors", () => {
 			expect(result.current.hasMixedStrokeColor).toBe(false);
 		});
 
+		it("should return the colors of the fill and stroke painted last when there are several", () => {
+			const bottom = makeElement("bottom", {
+				strokeColor: { type: "solid", color: BLUE },
+				fill: { type: "solid", color: BLUE },
+			});
+			const top = makeElement("top", {
+				strokeColor: { type: "solid", color: RED },
+				fill: { type: "solid", color: RED },
+			});
+			mockStore = createMockStore({
+				selectedElementIds: ["e1"],
+				objects: {
+					e1: {
+						...bottom,
+						id: "e1",
+						filters: [...(bottom.filters ?? []), ...(top.filters ?? [])],
+					},
+				},
+			});
+
+			const { result } = renderHook(() => useActiveColors());
+
+			expect(result.current.currentFill).toEqual({ type: "solid", color: RED });
+			expect(result.current.currentStrokeFill).toEqual({
+				type: "solid",
+				color: RED,
+			});
+		});
+
 		describe("when handleGradientFillChange is called", () => {
 			it("should apply fill to selected elements", () => {
 				mockStore = createMockStore({

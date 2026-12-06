@@ -10,11 +10,10 @@ export {
 	colorKey,
 } from "./color";
 export {
-	getFirstFill,
-	getFirstStroke,
 	getGradientFills,
 	getGradientTargetFill,
-	getStrokeWidth,
+	getTopFill,
+	getTopStroke,
 } from "./elementQuery";
 export { createBrushTextureFile } from "./embeddedFile";
 export { Emitter } from "./emitter";

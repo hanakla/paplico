@@ -1,5 +1,6 @@
 import {
 	mergeBrushStroking,
+	readStoredBrushSize,
 	readStoredBrushStroking,
 	withStoredBrushSize,
 } from "@paplico/core/brush";
@@ -10,7 +11,7 @@ import type {
 	Path,
 	TextElement,
 } from "@paplico/core/schema";
-import { getFirstStroke, getStrokeWidth } from "@paplico/core/utils";
+import { getTopStroke } from "@paplico/core/utils";
 import {
 	AlignCenter,
 	AlignLeft,
@@ -82,7 +83,7 @@ function StrokeWidthControl({
 		assertNonNull(layerId);
 
 		for (const el of elements) {
-			const stroke = getFirstStroke(el.filters);
+			const stroke = getTopStroke(el.filters);
 			const bs = stroke?.paramData.params.brushSettings;
 			if (!stroke || !bs) continue;
 
@@ -108,7 +109,7 @@ function StrokeWidthControl({
 			assertNonNull(layerId);
 
 			for (const el of elements) {
-				const stroke = getFirstStroke(el.filters);
+				const stroke = getTopStroke(el.filters);
 				const bs = stroke?.paramData.params.brushSettings;
 				if (bs?.engine !== "geometric") continue;
 
@@ -136,12 +137,16 @@ function StrokeWidthControl({
 
 	if (!layerId) return null;
 
-	const resolvedWidth = resolveValue(elements, (el) =>
-		getStrokeWidth(el.filters),
+	const resolvedWidth = resolveValue(
+		elements,
+		(el) =>
+			readStoredBrushSize(
+				getTopStroke(el.filters)?.paramData.params.brushSettings,
+			) ?? 1,
 	);
 	const isMixed = resolvedWidth === MIXED;
 
-	const firstStroke = getFirstStroke(elements[0]?.filters);
+	const firstStroke = getTopStroke(elements[0]?.filters);
 	const normalizedFirst = firstStroke?.paramData.params.brushSettings;
 	const showStroking = normalizedFirst?.engine === "geometric";
 	const stroking =

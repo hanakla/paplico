@@ -6,12 +6,16 @@
 
 - **Breaking API changes**
   - Remove the `paplico.clearSelection` command. Use `paplico.deselectAll` instead.
+  - Rename `getFirstFill` and `getFirstStroke` in `@paplico/core/utils` to `getTopFill` and `getTopStroke`, which return the fill and stroke painted last instead of the first ones in `filters`.
+  - Remove `getStrokeWidth` from `@paplico/core/utils`. Use `readStoredBrushSize(getTopStroke(filters)?.paramData.params.brushSettings)` instead.
 - **Tools**
+  - The eyedropper copies, and the eraser and the stroke-width-edit tool read, the fill and stroke painted last instead of the first ones.
   - The skew tool shears a multi-object selection as one shape around its bounds centre instead of each object around its own centre. `tools.setSkewPivot("each")` shears each object around its own centre.
 - **Elements**
   - A clip group from an imported SVG stacks its clip shape on top of the content instead of under it.
 - **Document**
   - Escape only exits the editing scope instead of also clearing the selection.
+  - The fill and stroke color commands, the color swap and the brush settings update edit the fill and stroke painted last, which the appearance panel lists at the top, instead of the first ones.
 
 ### Fixed
 

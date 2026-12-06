@@ -84,8 +84,8 @@ export const ObjectPane = memo(function ObjectPane({
 		const filters = state.selection?.filters;
 		if (!filters) return;
 
-		// Display index IS the array index here: the list is drawn in array order,
-		// so the position dropped on needs no conversion.
+		// Looked up in the array itself: moving to the dropped row's array index
+		// lands on the same screen slot whichever way the list is drawn.
 		const toIndex = filters.findIndex((filter) => filter.uid === over.id);
 		if (toIndex === -1) return;
 
@@ -101,10 +101,10 @@ export const ObjectPane = memo(function ObjectPane({
 		);
 	}
 
-	// The host's appearance panel draws these in array order — first applied at
-	// the top (FilterPanel/index.tsx, "Display in array order"). A remote that
-	// disagreed with the screen next to it would move the wrong row.
-	const displayedFilters = selection.filters;
+	// selection.filters arrives first-applied first. The host's appearance panel
+	// draws the topmost-painted one first, and a remote that disagreed with the
+	// screen next to it would move the wrong row.
+	const displayedFilters = selection.filters.toReversed();
 
 	return (
 		<div className="flex flex-col gap-4 p-3">
@@ -248,14 +248,16 @@ const FilterRow = memo(function FilterRow({
 		onCommand({ type: "removeFilter", filterUid: filter.uid });
 	});
 
-	// Display index IS the array index: the list is drawn in array order, so a
-	// step up the screen is a step back through the array and a step down is a
-	// step forward.
+	// Display index → array index: the list is drawn last-applied first, so a
+	// step up the screen is a step forward through the array and a step down is
+	// a step back.
+	const arrayIndex = displayCount - 1 - displayIndex;
+
 	const handleMoveUp = useEventCallback(() => {
 		onCommand({
 			type: "moveFilter",
 			filterUid: filter.uid,
-			toIndex: displayIndex - 1,
+			toIndex: arrayIndex + 1,
 		});
 	});
 
@@ -263,7 +265,7 @@ const FilterRow = memo(function FilterRow({
 		onCommand({
 			type: "moveFilter",
 			filterUid: filter.uid,
-			toIndex: displayIndex + 1,
+			toIndex: arrayIndex - 1,
 		});
 	});
 

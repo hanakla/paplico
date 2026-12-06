@@ -1,5 +1,5 @@
 import type { AnyArtObject } from "@paplico/core/schema";
-import { getFirstFill, getFirstStroke } from "@paplico/core/utils";
+import { getTopFill, getTopStroke } from "@paplico/core/utils";
 import { useEffect, useRef, useState } from "react";
 import { useSnapshot } from "valtio";
 import { ColorSwatch } from "@/components/ColorSwatch";
@@ -165,14 +165,14 @@ function AppearanceSwatch({ element }: { element: AnyArtObject }) {
 	return (
 		<span className="relative size-5.5 flex-none">
 			<ColorSwatch
-				color={getFirstFill(element.filters)?.paramData.params.fill ?? null}
+				color={getTopFill(element.filters)?.paramData.params.fill ?? null}
 				variant="fill"
 				size={15}
 				className="absolute top-0 left-0 ring-1 ring-border"
 			/>
 			<ColorSwatch
 				color={
-					getFirstStroke(element.filters)?.paramData.params.strokeColor ?? null
+					getTopStroke(element.filters)?.paramData.params.strokeColor ?? null
 				}
 				variant="stroke"
 				size={15}
