@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, FolderTree, List } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { IconButton } from "@/components/IconButton";
 import { Input } from "@/components/Input";
-import { usePaplico } from "@/contexts/PaplicoContext";
+import { usePaplicoMaybe } from "@/contexts/PaplicoContext";
 import { setFilterMenuView, useAppConfig } from "@/hooks/useAppConfig";
 import { type LocalizeKeys, useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
@@ -26,7 +26,9 @@ export const AddFilterSheet = memo(function AddFilterSheet({
 	onAdd: (processor: string, asSubFilter: boolean) => void;
 }) {
 	const t = useTranslation();
-	const paplico = usePaplico();
+	// The companion shows this sheet without an engine. It adds only top-level
+	// filters, which never ask whether a filter works as a sub-filter.
+	const paplico = usePaplicoMaybe();
 	const { filterMenuView } = useAppConfig();
 	const [query, setQuery] = useState("");
 
@@ -84,7 +86,7 @@ export const AddFilterSheet = memo(function AddFilterSheet({
 	const { visibleEntries, matchedEntries } = queryFilterCatalog(
 		isSubFilter,
 		query,
-		(processor) => paplico.isUsableAsSubFilter(processor),
+		(processor) => paplico?.isUsableAsSubFilter(processor) ?? false,
 	);
 
 	const grouped = Object.groupBy(visibleEntries, (e) => e.category);
