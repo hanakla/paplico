@@ -2,13 +2,28 @@
 
 ## [Unreleased]
 
-## 0.14.0
+## [0.15.0] - 2026-12-07
+
+### Added
+
+- **Tools**
+  - The select tool and path-edit tool show a curved rotation arc outside a bounding-box corner while the pointer hovers its rotation zone.
+- **Brushes**
+  - `BrushSettings.bristle` splits a dab brush's stroke into bristle streaks that run along it, `count` across the width. The `bristleContact` brush property sets how many of the bristles reach the canvas, so a pressure curve on it parts the streaks at light pressure.
+
+### Fixed
+
+- **Elements**
+  - Fix guides and perspective guides disappearing when switching tools until the document changes.
+- **Renderer**
+  - Fix multi-subpath UI outlines such as compound paths and text glyphs drawing a stray line between subpaths and leaving a subpath unclosed.
+
+## [0.14.0] - 2026-12-05
 
 ### Added
 
 - **Tools**
   - `Paplico.setVirtualShiftKey` applies the virtual Shift state to every canvas view and keeps it across view reattachments, and `Paplico.virtualShiftKey` reads it.
-  - The select tool and path-edit tool show a curved rotation arc outside a bounding-box corner while the pointer hovers its rotation zone.
 - **Color**
   - Setting `compositionMode: "knockout"` on a `Group` makes its children and their appearances knock out what was drawn before them inside the group, revealing what lies beneath the group.
 - **Document**
@@ -20,12 +35,9 @@
 
 ### Fixed
 
-- **Elements**
-  - Fix guides and perspective guides disappearing when switching tools until the document changes.
 - **Renderer**
   - Fix a knocked-out or blended element with a geometry sub-filter such as `path-offset` being clipped at its un-deformed bounding box.
   - Fix a 0%-opacity fill or stroke on a knocked-out element failing to punch through earlier shapes.
-  - Fix multi-subpath UI outlines such as compound paths and text glyphs drawing a stray line between subpaths and leaving a subpath unclosed.
 
 ## [0.13.0] - 2026-12-02
 
@@ -48,8 +60,6 @@
   - The `scribble` filter replaces a filled shape with a zig-zag hatching across its area, drawn with the shape's fill. On a stroke, it hatches the band the stroke covers and paints it with the stroke's color. It is ported from VectorCraft under the MIT License.
   - The `frost-glass` filter can round the element's edge into a lens. `bevel` sets the width of the rounded edge, `refraction` how far the backdrop bends there, `aberration` how far its colors split, and `highlight` how bright the edge shines.
   - The `frost-glass` filter can sit above the backdrop. `distance` sets how far, and a farther pane shows a wider patch of what lies behind and around it. It applies only when the filter applies to the backdrop.
-- **Brushes**
-  - `BrushSettings.bristle` splits a dab brush's stroke into bristle streaks that run along it, `count` across the width. The `bristleContact` brush property sets how many of the bristles reach the canvas, so a pressure curve on it parts the streaks at light pressure.
 - **Renderer**
   - `Paplico.whenDocumentDrawn()` resolves once the document is drawn on every canvas with the images, text and brush textures it needs, and the GPU has finished.
 - **Text**
