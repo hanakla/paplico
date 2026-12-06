@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AnyArtObject, Filter, Layer } from "../schema";
 import {
+	mockCompoundPath,
+	mockGroup,
+	mockPath,
+} from "../testUtils/mockElements";
+import {
+	filterOutContainerDescendants,
 	findLayerForElement,
 	getStrokeWidth,
 	isEffectivelyLocked,
@@ -95,6 +101,32 @@ describe("isEffectivelyLocked", () => {
 		expect(
 			isEffectivelyLocked("unknown", objects, layers, parentGroupMap),
 		).toBe(false);
+	});
+});
+
+describe("filterOutContainerDescendants", () => {
+	it("should drop a nested descendant of a selected group", () => {
+		const objects: Record<string, AnyArtObject> = {
+			outer: mockGroup("outer", ["inner"]),
+			inner: mockGroup("inner", ["leaf"]),
+			leaf: mockPath("leaf"),
+			other: mockPath("other"),
+		};
+
+		expect(
+			filterOutContainerDescendants(["outer", "leaf", "other"], objects),
+		).toEqual(["outer", "other"]);
+	});
+
+	it("should drop a source of a selected compound path", () => {
+		const objects: Record<string, AnyArtObject> = {
+			compound: mockCompoundPath("compound", ["source"]),
+			source: mockPath("source"),
+		};
+
+		expect(
+			filterOutContainerDescendants(["compound", "source"], objects),
+		).toEqual(["compound"]);
 	});
 });
 

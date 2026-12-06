@@ -25,6 +25,7 @@ import {
 	type TextElement,
 	type Vec3,
 } from "../schema";
+import { mockGroup, mockPath } from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -376,6 +377,67 @@ describe("SelectTool tilted frame", () => {
 		expect(newBounds.maxY).toBeCloseTo(30);
 		expect(flip).toEqual({ x: false, y: false });
 		expect(context.snapElements).not.toHaveBeenCalled();
+	});
+
+	it("resizes a turned group selected with its child through the group's frame", () => {
+		const groupId = "group-1";
+		const childId = "path-1";
+		const layer: Layer = {
+			id: "layer-1",
+			name: "Layer 1",
+			visible: true,
+			locked: false,
+			opacity: 1,
+			blendMode: "normal",
+			elementIds: [groupId],
+		};
+		// The group's 100×60 box turned a quarter about the origin.
+		const frame: SelectionFrame = {
+			bounds: {
+				minX: -50,
+				minY: -30,
+				maxX: 50,
+				maxY: 30,
+				width: 100,
+				height: 60,
+			},
+			matrix: { ...createIdentityTransform(), rotation: Math.PI / 2 },
+			elementId: groupId,
+		};
+		const group = mockGroup(groupId, [childId], frame.matrix);
+		const context = createMockToolContext({
+			getCurrentLayer: () => layer,
+			getSelectedElementIds: () => [groupId, childId],
+			getObjects: () => ({ [groupId]: group, [childId]: mockPath(childId) }),
+			findElementAtPoint: () => group,
+			getElementFrame: (id) => (id === groupId ? frame : null),
+			getWorldGeometryBounds: () => brandWorldBBox(frameWorldBounds(frame)),
+		});
+		const tool = new SelectTool(context);
+		tool.refreshUI();
+
+		// The "e" handle of the group's frame sits at world (0, 50).
+		tool.onPointerDown(
+			ev(400, 250),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(400, 220),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerUp(
+			ev(400, 220),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(context.elementsResize).toHaveBeenCalledTimes(1);
+		expect(context.elementsResize.mock.calls[0][1]).toBe(frame);
 	});
 
 	it("shows the resize cursor along the frame's axis", () => {

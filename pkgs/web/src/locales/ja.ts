@@ -301,6 +301,8 @@ export const ja = {
 		deselectAll: "選択解除",
 		strokeWidthEditWidth: "線幅を編集",
 		strokeWidthEditErasure: "削除率を編集",
+		skewPivotSelection: "選択範囲全体で傾ける",
+		skewPivotEach: "オブジェクトごとに傾ける",
 		adjustColors: "色調補正",
 		createBlend: "ブレンドを作成",
 		releaseBlend: "ブレンドを解除",

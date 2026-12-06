@@ -300,6 +300,8 @@ export const en = {
 		deselectAll: "Deselect All",
 		strokeWidthEditWidth: "Edit Width",
 		strokeWidthEditErasure: "Edit Erasure",
+		skewPivotSelection: "Skew the selection as one",
+		skewPivotEach: "Skew each object",
 		adjustColors: "Adjust Colors",
 		createBlend: "Create Blend",
 		releaseBlend: "Release Blend",

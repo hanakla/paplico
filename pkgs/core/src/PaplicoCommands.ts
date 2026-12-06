@@ -135,7 +135,11 @@ import {
 	collectElementColors,
 	type FilterHandlerLookup,
 } from "./utils/color";
-import { getGradientTargetFill, replaceFillOf } from "./utils/elementQuery";
+import {
+	filterOutContainerDescendants,
+	getGradientTargetFill,
+	replaceFillOf,
+} from "./utils/elementQuery";
 import {
 	calculateElementBounds,
 	calculateLocalElementBounds,
@@ -2955,7 +2959,10 @@ export class PaplicoCommands {
 			elementId: string;
 			updates: Partial<AnyArtObject>;
 		}> = [];
-		for (const elementId of this.filterOutGroupDescendants(elementIds)) {
+		for (const elementId of filterOutContainerDescendants(
+			elementIds,
+			this.ctx.store.document.objects,
+		)) {
 			const element = this.ctx.store.document.objects[elementId];
 			if (!element) continue;
 			updates.push({
@@ -2990,7 +2997,10 @@ export class PaplicoCommands {
 	): void {
 		if (this.cannotMutate()) return;
 
-		const targetIds = this.filterOutGroupDescendants(elementIds);
+		const targetIds = filterOutContainerDescendants(
+			elementIds,
+			this.ctx.store.document.objects,
+		);
 		const inFrame = createResizeAffine(frame.bounds, newBounds, flip);
 		// The map in the world: into the frame's space, resized, and back out.
 		const inWorld = mapWithin(
@@ -3026,26 +3036,6 @@ export class PaplicoCommands {
 			this.ctx.spatial.getWorldGeometryBounds(id),
 		);
 		if (frame) this.resizeElements(elementIds, frame, frame.bounds, flip);
-	}
-
-	/**
-	 * Drop ids that are descendants of selected groups — group transforms
-	 * recurse into children, so keeping both would double-apply the change.
-	 */
-	private filterOutGroupDescendants(elementIds: string[]): string[] {
-		const descendantIds = new Set<string>();
-		const collectDescendants = (groupId: string) => {
-			const el = this.ctx.store.document.objects[groupId];
-			if (el?.type !== "group") return;
-			for (const childId of el.childIds) {
-				descendantIds.add(childId);
-				collectDescendants(childId);
-			}
-		};
-		for (const id of elementIds) {
-			collectDescendants(id);
-		}
-		return elementIds.filter((id) => !descendantIds.has(id));
 	}
 
 	/**
@@ -3257,7 +3247,10 @@ export class PaplicoCommands {
 	): void {
 		if (this.cannotMutate()) return;
 		const targetIds = new Set(
-			this.filterOutGroupDescendants(elements.map((e) => e.elementId)),
+			filterOutContainerDescendants(
+				elements.map((e) => e.elementId),
+				this.ctx.store.document.objects,
+			),
 		);
 		const updates = this.collectElementMoveUpdates(
 			elements.filter(
@@ -3657,7 +3650,10 @@ export class PaplicoCommands {
 	): void {
 		if (this.cannotMutate()) return;
 		const targetIds = new Set(
-			this.filterOutGroupDescendants(elements.map((e) => e.elementId)),
+			filterOutContainerDescendants(
+				elements.map((e) => e.elementId),
+				this.ctx.store.document.objects,
+			),
 		);
 		const targetElements = elements.filter(({ elementId }) =>
 			targetIds.has(elementId),
@@ -3731,7 +3727,10 @@ export class PaplicoCommands {
 		const riding =
 			this.ctx.spatial.findElementsOverlappingArtboard(sourceBounds);
 		const ridingIds = new Set(
-			this.filterOutGroupDescendants(riding.map((e) => e.elementId)),
+			filterOutContainerDescendants(
+				riding.map((e) => e.elementId),
+				this.ctx.store.document.objects,
+			),
 		);
 		// Each layer's own order, so the copies stack like their sources.
 		const idsByLayer = this.ctx.store.document.layers.map((layer) => ({

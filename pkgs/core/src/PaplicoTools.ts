@@ -15,6 +15,7 @@ import {
 	type StrokeColor,
 } from "./schema";
 import type { PathEditMode } from "./tools/PathEditTool";
+import type { SkewPivot } from "./tools/SkewTool";
 import type { StrokeWidthEditTarget } from "./tools/StrokeWidthEditTool";
 import type { Tool } from "./tools/Tool";
 import {
@@ -256,6 +257,10 @@ export class PaplicoTools {
 
 	public setStrokeWidthEditTarget(target: StrokeWidthEditTarget): void {
 		this.store.strokeWidthEditTarget = target;
+	}
+
+	public setSkewPivot(pivot: SkewPivot): void {
+		this.store.skewPivot = pivot;
 	}
 
 	public setSelectSelectionMode(mode: "lasso" | "rectangle"): void {

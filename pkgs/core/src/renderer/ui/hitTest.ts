@@ -115,11 +115,16 @@ function hitTestPrimitive(
 			return Math.hypot(x - prim.cx, y - prim.cy) <= radius + tolerance;
 		}
 		case "rect": {
-			// Distance to the (axis-aligned) rect: 0 inside, else edge distance.
+			// Distance to the rect in its own unrotated frame: 0 inside, else
+			// edge distance.
 			const halfW = resolveSizeDim(prim.width, zoom) / 2;
 			const halfH = resolveSizeDim(prim.height, zoom) / 2;
-			const dx = Math.max(Math.abs(x - prim.cx) - halfW, 0);
-			const dy = Math.max(Math.abs(y - prim.cy) - halfH, 0);
+			const cos = Math.cos(-(prim.rotation ?? 0));
+			const sin = Math.sin(-(prim.rotation ?? 0));
+			const rx = (x - prim.cx) * cos - (y - prim.cy) * sin;
+			const ry = (x - prim.cx) * sin + (y - prim.cy) * cos;
+			const dx = Math.max(Math.abs(rx) - halfW, 0);
+			const dy = Math.max(Math.abs(ry) - halfH, 0);
 			return Math.hypot(dx, dy) <= tolerance;
 		}
 		case "diamond": {

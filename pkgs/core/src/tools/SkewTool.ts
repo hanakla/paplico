@@ -2,22 +2,36 @@ import { deepClone } from "valtio/utils";
 import { buildSkewBarsOverlay } from "../renderer/ui/builders/skewBars";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";
-import type {
-	AnyArtObject,
-	BoundingBox,
-	ElementTransform,
-	Viewport,
-} from "../schema";
+import type { AnyArtObject, ElementTransform, Viewport } from "../schema";
+import { filterOutContainerDescendants } from "../utils/elementQuery";
 import { calculateLocalElementBounds } from "../utils/geometry/elementBounds";
 import {
+	applyWorldAffineToTransform,
+	inverseTransformPoint,
+	inverseTransformVector,
 	keepPointInPlace,
 	screenToWorld,
 } from "../utils/geometry/space/coordinates";
+import {
+	frameCenter,
+	resolveSelectionFrame,
+	type SelectionFrame,
+} from "../utils/geometry/space/selectionFrame";
 import type { PointerEventData, Tool } from "./Tool";
 import type { ToolContext } from "./ToolContext";
 
 /** Screen-space pick radius for click-to-select, converted to world by zoom. */
 const PICK_TOLERANCE_SCREEN_PX = 6;
+
+/**
+ * Where the skew tool shears around: each element's own centre, or the centre
+ * of the whole selection's bounds so the elements shear together as one.
+ */
+export type SkewPivot = "each" | "selection";
+
+interface SkewToolOptions {
+	pivot: SkewPivot;
+}
 
 interface SkewTarget {
 	elementId: string;
@@ -25,6 +39,8 @@ interface SkewTarget {
 	transform: ElementTransform;
 	/** The centre of the element's local bounds, which the shear keeps in place. */
 	center: { x: number; y: number };
+	/** The transform its ancestors place it under, null when there is none. */
+	ancestorTransform: ElementTransform | null;
 }
 
 /**
@@ -33,14 +49,19 @@ interface SkewTarget {
  * shears vertically (`skewY`). It writes `transform.skewX` / `transform.skewY`
  * (radians) directly on each selected element — a selected group shears its
  * children as one — with no geometry rewrite, since skew already flows through
- * the transform math and the renderer.
+ * the transform math and the renderer. With the "selection" pivot a
+ * multi-element selection is sheared in world space around its bounds centre,
+ * so the elements also shift as one sheared whole. A single element always
+ * shears in its own space, like SelectTool handles a single element.
  */
 export class SkewTool implements Tool {
 	public readonly name = "skew";
 
 	private context: ToolContext;
+	private pivot: SkewPivot;
 	private targets: SkewTarget[] = [];
-	private combinedBounds: BoundingBox | null = null;
+	/** The frame the bars sit on and drags are read in, like the selection frame. */
+	private frame: SelectionFrame | null = null;
 	private initialized = false;
 
 	// Session-accumulated skew (radians), folded in on each pointer up so
@@ -55,8 +76,9 @@ export class SkewTool implements Tool {
 	/** Which shear axis the active drag controls: a bar restricts to one. */
 	private dragAxis: "x" | "y" | "free" = "free";
 
-	public constructor(context: ToolContext) {
+	public constructor(context: ToolContext, options: SkewToolOptions) {
 		this.context = context;
+		this.pivot = options.pivot;
 
 		// Stay active even with no selection so the user can click an object
 		// (Shift to multi-select) and skew it without pre-selecting.
@@ -70,20 +92,15 @@ export class SkewTool implements Tool {
 	 * on construction and whenever the selection changes while the tool is active.
 	 */
 	private rebuildTargets(): void {
-		const selectedIds = this.context.getSelectedElementIds();
+		const selectedIds = this.selectedTargetIds();
 		this.targets = [];
-		let minX = Infinity;
-		let minY = Infinity;
-		let maxX = -Infinity;
-		let maxY = -Infinity;
 		// Skew operates on the selected elements' transforms directly (not
 		// flattened leaves): shearing a group's transform shears its children
 		// together.
 		const elementsMap = new Map(Object.entries(this.context.getObjects()));
 		for (const id of selectedIds) {
 			const element = this.context.getElement(id);
-			const bounds = this.context.getBounds(id);
-			if (!element || !bounds) continue;
+			if (!element || !this.context.getBounds(id)) continue;
 			const local = calculateLocalElementBounds(element, elementsMap);
 			this.targets.push({
 				elementId: id,
@@ -92,15 +109,14 @@ export class SkewTool implements Tool {
 					x: (local.minX + local.maxX) / 2,
 					y: (local.minY + local.maxY) / 2,
 				},
+				ancestorTransform: this.context.getAncestorTransform(id),
 			});
-			minX = Math.min(minX, bounds.minX);
-			minY = Math.min(minY, bounds.minY);
-			maxX = Math.max(maxX, bounds.maxX);
-			maxY = Math.max(maxY, bounds.maxY);
 		}
-		this.combinedBounds = this.targets.length
-			? { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
-			: null;
+		this.frame = resolveSelectionFrame(
+			this.targets.map((t) => t.elementId),
+			(id) => this.context.getElementFrame(id),
+			(id) => this.context.getWorldGeometryBounds(id),
+		);
 		this.accumSkewX = 0;
 		this.accumSkewY = 0;
 		this.dragSkewX = 0;
@@ -119,7 +135,7 @@ export class SkewTool implements Tool {
 	 */
 	public refreshUI(): void {
 		if (!this.initialized || this.dragStart) return;
-		const current = this.context.getSelectedElementIds();
+		const current = this.selectedTargetIds();
 		const unchanged =
 			current.length === this.targets.length &&
 			current.every((id, index) => this.targets[index]?.elementId === id);
@@ -128,6 +144,18 @@ export class SkewTool implements Tool {
 			return;
 		}
 		this.rebuildTargets();
+	}
+
+	/** Switching the pivot re-previews an uncommitted skew around the new one. */
+	public setOptions(options: Partial<SkewToolOptions>): void {
+		if (options.pivot == null || options.pivot === this.pivot) return;
+		this.pivot = options.pivot;
+		if (
+			this.accumSkewX + this.dragSkewX !== 0 ||
+			this.accumSkewY + this.dragSkewY !== 0
+		) {
+			this.preview();
+		}
 	}
 
 	public onPointerDown(
@@ -150,10 +178,7 @@ export class SkewTool implements Tool {
 
 		// A press on a shear bar starts an axis-restricted drag.
 		const barHit = this.context.uiHitTest({ x: event.x, y: event.y });
-		if (
-			barHit?.overlayKey === OVERLAY_KEYS.skewHandles &&
-			this.combinedBounds
-		) {
+		if (barHit?.overlayKey === OVERLAY_KEYS.skewHandles && this.frame) {
 			if (
 				!this.targets.some((t) => this.context.isElementLocked(t.elementId))
 			) {
@@ -204,13 +229,7 @@ export class SkewTool implements Tool {
 		}
 
 		// Click on the current selection begins a skew drag (unless it is locked).
-		if (
-			this.combinedBounds &&
-			world.x >= this.combinedBounds.minX &&
-			world.x <= this.combinedBounds.maxX &&
-			world.y >= this.combinedBounds.minY &&
-			world.y <= this.combinedBounds.maxY
-		) {
+		if (this.frame && isInsideFrame(this.frame, world)) {
 			if (
 				!this.targets.some((t) => this.context.isElementLocked(t.elementId))
 			) {
@@ -243,7 +262,7 @@ export class SkewTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		if (!this.initialized || !this.dragStart || !this.combinedBounds) return;
+		if (!this.initialized || !this.dragStart || !this.frame) return;
 
 		const world = screenToWorld(
 			event.x,
@@ -252,8 +271,13 @@ export class SkewTool implements Tool {
 			canvasWidth,
 			canvasHeight,
 		);
-		let dx = world.x - this.dragStart.x;
-		let dy = world.y - this.dragStart.y;
+		// The drag is read along the frame's own axes, so a tilted frame shears
+		// along its tilted edges.
+		let { x: dx, y: dy } = inverseTransformVector(
+			world.x - this.dragStart.x,
+			world.y - this.dragStart.y,
+			this.frame.matrix,
+		);
 		// A bar drag restricts the shear to its own axis; otherwise Shift locks
 		// the shear to the dominant drag axis (skewX- or skewY-only).
 		if (this.dragAxis === "x") {
@@ -267,12 +291,14 @@ export class SkewTool implements Tool {
 				dx = 0;
 			}
 		}
-		// Horizontal drag shears against the selection's half-height, vertical
-		// drag against its half-width; atan yields the shear angle skew* expects.
-		const refX = Math.max(this.combinedBounds.height / 2, 1e-3);
-		const refY = Math.max(this.combinedBounds.width / 2, 1e-3);
+		// Horizontal drag shears against the frame's half-height, vertical drag
+		// against its half-width; atan yields the shear angle skew* expects.
+		const refX = Math.max(this.frame.bounds.height / 2, 1e-3);
+		const refY = Math.max(this.frame.bounds.width / 2, 1e-3);
 		this.dragSkewX = Math.atan(dx / refX);
-		this.dragSkewY = Math.atan(dy / refY);
+		// The vertical bar sits on the left edge, so that edge follows the
+		// pointer; a positive skewY raises the right edge instead.
+		this.dragSkewY = Math.atan(-dy / refY);
 		this.preview();
 		// Slide the dragged bar along its axis so it follows the pointer.
 		this.emitGizmo({
@@ -371,20 +397,23 @@ export class SkewTool implements Tool {
 
 	/** Publish the two capsule shear bars (or clear them with no selection). */
 	private emitGizmo(offset: { x: number; y: number } = { x: 0, y: 0 }): void {
-		if (!this.combinedBounds) {
+		if (!this.frame) {
 			this.context.uiSetOverlay(OVERLAY_KEYS.skewHandles, null);
 			return;
 		}
 		const zoom = this.context.getViewport()?.viewport.zoom ?? 1;
 		this.context.uiSetOverlay(OVERLAY_KEYS.skewHandles, {
 			zIndex: OVERLAY_Z.selection,
-			primitives: buildSkewBarsOverlay(
-				this.combinedBounds,
-				zoom,
-				offset,
-				UI_THEME,
-			),
+			primitives: buildSkewBarsOverlay(this.frame, zoom, offset, UI_THEME),
 		});
+	}
+
+	/** A selected container already shears its descendants, so they are not targets of their own. */
+	private selectedTargetIds(): string[] {
+		return filterOutContainerDescendants(
+			this.context.getSelectedElementIds(),
+			this.context.getObjects(),
+		);
 	}
 
 	private buildUpdates(
@@ -397,6 +426,27 @@ export class SkewTool implements Tool {
 	}> | null {
 		const layerId = this.context.getCurrentLayerId();
 		if (!layerId) return null;
+		const frame = this.targets.length > 1 ? this.frame : null;
+		if (this.pivot === "selection" && frame) {
+			// World shear around the selection's centre: p' = L·(p − c) + c.
+			const tanX = Math.tan(skewX);
+			const tanY = Math.tan(skewY);
+			const { x: cx, y: cy } = frameCenter(frame);
+			const shear = { m00: 1, m01: tanX, m10: tanY, m11: 1 };
+			return this.targets.map((t) => ({
+				elementId: t.elementId,
+				layerId,
+				updates: {
+					transform: applyWorldAffineToTransform(
+						t.transform,
+						t.ancestorTransform,
+						shear,
+						-tanX * cy,
+						-tanY * cx,
+					),
+				} as Partial<AnyArtObject>,
+			}));
+		}
 		return this.targets.map((t) => ({
 			elementId: t.elementId,
 			layerId,
@@ -413,4 +463,14 @@ export class SkewTool implements Tool {
 			} as Partial<AnyArtObject>,
 		}));
 	}
+}
+
+/** Whether a world point falls inside the frame's box. */
+function isInsideFrame(
+	frame: SelectionFrame,
+	world: { x: number; y: number },
+): boolean {
+	const p = inverseTransformPoint(world.x, world.y, frame.matrix);
+	const { minX, minY, maxX, maxY } = frame.bounds;
+	return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
 }

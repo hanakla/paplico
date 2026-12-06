@@ -6,6 +6,8 @@
 
 - **Breaking API changes**
   - Remove the `paplico.clearSelection` command. Use `paplico.deselectAll` instead.
+- **Tools**
+  - The skew tool shears a multi-object selection as one shape around its bounds centre instead of each object around its own centre. `tools.setSkewPivot("each")` shears each object around its own centre.
 - **Elements**
   - A clip group from an imported SVG stacks its clip shape on top of the content instead of under it.
 - **Document**
@@ -22,6 +24,12 @@
   - Fix the selection frame appearing after an edit or an undo in the mesh-deform and stroke-width-edit tools, which hide it.
   - Fix selection handles appearing under tools other than the select tool after a second finger interrupts a touch.
   - Fix the selection outline keeping the pre-transform shape while the skew tool or the free-transform tool previews a transform.
+  - Fix the skew tool shearing an object a second time when it is selected together with a container that holds it.
+  - Fix the skew tool's bars and drag staying on the screen axes while a lone rotated object shears along its own axes. They now follow the object's selection frame.
+  - Fix a vertical drag in the skew tool shearing the shape the opposite way from the pointer. Dragging the vertical bar or dragging vertically on the shape now moves the left side with the pointer.
+  - Fix the selection frame of a rotated container selected together with one of its own objects staying on the screen axes. It now tilts with the container, as when the container is selected alone.
+- **Document**
+  - Fix moving, rotating and resizing a compound path, a blend, a repeat or a mesh together with one of its own objects transforming that object a second time. Moving an artboard and duplicating it also no longer carry such an object twice.
 
 ## [0.15.0] - 2026-12-07
 

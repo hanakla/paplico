@@ -174,6 +174,7 @@ import { PaplicoUI } from "./ui/PaplicoUI";
 import {
 	type ExtractedAppearance,
 	extractAppearance as extractAppearanceFromArtObject,
+	filterOutContainerDescendants,
 	getGradientTargetFill,
 } from "./utils/elementQuery";
 import { Emitter } from "./utils/emitter";
@@ -2185,8 +2186,13 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			}),
 		);
 
+		// A selected container carries its selected descendants, so the frame
+		// is the one the container alone would get.
 		const frame = resolveSelectionFrame(
-			selectedIds,
+			filterOutContainerDescendants(
+				selectedIds,
+				this.rendererStore.document.objects,
+			),
 			(id) => {
 				const frame = this.spatialIndex.getElementFrame(id);
 				const delta = previewDeltas.get(id);
@@ -3894,6 +3900,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						this.tool.setOptions({
 							target: currentSnapshot.strokeWidthEditTarget,
 						});
+					} else if (this.tool instanceof SkewTool) {
+						this.tool.setOptions({ pivot: currentSnapshot.skewPivot });
 					} else if (this.tool instanceof TextTool) {
 						this.tool.setCharTouchMode(currentSnapshot.textCharTouchMode);
 					}
@@ -4074,7 +4082,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			}
 			// Skew activates without a selection: the tool itself lets the user
 			// click an object (Shift to multi-select) and skew it in one gesture.
-			this.tool = new SkewTool(this.toolContext);
+			this.tool = new SkewTool(this.toolContext, {
+				pivot: this.toolSettings.skewPivot,
+			});
 		} else if (toolType === "free-transform") {
 			const currentLayerId = this.rendererStore.currentLayerId;
 			if (!currentLayerId) {

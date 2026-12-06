@@ -78,6 +78,8 @@ export interface RectPrimitive extends PrimBase {
 	height: Dim;
 	/** Corner radius; clamped to half the shorter side. Omitted / 0 = sharp. */
 	cornerRadius?: Dim;
+	/** Rotation around the centre in radians (CCW, world Y-up). */
+	rotation?: number;
 	fill?: FillStyle;
 	stroke?: StrokeStyle;
 }

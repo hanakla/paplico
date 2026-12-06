@@ -36,6 +36,7 @@ import { GradientStopActions } from "./GradientStopActions";
 import { GradientTargetFillActions } from "./GradientTargetFillActions";
 import { MoreActionsMenu } from "./MoreActionsMenu";
 import { Scene3DNodeActions } from "./Scene3DNodeActions";
+import { SkewPivotToggle } from "./SkewPivotToggle";
 import { StrokeWidthEditTargetToggle } from "./StrokeWidthEditTargetToggle";
 import { TextEditActions } from "./TextEditActions";
 import { TextStyleActions } from "./TextStyleActions";
@@ -130,6 +131,14 @@ function ContextActionsOverlayInner({
 		!isTextEditing &&
 		toolSnap.currentTool === "stroke-width-edit" &&
 		hasSingleSelection;
+	// A single element shears in its own space under either pivot, so the
+	// pivot only matters for several.
+	const isSkewToolContext =
+		!isScene3DNodeContext &&
+		!isTextEditing &&
+		toolSnap.currentTool === "skew" &&
+		hasElementSelection &&
+		selectedIds.length > 1;
 	const hasFillOrStrokeInSelection =
 		!isScene3DNodeContext &&
 		selectedElements.some((el) =>
@@ -314,6 +323,12 @@ function ContextActionsOverlayInner({
 			{isStrokeWidthEditToolContext && (
 				<>
 					<StrokeWidthEditTargetToggle />
+					<Separator orientation="vertical" className="mx-0.5 h-5" />
+				</>
+			)}
+			{isSkewToolContext && (
+				<>
+					<SkewPivotToggle />
 					<Separator orientation="vertical" className="mx-0.5 h-5" />
 				</>
 			)}

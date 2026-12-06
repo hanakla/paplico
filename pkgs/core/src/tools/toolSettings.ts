@@ -21,6 +21,7 @@ import {
 } from "../utils/pressureCurve";
 import type { EraserMode } from "./EraserTool";
 import type { PathEditMode } from "./PathEditTool";
+import type { SkewPivot } from "./SkewTool";
 import type { StrokeWidthEditTarget } from "./StrokeWidthEditTool";
 import { createDefaultTextStyle } from "./TextTool";
 
@@ -146,6 +147,8 @@ export interface ToolSettings {
 	pathEditMode: PathEditMode;
 	/** StrokeWidthEdit tool: which per-side profile of the path it edits */
 	strokeWidthEditTarget: StrokeWidthEditTarget;
+	/** Skew tool: shear each element around its own centre or the selection as one */
+	skewPivot: SkewPivot;
 	/** Selection mode for Select tool: lasso or rectangle marquee */
 	selectSelectionMode: "lasso" | "rectangle";
 	/** Selected anchor points in PathEdit tool (for ActionsPanel button enable/disable) */
@@ -225,6 +228,7 @@ export function createToolSettings(): ToolSettings {
 		pathEditSelectionMode: "rectangle",
 		pathEditMode: "edit",
 		strokeWidthEditTarget: "width",
+		skewPivot: "selection",
 		selectSelectionMode: "rectangle",
 		pathEditSelectedAnchors: [],
 		selectStrokeAfterDraw: false,

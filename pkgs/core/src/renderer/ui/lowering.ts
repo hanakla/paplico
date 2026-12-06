@@ -271,19 +271,25 @@ function lowerRect(
 	const h = resolveSizeDim(prim.height, zoom);
 	const r =
 		prim.cornerRadius != null ? resolveSizeDim(prim.cornerRadius, zoom) : 0;
-	// Rounded corners reuse the bezier fill/stroke path (like lowerCircle), so the
-	// rounding is emitted as GPU geometry rather than a separate shader.
-	if (r > 0) {
+	const rotation = prim.rotation ?? 0;
+	// Rounded or rotated rects reuse the bezier fill/stroke path (like
+	// lowerCircle), so the shape is emitted as GPU geometry rather than a
+	// separate shader.
+	if (r > 0 || rotation !== 0) {
+		const segments = createRoundedRectSegments(
+			prim.cx,
+			prim.cy,
+			w / 2,
+			h / 2,
+			Math.min(r, w / 2, h / 2),
+		);
 		lowerBezierPath(
 			{
 				kind: "bezierPath",
-				segments: createRoundedRectSegments(
-					prim.cx,
-					prim.cy,
-					w / 2,
-					h / 2,
-					Math.min(r, w / 2, h / 2),
-				),
+				segments:
+					rotation === 0
+						? segments
+						: rotateSegments(segments, prim.cx, prim.cy, rotation),
 				closed: true,
 				fill: prim.fill,
 				stroke: prim.stroke,
@@ -794,6 +800,27 @@ function createCircleSegments(
 			end: { x: cx + radius, y: cy },
 		},
 	];
+}
+
+/** `segments` turned by `rotation` radians (CCW) around (cx, cy). */
+function rotateSegments(
+	segments: BezierPathPrimitive["segments"],
+	cx: number,
+	cy: number,
+	rotation: number,
+): BezierPathPrimitive["segments"] {
+	const cos = Math.cos(rotation);
+	const sin = Math.sin(rotation);
+	const turn = (p: { x: number; y: number }) => ({
+		x: cx + (p.x - cx) * cos - (p.y - cy) * sin,
+		y: cy + (p.x - cx) * sin + (p.y - cy) * cos,
+	});
+	return segments.map((s) => ({
+		...(s.start && { start: turn(s.start) }),
+		cp1: turn(s.cp1),
+		cp2: turn(s.cp2),
+		end: turn(s.end),
+	}));
 }
 
 /** Rounded-rect outline as cubic-bezier segments (4 straight edges + 4 corner

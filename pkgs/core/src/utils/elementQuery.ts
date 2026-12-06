@@ -7,6 +7,7 @@ import {
 	type FillColor,
 	type Filter,
 	type FilterEntry,
+	getContainerChildIds,
 	isAppearancePresetRef,
 	type Layer,
 	type SolidColor,
@@ -139,6 +140,28 @@ export function getStrokeAlign(
  */
 export function strokeOuterReach(width: number, align: StrokeAlign): number {
 	return align === "outside" ? width : width / 2;
+}
+
+/**
+ * Drop ids that are descendants of other selected containers — a container's
+ * transform reaches its children, so keeping both would double-apply the change.
+ */
+export function filterOutContainerDescendants(
+	elementIds: string[],
+	objects: Record<string, AnyArtObject>,
+): string[] {
+	const descendantIds = new Set<string>();
+	const collectDescendants = (containerId: string) => {
+		const el = objects[containerId];
+		for (const childId of (el && getContainerChildIds(el)) ?? []) {
+			descendantIds.add(childId);
+			collectDescendants(childId);
+		}
+	};
+	for (const id of elementIds) {
+		collectDescendants(id);
+	}
+	return elementIds.filter((id) => !descendantIds.has(id));
 }
 
 /**

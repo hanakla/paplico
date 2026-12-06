@@ -60,6 +60,28 @@ describe("hitTestOverlays", () => {
 		});
 	});
 
+	describe("rotated rect", () => {
+		// The 100×60 rect above turned a quarter turn: 60 wide, 100 tall.
+		const overlays = single({
+			kind: "rect",
+			cx: 0,
+			cy: 0,
+			width: 100,
+			height: 60,
+			rotation: Math.PI / 2,
+			stroke: { color: RED, width: 1.5 },
+			hitId: "r",
+		});
+
+		it("should hit along its turned long side", () => {
+			expect(hit(overlays, screenAt(0, 57.5))?.hitId).toBe("r");
+		});
+
+		it("should miss past its turned short side", () => {
+			expect(hit(overlays, screenAt(57.5, 0))).toBeNull();
+		});
+	});
+
 	describe("diamond", () => {
 		const overlays = single({
 			kind: "diamond",

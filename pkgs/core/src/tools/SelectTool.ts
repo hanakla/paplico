@@ -31,6 +31,7 @@ import {
 	type Vec3,
 	type Viewport,
 } from "../schema";
+import { filterOutContainerDescendants } from "../utils/elementQuery";
 import { calculateRepeatSourceUnion } from "../utils/geometry/elementBounds";
 import {
 	collectSelectionOutlines,
@@ -401,8 +402,10 @@ export class SelectTool implements Tool {
 			return;
 		}
 
+		// A selected container carries its selected descendants, so the frame
+		// is the one the container alone would get.
 		this.selectedFrame = resolveSelectionFrame(
-			selectedIds,
+			filterOutContainerDescendants(selectedIds, this.context.getObjects()),
 			(id) => this.context.getElementFrame(id),
 			(id) => this.context.getWorldGeometryBounds(id),
 		);
