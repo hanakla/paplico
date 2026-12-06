@@ -81,7 +81,7 @@ jobs:
         if: matrix.platform == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libx11-dev libxkbcommon-dev librsvg2-dev patchelf
+          sudo apt-get install -y libgtk-4-dev libgtk-3-dev libx11-dev libxkbcommon-dev librsvg2-dev patchelf
 
       - uses: actions/setup-python@v7
         if: matrix.platform != 'ubuntu-latest'
@@ -107,9 +107,43 @@ jobs:
 
       - run: yarn install --immutable
 
+      # The Tauri 3.0.0-alpha.6 bundler copies the ANGLE libraries from CEF into
+      # the Linux and Windows bundles, but CEF 154 no longer ships them and
+      # newer bundlers no longer copy them. Placeholders let the bundles build.
+      # The Linux bundler runs strip on every .so it copies, so the Linux
+      # placeholders are real, empty shared objects.
+      - name: Add ANGLE placeholders for the bundler
+        if: matrix.platform != 'macos-latest'
+        shell: bash
+        working-directory: pkgs/desktop/src-tauri
+        run: |
+          cargo build --release -p cef-dll-sys
+          if [ "$RUNNER_OS" = Windows ]; then
+            cef_root=$(cygpath -u "$CEF_PATH")
+          else
+            cef_root=$CEF_PATH
+          fi
+          for dir in "$cef_root"/*/cef_*/; do
+            dir=${dir%/}
+            if [ "$RUNNER_OS" = Windows ]; then
+              for lib in libEGL.dll libGLESv2.dll; do
+                [ -e "$dir/$lib" ] || touch "$dir/$lib"
+              done
+            else
+              for lib in libEGL.so libGLESv2.so; do
+                [ -e "$dir/$lib" ] || cc -shared -x c /dev/null -o "$dir/$lib"
+              done
+            fi
+            echo "CEF files in $dir:"
+            ls "$dir"
+          done
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The AppImage bundler's quick-sharun.sh downloads anylinux.c from a path
+          # that no longer exists upstream, so it is pinned to the last revision there.
+          ANYLINUX_LIB_SOURCE: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib/anylinux.c
         with:
           projectPath: pkgs/desktop
           args: ${{ matrix.args && format('{0} ', matrix.args) || '' }}--config '{"build":{"beforeBuildCommand":""}}'
