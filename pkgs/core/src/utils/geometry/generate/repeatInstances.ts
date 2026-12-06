@@ -4,6 +4,7 @@ import {
 	applyAffineToPoint,
 	composeAffine,
 	IDENTITY_AFFINE,
+	reflectionAffine,
 } from "../space/affine";
 
 /**
@@ -160,7 +161,7 @@ function mirrorInstances(
 		sourceCenter.x,
 		sourceCenter.y,
 	);
-	const reflect = reflectionAbout(mirror.axisAngle, px, py);
+	const reflect = reflectionAffine({ x: px, y: py }, mirror.axisAngle);
 	return [rot, composeAffine(reflect, rot)];
 }
 
@@ -179,20 +180,5 @@ function rotationAbout(angle: number, px: number, py: number): Affine2D {
 		d: cos,
 		e: px - cos * px + sin * py,
 		f: py - sin * px - cos * py,
-	};
-}
-
-function reflectionAbout(axisAngle: number, px: number, py: number): Affine2D {
-	// Reflection across a line at `axisAngle` through the origin:
-	// [[cos2θ, sin2θ], [sin2θ, -cos2θ]] (determinant -1), then offset to pivot.
-	const c2 = Math.cos(2 * axisAngle);
-	const s2 = Math.sin(2 * axisAngle);
-	return {
-		a: c2,
-		b: s2,
-		c: s2,
-		d: -c2,
-		e: px - c2 * px - s2 * py,
-		f: py - s2 * px + c2 * py,
 	};
 }

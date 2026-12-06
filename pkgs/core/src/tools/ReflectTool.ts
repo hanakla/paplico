@@ -12,6 +12,7 @@ import {
 	frameCenter,
 	worldSelectionFrame,
 } from "../utils/geometry/space/selectionFrame";
+import { constrainAxis } from "./SelectTool";
 import {
 	dragStartThresholdScreenPx,
 	type PointerEventData,
@@ -21,8 +22,11 @@ import type { ToolContext } from "./ToolContext";
 
 /** Screen-space pick radius for click-to-select, converted to world by zoom. */
 const PICK_TOLERANCE_SCREEN_PX = 6;
-/** Shift holds the axis to multiples of this angle. */
-const SHIFT_SNAP_ANGLE = Math.PI / 4;
+/**
+ * Screen-space radius around the reference point inside which the pointer
+ * aims no axis, since a pixel of travel there swings the axis widely.
+ */
+const AIM_DEAD_ZONE_SCREEN_PX = 4;
 
 interface Press {
 	screen: Point;
@@ -147,12 +151,10 @@ export class ReflectTool implements Tool {
 			canvasWidth,
 			canvasHeight,
 		);
-		// On the reference point itself the pointer aims no axis.
-		if (world.x === origin.x && world.y === origin.y) return;
-		const angle = Math.atan2(world.y - origin.y, world.x - origin.x);
-		this.axisAngle = event.shiftKey
-			? Math.round(angle / SHIFT_SNAP_ANGLE) * SHIFT_SNAP_ANGLE
-			: angle;
+		const offset: [number, number] = [world.x - origin.x, world.y - origin.y];
+		if (Math.hypot(...offset) * viewport.zoom < AIM_DEAD_ZONE_SCREEN_PX) return;
+		const [dx, dy] = event.shiftKey ? constrainAxis(...offset) : offset;
+		this.axisAngle = Math.atan2(dy, dx);
 		this.preview(origin, this.axisAngle);
 		this.emitOverlay();
 	}
@@ -176,6 +178,13 @@ export class ReflectTool implements Tool {
 		}
 		this.context.uiRefreshSelectionUI(false);
 		this.emitOverlay();
+	}
+
+	/** Escape drops a live press, so releasing afterwards mirrors nothing. */
+	public onKeyDown(event: KeyboardEvent): boolean {
+		if (event.code !== "Escape" || !this.press) return false;
+		this.onCancel();
+		return true;
 	}
 
 	public onCancel(): void {

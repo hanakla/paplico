@@ -2987,7 +2987,8 @@ export class PaplicoCommands {
 
 	/**
 	 * Resize elements by mapping the selection frame's box onto `newBounds` in
-	 * the frame's space.
+	 * the frame's space. Selected containers and locked elements take the map
+	 * as mapElementsInFrame describes.
 	 */
 	public resizeElements(
 		elementIds: string[],
@@ -3016,7 +3017,8 @@ export class PaplicoCommands {
 
 	/**
 	 * Mirror elements across the world line through `origin` that runs at
-	 * `angle` radians from the world X axis.
+	 * `angle` radians from the world X axis. Selected containers and locked
+	 * elements take the mirror as mapElementsInFrame describes.
 	 */
 	public reflectElements(
 		elementIds: string[],
@@ -3038,9 +3040,9 @@ export class PaplicoCommands {
 	/**
 	 * Bake `inFrame`, an affine in the frame's space, into the elements. Each
 	 * element bakes the map into its own space (see applyElementResize).
-	 * Descendants of selected groups are left out, since their group carries
-	 * the map down to them. A locked element is skipped; a locked element
-	 * inside a mapped container takes the map with it.
+	 * Descendants of selected containers are left out, since their container
+	 * carries the map down to them. A locked element is skipped; a locked
+	 * element inside a mapped container takes the map with it.
 	 */
 	private mapElementsInFrame(
 		elementIds: string[],

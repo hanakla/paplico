@@ -5,7 +5,7 @@
 ### Added
 
 - **Tools**
-  - A reflect tool mirrors the selection across an axis aimed by a drag from a reference point, which a click places. Shift holds the axis to 45° steps.
+  - A reflect tool mirrors the selection across an axis aimed by a drag from a reference point, which a click places. Shift holds the axis to 45° steps, and Escape cancels a drag.
   - The path tool holds a new vertex to 45° steps from the previous one, and a dragged handle to 45° steps around its vertex, while Shift is held.
 - **Document**
   - `commands.reflectElements` mirrors elements across a world line through a given point at a given angle.

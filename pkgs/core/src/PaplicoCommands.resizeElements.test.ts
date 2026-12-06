@@ -271,6 +271,48 @@ describe("PaplicoCommands.resizeElements", () => {
 		});
 	});
 
+	describe("reflecting a rotated image across a slanted line", () => {
+		it("should mirror its box across that line", () => {
+			const f = createFixture();
+			f.addElement(makeImage("i", 0.5));
+			const before = f.worldBoxCorners("i");
+			const origin = { x: 12, y: -8 };
+
+			f.commands.reflectElements(["i"], origin, Math.PI / 4);
+
+			f.worldBoxCorners("i").forEach((corner, i) => {
+				expect(corner.x).toBeCloseTo(origin.x + before[i].y - origin.y, 6);
+				expect(corner.y).toBeCloseTo(origin.y + before[i].x - origin.x, 6);
+			});
+		});
+	});
+
+	describe("reflecting a group with rotated children across a slanted line", () => {
+		it("should mirror every child's outline across that line", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("a", { x: 0, y: 0 }, 20, 20, []),
+				transform: { ...createIdentityTransform(), rotation: 0.4 },
+			});
+			f.addPath({
+				...rectPath("b", { x: 60, y: 30 }, 80, 40, []),
+				transform: { ...createIdentityTransform(), x: 10, rotation: -1.1 },
+			});
+			const groupId = f.group(["a", "b"]);
+			const before = ["a", "b"].map((id) => f.worldCorners(id));
+			const origin = { x: 12, y: -8 };
+
+			f.commands.reflectElements([groupId], origin, Math.PI / 4);
+
+			["a", "b"].forEach((id, i) => {
+				f.worldCorners(id).forEach((corner, j) => {
+					expect(corner.x).toBeCloseTo(origin.x + before[i][j].y - origin.y, 6);
+					expect(corner.y).toBeCloseTo(origin.y + before[i][j].x - origin.x, 6);
+				});
+			});
+		});
+	});
+
 	describe("reflecting a path with a one-sided stroke width", () => {
 		it("should keep the thick side on the mirrored side", () => {
 			const f = createFixture();
@@ -411,6 +453,18 @@ function createFixture() {
 					matrix,
 				);
 			return { start: place(fill.x1, fill.y1), end: place(fill.x2, fill.y2) };
+		},
+		/** The corners of an element's own box placed in the world. */
+		worldBoxCorners(id: string): Point[] {
+			const bounds = spatial.getLocalBounds(id);
+			const matrix = spatial.getElementWorldMatrix(id);
+			if (!bounds || !matrix) throw new Error(`no placement for ${id}`);
+			return [
+				[bounds.minX, bounds.minY],
+				[bounds.maxX, bounds.minY],
+				[bounds.maxX, bounds.maxY],
+				[bounds.minX, bounds.maxY],
+			].map(([x, y]) => applyTransformToPoint(x, y, matrix));
 		},
 		/** A path's anchors placed in the world, in segment order. */
 		worldCorners(id: string): Array<{ x: number; y: number }> {

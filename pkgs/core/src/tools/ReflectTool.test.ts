@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
+import type { UIOverlay } from "../renderer/ui/primitives";
 import type { AnyArtObject, ElementTransform } from "../schema";
 import {
 	createMockToolContext,
@@ -96,9 +98,23 @@ describe("ReflectTool", () => {
 		const ctx = makeContext();
 		const tool = new ReflectTool(ctx);
 
-		toolDrag(tool, 400, 300, 405, 300, { pointerType: "pen" });
+		press(tool, [400, 300], { pointerType: "pen" });
+		move(tool, [405, 300], { pointerType: "pen" });
+		tool.onPointerUp();
 
 		expect(ctx.elementsReflect).not.toHaveBeenCalled();
+	});
+
+	it("should hold the axis while the pointer passes over the reference point", () => {
+		const ctx = makeContext();
+		const tool = new ReflectTool(ctx);
+
+		press(tool, [400, 300]);
+		move(tool, [400, 200]);
+		move(tool, [401, 299]);
+		tool.onPointerUp();
+
+		expect(ctx.elementsReflect.mock.calls[0][2]).toBeCloseTo(Math.PI / 2);
 	});
 
 	it("should preview only the group when a group and its child are both selected", () => {
@@ -149,6 +165,22 @@ describe("ReflectTool", () => {
 		expect(ctx.elementsReflect).not.toHaveBeenCalled();
 	});
 
+	it("should leave the document alone when Escape cancels the drag", () => {
+		const ctx = makeContext();
+		const tool = new ReflectTool(ctx);
+
+		press(tool, [400, 300]);
+		move(tool, [400, 200]);
+		const handled = tool.onKeyDown(
+			new KeyboardEvent("keydown", { code: "Escape" }),
+		);
+		tool.onPointerUp();
+
+		expect(handled).toBe(true);
+		expect(ctx.clearDeformationPreview).toHaveBeenCalledWith([ELEMENT_ID]);
+		expect(ctx.elementsReflect).not.toHaveBeenCalled();
+	});
+
 	it("should not reflect a locked selection", () => {
 		const ctx = makeContext({ isElementLocked: vi.fn(() => true) });
 		const tool = new ReflectTool(ctx);
@@ -156,6 +188,41 @@ describe("ReflectTool", () => {
 		toolDrag(tool, 400, 300, 400, 200);
 
 		expect(ctx.elementsReflect).not.toHaveBeenCalled();
+	});
+
+	it("should show the reference point at the selection centre before a drag", () => {
+		const ctx = makeContext();
+		new ReflectTool(ctx);
+
+		const primitives = lastOverlay(ctx)?.primitives ?? [];
+		expect(primitives.map((p) => p.kind)).not.toContain("polyline");
+		expect(primitives.find((p) => p.kind === "circle")).toMatchObject({
+			cx: 0,
+			cy: 0,
+		});
+	});
+
+	it("should show the axis only while dragging", () => {
+		const ctx = makeContext();
+		const tool = new ReflectTool(ctx);
+
+		press(tool, [400, 300]);
+		move(tool, [400, 200]);
+		const dragging = lastOverlay(ctx)?.primitives.map((p) => p.kind);
+		tool.onPointerUp();
+		const released = lastOverlay(ctx)?.primitives.map((p) => p.kind);
+
+		expect(dragging).toContain("polyline");
+		expect(released).not.toContain("polyline");
+	});
+
+	it("should remove its overlay when the tool is put away", () => {
+		const ctx = makeContext();
+		const tool = new ReflectTool(ctx);
+
+		tool.dispose();
+
+		expect(lastOverlay(ctx)).toBeNull();
 	});
 
 	it("should select the clicked object when nothing is selected", () => {
@@ -190,8 +257,17 @@ function makeContext(
 	});
 }
 
-function press(tool: ReflectTool, [x, y]: [number, number]): void {
-	tool.onPointerDown(ev(x, y), testViewport, testCanvasWidth, testCanvasHeight);
+function press(
+	tool: ReflectTool,
+	[x, y]: [number, number],
+	overrides: Parameters<typeof ev>[2] = {},
+): void {
+	tool.onPointerDown(
+		ev(x, y, overrides),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
 }
 
 function move(
@@ -205,6 +281,12 @@ function move(
 		testCanvasWidth,
 		testCanvasHeight,
 	);
+}
+
+function lastOverlay(ctx: MockToolContext): UIOverlay | null | undefined {
+	return ctx.uiSetOverlay.mock.calls
+		.filter(([key]) => key === OVERLAY_KEYS.reflectAxis)
+		.at(-1)?.[1];
 }
 
 function lastPreviewTransform(ctx: MockToolContext): ElementTransform {
