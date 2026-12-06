@@ -72,7 +72,7 @@ export function AlgorithmRunner({
 				const js = out.outputFiles[0]?.text ?? "";
 				if (!js) {
 					if (!cancelled) {
-						setError("コードが空だよ");
+						setError("コードが空になっています。関数を書いてみてね。");
 						setResult(null);
 					}
 					return;
@@ -101,7 +101,7 @@ export function AlgorithmRunner({
 
 	const draw = (helpers: CanvasHelpers) => {
 		if (result === null) {
-			helpers.drawText({ x: 0, y: 0 }, "コードを書くと結果が出るよ", {
+			helpers.drawText({ x: 0, y: 0 }, "コードを書くとここに結果が出るよ", {
 				anchor: "center",
 				color: "rgb(127 127 127 / 0.7)",
 			});
@@ -147,7 +147,7 @@ export function AlgorithmRunner({
 							<button
 								type="button"
 								onClick={handleReset}
-								className="rounded border border-border px-2 py-0.5 hover:bg-accent"
+								className="rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground shadow-xs hover:bg-muted-hover"
 								title="スターターのコードに戻し、保存内容も消すよ"
 							>
 								リセット
@@ -155,7 +155,7 @@ export function AlgorithmRunner({
 							<button
 								type="button"
 								onClick={() => setShowSolution((v) => !v)}
-								className="rounded border border-border px-2 py-0.5 hover:bg-accent"
+								className="rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground shadow-xs hover:bg-muted-hover"
 							>
 								{showSolution ? "解答を隠す" : "解答を見る"}
 							</button>
@@ -169,7 +169,7 @@ export function AlgorithmRunner({
 						height={editorHeight}
 					/>
 					{error && (
-						<pre className="overflow-x-auto rounded border border-red-500/50 bg-red-500/10 p-2 text-xs text-red-500">
+						<pre className="overflow-x-auto rounded border border-red-600/50 bg-red-500/10 p-2 text-xs text-red-700 dark:text-red-300">
 							{error}
 						</pre>
 					)}

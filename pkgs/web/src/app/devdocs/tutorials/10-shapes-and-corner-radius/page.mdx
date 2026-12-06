@@ -1,0 +1,137 @@
+import { MathBridgeCard } from "../_components/MathBridgeCard";
+import ShapesCornerRadiusDemo from "./demo";
+import Playground from "./playground";
+
+# 第10章：円や星形を作る・とがったカドを丸くする
+
+<MathBridgeCard
+	schoolUnits={["中1 おうぎ形・正多角形", "中1 角の二等分線（作図）", "中3 相似な直角三角形・三平方の定理"]}
+	bridgeIdea="斜辺 1 の直角三角形の『横 cos・縦 sin』で円周上の点を自由に並べ、2辺から同じ距離を通る『角の二等分線』を使ってカドにぴったり接する円をはめ込みます。"
+	paplicoUse="多角形・星形・うずまきツールで図形を作ったり、とがったカドを丸く削ったり、焦点を動かせる円形グラデーションをGPUで塗ったりするときに使います。"
+/>
+
+## この章でわかること
+
+- 相似な直角三角形の考え方だけで、**正多角形・星形・うずまきをすべて同じ式で作れること** がわかります
+- ベジェ曲線でほぼ完璧な円を描く **魔法のハンドル比率 `0.55228`** の正体がわかります
+- 中1で習う **「角の二等分線」** を使って、とがったカドをなめらかな円弧で丸める方法と、GPU の **円形グラデーション** を作れます
+
+---
+
+## 1. まずは動かして見てみよう
+
+お絵かきソフトの図形ツールには、正多角形や星形を作ったり、あとから「カドの丸み（コーナー半径）」のスライダーを動かしてぷっくり可愛らしい星形に変えたりする機能がありますね。
+
+下のキャンバスで、**とんがりの数** や **カドを丸める半径 `cornerRadius`** のつまみを動かしてみましょう。いちばん上のカドに表示されている **緑の点線（角の二等分線）** と **ピンクの円（接する円）** に注目してみてください！
+
+<ShapesCornerRadiusDemo />
+
+半径のつまみを大きくしていくと、ピンクの円が **緑の点線（角の二等分線）の上を滑りながら内側へ移動** し、2つの辺にピタッと接する場所（オレンジ色の丸＝削り始めの点）で直線と円弧が段差なくなめらかにつながっているのがわかりますね！
+
+---
+
+## 2. 中学数学でステップごとに作ってみよう
+
+### ステップ A：斜辺 `1` の直角三角形で、星形もうずまきも作れる！
+
+中3の「相似な図形」で習うとおり、角度が同じ直角三角形なら、斜辺の長さを `1` から `radius` 倍に拡大すると、横の長さも縦の長さもぴったり `radius` 倍になります。
+
+そこでプログラミングでは、基準となる **斜辺の長さが `1` の直角三角形** について、角度 `angle` のときの **横の長さを `Math.cos(angle)`**、**縦の長さを `Math.sin(angle)`** と呼びます（高校で習う三角比ですが、意味は「斜辺 `1` のときの横と縦」というだけです！）。
+
+なお、プログラムの角度 `angle` は `360°` の代わりに、半径 `1` の円の1周の長さである **`2 × π`（約 `6.283`）を1周とする目盛り（ラジアン）** を使います。半周（`180°`）なら `π`、直角（`90°`）なら `π ÷ 2` です。
+
+これを使うと、中心 `(centerX, centerY)`、半径 `radius` の円周上の点はたった2行で置けます。
+
+```text
+pointX = centerX + radius × Math.cos(angle)
+pointY = centerY + radius × Math.sin(angle)
+```
+
+- **正 `N` 角形**：1周 `2 × π` を `N` 等分して同じ `radius` で点を並べるだけ！
+- **星形**：`2 × N` 等分して、偶数番目は外側の半径 `outerRadius`、奇数番目は内側の半径 `innerRadius` に交互に切り替えるだけ！
+- **うずまき（らせん）**：角度 `angle` を増やしながら、`radius` も比例して少しずつ大きくしていくだけ！（Paplico の `generate/shapeSegments.ts`）
+
+### ステップ B：ベジェ曲線で円を描く魔法の数 `0.55228`
+
+第6章で学んだ3次ベジェ曲線は、じつは数学的に100%本物の円にはなれません。
+しかし、円を **90°（直角）ずつ4つの四分円** に分け、始点と終点から円に接する向きへ **半径の約 `0.55228` 倍** の長さのハンドルを伸ばすと、まん中（`t = 0.5`）もぴったり半径 `radius` の円周上を通り、本物の円との誤差が **0.03% 以下（半径 1000 px でもわずか 0.27 px！）** という見分けがつかない円になります！
+
+```text
+魔法の比率 kappa = 4 × (√2 − 1) ÷ 3 ≈ 0.55228475
+ハンドルの長さ   = radius × kappa
+```
+
+90°以外の好きな角度 `arcAngle` の円弧を作りたいときも、`handleRatio = (4 / 3) × Math.tan(arcAngle / 4)` という一般式で同じようにピタッと近似できます（Paplico の `generate/circularArc.ts`）。
+
+### ステップ C：とがったカドを丸める鍵は、中1の「角の二等分線」！
+
+とがったカドの頂点 `corner` に集まる2本の辺を、半径 `cornerRadius` の円弧でなめらかに丸めたいとき、**「カドの先端から何ピクセル手前（`trimDistance`）まで辺を削り取ればよいか」** を求めましょう。
+
+ここで中1の「平面図形の作図」が大活躍します！
+
+1. **2つの辺から等しい距離にある点は、かならず「角の二等分線」の上にある** ので、丸める円の中心 `arcCenter` は角の二等分線の上に乗ります。
+2. 円の中心から辺におろした半径 `cornerRadius` は、辺（接線）と **90°（直角）** に交わります。
+3. つまり、`corner`（カドの頂点）・`trimPoint`（接点）・`arcCenter`（円の中心）の3点を結ぶと、きれいな **直角三角形** ができます！
+
+カドの内側の開き角の半分を `halfAngle` とすると、直角三角形の高さ（対辺）が `cornerRadius`、底辺（隣辺）が求めたい削り距離 `trimDistance` なので、比の割り算ひとつで求まります。
+
+```text
+trimDistance = cornerRadius ÷ Math.tan(halfAngle)
+```
+
+> [!NOTE]
+> Paplico 本体の `cornerRadius.ts` にある `cornerTrimDistance(radius, turnAngle)` では、内側の開き角ではなく「進行方向が外へ曲がった角度 `turnAngle = π − 2 × halfAngle`」を受け取るため、`radius × Math.tan(turnAngle / 2)` という式で書かれています。直角三角形のもう片方の鋭角から見た式なので、計算結果は1ミリも違わず同じ長さになります！
+
+---
+
+## 3. CPU から GPU へ：焦点を動かせる「円形グラデーション」を二次方程式で塗る
+
+円に関わるもう1つの大切な表現が、**円形グラデーション（Radial Gradient）** です。
+光のスタート地点（焦点 `focalPoint`）が円のど真ん中にあるなら、中心からの距離 `distance ÷ circleRadius` だけで色の位置が決まります。
+
+ところが、立体的なボールのハイライトやスポットライトのように、**焦点 `focalPoint`（マウス位置 `u.pointer`）を円の中心からズラしたいとき** は、焦点からピクセル `pixelPos` の方向へ伸ばした光線が「円周にぶつかるまでの何割目にあるか（`gradientT`）」をピクセルごとに求める必要があります。
+
+半径を `1` にそろえた座標（`scaledPoint = pixelPos ÷ circleRadius`, `scaledFocal = focalPoint ÷ circleRadius`）で、焦点からピクセルへ向かう矢印を `rayDir = scaledPoint − scaledFocal` とおきます。光線を `hitScale` 倍に伸ばした点 `scaledFocal + rayDir × hitScale` が半径 `1` の円周にぶつかる条件は、三平方の定理から次の **二次方程式** になります！
+
+```text
+length(scaledFocal + rayDir × hitScale)² = 1
+
+展開すると：
+coeffA × hitScale² + 2 × halfB × hitScale + coeffC = 0
+  （coeffA = dot(rayDir, rayDir), halfB = dot(scaledFocal, rayDir), coeffC = dot(scaledFocal, scaledFocal) − 1）
+```
+
+第8章で復習した二次方程式の解の公式でプラス側の解 `hitScale = (−halfB + √(halfB² − coeffA × coeffC)) ÷ coeffA` を求めれば、ピクセル自体は `1` 倍の場所にあるので、色の割合は **`gradientT = 1.0 ÷ hitScale`** で求まります（Paplico の `gradientCommon.wgsl.ts` の `radialGradientT` と同じ仕組みです！）。GPU の `@fragment` シェーダーなら、全ピクセルで同時にこの二次方程式を解いてヌルヌル動かせます。
+
+---
+
+## 4. コードを書いて動かしてみよう
+
+**ステップ1（CPU）** では `cos / sin` で星形の頂点を作ってカドを丸める関数を書き、**ステップ2（GPU）** ではマウス位置 `u.pointer` を焦点にした立体的なスポットライト円形グラデーションを `@fragment` シェーダーで完成させましょう！
+
+<Playground />
+
+---
+
+## 5. もっと試してみよう
+
+- ステップ1で、カドを丸める半径スライダーをどんどん大きくしていくと、隣の削り点とぶつからないように「辺の長さの半分」でピタッと安全に止まり、ぷっくりしたヒトデのような形になります。
+- ステップ2で、キャンバスの上でマウスをぐるぐる動かしてみましょう！焦点が円の端へ寄るほど、片側は急激に、反対側はゆったりと色が広がる本物の球体ライトのような立体感が生まれます。
+- ステップ2の WGSL で、`circleRadius` スライダーを変えたり、内側の色 `innerColor` を好きな色に変えたりしてオリジナルのバッジを作ってみましょう。
+
+---
+
+## 6. Paplico 本体ではどこにある？
+
+| 役割 | ファイル | 関数・シェーダー名 | 実際のコードでの工夫 |
+| --- | --- | --- | --- |
+| 長方形・多角形・楕円・星形・らせんの生成 | `pkgs/core/src/utils/geometry/generate/shapeSegments.ts` | `generatePolygonSegments`, `generateEllipseSegments`, `generateStarSegments`, `generateSpiralSegments` | 楕円は `kappa ≈ 0.5522847498` の4本のベジェ曲線で近似し、すべて共通のベジェセグメント形式で出力します。 |
+| 任意角度の円弧のベジェ近似 | `pkgs/core/src/utils/geometry/generate/circularArc.ts` | `circularArcByCubics` | 90°を超える大きな円弧は自動的に分割し、`(4 / 3) * tan(arcAngle / 4)` のハンドル長で高精度に近似します。 |
+| パス頂点のコーナー丸め（フィレット） | `pkgs/core/src/utils/geometry/generate/cornerRadius.ts` | `applyCornerRadius`, `cornerTrimDistance`, `cornerArcMidpointDistance` | 曲線セグメント同士のカドにも対応し、円弧だけでなくスーパー楕円（スクワークル）の丸めも選べます。 |
+| 折れ線パスの角丸め構築 | `pkgs/core/src/utils/geometry/generate/polylineRounding.ts` | `buildRoundedPolyline`, `buildStraightPolyline` | 隣り合うカドが1つの辺を取り合わないよう辺の半分ずつを上限（バジェット）にして内接円弧をはめ込みます。 |
+| 焦点つき円形グラデーション (GPU) | `pkgs/core/src/renderer/shaders/gradientCommon.wgsl.ts` | `radialGradientT`, `srgbToOklab`, `oklabToSrgb` | 二次方程式で楕円上の光線位置を求め、さらに人間の目に濁らず混ざる OKLab 色空間で色を補間しています。 |
+
+---
+
+- 前の章 ← [第9章：曲線の長さを測る・「いちばん近い点」を探す](/devdocs/tutorials/09-arc-length-and-closest)
+- 次の章 → [第11章：図形を動かす・回す・伸ばす](/devdocs/tutorials/11-affine-and-resize)

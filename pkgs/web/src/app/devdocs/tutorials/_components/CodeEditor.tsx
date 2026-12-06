@@ -81,7 +81,7 @@ export function CodeEditor({
 		<div className="overflow-hidden rounded-lg border border-border">
 			<Editor
 				value={value}
-				defaultLanguage={language}
+				language={language}
 				height={height}
 				theme="vs-dark"
 				onMount={handleMount}

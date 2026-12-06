@@ -1,141 +1,137 @@
+import { MathBridgeCard } from "../_components/MathBridgeCard";
+import BoundsDemo from "./demo";
 import Playground from "./playground";
 
-# 第2章: AABB — 図形を「四角い箱」で囲む
+# 第2章：図形を四角い箱で囲む — AABB・整列・箱詰め
 
-## この章でできるようになること
+<MathBridgeCard
+	schoolUnits={["中1 正負の数と大小関係", "中1 座標平面上の長方形", "中1 2数の平均（中点）", "中1 比例（0〜1の割合）"]}
+	bridgeIdea="たくさんの点の『いちばん小さい座標』と『いちばん大きい座標』を見つけるだけで、どんなに複雑な図形もたった4つの数字で表せる長方形の箱になります。"
+	paplicoUse="画面の外にある図形を描かずにスキップしたり、選んだ図形を上揃え・等間隔に並べたり、切り抜き用のマスク画像を1枚の大きなシートにすき間なく詰めたりするのに使います。"
+/>
 
-- ベジェ曲線を「ぴったりはまる四角い箱」で囲めるようになる
-- なぜ「箱で囲む」と便利なのか、自分の言葉で説明できる
-- ベジェ曲線が **制御点の中** にしか出てこない (凸包性質) と知れる
+## この章でわかること
 
-## まずは絵で見てみよう
+- どんな形の図形でも **「軸にまっすぐそろった四角い箱（AABB）」** で囲む方法がわかります
+- 「2つの箱が重なっているか」を **引き算も掛け算も使わずに大小比較だけで見分けるコツ** がわかります
+- 図形の **左揃え・中央揃え・等間隔並べ** や、**切り抜きマスクの箱詰め** が同じ箱の計算から作れることを体験できます
 
-ぐにゃぐにゃした図形でも、その周りに **「ぴったりサイズの四角い箱」** を描くと、コンピューターがすごく扱いやすくなるよ。この箱のことを **AABB** (Axis-Aligned Bounding Box) って呼ぶよ。**Axis-Aligned** は「軸に揃った」という意味。傾いていない、縦横まっすぐな箱だよ。
+---
 
-<svg viewBox="0 0 460 200" width="100%" style={{ maxWidth: 460, height: "auto" }} role="img" aria-label="AABB の概念図: 図形と、それを囲む四角い箱">
-	<g>
-		<text x="80" y="20" textAnchor="middle" fontSize="12" fontWeight="600" fill="currentColor">図形だけ</text>
-		<path d="M 30 80 Q 80 30 130 80 T 130 150" stroke="#3a86ff" strokeWidth="2.5" fill="none" />
-	</g>
-	<g>
-		<text x="240" y="20" textAnchor="middle" fontSize="12" fontWeight="600" fill="currentColor">図形 + AABB</text>
-		<rect x="190" y="65" width="100" height="100" fill="#f4a261" fillOpacity="0.18" stroke="#f4a261" strokeWidth="1.5" strokeDasharray="5 4" />
-		<path d="M 190 80 Q 240 30 290 80 T 290 150" stroke="#3a86ff" strokeWidth="2.5" fill="none" />
-		<text x="240" y="180" textAnchor="middle" fontSize="11" fill="currentColor" fillOpacity="0.7">点線が AABB</text>
-	</g>
-	<g>
-		<text x="400" y="20" textAnchor="middle" fontSize="12" fontWeight="600" fill="currentColor">箱だけ</text>
-		<rect x="350" y="65" width="100" height="100" fill="#f4a261" fillOpacity="0.35" stroke="#f4a261" strokeWidth="1.5" />
-		<text x="400" y="100" textAnchor="middle" fontSize="11" fill="currentColor">min</text>
-		<circle cx="350" cy="65" r="3" fill="#e0457b" />
-		<text x="400" y="140" textAnchor="middle" fontSize="11" fill="currentColor">max</text>
-		<circle cx="450" cy="165" r="3" fill="#e0457b" />
-	</g>
-</svg>
+## 1. まずは動かして見てみよう
 
-AABB は **左上の角 (min)** と **右下の角 (max)** の 2 つの点だけで決まるよ。とっても軽いデータだね。
+星形や曲線のように複雑な図形どうしがぶつかっているかを、いきなり本番の形で計算するのはとても大変です。
+そこでコンピューターは、まずそれぞれの図形を **「縦と横にまっすぐな長方形の箱」** でぴったり囲みます。この箱を英語の頭文字をとって **AABB（エーエービービー：軸にそろった外接長方形）** と呼びます。
 
-## どこで使われている？
+下のキャンバスで A・B・C の点をドラッグしたり、「整列」や「箱詰め」のボタンを押したりして動きを観察してみましょう。
 
-「画面の外にある絵は描かなくていい」って判断するとき、まず AABB を使って **「この絵は画面に重なってる？」** をざっくりチェックするよ。重なってなければ、複雑な計算をぜんぶスキップできる。これを **viewport カリング** って呼ぶよ。
+<BoundsDemo />
 
-ほかにも、選択ツールで「マウスがどの絵に当たった？」を調べるときにも、最初の 1 段目の絞り込みは AABB でやるよ。**ざっくり判定 → 細かい判定** という二段構えで速く動かす作戦だよ。
+デモで見えたとおり、たった1種類の「四角い箱」を作るだけで、お絵かきソフトのたくさんの仕事が片づきます。
 
-## どうやって動くのか — ステップで見ていこう
+1. **当たり判定の下調べ**：箱どうしが重なっていなければ、中の図形どうしも絶対にぶつかっていません。
+2. **画面外のスキップ**：カメラが映している四角い枠と箱が重なっていなければ、その図形は描かずに丸ごと飛ばせます。
+3. **整列と等間隔並べ**：箱の左端・上端・まん中の座標をそろえるだけで、形の違う図形もきれいに並びます。
+4. **1枚の画像シートへの箱詰め**：切り抜きマスクの画像を1枚の大きなシートに並べておけば、GPU が画像を切り替える手間を減らせます。
 
-ベジェ曲線の AABB を出すには、実は **すごく簡単な方法** があるよ。
+---
 
-### ステップ 1: ベジェ曲線は制御点の中にいる (凸包性質)
+## 2. 中学数学でステップごとに作ってみよう
 
-ベジェ曲線には不思議なルールがあるよ。曲線本体は、**4 つの制御点を結んだ図形 (凸包) の中に必ず収まる** んだ。これを **凸包性質** って呼ぶよ。
+### ステップ A：点の集まりから箱を作る（数の大小関係）
 
-<svg viewBox="0 0 460 200" width="100%" style={{ maxWidth: 460, height: "auto" }} role="img" aria-label="凸包性質: ベジェ曲線は制御点の凸包に収まる">
-	<polygon points="60,160 130,40 250,40 320,160" fill="#3a86ff" fillOpacity="0.18" stroke="#3a86ff" strokeWidth="1" strokeDasharray="4 3" />
-	<path d="M 60 160 C 130 40, 250 40, 320 160" stroke="#3a86ff" strokeWidth="2.5" fill="none" />
-	<circle cx="60" cy="160" r="5" fill="#3a86ff" />
-	<text x="56" y="180" fontSize="11" fill="currentColor">p0</text>
-	<circle cx="130" cy="40" r="4" fill="#888" />
-	<text x="118" y="32" fontSize="11" fill="currentColor">p1</text>
-	<circle cx="250" cy="40" r="4" fill="#888" />
-	<text x="246" y="32" fontSize="11" fill="currentColor">p2</text>
-	<circle cx="320" cy="160" r="5" fill="#3a86ff" />
-	<text x="316" y="180" fontSize="11" fill="currentColor">p3</text>
-	<text x="380" y="80" fontSize="11" fill="currentColor" fillOpacity="0.7">青い線は</text>
-	<text x="380" y="98" fontSize="11" fill="currentColor" fillOpacity="0.7">点線の中に</text>
-	<text x="380" y="116" fontSize="11" fill="currentColor" fillOpacity="0.7">収まっている</text>
-</svg>
+中1の「正負の数」で、いくつかの数を比べて最大値と最小値を見つける練習をしましたね。
+図形の頂点がいくつあっても、**x座標の最小値・最大値** と **y座標の最小値・最大値** を探すだけで箱が完成します。
 
-つまり、**制御点だけ** から「曲線が絶対にここから外には行かない箱」が作れちゃう、ということ。
-
-### ステップ 2: 制御点の min と max を取る
-
-これだけで AABB ができるよ。
-
-```
-xs = [p0.x, p1.x, p2.x, p3.x]
-ys = [p0.y, p1.y, p2.y, p3.y]
-min = (min(xs), min(ys))
-max = (max(xs), max(ys))
+```text
+箱の左端 minX = すべての点の x のうち、いちばん小さい数
+箱の下端 minY = すべての点の y のうち、いちばん小さい数
+箱の右端 maxX = すべての点の x のうち、いちばん大きい数
+箱の上端 maxY = すべての点の y のうち、いちばん大きい数
 ```
 
-<svg viewBox="0 0 460 200" width="100%" style={{ maxWidth: 460, height: "auto" }} role="img" aria-label="ステップ2: 制御点の min/max から AABB を構成">
-	<rect x="60" y="40" width="260" height="120" fill="#f4a261" fillOpacity="0.18" stroke="#f4a261" strokeWidth="1.5" strokeDasharray="5 4" />
-	<path d="M 60 160 C 130 40, 250 40, 320 160" stroke="#3a86ff" strokeWidth="2.5" fill="none" />
-	<circle cx="60" cy="160" r="5" fill="#3a86ff" />
-	<circle cx="130" cy="40" r="4" fill="#888" />
-	<circle cx="250" cy="40" r="4" fill="#888" />
-	<circle cx="320" cy="160" r="5" fill="#3a86ff" />
-	<circle cx="60" cy="40" r="3" fill="#e0457b" />
-	<text x="40" y="38" fontSize="10" fill="#e0457b">min</text>
-	<circle cx="320" cy="160" r="3" fill="#e0457b" />
-	<text x="332" y="170" fontSize="10" fill="#e0457b">max</text>
-	<text x="190" y="190" textAnchor="middle" fontSize="11" fill="currentColor" fillOpacity="0.7">min は (左の x, 上の y) / max は (右の x, 下の y)</text>
-</svg>
+> [!TIP]
+> 絵の世界（World 座標）では **上がプラス（`+y`）** なので、箱の **上端が `maxY`**、**下端が `minY`** になります。ここだけ画面の目盛りと逆なので気をつけましょう！
 
-### ステップ 3: ぴったりじゃないけどそれで OK?
+また、選んだ複数の図形をぐるっと1つにまとめる大きな箱（`unionBounds`）も、それぞれの箱の `minX, minY` の最小値と `maxX, maxY` の最大値をとるだけで作れます。
 
-実はこのやり方、**箱が実際よりちょっと大きめ** になることがあるよ。曲線が p1 や p2 のあたりまで届かないことが多いからね。それでも大丈夫。**「曲線がはみ出さない箱」を素早く作る** のが目的だから、少しゆとりがあっても困らないよ。
+### ステップ B：2つの箱が重なっているか調べる（反対の条件を考える）
 
-ぴったりサイズの箱が欲しいときは、もう一歩進んで「ベジェ曲線の極値 (山と谷)」を計算するんだけど、それは下の折りたたみセクションで。
+箱 A と箱 B が「重なり方」には、角だけかすめる場合、片方がすっぽり入る場合、十字に交わる場合など、いくつものパターンがあります。
+こういうときは **「重なっている場合」ではなく、反対の「絶対に離れている4つの場合」** を考えるのが算数・数学の鉄板テクニックです。
 
-## 数学のところ（読み飛ばしOK）
-
-<details>
-<summary>ぴったりサイズの AABB を作るには…</summary>
-
-3次ベジェ曲線の式は:
-
-```
-B(t) = (1−t)³ p0 + 3(1−t)² t p1 + 3(1−t) t² p2 + t³ p3
+```text
+左に離れている ： boxA.maxX < boxB.minX  （Aの右端より、Bの左端のほうが右にある）
+右に離れている ： boxA.minX > boxB.maxX  （Aの左端より、Bの右端のほうが左にある）
+下に離れている ： boxA.maxY < boxB.minY  （Aの上端より、Bの下端のほうが上にある）
+上に離れている ： boxA.minY > boxB.maxY  （Aの下端より、Bの上端のほうが下にある）
 ```
 
-これを `t` で微分して、`B'(t) = 0` となる `t` の場所が「極値 (山と谷)」だよ。`B'(t) = 0` は 2 次方程式になるから、`t` は最大 2 つ求まる。
+この **4つのどれにも当てはまらなければ、2つの箱は必ずどこかで重なっています！**
+重なっている部分の四角形を取り出したいとき（`boundsIntersectionBox`）は、左端どうしの大きい方 `Math.max(boxA.minX, boxB.minX)` と、右端どうしの小さい方 `Math.min(boxA.maxX, boxB.maxX)` を組み合わせれば求まります。
 
-各成分 (x と y) について 2 つずつ解いて、それぞれの `t` で `B(t)` の点を計算し、その点も min/max の候補に入れれば、**ぴったりサイズの AABB** が作れるよ。
+### ステップ C：左揃え・中央揃え・等間隔に並べる（平均と割り算）
 
+箱の4つの端がわかれば、図形をきれいに並べる「整列」も引き算と割り算だけで書けます。
+
+- **左揃え**：基準の箱の左端 `reference.minX` に合わせたいので、それぞれの図形を `reference.minX − itemBounds.minX` だけ横に動かします。
+- **中央揃え**：箱の横のまん中 `centerX` は、左端と右端の平均 `(minX + maxX) ÷ 2` です。基準のまん中との差 `referenceCenterX − itemCenterX` だけ動かします。
+- **等間隔に並べる**：3個以上の図形を横の順番に並べ、いちばん左の中心 `firstCenter` からいちばん右の中心 `lastCenter` までの長さを **間の数 `(個数 − 1)`** で割ります。植木算と同じで、図形が 4 個なら間の数は `3` 個ですね！
+
+```text
+1つ分の間隔 step = (lastCenter − firstCenter) ÷ (個数 − 1)
+i番目の目標の中心 = firstCenter + step × i
 ```
-B'(t) = 3(1−t)² (p1 − p0) + 6(1−t) t (p2 − p1) + 3 t² (p3 − p2)
-      = a t² + b t + c   (a, b, c はそれぞれ x, y 成分で別々)
+
+---
+
+## 3. CPU から GPU へ：どうやって処理を切り替える？
+
+ここまでは CPU が「箱と箱を比べる」話でしたが、図形を別の図形の形で切り抜く **クリッピングマスク** では、CPU と GPU が箱を使ってバトンタッチします。
+
+1. **CPU がやること**：切り抜きマスクの箱の範囲 `boxMin` 〜 `boxMax` を計算し、さらにたくさんのマスク画像を1枚の大きなシート（`MaskAtlasAllocator`）の空いている長方形へすき間なく箱詰めして、その位置を GPU に伝えます。
+2. **GPU がやること**：今回初登場の **ピクセルシェーダー（`@fragment`）** が動きます。第1章の `@vertex` が「図形の角（頂点）」ごとに動いたのに対して、`@fragment` は **画面の1つ1つの色の粒（ピクセル）ごとに全員いっせいに実行される関数** です。
+
+各ピクセルは自分の場所 `input.world` を受け取り、「自分はマスクの箱の端から何割の場所にいるか？」を比例の割り算で求めます。
+
+```text
+横の割合 = (input.world.x − boxMin.x) ÷ (boxMax.x − boxMin.x)
+縦の割合 = (input.world.y − boxMin.y) ÷ (boxMax.y − boxMin.y)
 ```
 
-2 次方程式の解の公式で `t` を求めて、`0 ≤ t ≤ 1` の範囲のものだけ採用すれば OK。
+箱の左端ぴったりなら `0.0`、まん中なら `0.5`、右端ぴったりなら `1.0` になります。もし `0.0` より小さいか `1.0` より大きければ「箱の外！」とすぐわかります。この `0.0` 〜 `1.0` の割合の目盛りを、GPU の世界では **UV座標（ユーブイざひょう）** と呼びます。
 
-</details>
+---
 
-## 実装してみる
+## 4. コードを書いて動かしてみよう
 
-`bezierAABB` を書いてみよう。橙色の点線で AABB が表示されるよ。**正しく書けたら、4 つの制御点をぜんぶ含む四角が出る** はず。曲線をドラッグして動かしてみて、箱がついてくるか試してみよう。
+**ステップ1** では頂点から箱を作って重なりを見分ける CPU の関数を書き、**ステップ2** ではマウスに追いかけて動く箱の中で UV 座標（`0.0` 〜 `1.0`）を計算する初めての `@fragment` シェーダーを書いてみましょう！
 
 <Playground />
 
-## やってみよう
+---
 
-- 制御点をドラッグして、青い曲線が箱からはみ出ることがないか確かめてみよう (はみ出ない、それが凸包性質！)
-- 4 つの制御点を 1 か所に集めると、箱はどうなる？
-- もし `bezierAABB` を「曲線の本当の極値」まで含めるように書き直したら、箱はどう変わるか想像してみよう
+## 5. もっと試してみよう
 
-## もっと知りたい人へ
+- ステップ1の `boxesOverlap` で、`<` や `>` を `<=` や `>=` に変えると、「辺と辺がぴったりくっついているだけの2つの箱」は重なっていると判定されるでしょうか？
+- ステップ2の WGSL で、箱の中の色を作っているところを次のように書き換えると、箱の中心から丸く切り抜くスポットライトのようなマスクが作れます！
+  - `let distanceFromCenter = length(maskUv - vec2f(0.5, 0.5));`
+  - `if (isInsideBox && distanceFromCenter <= 0.45) { ... }`
+- 画像に焼き付けるとき、箱の端が `12.3` ピクセルのような中途半端な小数だと輪郭が少しぼやけることがあります。Paplico の `snapBoundsToRasterGrid` は、`Math.floor`（切り捨て）と `Math.ceil`（切り上げ）で箱をピクセルのマス目にぴったり広げる工夫をしています。
 
-- Paplico の本格実装: [`pkgs/core/src/utils/geometry/bounds.ts`](https://github.com/) の `calculateSegmentListBounds` — この章と同じく制御点の min / max で箱を作るよ。`calculatePathBounds` がその箱を線の太さのぶんだけ外へ広げているよ
-- 前の章 → [第1章: 座標系の話](/devdocs/tutorials/01-coordinates)
-- 次の章 → [第3章: ヒットテスト基礎](/devdocs/tutorials/03-hit-test)
+---
+
+## 6. Paplico 本体ではどこにある？
+
+| 役割 | ファイル | 関数・クラス・シェーダー名 | 実際のコードでの工夫 |
+| --- | --- | --- | --- |
+| 箱の結合・重なり部分・マス目合わせ | `pkgs/core/src/utils/geometry/primitives/box.ts` | `unionBounds`, `boundsIntersectionBox`, `boundsArea`, `snapBoundsToRasterGrid` | 絵の世界の箱と変形前の箱を取り違えないよう、型に目印（ブランド型）をつけて安全に区別しています。 |
+| 点や箱の重なり判定 | `pkgs/core/src/utils/geometry/query/hitTest.ts` | `pointInBounds`, `boundsIntersect` | クリック判定の最初にまず箱でふるいにかけ、遠い図形の細かい曲線計算を丸ごと省いています。 |
+| 画面外の図形をスキップ | `pkgs/core/src/utils/geometry/query/viewport.ts` | `boundsIntersectViewport` | カメラに映る範囲の箱と重ならない図形は、GPU に描画命令を送らずにスキップします。 |
+| 図形の整列・等間隔配置 | `pkgs/core/src/utils/geometry/measure/align.ts` | `computeAlignDeltas`, `computeDistributeDeltas` | 左・右・上・下・中央揃えと、縦横の等間隔並べの移動量を箱から計算しています。 |
+| マスク画像の箱詰め管理 | `pkgs/core/src/renderer/canvas/pipeline/MaskAtlasAllocator.ts` | `MaskAtlasAllocator` | 空いている長方形リストから一番むだの少ない場所を選び、使い終わった場所もあとでまとめ直します。 |
+| GPU で箱からマスク位置を読む | `pkgs/core/src/renderer/shaders/maskCommon.wgsl.ts` | `applyClipMask` | `(worldPos - boundsMin) / (boundsMax - boundsMin)` で割合を出し、箱詰めされたシート上の位置を読み取っています。 |
+
+---
+
+前の章 ← [第1章：3つの座標の世界](/devdocs/tutorials/01-coordinates) ｜ 次の章 → [第3章：広い場所を4つずつに分けて探す](/devdocs/tutorials/03-quadtree)
