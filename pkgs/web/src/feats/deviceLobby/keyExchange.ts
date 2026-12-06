@@ -8,11 +8,11 @@
  * that swapped the keys in transit could read the secret.
  */
 
+import type { InviteTarget } from "@paplico/core/collaboration";
 import {
 	decryptMessage,
 	encryptMessage,
-	type InviteTarget,
-} from "@paplico/core/collaboration";
+} from "@/feats/encryptedRoom/roomCrypto";
 
 /** What a device needs to enter a session: the room and the key to read it. */
 export type SessionSecret = Required<InviteTarget>;

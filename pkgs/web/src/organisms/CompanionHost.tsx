@@ -2,12 +2,7 @@
 
 import type { Paplico } from "@paplico/core";
 import { readStoredBrushSize } from "@paplico/core/brush";
-import {
-	buildCompanionUrl,
-	exportRoomKey,
-	generateRoomId,
-	generateRoomKey,
-} from "@paplico/core/collaboration";
+import { buildCompanionUrl } from "@paplico/core/collaboration";
 import {
 	DEFAULT_COMPOSITION_MODE,
 	type FillColor,
@@ -25,6 +20,11 @@ import type {
 	CompanionState,
 } from "@/feats/companion/companionProtocol";
 import { mapShownMove } from "@/feats/companion/mapShownMove";
+import {
+	exportRoomKey,
+	generateRoomId,
+	generateRoomKey,
+} from "@/feats/encryptedRoom/roomCrypto";
 import { useFirstSelectedElement } from "@/hooks/paplico/useFirstSelectedElement";
 import { useAppConfig } from "@/hooks/useAppConfig";
 import { useBrushEdits } from "@/hooks/useBrushEdits";

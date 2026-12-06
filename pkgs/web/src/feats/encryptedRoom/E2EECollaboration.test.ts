@@ -1,7 +1,9 @@
+import { InMemoryRelay } from "@paplico/core/testUtils";
 import * as Y from "yjs";
-import { InMemoryRelay } from "../testUtils/inMemoryRelay";
-import { E2EECollaboration } from "./E2EECollaboration";
-import type { CollaborationConfig } from "./ICollaboration";
+import {
+	E2EECollaboration,
+	type E2EECollaborationConfig,
+} from "./E2EECollaboration";
 import { encryptMessage, generateRoomKey } from "./roomCrypto";
 
 describe("E2EECollaboration", () => {
@@ -230,6 +232,107 @@ describe("E2EECollaboration", () => {
 		});
 	});
 
+	describe("switching documents", () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it("should hold the document back until a deferring host begins serving", async () => {
+			const host = createPeer(relay, roomKey, {
+				isOwner: true,
+				deferServing: true,
+			});
+			host.ydoc.getMap("doc").set("title", "not ready");
+			const guest = createPeer(relay, roomKey, { awaitingHost: true });
+			const onSynced = vi.fn(() => guest.ydoc.getMap("doc").get("title"));
+			guest.collab.on("synced", onSynced);
+			await relay.settle();
+			expect(onSynced).not.toHaveBeenCalled();
+
+			host.ydoc.getMap("doc").set("title", "ready");
+			host.collab.beginServing();
+
+			await vi.waitFor(() => {
+				expect(onSynced).toHaveBeenCalled();
+			});
+			expect(onSynced.mock.results[0].value).toBe("ready");
+		});
+
+		it("should hand the new document to a guest that rejoined before the host", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "document A");
+			const onHostSwitching = vi.fn();
+			const guest = createPeer(relay, roomKey, { onHostSwitching });
+			const onRoomClosed = vi.fn();
+			guest.collab.on("roomClosed", onRoomClosed);
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("title")).toBe("document A");
+			});
+
+			await host.collab.announceDocumentSwitch();
+			host.collab.destroy();
+			await vi.waitFor(() => {
+				expect(onHostSwitching).toHaveBeenCalled();
+			});
+			await relay.settle();
+			expect(onRoomClosed).not.toHaveBeenCalled();
+
+			guest.collab.destroy();
+			const rejoined = createPeer(relay, roomKey, { awaitingHost: true });
+			const onSyncTimeout = vi.fn();
+			rejoined.collab.on("syncTimeout", onSyncTimeout);
+			await relay.settle();
+
+			// The host comes back holding the document, and its first edit leaves
+			// before it has announced itself.
+			const documentB = new Y.Doc();
+			documentB.getMap("doc").set("title", "document B");
+			const returned = createPeer(relay, roomKey, { isOwner: true }, documentB);
+			const onSynced = vi.fn(() => rejoined.ydoc.getMap("doc").get("title"));
+			rejoined.collab.on("synced", onSynced);
+			returned.ydoc.getMap("doc").set("edited", true);
+
+			await vi.waitFor(() => {
+				expect(rejoined.ydoc.getMap("doc").get("title")).toBe("document B");
+			});
+			expect(onSynced.mock.results[0].value).toBe("document B");
+			expect(onSyncTimeout).not.toHaveBeenCalled();
+		});
+
+		it("should hand the new document to a guest that rejoined after the host", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guest = createPeer(relay, roomKey, {});
+			await relay.settle();
+
+			await host.collab.announceDocumentSwitch();
+			host.collab.destroy();
+			const returned = createPeer(relay, roomKey, { isOwner: true });
+			returned.ydoc.getMap("doc").set("title", "document B");
+			await relay.settle();
+
+			guest.collab.destroy();
+			const rejoined = createPeer(relay, roomKey, { awaitingHost: true });
+
+			await vi.waitFor(() => {
+				expect(rejoined.ydoc.getMap("doc").get("title")).toBe("document B");
+			});
+		});
+
+		it("should wait longer for a host that is switching than for one never seen", async () => {
+			vi.useFakeTimers();
+
+			const rejoined = createPeer(relay, roomKey, { awaitingHost: true });
+			const onSyncTimeout = vi.fn();
+			rejoined.collab.on("syncTimeout", onSyncTimeout);
+
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(onSyncTimeout).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(onSyncTimeout).toHaveBeenCalled();
+		});
+	});
+
 	describe("owner actions", () => {
 		it("should notify other peers when the room is closed", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
@@ -318,9 +421,9 @@ const livePeers: Peer[] = [];
 function createPeer(
 	relay: InMemoryRelay,
 	roomKey: CryptoKey,
-	overrides: Partial<CollaborationConfig>,
+	overrides: Partial<E2EECollaborationConfig>,
+	ydoc = new Y.Doc(),
 ): Peer {
-	const ydoc = new Y.Doc();
 	const collab = new E2EECollaboration(
 		ydoc,
 		{ roomId: "test-room", wsUrl: "unused", roomKey, ...overrides },

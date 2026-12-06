@@ -77,6 +77,7 @@ import { useLayoutMode } from "@/hooks/useLayoutMode";
 import { useLinkedFileWatcher } from "@/hooks/useLinkedFileWatcher";
 import { useMenuActions } from "@/hooks/useMenuActions";
 import { useUnsavedCloseGuard } from "@/hooks/useUnsavedCloseGuard";
+import { useUserSession } from "@/hooks/useUserSession";
 import { createAutomationFileSystem } from "@/infra/automationFileSystem";
 import { getBuiltinProfileBytes } from "@/infra/builtinIccProfiles";
 import { db } from "@/infra/documentDB.web";
@@ -200,6 +201,16 @@ export default function Page() {
 
 	const collab = useCollab(paplicoRef);
 	useDeviceLobbyHost(collab.inviteUrl);
+
+	// A signed-in device always hosts an encrypted room for the open document,
+	// which is what the account's other devices find in the lobby. Signing out
+	// does not close it, since devices may be in it.
+	const { isSignedIn } = useUserSession();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: collab.handlePublishRoom is stable (useEventCallback)
+	useEffect(() => {
+		if (!paplico || !isSignedIn || collab.connectedRoomId != null) return;
+		void collab.handlePublishRoom(true, { quiet: true });
+	}, [paplico, isSignedIn, collab.connectedRoomId]);
 
 	useEffect(() => {
 		if (!paplico) return;
@@ -359,7 +370,7 @@ export default function Page() {
 			const data = await loadDocumentData(newId);
 			if (!data) return;
 
-			await p.importDocument(data.document);
+			await collab.replaceDocument(data.document);
 			documentManagerState.currentDocumentId = newId;
 			setInternalDocumentSession(newId);
 			setLastDocumentId(newId);
@@ -405,7 +416,7 @@ export default function Page() {
 
 			try {
 				await whileLoadingDocument(async () =>
-					openDocumentFile(p, await load()),
+					openDocumentFile(p, await load(), collab.replaceDocument),
 				);
 			} catch (error) {
 				reportError({
@@ -616,6 +627,7 @@ export default function Page() {
 	const menuActions = useMenuActions(paplicoRef, {
 		setExportDialogOpen,
 		setDocumentSettingsDialogOpen,
+		replaceDocument: collab.replaceDocument,
 	});
 
 	const handlePublishRoom = useEventCallback(async (readonly: boolean) => {
@@ -630,11 +642,20 @@ export default function Page() {
 		},
 	);
 
+	/**
+	 * The room this device hosts, for the dialog that publishes rooms of one
+	 * kind. A signed-in device hosts an encrypted room all along, which the
+	 * dialog for rooms kept on a server must not show as its own.
+	 */
+	const publishedRoomOfKind = (encrypted: boolean) =>
+		collab.isEncryptedRoom === encrypted
+			? { publishedRoomId: collab.publishedRoomId, inviteUrl: collab.inviteUrl }
+			: { publishedRoomId: null, inviteUrl: null };
+
 	const handleOpenPublishRoomDialog = useEventCallback(() => {
 		PublishRoomDialog.call({
 			encrypted: false,
-			publishedRoomId: collab.publishedRoomId,
-			inviteUrl: collab.inviteUrl,
+			...publishedRoomOfKind(false),
 			onPublish: handlePublishRoom,
 		});
 	});
@@ -642,8 +663,7 @@ export default function Page() {
 	const handleOpenConnectOtherDevicesDialog = useEventCallback(() => {
 		PublishRoomDialog.call({
 			encrypted: true,
-			publishedRoomId: collab.publishedRoomId,
-			inviteUrl: collab.inviteUrl,
+			...publishedRoomOfKind(true),
 			onPublish: handleConnectOtherDevices,
 			onScanCode: handleScanInviteCode,
 			onConnectSession: setPendingInvite,
@@ -786,7 +806,7 @@ export default function Page() {
 		if (!paplico) return;
 
 		const result = await HomeDialog.call({
-			canReplaceDocument: collab.connectedRoomId == null,
+			canReplaceDocument: collab.canReplaceDocument,
 			dismissible: true,
 		});
 		// A document may be open here, unlike at launch, and making a new one
@@ -829,7 +849,7 @@ export default function Page() {
 	 */
 	const openDroppedDocument = useEventCallback(
 		async (loadDocument: () => Promise<File | FileHandle>) => {
-			if (collab.connectedRoomId != null) {
+			if (!collab.canReplaceDocument) {
 				reportError({ code: "DOCUMENT_OPEN_WHILE_CONNECTED", capture: false });
 				return;
 			}
@@ -1069,6 +1089,8 @@ export default function Page() {
 						<DesktopMenuBar
 							paplico={paplico}
 							connectedRoomId={collab.connectedRoomId}
+							canReplaceDocument={collab.canReplaceDocument}
+							replaceDocument={collab.replaceDocument}
 							isRoomOwner={collab.isRoomOwner}
 							isEncryptedRoom={collab.isEncryptedRoom}
 							onOpenExportDialog={menuActions.handleOpenExportDialog}
@@ -1145,6 +1167,8 @@ export default function Page() {
 											mobileMenuProps={{
 												paplico,
 												connectedRoomId: collab.connectedRoomId,
+												canReplaceDocument: collab.canReplaceDocument,
+												replaceDocument: collab.replaceDocument,
 												isRoomOwner: collab.isRoomOwner,
 												isEncryptedRoom: collab.isEncryptedRoom,
 												onOpenExportDialog: menuActions.handleOpenExportDialog,
@@ -1325,6 +1349,7 @@ export default function Page() {
 						open={documentListDialogOpen}
 						onOpenChange={setDocumentListDialogOpen}
 						paplico={paplico}
+						replaceDocument={collab.replaceDocument}
 						onRequestNewDocument={handleNewDocument}
 					/>
 

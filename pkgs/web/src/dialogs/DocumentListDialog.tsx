@@ -61,11 +61,14 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 	open,
 	onOpenChange,
 	paplico,
+	replaceDocument,
 	onRequestNewDocument,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	paplico: Paplico | null;
+	/** `paplico.importDocument`, as the app's collaboration state allows it. */
+	replaceDocument: Paplico["importDocument"];
 	onRequestNewDocument?: () => void;
 }) {
 	const t = useTranslation();
@@ -90,7 +93,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 			await saveDocument(currentId, await paplico.exportDocument());
 		}
 
-		await paplico.importDocument(data.document);
+		await replaceDocument(data.document);
 		documentManagerState.currentDocumentId = id;
 		setInternalDocumentSession(id);
 		setLastDocumentId(id);
@@ -100,7 +103,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 	const handleOpenRevision = useEventCallback(
 		async (snapshot: DocumentSnapshot) => {
 			if (!paplico || !(await confirmCloseDocument(paplico))) return;
-			await paplico.importDocument(snapshot.document);
+			await replaceDocument(snapshot.document);
 			setSnapshotDocumentSession();
 			onOpenChange(false);
 		},
@@ -143,7 +146,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		const data = await loadDocumentData(newId);
 		if (!data) return;
 
-		await paplico.importDocument(data.document);
+		await replaceDocument(data.document);
 		documentManagerState.currentDocumentId = newId;
 		setInternalDocumentSession(newId);
 		setLastDocumentId(newId);
@@ -166,7 +169,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 			if (remaining.length > 0) {
 				const data = await loadDocumentData(remaining[0].id);
 				if (data) {
-					await paplico.importDocument(data.document);
+					await replaceDocument(data.document);
 					documentManagerState.currentDocumentId = remaining[0].id;
 					setInternalDocumentSession(remaining[0].id);
 					setLastDocumentId(remaining[0].id);
@@ -176,7 +179,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 				const newId = await createDocument(t("documentList.untitled"));
 				const data = await loadDocumentData(newId);
 				if (data) {
-					await paplico.importDocument(data.document);
+					await replaceDocument(data.document);
 					documentManagerState.currentDocumentId = newId;
 					setInternalDocumentSession(newId);
 					setLastDocumentId(newId);

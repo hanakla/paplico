@@ -35,9 +35,8 @@ All of them take a `CollaborationConfig` with at least a `roomId`.
 | --- | --- | --- |
 | `Collaboration` | Any `y-websocket` server | `wsUrl` |
 | `PartyKitCollaboration` | The PartyKit server in `pkgs/partykit-collab-server` | `relayHost`, plus `authToken` and `roomToken` when the server checks them |
-| `E2EECollaboration` | The same PartyKit relay, which only forwards ciphertext | `relayHost` and `roomKey` |
 
-For end-to-end encryption, make a key with `generateRoomKey()` and encode it with `exportRoomKey()`. Pass the encoded key to `buildInviteUrl` as `encodedKey`. It goes into the URL fragment, which browsers never send to a server. The receiving side reads the invite with `parseInvite` and turns the key back into a `CryptoKey` with `importRoomKey`.
+A transport of your own that encrypts can carry its key in the invite. Pass the encoded key to `buildInviteUrl` as `encodedKey`. It goes into the URL fragment, which browsers never send to a server. The receiving side reads it back with `parseInvite`.
 
 ## Knowing when the room is ready
 

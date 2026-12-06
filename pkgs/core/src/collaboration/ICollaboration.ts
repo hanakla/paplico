@@ -74,7 +74,7 @@ export interface CollaborationConfig {
 	roomId: string;
 	/** WebSocket endpoint for local mode. */
 	wsUrl?: string;
-	/** Collab server host (`host:port`) for cloud and E2EE modes. */
+	/** Collab server host (`host:port`) for transports that reach a PartyKit server. */
 	relayHost?: string;
 	user?: {
 		name?: string;
@@ -87,12 +87,6 @@ export interface CollaborationConfig {
 	 * requires it from the connection that creates the room.
 	 */
 	roomToken?: string;
-	/**
-	 * AES-GCM room key for end-to-end encrypted mode. Its presence selects the
-	 * E2EE provider. Never sent to the relay — it travels in the invite URL
-	 * fragment and stays on the participating devices.
-	 */
-	roomKey?: CryptoKey;
 	/** Room-level readonly: non-owner clients cannot write. Owner is never readonly. */
 	roomReadonly?: boolean;
 	isOwner?: boolean;

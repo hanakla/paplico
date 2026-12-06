@@ -8,11 +8,14 @@
   - A reflect tool mirrors the selection across an axis aimed by a drag from a reference point, which a click places. Shift holds the axis to 45° steps, and Escape cancels a drag.
   - The path tool holds a new vertex to 45° steps from the previous one, and a dragged handle to 45° steps around its vertex, while Shift is held.
 - **Document**
+  - `USER_COLORS` in `@paplico/core/collaboration` lists the colors the built-in transports pick a participant's color from.
   - `commands.reflectElements` mirrors elements across a world line through a given point at a given angle.
 
 ### Changed
 
 - **Breaking API changes**
+  - Remove `E2EECollaboration` and `CollaborationConfig.roomKey` from `@paplico/core/collaboration`. Extend `CollaborationBase` with an encrypting transport of your own instead.
+  - Remove `generateRoomId`, `generateRoomKey`, `exportRoomKey`, `importRoomKey`, `encryptMessage` and `decryptMessage` from `@paplico/core/collaboration`. Use the Web Crypto API instead.
   - Remove the `paplico.clearSelection` command. Use `paplico.deselectAll` instead.
   - Rename `getFirstFill` and `getFirstStroke` in `@paplico/core/utils` to `getTopFill` and `getTopStroke`, which return the fill and stroke painted last instead of the first ones in `filters`.
   - Remove `getStrokeWidth` from `@paplico/core/utils`. Use `readStoredBrushSize(getTopStroke(filters)?.paramData.params.brushSettings)` instead.

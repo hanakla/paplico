@@ -11,19 +11,43 @@
  */
 
 import {
+	CollaborationBase,
+	type CollaborationConfig,
+	createPartyRelaySocket,
+	type RelaySocket,
+	USER_COLORS,
+} from "@paplico/core/collaboration";
+import {
 	Awareness,
 	applyAwarenessUpdate,
 	encodeAwarenessUpdate,
 	removeAwarenessStates,
 } from "y-protocols/awareness";
 import * as Y from "yjs";
-import {
-	CollaborationBase,
-	type CollaborationConfig,
-	USER_COLORS,
-} from "./ICollaboration";
-import { createPartyRelaySocket, type RelaySocket } from "./relaySocket";
 import { decryptMessage, encryptMessage } from "./roomCrypto";
+
+/**
+ * The room key is never sent to the relay. It travels in the invite URL
+ * fragment and stays on the participating devices.
+ */
+export type E2EECollaborationConfig = CollaborationConfig & {
+	roomKey: CryptoKey;
+	/**
+	 * Joining a room whose host left to come back with another document. The
+	 * wait for the document lasts longer, since the host may still be away.
+	 */
+	awaitingHost?: boolean;
+	/**
+	 * The host is about to leave and come back to this room with another
+	 * document. What this peer holds is the old one, so it has to rejoin.
+	 */
+	onHostSwitching?: () => void;
+	/**
+	 * For a host whose document is not ready to hand out when it connects.
+	 * Requests for the document go unanswered until `beginServing` is called.
+	 */
+	deferServing?: boolean;
+};
 
 /**
  * Message kinds carried *inside* the encrypted payload. The relay never sees
@@ -37,6 +61,12 @@ const RelayMessage = {
 	Kick: 4,
 	/** The host naming its relay connection, so peers can notice it leaving. */
 	HostConnection: 5,
+	/** The host is leaving to come back with another document. */
+	HostSwitching: 6,
+	/** The host connected, which a peer still waiting for the document acts on. */
+	HostArrived: 7,
+	/** The host's next update is the whole document, answering a request. */
+	StateFollows: 8,
 } as const;
 
 /**
@@ -45,6 +75,12 @@ const RelayMessage = {
  * only way to find out, and without a limit the wait never ends.
  */
 const SYNC_TIMEOUT_MS = 15_000;
+
+/**
+ * How long a peer waits for a host that left to switch documents. Reading a
+ * large file takes the host longer than answering a request does.
+ */
+const HOST_SWITCH_TIMEOUT_MS = 60_000;
 
 export class E2EECollaboration extends CollaborationBase {
 	public readonly awareness: Awareness;
@@ -62,13 +98,23 @@ export class E2EECollaboration extends CollaborationBase {
 	private syncTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Relay connection the host is on, learned from the host itself. */
 	private hostConnectionId: string | null = null;
+	private readonly awaitingHost: boolean;
+	private readonly onHostSwitching: (() => void) | undefined;
+	/** The host said it is switching documents, so its leaving ends nothing. */
+	private hostSwitching = false;
+	/** The host said the whole document is on its way. */
+	private stateFollows = false;
+	/** Whether this host hands the document to the peers that ask for it. */
+	private serving: boolean;
 	/** Serializes decryption so messages are acted on in arrival order. */
 	private receiveChain: Promise<void> = Promise.resolve();
 
 	public constructor(
 		ydoc: Y.Doc,
-		config: CollaborationConfig,
-		createSocket: (config: CollaborationConfig) => RelaySocket = (config) => {
+		config: E2EECollaborationConfig,
+		createSocket: (config: E2EECollaborationConfig) => RelaySocket = (
+			config,
+		) => {
 			if (!config.relayHost) {
 				throw new Error("E2EECollaboration requires a relay host");
 			}
@@ -77,12 +123,11 @@ export class E2EECollaboration extends CollaborationBase {
 	) {
 		super();
 
-		if (!config.roomKey) {
-			throw new Error("E2EECollaboration requires a room key");
-		}
-
 		this.ydoc = ydoc;
 		this.roomKey = config.roomKey;
+		this.awaitingHost = config.awaitingHost ?? false;
+		this.onHostSwitching = config.onHostSwitching;
+		this.serving = !config.deferServing;
 
 		const color =
 			config.user?.color ??
@@ -147,6 +192,23 @@ export class E2EECollaboration extends CollaborationBase {
 		void this.sendEncrypted(RelayMessage.RoomClosed, new Uint8Array(0));
 	}
 
+	/**
+	 * Tells the other peers this host is leaving to come back with another
+	 * document. Resolves once it is sent, so the host can leave right after.
+	 */
+	public announceDocumentSwitch(): Promise<void> {
+		return this.sendEncrypted(RelayMessage.HostSwitching, new Uint8Array(0));
+	}
+
+	/**
+	 * Starts handing the document out, for a host created with `deferServing`.
+	 * The peers that asked before this are told to ask again.
+	 */
+	public beginServing(): void {
+		this.serving = true;
+		void this.sendEncrypted(RelayMessage.HostArrived, new Uint8Array(0));
+	}
+
 	// --- Lifecycle ---
 
 	public disconnect(): void {
@@ -191,9 +253,13 @@ export class E2EECollaboration extends CollaborationBase {
 			// The host already holds the document, so there is nothing to wait for.
 			this.markSynced();
 			void this.announceHostConnection();
+			if (this.serving) {
+				void this.sendEncrypted(RelayMessage.HostArrived, new Uint8Array(0));
+			}
 		} else {
-			void this.sendEncrypted(RelayMessage.StateRequest, new Uint8Array(0));
-			this.startSyncTimeout();
+			this.requestState(
+				this.awaitingHost ? HOST_SWITCH_TIMEOUT_MS : SYNC_TIMEOUT_MS,
+			);
 		}
 
 		this.broadcastAwareness([this.awareness.clientID]);
@@ -248,11 +314,16 @@ export class E2EECollaboration extends CollaborationBase {
 	 * already said so, and this arrives afterwards with nothing left to end.
 	 */
 	private handlePeerLeft = (connectionId: string): void => {
-		if (this.destroyed) return;
-		if (connectionId !== this.hostConnectionId) return;
+		// Queued behind the messages still being decrypted, so what the host
+		// said before it left is known by the time its leaving is judged.
+		this.receiveChain = this.receiveChain.then(() => {
+			if (this.destroyed) return;
+			if (connectionId !== this.hostConnectionId) return;
 
-		this.hostConnectionId = null;
-		this.emit("roomClosed");
+			this.hostConnectionId = null;
+			if (this.hostSwitching) return;
+			this.emit("roomClosed");
+		});
 	};
 
 	/**
@@ -263,6 +334,7 @@ export class E2EECollaboration extends CollaborationBase {
 	 */
 	private async answerStateRequest(): Promise<void> {
 		await this.announceHostConnection();
+		await this.sendEncrypted(RelayMessage.StateFollows, new Uint8Array(0));
 		await this.sendEncrypted(
 			RelayMessage.Update,
 			Y.encodeStateAsUpdate(this.ydoc),
@@ -289,7 +361,9 @@ export class E2EECollaboration extends CollaborationBase {
 		switch (kind) {
 			case RelayMessage.Update:
 				Y.applyUpdate(this.ydoc, body, this.remoteOrigin);
-				this.markSynced();
+				// A host back from switching sends edits before it answers, and
+				// those alone are not the document this peer waits for.
+				if (!this.awaitingHost || this.stateFollows) this.markSynced();
 				break;
 
 			case RelayMessage.Awareness:
@@ -304,7 +378,7 @@ export class E2EECollaboration extends CollaborationBase {
 				// The cost is that a session outlives its host only as far as the
 				// peers already in it: once the host is gone nobody hands the
 				// document to a newcomer, and the request times out.
-				if (this.isOwner) void this.answerStateRequest();
+				if (this.isOwner && this.serving) void this.answerStateRequest();
 				this.broadcastAwareness([this.awareness.clientID]);
 				break;
 
@@ -314,6 +388,22 @@ export class E2EECollaboration extends CollaborationBase {
 
 			case RelayMessage.RoomClosed:
 				this.emit("roomClosed");
+				break;
+
+			case RelayMessage.HostSwitching:
+				this.hostSwitching = true;
+				this.onHostSwitching?.();
+				break;
+
+			case RelayMessage.StateFollows:
+				this.stateFollows = true;
+				break;
+
+			case RelayMessage.HostArrived:
+				// A request sent while the host was away reached nobody.
+				if (!this.isOwner && !this.synced && !this.stateFollows) {
+					this.requestState(SYNC_TIMEOUT_MS);
+				}
 				break;
 
 			case RelayMessage.Kick:
@@ -335,13 +425,18 @@ export class E2EECollaboration extends CollaborationBase {
 		this.emit("synced", true);
 	}
 
-	private startSyncTimeout(): void {
+	private requestState(timeoutMs: number): void {
+		void this.sendEncrypted(RelayMessage.StateRequest, new Uint8Array(0));
+		this.startSyncTimeout(timeoutMs);
+	}
+
+	private startSyncTimeout(timeoutMs: number): void {
 		this.clearSyncTimeout();
 		this.syncTimer = setTimeout(() => {
 			this.syncTimer = null;
 			if (this.synced || this.destroyed) return;
 			this.emit("syncTimeout");
-		}, SYNC_TIMEOUT_MS);
+		}, timeoutMs);
 	}
 
 	private clearSyncTimeout(): void {

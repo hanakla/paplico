@@ -520,7 +520,7 @@ pkgs/core/
     │   ├── geometry/      # GPU mesh geometry (extrude and revolve meshes, stroke strips)
     │   └── shaders/       # Shared pipeline WGSL shaders (filter-specific WGSL lives in filters/)
     ├── tools/             # Drawing tools (Pen, Path, Shape, Text, Select, Eraser, Gradient, MeshDeform, PathEdit, Artboard) + ToolContext (tool -> engine bridge) + TextToolController
-    ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyKitCollaboration, E2EECollaboration, relay socket
+    ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyKitCollaboration, relay socket
     ├── typography/        # Text system
     │   ├── fonts/         # Font loading (Google Fonts, Local Fonts, FontManager)
     │   ├── TextLayoutEngine.ts
@@ -558,6 +558,7 @@ pkgs/web/
     │   ├── deviceLobby/   # Finding the account's other devices and handing a session's key over
     │   ├── devtools/      # Development menu tools (perf check, stroke recorder)
     │   ├── documentImport/ # Opening files written by other applications as documents
+    │   ├── encryptedRoom/ # End-to-end encrypted rooms: a device's stay in one (EncryptedRoomSession), the transport (E2EECollaboration) and the room key helpers
     │   └── scripting/     # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── hooks/             # Domain-logic hooks ONLY (useUserSession, useFontPreview, etc.). Generic UI utility hooks go in utils/hooks.ts
     ├── infra/             # App-level platform-dependent infrastructure: native fs/dialog/path access, IndexedDB (documents, brush presets), Supabase, OS-installed resource enumeration (e.g. system ICC profiles). Tauri-vs-browser impls split via `.tauri.ts`/`.web.ts` suffixes or dynamic import. Engine business logic (color, renderer, tools, …) must NOT enumerate/read files itself — it receives bytes from here

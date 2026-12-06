@@ -138,7 +138,11 @@ describe("openDocumentFile", () => {
 			paplico: { schema: 1, saveOptions: CHOSEN_OPTIONS },
 		});
 
-		await openDocumentFile(paplico, createFileHandle("opened.papf"));
+		await openDocumentFile(
+			paplico,
+			createFileHandle("opened.papf"),
+			paplico.importDocument,
+		);
 
 		expect(documentSessionState.saveOptions).toEqual(CHOSEN_OPTIONS);
 	});
@@ -150,9 +154,11 @@ describe("openDocumentFile", () => {
 			{ paplico: "options" },
 			null,
 		]) {
+			const paplico = createOpeningPaplico(appData);
 			await openDocumentFile(
-				createOpeningPaplico(appData),
+				paplico,
 				createFileHandle("opened.papf"),
+				paplico.importDocument,
 			);
 
 			expect(documentSessionState.saveOptions).toBeNull();

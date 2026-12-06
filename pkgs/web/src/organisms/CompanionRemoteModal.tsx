@@ -1,10 +1,10 @@
 "use client";
 
-import { importRoomKey } from "@paplico/core/collaboration";
 import { memo } from "react";
 import { proxy, subscribe, useSnapshot } from "valtio";
 import { Dialog } from "@/components/Dialog";
 import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
+import { importRoomKey } from "@/feats/encryptedRoom/roomCrypto";
 import {
 	type CompanionCredentials,
 	useCompanionClient,

@@ -64,6 +64,8 @@ import { twm } from "@/utils/tailwind";
 export function DesktopMenuBar({
 	paplico,
 	connectedRoomId,
+	canReplaceDocument,
+	replaceDocument,
 	isRoomOwner,
 	isEncryptedRoom,
 	onOpenExportDialog,
@@ -87,6 +89,8 @@ export function DesktopMenuBar({
 }: {
 	paplico: Paplico | null;
 	connectedRoomId: string | null;
+	canReplaceDocument: boolean;
+	replaceDocument: Paplico["importDocument"];
 	isRoomOwner: boolean;
 	isEncryptedRoom: boolean;
 	onOpenExportDialog: () => void;
@@ -174,6 +178,7 @@ export function DesktopMenuBar({
 	} = useMenuActions(paplicoRef, {
 		setExportDialogOpen: () => onOpenExportDialog(),
 		setDocumentSettingsDialogOpen: () => onOpenDocumentSettingsDialog(),
+		replaceDocument,
 	});
 
 	const [fileLocationPopoverOpen, setFileLocationPopoverOpen] = useState(false);
@@ -291,7 +296,7 @@ export function DesktopMenuBar({
 					<Menubar.Item
 						onClick={onNewDocument}
 						shortcut="⌘N"
-						disabled={connectedRoomId != null}
+						disabled={!canReplaceDocument}
 					>
 						<FilePlus size={16} />
 						{t("menubar.new")}
@@ -299,7 +304,7 @@ export function DesktopMenuBar({
 					<Menubar.Separator />
 					<Menubar.Item
 						onClick={onOpenDocumentListDialog}
-						disabled={connectedRoomId != null}
+						disabled={!canReplaceDocument}
 					>
 						<FolderOpen size={16} />
 						{t("documentList.title")}
@@ -307,7 +312,7 @@ export function DesktopMenuBar({
 					<Menubar.Item
 						onClick={handleImport}
 						shortcut="⌘O"
-						disabled={connectedRoomId != null}
+						disabled={!canReplaceDocument}
 					>
 						<FileUp size={16} />
 						{t("menubar.openDocument")}

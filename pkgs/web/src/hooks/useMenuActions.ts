@@ -61,6 +61,7 @@ export function useMenuActions(
 	dialogs: {
 		setExportDialogOpen: (v: boolean) => void;
 		setDocumentSettingsDialogOpen: (v: boolean) => void;
+		replaceDocument: Paplico["importDocument"];
 	},
 ): MenuActions {
 	const t = useTranslation();
@@ -219,7 +220,9 @@ export function useMenuActions(
 		if (!result) return;
 
 		try {
-			await whileLoadingDocument(() => openDocumentFile(p, result));
+			await whileLoadingDocument(() =>
+				openDocumentFile(p, result, dialogs.replaceDocument),
+			);
 		} catch (error) {
 			reportError({
 				code: codeFromError(error, "IMPORT_FAILED"),

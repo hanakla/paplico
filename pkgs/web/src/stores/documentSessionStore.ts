@@ -225,6 +225,7 @@ export function watchUnsavedFileChanges(paplico: Paplico): () => void {
 export async function openDocumentFile(
 	paplico: Paplico,
 	source: File | FileHandle,
+	replaceDocument: Paplico["importDocument"],
 ): Promise<void> {
 	const currentId = documentManagerState.currentDocumentId;
 	if (currentId) {
@@ -234,7 +235,7 @@ export async function openDocumentFile(
 	const file = source instanceof File ? source : source.file;
 	const importer = findDocumentImporter(file.name);
 	const sourcePath = source instanceof File ? null : nativePathOf(source);
-	const appData = await paplico.importDocument(
+	const appData = await replaceDocument(
 		importer
 			? await importer.convert(
 					file,

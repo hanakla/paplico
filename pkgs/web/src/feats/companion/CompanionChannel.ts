@@ -11,12 +11,14 @@
 
 import {
 	createPartyRelaySocket,
-	decryptMessage,
-	encryptMessage,
 	type RelaySocket,
 } from "@paplico/core/collaboration";
 import { Emitter } from "@paplico/core/utils";
 import { PARTYKIT_HOST } from "@/configs";
+import {
+	decryptMessage,
+	encryptMessage,
+} from "@/feats/encryptedRoom/roomCrypto";
 import {
 	type CompanionMessage,
 	companionRelayRoom,

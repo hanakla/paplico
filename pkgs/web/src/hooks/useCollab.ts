@@ -3,12 +3,7 @@ import {
 	buildInviteUrl,
 	Collaboration,
 	type CollaborationConfig,
-	E2EECollaboration,
-	exportRoomKey,
-	generateRoomId,
-	generateRoomKey,
 	type ICollaboration,
-	importRoomKey,
 	PartyKitCollaboration,
 } from "@paplico/core/collaboration";
 import { LATEST_SCHEMA_VERSION } from "@paplico/core/io";
@@ -20,6 +15,10 @@ import { toastManager } from "@/components/Toast";
 import { PARTYKIT_HOST, webOrigin } from "@/configs";
 import { confirmCloseDocument } from "@/dialogs/CloseDocumentDialog";
 import { DisconnectedDialog } from "@/dialogs/DisconnectedDialog";
+import {
+	EncryptedRoomSession,
+	type EncryptedRoomSessionOptions,
+} from "@/feats/encryptedRoom/EncryptedRoomSession";
 import { appConfig, setCollaborationUserName } from "@/hooks/useAppConfig";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales/index";
@@ -57,25 +56,25 @@ interface CollabState {
 }
 
 /**
- * What the current encrypted session was opened with. A device already in one
- * can reach the companion channel with these, without anyone scanning a code
- * again — and since it already holds the document, reusing the key gives it
- * nothing it did not have.
+ * The encrypted room this device is in, if any.
  *
  * Kept outside `collabState` because a CryptoKey has no business in a Valtio
  * snapshot: it is not data to render, and copying it around only widens where
  * a secret lives.
  */
-let encryptedRoomCredentials: {
-	roomId: string;
-	roomKey: CryptoKey;
-} | null = null;
+let encryptedRoomSession: EncryptedRoomSession | null = null;
 
+/**
+ * What the current encrypted session was opened with. A device already in one
+ * can reach the companion channel with these, without anyone scanning a code
+ * again — and since it already holds the document, reusing the key gives it
+ * nothing it did not have.
+ */
 export function getEncryptedRoomCredentials(): {
 	roomId: string;
 	roomKey: CryptoKey;
 } | null {
-	return encryptedRoomCredentials;
+	return encryptedRoomSession;
 }
 
 /**
@@ -105,7 +104,12 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 	// Device-to-device sessions say "your devices", rooms say "room". Same
 	// events underneath, but a user reaching their own iPad was never in a room.
 	const setupCollaborationListeners = useEventCallback(
-		(collab: ICollaboration, encrypted: boolean) => {
+		(
+			collab: ICollaboration,
+			encrypted: boolean,
+			// A room the user never asked for raises no toasts.
+			{ quiet = false }: { quiet?: boolean } = {},
+		) => {
 			let hasSynced = false;
 
 			// The room's document is only shown once it is at this build's schema,
@@ -139,6 +143,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			collab.on("synced", (isSynced) => {
 				if (!isSynced) return;
 				hasSynced = true;
+				if (quiet) return;
 				toastManager.add({
 					title: encrypted
 						? t("connectRoomDialog.deviceConnected")
@@ -147,7 +152,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			});
 
 			collab.on("status", (status) => {
-				if (!hasSynced) return;
+				if (!hasSynced || quiet) return;
 
 				if (status === "disconnected") {
 					toastManager.add({
@@ -239,12 +244,16 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			const reconnect = getReconnectInfo();
 			const currentDocId = documentManagerState.currentDocumentId;
 
-			let roomKey: CryptoKey | undefined;
+			let roomSession: EncryptedRoomSession | null = null;
 			let isReconnect = false;
 
 			if (encodedRoomKey) {
 				try {
-					roomKey = await importRoomKey(encodedRoomKey);
+					roomSession = await EncryptedRoomSession.fromInvite(
+						pap,
+						{ roomId, encodedKey: encodedRoomKey },
+						encryptedRoomOptions(),
+					);
 				} catch {
 					return { error: t("connectRoomDialog.invalidRoomKey") };
 				}
@@ -296,21 +305,25 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 				}
 			}
 
-			const collab = pap.connectCollaboration(
-				createCollaboration({
-					roomId,
-					wsUrl: isEncryptedRoom ? undefined : collaborationWsUrl(),
-					user: { name: userName || undefined },
-					authToken,
-					roomKey,
-				}),
-				{ document: isReconnect ? "keepForRemote" : "fromRemote" },
-			);
-
-			setupCollaborationListeners(collab, isEncryptedRoom);
+			if (roomSession) {
+				roomSession.join({ keepDocument: isReconnect });
+			} else {
+				setupCollaborationListeners(
+					pap.connectCollaboration(
+						createCollaboration({
+							roomId,
+							wsUrl: collaborationWsUrl(),
+							user: { name: userName || undefined },
+							authToken,
+						}),
+						{ document: isReconnect ? "keepForRemote" : "fromRemote" },
+					),
+					false,
+				);
+			}
 			if (!isReconnect) setRoomDocumentSession();
 
-			encryptedRoomCredentials = roomKey ? { roomId, roomKey } : null;
+			encryptedRoomSession = roomSession;
 			if (collabState.publishedRoomId !== roomId) {
 				// The session this device hosted ended with the connection
 				// replaced above, so nothing may go on announcing it.
@@ -330,9 +343,26 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 		},
 	);
 
+	const encryptedRoomOptions = useEventCallback(
+		// A room the user never asked for raises no toasts.
+		({
+			quiet = false,
+		}: {
+			quiet?: boolean;
+		} = {}): EncryptedRoomSessionOptions => ({
+			relayHost: PARTYKIT_HOST,
+			getUser: () => ({ name: appConfig.collaborationUserName || undefined }),
+			onAttach: (transport, { awaitingHost }) => {
+				setupCollaborationListeners(transport, true, { quiet });
+				// The host's new document still has to arrive.
+				if (awaitingHost) collabState.isSyncing = true;
+			},
+		}),
+	);
+
 	const handleDisconnectRoom = useEventCallback(() => {
 		paplicoRef.current?.clearCollaboration();
-		encryptedRoomCredentials = null;
+		encryptedRoomSession = null;
 		collabState.connectedRoomId = null;
 		collabState.isRoomOwner = false;
 		collabState.publishedRoomId = null;
@@ -358,6 +388,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 	const handlePublishRoom = useEventCallback(
 		async (
 			encrypted: boolean,
+			{ quiet = false }: { quiet?: boolean } = {},
 		): Promise<{
 			roomId: string;
 			inviteUrl: string;
@@ -366,40 +397,43 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			if (!pap) return null;
 
 			if (encrypted) {
+				// A signed-in device hosts its encrypted room already, and
+				// publishing another would turn out the devices in this one.
+				if (
+					collabState.isRoomOwner &&
+					collabState.isEncryptedRoom &&
+					collabState.publishedRoomId &&
+					collabState.inviteUrl
+				) {
+					return {
+						roomId: collabState.publishedRoomId,
+						inviteUrl: collabState.inviteUrl,
+					};
+				}
+
 				const provider = pap.getYjsProvider();
 				const currentDocId = documentManagerState.currentDocumentId;
 				if (currentDocId) {
 					provider.setDocumentId(currentDocId);
 				}
 
-				const roomId = generateRoomId();
-				const roomKey = await generateRoomKey();
-
 				// No readonly flag here: this exists to reach your own other device,
 				// where locking yourself out of editing would be pointless.
-				const collab = pap.connectCollaboration(
-					createCollaboration({
-						roomId,
-						user: { name: appConfig.collaborationUserName || undefined },
-						roomKey,
-						isOwner: true,
-					}),
-					{ document: "keepForRemote" },
+				const roomSession = await EncryptedRoomSession.create(
+					pap,
+					encryptedRoomOptions({ quiet }),
 				);
+				// A room joined while the key was being made is not to be replaced.
+				if (collabState.connectedRoomId != null) return null;
 
-				setupCollaborationListeners(collab, true);
-				encryptedRoomCredentials = { roomId, roomKey };
+				roomSession.host();
+				encryptedRoomSession = roomSession;
 
-				// The key rides in the fragment so it is never sent to any server.
-				const encodedKey = await exportRoomKey(roomKey);
-				const inviteUrl = buildInviteUrl(webOrigin(), {
-					roomId,
-					encodedKey,
-				});
+				const inviteUrl = await roomSession.inviteUrl(webOrigin());
 				collabState.inviteUrl = inviteUrl;
-				markRoomPublished(roomId, true);
+				markRoomPublished(roomSession.roomId, true);
 
-				return { roomId, inviteUrl };
+				return { roomId: roomSession.roomId, inviteUrl };
 			}
 
 			let authToken: string | undefined;
@@ -491,6 +525,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 		collab?.closeRoom();
 
 		pap?.clearCollaboration();
+		encryptedRoomSession = null;
 		collabState.connectedRoomId = null;
 		collabState.isRoomOwner = false;
 		collabState.publishedRoomId = null;
@@ -531,8 +566,31 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 		}
 	});
 
+	const replaceDocument = useEventCallback<Paplico["importDocument"]>(
+		async (source) => {
+			const pap = paplicoRef.current;
+			if (!pap) return null;
+			return encryptedRoomSession
+				? encryptedRoomSession.replaceDocument(source)
+				: pap.importDocument(source);
+		},
+	);
+
 	return {
 		connectedRoomId: snap.connectedRoomId,
+		/**
+		 * Whether this device may open another document. A device in a room it
+		 * does not host cannot, and neither can the host of a room kept on a
+		 * server, which has no way to hand its peers another document.
+		 */
+		canReplaceDocument:
+			snap.connectedRoomId == null ||
+			(snap.isRoomOwner && snap.isEncryptedRoom),
+		/**
+		 * `paplico.importDocument` for the app. The encrypted room this device
+		 * hosts stays open, and the devices in it receive the new document.
+		 */
+		replaceDocument,
 		isRoomOwner: snap.isRoomOwner,
 		publishedRoomId: snap.publishedRoomId,
 		publishedReadonly: snap.publishedReadonly,
@@ -560,23 +618,19 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 }
 
 /**
- * Picks the transport for a room.
- *
- * A room key takes precedence over the mode: it means the session is end-to-end
- * encrypted, which only the relay-based provider can serve. Otherwise
- * NEXT_PUBLIC_COLLAB_MODE decides between the PartyKit cloud and the local
- * y-websocket server.
+ * Picks the transport for a room kept on a server: NEXT_PUBLIC_COLLAB_MODE
+ * decides between the PartyKit cloud and the local y-websocket server.
  */
 function createCollaboration(
 	config: CollaborationConfig,
 ): (ydoc: Y.Doc) => ICollaboration {
-	const relayConfig = { ...config, relayHost: PARTYKIT_HOST };
 	return (ydoc) =>
-		config.roomKey
-			? new E2EECollaboration(ydoc, relayConfig)
-			: process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud"
-				? new PartyKitCollaboration(ydoc, relayConfig)
-				: new Collaboration(ydoc, config);
+		process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud"
+			? new PartyKitCollaboration(ydoc, {
+					...config,
+					relayHost: PARTYKIT_HOST,
+				})
+			: new Collaboration(ydoc, config);
 }
 
 /** The local-mode y-websocket endpoint, served by the web app's own server. */

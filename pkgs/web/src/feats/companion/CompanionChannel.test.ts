@@ -1,5 +1,5 @@
-import { generateRoomKey } from "@paplico/core/collaboration";
 import { InMemoryRelay } from "@paplico/core/testUtils";
+import { generateRoomKey } from "@/feats/encryptedRoom/roomCrypto";
 import { CompanionChannel } from "./CompanionChannel";
 import type { CompanionMessage } from "./companionProtocol";
 

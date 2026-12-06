@@ -47,6 +47,8 @@ import { IS_TAURI_ENV } from "@/utils/platform";
 type MobileMenuProps = {
 	paplico: Paplico;
 	connectedRoomId: string | null;
+	canReplaceDocument: boolean;
+	replaceDocument: Paplico["importDocument"];
 	isRoomOwner: boolean;
 	isEncryptedRoom: boolean;
 	onOpenExportDialog: () => void;
@@ -76,6 +78,8 @@ export namespace MobileMenuSheet {
 export const MobileMenuSheet = memo(function MobileMenuSheet({
 	paplico,
 	connectedRoomId,
+	canReplaceDocument,
+	replaceDocument,
 	isRoomOwner,
 	isEncryptedRoom,
 	onOpenExportDialog,
@@ -132,6 +136,7 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 	} = useMenuActions(paplicoRef, {
 		setExportDialogOpen: () => onOpenExportDialog(),
 		setDocumentSettingsDialogOpen: () => onOpenDocumentSettingsDialog(),
+		replaceDocument,
 	});
 
 	const hasSelection = uiState.selectedElementIds.length > 0;
@@ -230,25 +235,19 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 			</MenuSection>
 
 			<MenuSection value="file" label={t("menubar.fileMenu")}>
-				<MenuItem
-					onClick={item(onNewDocument)}
-					disabled={connectedRoomId != null}
-				>
+				<MenuItem onClick={item(onNewDocument)} disabled={!canReplaceDocument}>
 					<FilePlus size={16} />
 					{t("menubar.new")}
 				</MenuItem>
 				<MenuSeparator />
 				<MenuItem
 					onClick={item(onOpenDocumentListDialog)}
-					disabled={connectedRoomId != null}
+					disabled={!canReplaceDocument}
 				>
 					<FolderOpen size={16} />
 					{t("documentList.title")}
 				</MenuItem>
-				<MenuItem
-					onClick={item(handleImport)}
-					disabled={connectedRoomId != null}
-				>
+				<MenuItem onClick={item(handleImport)} disabled={!canReplaceDocument}>
 					<FileUp size={16} />
 					{t("menubar.openDocument")}
 				</MenuItem>
