@@ -5,7 +5,8 @@
 	"license": "AGPL-3.0-or-later",
 	"scripts": {
 		"dev": "wrangler dev --port 1999",
-		"deploy": "wrangler deploy"
+		"deploy": "wrangler deploy",
+		"deploy:dev": "wrangler deploy --env dev"
 	},
 	"dependencies": {
 		"jose": "^6.2.18",

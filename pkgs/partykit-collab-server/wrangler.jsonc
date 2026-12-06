@@ -15,5 +15,20 @@
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["DocumentServer", "RelayServer"] },
 		{ "tag": "v2", "new_sqlite_classes": ["LobbyServer"] }
-	]
+	],
+	"env": {
+		// A second Worker for the dev site, which signs sessions with another
+		// Supabase project than the one the production server trusts.
+		"dev": {
+			"name": "paplico-collab-dev",
+			// Bindings are not inherited by an environment.
+			"durable_objects": {
+				"bindings": [
+					{ "name": "Main", "class_name": "DocumentServer" },
+					{ "name": "Relay", "class_name": "RelayServer" },
+					{ "name": "Lobby", "class_name": "LobbyServer" }
+				]
+			}
+		}
+	}
 }

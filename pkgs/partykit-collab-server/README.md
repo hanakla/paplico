@@ -11,18 +11,25 @@ Yjs document synchronization and Supabase JWT authentication at the edge.
 
 ## Deployment
 
-Deployed automatically via GitHub Actions on every push to `main`.
-Manual deployment is also available via `workflow_dispatch` on the Actions tab.
+There are two Workers, because each trusts the session tokens of one Supabase project only.
+
+| Worker               | Deployed on push to | GitHub environment | Supabase project secret     |
+| -------------------- | ------------------- | ------------------ | --------------------------- |
+| `paplico-collab`     | `main`              | `prod`             | `SUPABASE_PROD_PROJECT_REF` |
+| `paplico-collab-dev` | `dev`               | `dev`              | `SUPABASE_DEV_PROJECT_REF`  |
+
+Manual deployment of either is also available via `workflow_dispatch` on the Actions tab.
+The web app reaches a Worker through `NEXT_PUBLIC_PARTYKIT_HOST`, so the dev site must be given the host of `paplico-collab-dev`.
 
 ### Prerequisites
 
-Add the following secrets to the `Production` environment of the GitHub repository:
+Add the following secrets to both the `prod` and the `dev` environment of the GitHub repository:
 
 - `CLOUDFLARE_API_TOKEN` — an Account API token with `Workers Scripts: Edit` and `Account Settings: Read`
 - `CLOUDFLARE_ACCOUNT_ID`
 - `ROOM_SIGNING_SECRET` — must match the web app's, which signs the room tokens
 
-The workflow uploads `ROOM_SIGNING_SECRET` as a Worker secret on every deploy. It also sets `SUPABASE_URL` from the repository secret `SUPABASE_PROD_PROJECT_REF`, so the server verifies session tokens against that project's JWKS. The server refuses every connection while either is missing.
+The workflow uploads `ROOM_SIGNING_SECRET` as a Worker secret on every deploy. It also sets `SUPABASE_URL` from the repository secret in the table above, so the server verifies session tokens against that project's JWKS. The server refuses every connection while either is missing.
 
 Supabase must sign session tokens with an asymmetric key, such as ES256. A shared-secret HS256 key is not published in the JWKS.
 
@@ -32,6 +39,8 @@ Supabase must sign session tokens with an asymmetric key, such as ES256. A share
 npx wrangler login
 npx wrangler deploy --var SUPABASE_URL:https://<project-ref>.supabase.co
 ```
+
+Add `--env dev` to deploy `paplico-collab-dev` instead.
 
 ## Local Development
 
