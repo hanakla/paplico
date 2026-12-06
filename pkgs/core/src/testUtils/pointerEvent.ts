@@ -41,9 +41,24 @@ export function ev(
 	};
 }
 
-export function toolClick(tool: Tool, x: number, y: number): void {
-	tool.onPointerDown(ev(x, y), testViewport, testCanvasWidth, testCanvasHeight);
-	tool.onPointerUp(ev(x, y), testViewport, testCanvasWidth, testCanvasHeight);
+export function toolClick(
+	tool: Tool,
+	x: number,
+	y: number,
+	overrides: Partial<PointerEventData> = {},
+): void {
+	tool.onPointerDown(
+		ev(x, y, overrides),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
+	tool.onPointerUp(
+		ev(x, y, overrides),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
 }
 
 export function toolDrag(
@@ -52,16 +67,22 @@ export function toolDrag(
 	y: number,
 	toX: number,
 	toY: number,
+	overrides: Partial<PointerEventData> = {},
 ): void {
-	tool.onPointerDown(ev(x, y), testViewport, testCanvasWidth, testCanvasHeight);
+	tool.onPointerDown(
+		ev(x, y, overrides),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
 	tool.onPointerMove(
-		ev(toX, toY),
+		ev(toX, toY, overrides),
 		testViewport,
 		testCanvasWidth,
 		testCanvasHeight,
 	);
 	tool.onPointerUp(
-		ev(toX, toY),
+		ev(toX, toY, overrides),
 		testViewport,
 		testCanvasWidth,
 		testCanvasHeight,

@@ -316,6 +316,94 @@ describe("PathTool", () => {
 		expect(ctx.pathComplete).toHaveBeenCalledTimes(1);
 	});
 
+	describe("Shift axis lock", () => {
+		const shift = { shiftKey: true };
+
+		it("should place the next vertex level with the previous one", () => {
+			toolClick(tool, 400, 300);
+			// world(100, 10): just off horizontal from world(0, 0)
+			toolClick(tool, 500, 290, shift);
+
+			const [segment] = (ctx.pathDraftCreate as ReturnType<typeof vi.fn>).mock
+				.calls[0][0].segments;
+			expect(segment.end.x).toBeCloseTo(Math.hypot(100, 10));
+			expect(segment.end.y).toBeCloseTo(0);
+		});
+
+		it("should place the next vertex on the diagonal of the previous one", () => {
+			toolClick(tool, 400, 300);
+			// world(100, 110): just off 45° from world(0, 0)
+			toolClick(tool, 500, 190, shift);
+
+			const [segment] = (ctx.pathDraftCreate as ReturnType<typeof vi.fn>).mock
+				.calls[0][0].segments;
+			expect(segment.end.x).toBeCloseTo(segment.end.y);
+			expect(Math.hypot(segment.end.x, segment.end.y)).toBeCloseTo(
+				Math.hypot(100, 110),
+			);
+		});
+
+		it("should keep a shift click straight when the pointer shakes", () => {
+			toolClick(tool, 400, 300);
+			// The vertex lands about 39px from world(100, 40), then the pointer
+			// shakes by 1px before release.
+			toolDrag(tool, 500, 260, 501, 260, shift);
+
+			const [segment] = (ctx.pathDraftCreate as ReturnType<typeof vi.fn>).mock
+				.calls[0][0].segments;
+			expect(segment.end.y).toBeCloseTo(0);
+			expect(segment.cp2).toEqual({ x: 0, y: 0 });
+		});
+
+		it("should show the rubber band level with the previous vertex", () => {
+			toolClick(tool, 400, 300);
+			tool.onPointerMove(
+				ev(500, 290, shift),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const preview = (
+				ctx.previewUpdate as ReturnType<typeof vi.fn>
+			).mock.calls.at(-1)?.[0];
+			expect(preview.segments[0].end.y).toBeCloseTo(0);
+		});
+
+		it("should keep the dragged handle level with its vertex", () => {
+			toolClick(tool, 400, 300);
+			// Vertex at world(100, 0), handle dragged to world(160, 10)
+			toolDrag(tool, 500, 300, 560, 290, shift);
+			toolClick(tool, 600, 300);
+
+			const segments = (
+				ctx.pathDraftUpdate as ReturnType<typeof vi.fn>
+			).mock.calls.at(-1)?.[2];
+			expect(segments[1].cp1.x).toBeCloseTo(Math.hypot(60, 10));
+			expect(segments[1].cp1.y).toBeCloseTo(0);
+		});
+
+		it("should keep the closing handle level with the first vertex", () => {
+			toolClick(tool, 400, 300);
+			toolClick(tool, 500, 300);
+			toolClick(tool, 500, 200);
+			tool.onPointerMove(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			// Close on world(0, 0), handle dragged to world(-40, 5)
+			toolDrag(tool, 400, 300, 360, 295, shift);
+
+			const segments = (
+				ctx.pathDraftUpdate as ReturnType<typeof vi.fn>
+			).mock.calls.at(-1)?.[2];
+			expect(segments[0].cp1.x).toBeCloseTo(-Math.hypot(40, 5));
+			expect(segments[0].cp1.y).toBeCloseTo(0);
+		});
+	});
+
 	describe("Path continuation", () => {
 		const existingPath = {
 			id: "existing-1",
@@ -619,6 +707,44 @@ describe("PathTool", () => {
 			expect(segs[1].cp1.y).toBeCloseTo(20);
 		});
 
+		it("locks the inserted vertex's handle to 45° on screen in a scaled path", () => {
+			setupVertexInsertion();
+			(ctx.getObjects as ReturnType<typeof vi.fn>).mockReturnValue({
+				"path-v1": {
+					...straightPath,
+					transform: { ...createIdentityTransform(), scaleY: 2 },
+				},
+			});
+			// Insert at world(50, 0) without Shift, since a Shift press starts a new
+			// path; then drag to world(80, 35) with Shift: just off 45° on screen.
+			tool.onPointerDown(
+				ev(450, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(480, 265, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(480, 265, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const segs = (ctx.pathUpdate as ReturnType<typeof vi.fn>).mock.calls.at(
+				-1,
+			)?.[1];
+			// 45° in world is half as tall in the path's local space (scaleY 2)
+			const side = Math.hypot(30, 35) / Math.SQRT2;
+			expect(segs[1].cp1.x).toBeCloseTo(side);
+			expect(segs[1].cp1.y).toBeCloseTo(side / 2);
+		});
+
 		it("does not insert vertex on an unselected path's edge", () => {
 			setupVertexInsertion();
 			(ctx.getSelectedElementIds as ReturnType<typeof vi.fn>).mockReturnValue(
@@ -724,6 +850,38 @@ describe("PathTool", () => {
 				ctx.pathDraftUpdate as ReturnType<typeof vi.fn>
 			).mock.calls.at(-1);
 			expect(secondUpdate?.[2]).toHaveLength(2);
+		});
+
+		it("locks the appended handle around the endpoint, not the press point", () => {
+			setupContinuation();
+			// Press 3px off the endpoint world(100, 0) without Shift, since a
+			// Shift press starts a new path; then drag to world(150, 50) with Shift:
+			// exactly 45° from the endpoint.
+			tool.onPointerDown(
+				ev(503, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(550, 250, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(550, 250, { shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			toolClick(tool, 600, 300);
+
+			const segments = (
+				ctx.pathDraftUpdate as ReturnType<typeof vi.fn>
+			).mock.calls.at(-1)?.[2];
+			expect(segments[1].cp1.x).toBeCloseTo(50);
+			expect(segments[1].cp1.y).toBeCloseTo(50);
 		});
 	});
 
@@ -1081,6 +1239,35 @@ describe("PathTool", () => {
 			expect(segments[0].cp2.y).toBeCloseTo(-50);
 			expect(segments[1].cp1.x).toBeCloseTo(0);
 			expect(segments[1].cp1.y).toBeCloseTo(50);
+		});
+
+		it("should keep alt+drag handles level while shift is held", () => {
+			setupSelectedPath();
+
+			// Alt+drag from world(100, 0), then hold Shift: world(140, 10) locks flat
+			tool.onPointerDown(
+				ev(500, 300, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(540, 290, { altKey: true, shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(540, 290, { altKey: true, shiftKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const segments = (ctx.pathUpdate as ReturnType<typeof vi.fn>).mock
+				.calls[0][1];
+			expect(segments[1].cp1.x).toBeCloseTo(Math.hypot(40, 10));
+			expect(segments[1].cp1.y).toBeCloseTo(0);
 		});
 
 		it("plain drag from a vertex starts a new path", () => {

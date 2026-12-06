@@ -34,6 +34,7 @@ import { resolveSegment } from "../utils/geometry/primitives/segment";
 import { distanceToSegment } from "../utils/geometry/query/hitTest";
 import { splitSegmentAtIndex } from "../utils/geometry/reshape/segment";
 import {
+	applyTransformToPoint,
 	composeTransforms,
 	inverseTransform,
 	screenToWorld,
@@ -55,6 +56,7 @@ import {
 	isSamePoint,
 	resetAnchorSegmentCPs,
 } from "./pathNodeEditHelpers";
+import { constrainAxis } from "./SelectTool";
 import type { PointerEventData, Tool } from "./Tool";
 import type { ToolContext } from "./ToolContext";
 
@@ -74,6 +76,8 @@ export class PathTool implements Tool {
 	private isClosingDrag = false;
 	private isAppendDrag = false;
 	private dragStartWorld: { x: number; y: number } | null = null;
+	/** Where the pointer went down, which tells a click from a drag */
+	private pressWorld = { x: 0, y: 0 };
 	/** Pending handle position during drag */
 	private pendingHandleOut: { x: number; y: number } | null = null;
 
@@ -88,6 +92,8 @@ export class PathTool implements Tool {
 		/** Inserted anchor in the path's local space */
 		anchorX: number;
 		anchorY: number;
+		/** Inserted anchor in world space, the origin of the Shift lock */
+		anchorWorld: { x: number; y: number };
 		/** Convert a world-space pointer into the path's local space */
 		toLocal: (wx: number, wy: number) => { x: number; y: number };
 	} | null = null;
@@ -249,6 +255,7 @@ export class PathTool implements Tool {
 			canvasWidth,
 			canvasHeight,
 		);
+		this.pressWorld = worldPos;
 		// Continue existing path from start/end point.
 		// Shift forces a brand-new path: skip the edit/continue/insert hit-tests.
 		if (this.anchors.length === 0 && !event.shiftKey) {
@@ -337,6 +344,7 @@ export class PathTool implements Tool {
 				const leftSeg = newSegments[curveHit.segmentIndex];
 				const anchorX = leftSeg.end.x;
 				const anchorY = leftSeg.end.y;
+				const worldTransform = this.getWorldTransform(curveHit.path);
 
 				this.context.previewSegments(curveHit.path.id, newSegments);
 				this.vertexInsertDrag = {
@@ -346,7 +354,8 @@ export class PathTool implements Tool {
 					insertedSegIdx: curveHit.segmentIndex,
 					anchorX,
 					anchorY,
-					toLocal: this.buildWorldToLocal(curveHit.path),
+					anchorWorld: applyTransformToPoint(anchorX, anchorY, worldTransform),
+					toLocal: buildWorldToLocal(worldTransform),
 				};
 				this.isDragging = true;
 				this.dragStartWorld = worldPos;
@@ -363,8 +372,11 @@ export class PathTool implements Tool {
 			return;
 		}
 
-		// Place a new anchor: snap it to artboard/element edges.
-		const snapped = this.snapAnchorPoint(worldPos, viewport.zoom);
+		const snapped = this.resolveAnchorPoint(
+			worldPos,
+			viewport.zoom,
+			event.shiftKey,
+		);
 		this.isDragging = true;
 		this.isClosingDrag = false;
 		this.dragStartWorld = snapped.point;
@@ -392,8 +404,12 @@ export class PathTool implements Tool {
 		// Curve-edit drag (alt+drag on an existing vertex): pull tangent handles
 		if (this.curveEditDrag) {
 			const edit = this.curveEditDrag;
-			const dx = worldPos.x - edit.anchorWorldX;
-			const dy = worldPos.y - edit.anchorWorldY;
+			const anchorWorld = { x: edit.anchorWorldX, y: edit.anchorWorldY };
+			const handle = event.shiftKey
+				? constrainAround(anchorWorld, worldPos)
+				: worldPos;
+			const dx = handle.x - anchorWorld.x;
+			const dy = handle.y - anchorWorld.y;
 			const segments = applyAnchorCPDrag(
 				resetAnchorSegmentCPs(
 					edit.originalSegments,
@@ -434,7 +450,12 @@ export class PathTool implements Tool {
 
 			// Vertex insertion drag: adjust CPs symmetrically
 			if (this.vertexInsertDrag) {
-				const local = this.vertexInsertDrag.toLocal(worldPos.x, worldPos.y);
+				// Lock in world space before going local: a 45° step in a rotated or
+				// skewed path's local space is not 45° on screen.
+				const handle = event.shiftKey
+					? constrainAround(this.vertexInsertDrag.anchorWorld, worldPos)
+					: worldPos;
+				const local = this.vertexInsertDrag.toLocal(handle.x, handle.y);
 				const dx = local.x - this.vertexInsertDrag.anchorX;
 				const dy = local.y - this.vertexInsertDrag.anchorY;
 				this.updateVertexInsertionCPs(dx, dy);
@@ -450,13 +471,22 @@ export class PathTool implements Tool {
 				this.isClosingDrag && this.anchors.length > 0
 					? this.anchors[0].position
 					: this.dragStartWorld;
+			// Shift lock or edge snap can place a new vertex away from the press,
+			// so only a closing drag measures from the vertex itself.
 			const screenDist = this.worldDistToScreenPx(
 				worldPos,
-				closeDragAnchor,
+				this.isClosingDrag ? closeDragAnchor : this.pressWorld,
 				viewport.zoom,
 			);
 			if (screenDist >= PathTool.DRAG_THRESHOLD_PX) {
-				this.pendingHandleOut = worldPos;
+				// Shift locks the handle around the anchor it belongs to; an append
+				// drag presses near the endpoint, not exactly on it.
+				const handleAnchor = this.isAppendDrag
+					? (this.anchors.at(-1)?.position ?? closeDragAnchor)
+					: closeDragAnchor;
+				this.pendingHandleOut = event.shiftKey
+					? constrainAround(handleAnchor, worldPos)
+					: worldPos;
 			} else {
 				this.pendingHandleOut = null;
 			}
@@ -521,7 +551,7 @@ export class PathTool implements Tool {
 				this.isNearFirstVertex = false;
 			}
 
-			this.updateHoverSnap(worldPos, viewport.zoom);
+			this.updateHoverSnap(worldPos, viewport.zoom, event.shiftKey);
 		}
 
 		this.emitPreview();
@@ -751,6 +781,7 @@ export class PathTool implements Tool {
 	private updateHoverSnap(
 		worldPos: { x: number; y: number },
 		zoom: number,
+		shiftKey: boolean,
 	): void {
 		if (
 			this.isNearFirstVertex ||
@@ -762,9 +793,23 @@ export class PathTool implements Tool {
 			return;
 		}
 
-		const snapped = this.snapAnchorPoint(worldPos, zoom);
+		const snapped = this.resolveAnchorPoint(worldPos, zoom, shiftKey);
 		this.currentMouseWorld = snapped.point;
 		this.updateSnapLineOverlay(snapped.snapLines);
+	}
+
+	/**
+	 * Where the next anchor lands: Shift locks it to 45° steps from the
+	 * previous anchor, otherwise it snaps to artboard/element edges.
+	 */
+	private resolveAnchorPoint(
+		point: { x: number; y: number },
+		zoom: number,
+		shiftKey: boolean,
+	): { point: { x: number; y: number }; snapLines: SnapLine[] } {
+		const previous = this.anchors.at(-1)?.position;
+		if (!shiftKey || !previous) return this.snapAnchorPoint(point, zoom);
+		return { point: constrainAround(previous, point), snapLines: [] };
 	}
 
 	/**
@@ -1344,20 +1389,13 @@ export class PathTool implements Tool {
 	}
 
 	/**
-	 * Build a world→local converter for the path, accounting for the element's
-	 * (and its ancestors') transform. Local geometry equals world coordinates only
-	 * at identity transform; moved/scaled/rotated paths need this conversion for
-	 * hit testing and edits against raw segments.
+	 * The transform that maps a path's local segments to where it is drawn,
+	 * ancestors included.
 	 */
-	private buildWorldToLocal(
-		path: Path,
-	): (wx: number, wy: number) => { x: number; y: number } {
+	private getWorldTransform(path: Path): ElementTransform {
 		const ancestorT = this.context.getAncestorTransform(path.id);
 		const elementT = getTransform(path);
-		const t = ancestorT ? composeTransforms(ancestorT, elementT) : elementT;
-		if (isIdentityTransform(t)) return (wx, wy) => ({ x: wx, y: wy });
-
-		return (wx, wy) => inverseTransform(wx, wy, t);
+		return ancestorT ? composeTransforms(ancestorT, elementT) : elementT;
 	}
 
 	/** Find the nearest point on a selected path's curve within threshold */
@@ -1395,7 +1433,10 @@ export class PathTool implements Tool {
 			// path.segments are in local space; the element's transform offsets the
 			// visible curve from those coordinates. Convert the world cursor into the
 			// path's local space so hit testing works on transformed paths.
-			const local = this.buildWorldToLocal(path)(worldPos.x, worldPos.y);
+			const local = buildWorldToLocal(this.getWorldTransform(path))(
+				worldPos.x,
+				worldPos.y,
+			);
 
 			let prevEnd: { x: number; y: number } | null = null;
 			for (let i = 0; i < path.segments.length; i++) {
@@ -1418,6 +1459,27 @@ export class PathTool implements Tool {
 }
 
 // --- Helper functions ---
+
+/**
+ * Build a world→local converter for a path's world transform. Local geometry
+ * equals world coordinates only at identity transform; moved/scaled/rotated
+ * paths need this conversion for hit testing and edits against raw segments.
+ */
+function buildWorldToLocal(
+	t: ElementTransform,
+): (wx: number, wy: number) => { x: number; y: number } {
+	if (isIdentityTransform(t)) return (wx, wy) => ({ x: wx, y: wy });
+	return (wx, wy) => inverseTransform(wx, wy, t);
+}
+
+/** `point` moved onto the nearest 45° ray from `origin`, keeping its distance. */
+function constrainAround(
+	origin: { x: number; y: number },
+	point: { x: number; y: number },
+): { x: number; y: number } {
+	const [dx, dy] = constrainAxis(point.x - origin.x, point.y - origin.y);
+	return { x: origin.x + dx, y: origin.y + dy };
+}
 
 function mirrorHandle(
 	anchor: { x: number; y: number },
