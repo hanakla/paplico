@@ -492,6 +492,7 @@ export class PathEditTool implements Tool {
 		}
 
 		if (paths.length > 0) {
+			this.dropWholeElementFrame();
 			this.context.pathSelect(paths[0].id);
 		}
 		if (paths.length > 0 || meshes.length > 0) {
@@ -607,6 +608,7 @@ export class PathEditTool implements Tool {
 		}
 
 		if (this.selectedPaths.size > 0) {
+			this.dropWholeElementFrame();
 			this.context.pathSelect(hitPath.id);
 		}
 	}
@@ -4051,7 +4053,17 @@ export class PathEditTool implements Tool {
 
 		const current = new Set(this.context.getSelectedElementIds());
 		if (current.symmetricDifference(ids).size === 0) return;
+		this.dropWholeElementFrame();
 		this.context.selectionSelectMultiple([...ids]);
+	}
+
+	/**
+	 * Drop the selection frame selectWholeElementAt drew. Paths and meshes are
+	 * edited through their own handles, so the frame goes before they take the
+	 * element selection; selecting them sets the selection bounds again.
+	 */
+	private dropWholeElementFrame(): void {
+		this.context.uiUpdateSelectionUI(null);
 	}
 
 	/** The selected anchors of the selected paths, grouped by path. */

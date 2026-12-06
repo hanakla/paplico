@@ -287,6 +287,17 @@ interface DocumentExportOptions {
  * disable owns the proof state, so the caller must leave it untouched.
  */
 type SoftProofBuildResult = "applied" | "unavailable" | "superseded";
+
+/**
+ * Tools that draw their own selection UI. Under them the default selection
+ * frame shows only where the tool itself asked for it.
+ */
+const TOOLS_WITH_OWN_SELECTION_UI: ReadonlySet<ToolType> = new Set([
+	"path-edit",
+	"mesh-deform",
+	"stroke-width-edit",
+]);
+
 export type PublicUIState = Readonly<
 	Pick<
 		RendererState,
@@ -1144,6 +1155,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			subscribeKey(this.rendererStore, "selectedElementIds", () => {
 				this.syncToolAppearanceFromSelection();
 				this.syncPerspectiveGuideSourceToSelection();
+				// A frame shown under a tool with its own selection UI follows the
+				// selection, so it never stays on an element no longer selected.
+				if (TOOLS_WITH_OWN_SELECTION_UI.has(this.currentToolType)) {
+					this.refreshSelectionUIForCurrentTool();
+				}
 				this.tool?.refreshUI?.();
 				this.markDirty("selection");
 			}),
@@ -1677,7 +1693,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			restoreSelection: (ids, bounds) => {
 				this.rendererStore.selectedElementIds = [...ids];
 				this.rendererStore.selectionBounds = bounds;
-				this.refreshSelectionUI(true);
+				this.refreshSelectionUIForCurrentTool();
 			},
 			isToolManagingFocus: () =>
 				this.rendererStore.uiOverlayState.overlays?.[
@@ -2276,9 +2292,24 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.spatialIndex.invalidateBounds(elementId);
 		}
 		this.selection.updateSelectionBounds();
-		this.refreshSelectionUI(this.currentToolType === "select");
+		this.refreshSelectionUIForCurrentTool();
 
 		this.tool?.refreshUI?.();
+	}
+
+	/**
+	 * Redraw the default selection frame for the current selection, with
+	 * handles only under the select tool. Under a tool with its own selection
+	 * UI this moves a frame already shown but never adds one.
+	 */
+	private refreshSelectionUIForCurrentTool(): void {
+		if (
+			TOOLS_WITH_OWN_SELECTION_UI.has(this.currentToolType) &&
+			!this.rendererStore.uiOverlayState.overlays?.[OVERLAY_KEYS.sysSelection]
+		) {
+			return;
+		}
+		this.refreshSelectionUI(this.currentToolType === "select");
 	}
 
 	/**
@@ -2953,7 +2984,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (this.toolSettings.selectStrokeAfterDraw) {
 					this.selection.selectElement(path.id);
 					this.selection.updateSelectionBounds();
-					this.refreshSelectionUI(this.currentToolType === "select");
+					this.refreshSelectionUIForCurrentTool();
 				}
 			},
 			previewUpdate: (path) => {
@@ -3338,7 +3369,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.spatialIndex.invalidateBounds(pathId);
 				this.selection.selectElement(pathId);
 				this.selection.updateSelectionBounds();
-				this.refreshSelectionUI(this.currentToolType === "select");
+				this.refreshSelectionUIForCurrentTool();
 			},
 
 			shapeComplete: (path) => {
@@ -3347,7 +3378,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.spatialIndex.invalidateBounds(path.id);
 				this.selection.selectElement(path.id);
 				this.selection.updateSelectionBounds();
-				this.refreshSelectionUI(this.currentToolType === "select");
+				this.refreshSelectionUIForCurrentTool();
 			},
 
 			getTextDefaults: () => ({
@@ -3450,7 +3481,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						);
 						if (this.rendererStore.selectedElementIds.includes(text.id)) {
 							this.selection.selectElement(text.id, bounds);
-							this.refreshSelectionUI(this.currentToolType === "select");
+							this.refreshSelectionUIForCurrentTool();
 						}
 					} catch (err) {
 						console.error("Failed to compute text bounds:", err);
@@ -3485,7 +3516,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						// selectElement only updates the store, so without this the
 						// displayed bbox stays where it was built at edit start (visibly
 						// wrong for center/right-aligned text, whose glyphs re-anchor)
-						this.refreshSelectionUI(this.currentToolType === "select");
+						this.refreshSelectionUIForCurrentTool();
 					}
 				} catch (err) {
 					console.error("Failed to compute text bounds:", err);
@@ -3986,9 +4017,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.tool.refreshUI?.();
 			}
 		} else if (toolType === "path-edit") {
-			// Clear selection UI when switching to path-edit tool
-			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
-
 			this.tool = new PathEditTool(this.toolContext);
 		} else if (toolType === "artboard") {
 			this.tool = new ArtboardTool(this.toolContext);
@@ -4031,8 +4059,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				}
 			}
 		} else if (toolType === "mesh-deform") {
-			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
-
 			const currentLayerId = this.rendererStore.currentLayerId;
 			if (!currentLayerId) {
 				this.tools.setCurrentTool("select");
@@ -4067,8 +4093,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				tolerance: this.toolSettings.bucketFillTolerance,
 			});
 		} else if (toolType === "stroke-width-edit") {
-			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
-
 			this.tool = new StrokeWidthEditTool(this.toolContext, {
 				target: this.toolSettings.strokeWidthEditTarget,
 			});
@@ -4140,14 +4164,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		}
 
 		// Refresh selection UI for the new tool (handles only for select tool).
-		// path-edit / mesh-deform / stroke-width-edit suppress the default
-		// selection UI. Skew keeps the outline (handles suppressed via
-		// includeHandles=false) so the sheared object stays visible and pickable.
-		if (
-			toolType !== "path-edit" &&
-			toolType !== "mesh-deform" &&
-			toolType !== "stroke-width-edit"
-		) {
+		// Skew keeps the outline (handles suppressed via includeHandles=false) so
+		// the sheared object stays visible and pickable.
+		if (TOOLS_WITH_OWN_SELECTION_UI.has(toolType)) {
+			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
+		} else {
 			this.refreshSelectionUI(toolType === "select");
 		}
 

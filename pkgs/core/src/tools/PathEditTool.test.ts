@@ -214,6 +214,81 @@ describe("PathEditTool", () => {
 			expect(cps[0].pathId).toBe("path-1");
 		});
 
+		it("should drop the frame of an image picked whole before selecting a clicked path", () => {
+			const image: ImageObject = {
+				id: "image-1",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				fileUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			ctx.findElementAtPoint.mockReturnValue(image);
+			ctx.getBounds.mockReturnValue(
+				brandWorldBBox({
+					minX: -50,
+					minY: -50,
+					maxX: 50,
+					maxY: 50,
+					width: 100,
+					height: 100,
+				}),
+			);
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			expect(ctx.uiUpdateSelectionUI).not.toHaveBeenCalled();
+
+			ctx.findPathAtPoint.mockReturnValue(cloneTestPath());
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.uiUpdateSelectionUI.mock.calls.at(-1)?.[0]).toBeNull();
+			expect(ctx.uiUpdateSelectionUI.mock.invocationCallOrder[0]).toBeLessThan(
+				ctx.pathSelect.mock.invocationCallOrder[0],
+			);
+		});
+
+		it("should drop the default selection frame before taking handed-over paths as the selection", () => {
+			const path = cloneTestPath();
+			ctx.getViewport.mockReturnValue({
+				viewport: testViewport,
+				canvasWidth: testCanvasWidth,
+				canvasHeight: testCanvasHeight,
+			});
+			ctx.getSelectedElementIds.mockReturnValue([path.id]);
+			ctx.getElement.mockReturnValue(path);
+
+			tool.onSelectionHandedOver();
+
+			expect(ctx.uiUpdateSelectionUI.mock.calls.at(-1)?.[0]).toBeNull();
+			expect(ctx.pathSelect.mock.calls.at(-1)?.[0]).toBe(path.id);
+		});
+
 		it("should clear all selection on empty click", () => {
 			// First, select the path
 			tool.initWithSelectedPaths(

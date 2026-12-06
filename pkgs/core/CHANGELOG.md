@@ -18,6 +18,9 @@
   - Fix Ungroup on such a group leaving the group in place and moving its children by the group's transform a second time.
 - **Tools**
   - Fix Deselect All leaving the vertices selected in the path-edit tool.
+  - Fix the path-edit tool leaving the selection frame of a pasted object, or of an earlier picked image, on screen after another object is selected.
+  - Fix the selection frame appearing after an edit or an undo in the mesh-deform and stroke-width-edit tools, which hide it.
+  - Fix selection handles appearing under tools other than the select tool after a second finger interrupts a touch.
   - Fix the selection outline keeping the pre-transform shape while the skew tool or the free-transform tool previews a transform.
 
 ## [0.15.0] - 2026-12-07
