@@ -8,11 +8,13 @@ const MARKER_RADIUS_SCREEN = 6.5;
 const MARKER_DOT_RADIUS_SCREEN = 3;
 /** Screen-space width of the white rim around the disc. */
 const MARKER_RIM_WIDTH = 2;
+/** Screen-space width of the blue dashes the axis is drawn with. */
+const AXIS_DASH_WIDTH = 2.5;
 /**
- * Screen-space width of the white dots under the axis dots, so the blue axis
+ * Screen-space width of the white dashes under the blue dashes, so the axis
  * stays visible over dark artwork.
  */
-const AXIS_HALO_WIDTH = 4;
+const AXIS_HALO_WIDTH = 5;
 /** Screen-space reach of the axis from the reference point, past any canvas edge. */
 const AXIS_REACH_SCREEN = 4000;
 
@@ -47,12 +49,12 @@ export function buildReflectAxisOverlay(
 			{
 				kind: "polyline",
 				points,
-				stroke: { color: white, width: AXIS_HALO_WIDTH, dash },
+				stroke: { color: white, width: AXIS_HALO_WIDTH, dash, cap: "round" },
 			},
 			{
 				kind: "polyline",
 				points,
-				stroke: { color, width: theme.strokeWidth.default, dash },
+				stroke: { color, width: AXIS_DASH_WIDTH, dash, cap: "round" },
 			},
 		);
 	}

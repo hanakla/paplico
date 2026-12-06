@@ -13,6 +13,7 @@ import { buildMarqueeOverlay } from "./builders/marquee";
 import { buildMeshDeformOverlay } from "./builders/meshDeform";
 import { buildPathEditOverlay } from "./builders/pathEdit";
 import { buildPatternEditOverlay } from "./builders/patternEdit";
+import { buildReflectAxisOverlay } from "./builders/reflectAxis";
 import { buildSelectionOverlay } from "./builders/selection";
 import { buildSnapLineOverlay } from "./builders/snapLine";
 import { buildStrokeWidthEditOverlay } from "./builders/strokeWidthEdit";
@@ -703,6 +704,14 @@ export const UI_OVERLAY_FIXTURES: UIOverlayFixture[] = [
 				},
 			},
 		},
+	},
+	{
+		name: "reflect-axis",
+		state: overlayState(
+			"reflect-axis",
+			OVERLAY_Z.selection,
+			buildReflectAxisOverlay({ x: -20, y: 10 }, Math.PI / 3, 1, UI_THEME),
+		),
 	},
 ];
 
