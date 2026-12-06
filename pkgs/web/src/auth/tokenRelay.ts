@@ -1,5 +1,5 @@
 /**
- * tokenRelay — Relay a Clerk session token from the system browser back to the Tauri app.
+ * tokenRelay — Relay a Supabase access token from the system browser back to the Tauri app.
  *
  * Used by /auth/app/start and /auth/app/callback pages (running in the system browser)
  * to send the authenticated token back to the Tauri webview.
@@ -18,7 +18,7 @@ type CallbackName = "localhost" | "deeplink";
 
 /**
  * Relay token back to the Tauri app.
- * @param token  Clerk session token
+ * @param token  Supabase access token
  * @param state  OAuth state nonce for CSRF verification
  * @param callbackName  Named callback destination ("localhost" or "deeplink")
  * @param callbackPort  Port for localhost callback (only used when callbackName is "localhost")

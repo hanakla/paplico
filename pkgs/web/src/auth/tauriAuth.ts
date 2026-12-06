@@ -2,12 +2,11 @@
  * tauriAuth — OAuth authentication module for Tauri (dev + production).
  *
  * The system browser runs OAuth independently of the app's webview.
- * Clerk SDK is stubbed in production builds.
  *
  * Flow:
  * 1. Open /auth/app/start?strategy=xxx&state=yyy in the default system browser
- * 2. Clerk SDK in the browser handles the OAuth flow
- * 3. /auth/app/callback extracts the session token
+ * 2. /api/auth/oauth redirects the browser to the Supabase OAuth flow
+ * 3. /auth/app/callback extracts the Supabase access token
  * 4. Token is relayed back to the Tauri webview via:
  *    - localhost callback (dev — tauri-plugin-oauth temporary server)
  *    - paplico://auth/callback deep link (prod — registered URL scheme)

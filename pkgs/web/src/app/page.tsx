@@ -1238,7 +1238,7 @@ export default function Page() {
 					<CompanionDialog.Root />
 					<DisconnectedDialog.Root />
 
-					{/* Sign In Dialog (cloud mode only — requires ClerkProvider) */}
+					{/* Sign In Dialog (cloud mode only) */}
 					{process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud" && (
 						<SignInDialog
 							open={collab.signInDialogOpen}

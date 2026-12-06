@@ -2,7 +2,6 @@
  * Next.js 16 proxy.ts — request interception layer
  *
  * - Local mode: pass-through (no auth)
- * - Cloud mode: Clerk session injection (no redirects — lazy auth)
  * - API: CORS for the desktop build, which calls this server from its own origin
  *
  * Authentication is NOT enforced here. Users can access the canvas
