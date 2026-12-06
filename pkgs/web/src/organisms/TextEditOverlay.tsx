@@ -484,6 +484,10 @@ function TextEditOverlayInner({
 		textEditState.writingMode === "vertical-rl" ||
 		textEditState.writingMode === "vertical-lr";
 
+	// The input buffer is emptied after every insert, so the iOS keyboard sees
+	// an empty field and would re-enable Shift on each keystroke
+	const autoCapitalize = "off";
+
 	return (
 		<div className="pointer-events-none absolute inset-0">
 			{useEditContext ? (
@@ -492,6 +496,7 @@ function TextEditOverlayInner({
 					ref={editContextElementRef}
 					role="textbox"
 					aria-label="Text editor"
+					autoCapitalize={autoCapitalize}
 					tabIndex={-1}
 					onKeyDown={handleKeyDown}
 					className="pointer-events-auto absolute h-px w-px caret-transparent outline-none"
@@ -500,6 +505,7 @@ function TextEditOverlayInner({
 			) : (
 				<textarea
 					ref={textareaRef}
+					autoCapitalize={autoCapitalize}
 					className="pointer-events-auto absolute h-px w-px resize-none border-none bg-transparent opacity-0 outline-none"
 					style={{
 						left: textareaLeft,
