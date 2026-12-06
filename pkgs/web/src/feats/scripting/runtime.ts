@@ -8,7 +8,7 @@ import {
 import type {
 	AutomationPromptRequest,
 	AutomationPromptResponse,
-} from "@/automation/types";
+} from "@/feats/automation/types";
 import type { ScriptFileSystem } from "./api";
 import { createScriptPrompt, registerPaplicoScriptingApi } from "./api";
 import { PaplicoAutomationDom } from "./dom";

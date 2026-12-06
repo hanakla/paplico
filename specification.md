@@ -1444,7 +1444,7 @@ service/, monaco/ — LanguageService (補完・ホバー・シグネチャ・�
 - スクリプトから見えるのはプロキシである。エンジンの生のオブジェクトではない。
 - タイムアウトの既定は60秒である。超えたら Worker を terminate する。
 
-### Paplico 側の統合：pkgs/web/src
+### Paplico 側の統合：pkgs/web/src/feats
 
 - `scripting/api.ts`：スクリプトに見せる Syrup の型宣言 `PAPLICO_SCRIPTING_DECLARATIONS` と、`registerPaplicoScriptingApi` を持つ。
   - **宣言とランタイムバインディングは、必ずここで同時に追加する。** 片方だけ追加すると、型検査と実行時の挙動が食い違う。
@@ -1458,8 +1458,8 @@ service/, monaco/ — LanguageService (補完・ホバー・シグネチャ・�
 - `automation/`：スクリプトカタログ。
   - `builtins.ts`：読み取り専用のサンプル6本。
   - `repository.ts`：localStorage に置くユーザースクリプト。管理できるのは、`canManageUserScripts` が真の環境だけである。つまり Tauri ビルドだけである。
-  - UI は `dialogs/AutomationDialog.tsx` である。
-  - ファイルアクセスは `infra/automationFileSystem.ts` を通す。
+  - UI は `src/dialogs/AutomationDialog.tsx` である。
+  - ファイルアクセスは `src/infra/automationFileSystem.ts` を通す。
 
 ## Tauri デスクトップ
 

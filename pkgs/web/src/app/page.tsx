@@ -23,8 +23,6 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useSnapshot } from "valtio";
 import type { TauriFileDropDetail } from "@/app/TauriInit";
 import { ToastContainer } from "@/app/ToastContainer";
-import { createAutomationScriptRepository } from "@/automation/repository";
-import type { AutomationRuntimeFactory } from "@/automation/types";
 import { ConfirmDialog } from "@/components/AlertDialog";
 import { Resizable } from "@/components/Resizable";
 import { ScrollArea } from "@/components/ScrollArea";
@@ -53,7 +51,10 @@ import { ScanInviteDialog } from "@/dialogs/ScanInviteDialog";
 import { SignInDialog } from "@/dialogs/SignInDialog";
 import { SpinnerDialog } from "@/dialogs/SpinnerDialog";
 import { TimelapseDialog } from "@/dialogs/TimelapseDialog";
-import { openableDocumentExtension } from "@/documentImport";
+import { createAutomationScriptRepository } from "@/feats/automation/repository";
+import type { AutomationRuntimeFactory } from "@/feats/automation/types";
+import { openableDocumentExtension } from "@/feats/documentImport";
+import { createPaplicoAutomationRuntime } from "@/feats/scripting/runtime";
 import {
 	appConfig,
 	applyThemeToDOM,
@@ -109,7 +110,6 @@ import { NotificationBannerHost } from "@/organisms/NotificationBannerHost";
 import { ShiftButtonOverlay } from "@/organisms/ShiftButtonOverlay";
 import { SplitViewContainer } from "@/organisms/SplitViewContainer";
 import { Toolbar } from "@/organisms/Toolbar";
-import { createPaplicoAutomationRuntime } from "@/scripting/runtime";
 import {
 	documentSessionState,
 	openDocumentFile,

@@ -5,11 +5,11 @@ import { defineConfig } from "vitest/config";
 // Same choice as next.config.ts: the importer list this checkout carries.
 const privateDocumentImporters = path.resolve(
 	__dirname,
-	"./src/documentImport/importers.private.ts",
+	"./src/feats/documentImport/importers.private.ts",
 );
 const documentImporters = existsSync(privateDocumentImporters)
 	? privateDocumentImporters
-	: path.resolve(__dirname, "./src/documentImport/importers.none.ts");
+	: path.resolve(__dirname, "./src/feats/documentImport/importers.none.ts");
 
 export default defineConfig({
 	test: {

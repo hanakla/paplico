@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { relayTokenToTauriApp } from "@/auth/tokenRelay";
+import { relayTokenToTauriApp } from "@/feats/auth/tokenRelay";
 
 export const dynamic = "force-dynamic";
 

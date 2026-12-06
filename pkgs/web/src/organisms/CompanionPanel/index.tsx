@@ -10,12 +10,12 @@ import {
 	X as XIcon,
 } from "lucide-react";
 import { memo, useState } from "react";
+import { Icons } from "@/components/Icons";
+import { Spinner } from "@/components/Spinner";
 import type {
 	CompanionCommand,
 	CompanionState,
-} from "@/companion/companionProtocol";
-import { Icons } from "@/components/Icons";
-import { Spinner } from "@/components/Spinner";
+} from "@/feats/companion/companionProtocol";
 import type { CompanionConnectionStatus } from "@/hooks/useCompanionClient";
 import {
 	LocaleOverrideProvider,

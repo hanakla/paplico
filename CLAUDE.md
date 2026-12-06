@@ -299,7 +299,7 @@ When adding or editing a changelog entry, read the `paplico-releasenote` skill f
 
 ### Performance Profiling Cycle
 
-Render performance is measured with the built-in perf check (`src/devtools/perfCheck.ts`). It patches the WebGPU device and render pipeline for 10 seconds, records render passes / draws / GPU timestamps / CPU method timings, then restores all patches.
+Render performance is measured with the built-in perf check (`src/feats/devtools/perfCheck.ts`). It patches the WebGPU device and render pipeline for 10 seconds, records render passes / draws / GPU timestamps / CPU method timings, then restores all patches.
 
 The cycle:
 
@@ -310,7 +310,7 @@ The cycle:
 
 ### Stroke Records
 
-"The sent stroke" / 「送信されたストローク」 means a pen stroke the user captured with Development menu → "Send Last Stroke to Server" (`src/devtools/strokeRecorder.ts`). It is saved as `pkgs/web/stroke-records/stroke-<timestamp>.json` (gitignored); the newest file is the one the user means.
+"The sent stroke" / 「送信されたストローク」 means a pen stroke the user captured with Development menu → "Send Last Stroke to Server" (`src/feats/devtools/strokeRecorder.ts`). It is saved as `pkgs/web/stroke-records/stroke-<timestamp>.json` (gitignored); the newest file is the one the user means.
 
 - `points` — the raw record after `BrushStrokeSession` corrections (what the width profile and fitter consumed)
 - `path` — the committed Path (segments, `strokeWidths`, brush settings in `filters`)
@@ -424,13 +424,13 @@ service/, monaco/ — LanguageService (completion, hover, signature, definition)
 
 Scripts execute in a Web Worker: the worker holds only compiled code, and every host call becomes a `__host` RPC answered by `RunnerBroker` on the main thread. Object identity crosses that boundary as handles (`runner/marshal.ts`), so script-visible objects are proxies, not live engine objects.
 
-The Paplico-specific half lives in `pkgs/web/src`:
+The Paplico-specific half lives in `pkgs/web/src/feats`:
 
 - `scripting/api.ts` — `PAPLICO_SCRIPTING_DECLARATIONS` (the Syrup type declarations the script sees) and `registerPaplicoScriptingApi`. **Declarations and runtime bindings must be added together here**, or the checker and the runtime disagree.
 - `scripting/dom.ts` — `PaplicoAutomationDom`, the bridge that turns those bindings into `PaplicoCommands` / `PaplicoSelection` calls. Document mutations from scripts still go through commands (and therefore YjsProvider), so undo works normally.
 - `scripting/runtime.ts` — `createPaplicoAutomationRuntime`: one running script at a time, 60s timeout, `stdout` and `prompt` callbacks supplied by the UI.
 - `scripting/worker.ts` — the worker entry (`installWorkerRuntime()` from `@paplico/syrup/worker`).
-- `automation/` — script catalog: `builtins.ts` (read-only sample scripts) and `repository.ts` (user scripts in localStorage, manageable only where `canManageUserScripts` is true, i.e. the Tauri build). UI is `dialogs/AutomationDialog.tsx` + `AutomationCodeEditor.tsx`; script file access goes through `infra/automationFileSystem.ts`.
+- `automation/` — script catalog: `builtins.ts` (read-only sample scripts) and `repository.ts` (user scripts in localStorage, manageable only where `canManageUserScripts` is true, i.e. the Tauri build). UI is `src/dialogs/AutomationDialog.tsx` + `AutomationCodeEditor.tsx`; script file access goes through `src/infra/automationFileSystem.ts`.
 
 **Coordinate Systems:**
 
@@ -549,12 +549,16 @@ pkgs/web/
 ├── server.mjs             # Custom dev/WebSocket server for Yjs collaboration (writes pap.lock)
 └── src/
     ├── app/               # Next.js 16 app directory
-    ├── auth/              # Authentication utilities (Supabase session, OAuth providers, Tauri auth)
-    ├── automation/        # Automation script catalog (builtin + user scripts, repository, shared types)
-    ├── scripting/         # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── components/        # Reusable only UI components (Button, Slider, Dialog, etc.)
     ├── dialogs/           # Modal dialogs (SignInDialog, OAuth providers, etc.)
-    ├── feats/             # Non-UI logic of one app feature, one folder per feature (deviceLobby: finding the account's other devices and handing a session's key over)
+    ├── feats/             # Non-UI logic of one app feature, one folder per feature
+    │   ├── auth/          # Authentication utilities (OAuth providers, Tauri auth, token relay)
+    │   ├── automation/    # Automation script catalog (builtin + user scripts, repository, shared types)
+    │   ├── companion/     # Companion remote: protocol and channel between a device and the one it controls
+    │   ├── deviceLobby/   # Finding the account's other devices and handing a session's key over
+    │   ├── devtools/      # Development menu tools (perf check, stroke recorder)
+    │   ├── documentImport/ # Opening files written by other applications as documents
+    │   └── scripting/     # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── hooks/             # Domain-logic hooks ONLY (useUserSession, useFontPreview, etc.). Generic UI utility hooks go in utils/hooks.ts
     ├── infra/             # App-level platform-dependent infrastructure: native fs/dialog/path access, IndexedDB (documents, brush presets), Supabase, OS-installed resource enumeration (e.g. system ICC profiles). Tauri-vs-browser impls split via `.tauri.ts`/`.web.ts` suffixes or dynamic import. Engine business logic (color, renderer, tools, …) must NOT enumerate/read files itself — it receives bytes from here
     ├── locales/           # i18n translations (en.ts, ja.ts)

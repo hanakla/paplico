@@ -19,7 +19,7 @@ import type { ScriptHost } from "@paplico/syrup";
 import type {
 	AutomationPromptRequest,
 	AutomationPromptResponse,
-} from "@/automation/types";
+} from "@/feats/automation/types";
 import type {
 	AutomationDirectory,
 	AutomationFile,

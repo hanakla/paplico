@@ -8,13 +8,13 @@ import type {
 } from "@paplico/core/schema";
 import { ArrowLeftRight, Plus, Trash2 } from "lucide-react";
 import { memo, useState } from "react";
-import type {
-	CompanionCommand,
-	CompanionState,
-} from "@/companion/companionProtocol";
 import { Button } from "@/components/Button";
 import { ColorPicker2 } from "@/components/ColorPicker2";
 import { ToggleGroup } from "@/components/ToggleGroup";
+import type {
+	CompanionCommand,
+	CompanionState,
+} from "@/feats/companion/companionProtocol";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";

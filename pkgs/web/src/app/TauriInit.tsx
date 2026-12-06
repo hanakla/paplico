@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { handleAuthDeepLink } from "@/auth/tauriAuth";
+import { handleAuthDeepLink } from "@/feats/auth/tauriAuth";
 import { detectTauriMobile, IS_TAURI_ENV } from "@/utils/platform";
 
 export type TauriFileDropDetail = {

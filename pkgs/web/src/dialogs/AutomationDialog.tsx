@@ -13,6 +13,7 @@ import {
 import type { editor } from "monaco-editor";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/Button";
 import type {
 	AutomationDiagnostic,
 	AutomationPromptRequest,
@@ -21,8 +22,7 @@ import type {
 	AutomationRuntimeFactory,
 	AutomationScript,
 	AutomationScriptRepository,
-} from "@/automation/types";
-import { Button } from "@/components/Button";
+} from "@/feats/automation/types";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";

@@ -11,7 +11,7 @@ vi.mock("@/utils/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/utils/platform")>()),
 	IS_TAURI_ENV: true,
 }));
-vi.mock("@/auth/tauriAuth", () => ({ handleAuthDeepLink: vi.fn() }));
+vi.mock("@/feats/auth/tauriAuth", () => ({ handleAuthDeepLink: vi.fn() }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
 	getCurrentWebviewWindow: () => ({ onDragDropEvent }),
 }));

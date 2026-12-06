@@ -1,6 +1,6 @@
 import { createScriptHost } from "@paplico/syrup";
 import { describe, expect, it, vi } from "vitest";
-import { BUILTIN_AUTOMATION_SCRIPTS } from "@/automation/builtins";
+import { BUILTIN_AUTOMATION_SCRIPTS } from "@/feats/automation/builtins";
 import {
 	createScriptPrompt,
 	type PaplicoScriptingBridge,

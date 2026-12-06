@@ -9,10 +9,10 @@ const isTauriBuild = process.env.TAURI_BUILD === "1";
 // Importers for other applications' file formats are not part of every
 // checkout; one without them builds with an empty list.
 const documentImporters = existsSync(
-	path.resolve(__dirname, "src/documentImport/importers.private.ts"),
+	path.resolve(__dirname, "src/feats/documentImport/importers.private.ts"),
 )
-	? "./src/documentImport/importers.private.ts"
-	: "./src/documentImport/importers.none.ts";
+	? "./src/feats/documentImport/importers.private.ts"
+	: "./src/feats/documentImport/importers.none.ts";
 
 const nextConfig = {
 	pageExtensions: ["js", "jsx", "md", "mdx", "ts", "tsx"],

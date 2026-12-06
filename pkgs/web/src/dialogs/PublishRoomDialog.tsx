@@ -8,10 +8,13 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { createCallable } from "react-call";
-import { OAUTH_PROVIDERS, type OAuthStrategy } from "@/auth/oauthProviders";
 import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
 import { SessionQrCode } from "@/components/SessionQrCode";
+import {
+	OAUTH_PROVIDERS,
+	type OAuthStrategy,
+} from "@/feats/auth/oauthProviders";
 import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";

@@ -10,9 +10,12 @@
 
 import { X } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { OAUTH_PROVIDERS, type OAuthStrategy } from "@/auth/oauthProviders";
 import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
+import {
+	OAUTH_PROVIDERS,
+	type OAuthStrategy,
+} from "@/feats/auth/oauthProviders";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";
 import { twm } from "@/utils/tailwind";

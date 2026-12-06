@@ -14,7 +14,7 @@ import { memo, type ReactNode } from "react";
 import type {
 	CompanionCommand,
 	CompanionState,
-} from "@/companion/companionProtocol";
+} from "@/feats/companion/companionProtocol";
 import { type LocalizeKeys, useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";

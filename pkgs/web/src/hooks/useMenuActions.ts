@@ -9,7 +9,7 @@ import { toastManager } from "@/components/Toast";
 import { confirmCloseDocument } from "@/dialogs/CloseDocumentDialog";
 import { LicensesDialog } from "@/dialogs/LicensesDialog";
 import { SaveOptionsDialog } from "@/dialogs/SaveOptionsDialog";
-import { openableDocumentExtensions } from "@/documentImport";
+import { openableDocumentExtensions } from "@/feats/documentImport";
 import { type FileHandle, FileSystem, nativePathOf } from "@/infra/filesystem";
 import { useTranslation } from "@/locales";
 import {
@@ -291,7 +291,7 @@ export function useMenuActions(
 		const p = paplicoRef.current;
 		if (!p) return;
 		// Dynamic import keeps the dev profiler out of the production bundle.
-		const { runPerfCheck } = await import("@/devtools/perfCheck");
+		const { runPerfCheck } = await import("@/feats/devtools/perfCheck");
 		const result = await runPerfCheck(p);
 		if (!result) return;
 		try {
@@ -312,7 +312,7 @@ export function useMenuActions(
 		if (!p) return;
 		// Dynamic import keeps the dev-only capture out of the production bundle.
 		const { copyLastStrokeToClipboard } = await import(
-			"@/devtools/copyLastStroke"
+			"@/feats/devtools/copyLastStroke"
 		);
 		const copied = await copyLastStrokeToClipboard(p);
 		console.log(
@@ -327,7 +327,7 @@ export function useMenuActions(
 		if (!p) return;
 		// Dynamic import keeps the dev-only capture out of the production bundle.
 		const { sendLastStrokeToServer } = await import(
-			"@/devtools/strokeRecorder"
+			"@/feats/devtools/strokeRecorder"
 		);
 		try {
 			const saved = await sendLastStrokeToServer(p);

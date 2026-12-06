@@ -4,7 +4,7 @@ import { proxy, ref } from "valtio";
 import {
 	findDocumentImporter,
 	openableDocumentExtension,
-} from "@/documentImport";
+} from "@/feats/documentImport";
 import { setLastDocumentId } from "@/hooks/useAppConfig";
 import { type FileHandle, FileSystem, nativePathOf } from "@/infra/filesystem";
 import {

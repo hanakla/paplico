@@ -16,15 +16,15 @@ import {
 	Trash2,
 } from "lucide-react";
 import { memo, useState } from "react";
+import { Drawer } from "@/components/Drawer";
+import { SimpleSelect } from "@/components/SimpleSelect";
+import { Switch } from "@/components/Switch";
 import {
 	type CompanionAppearance,
 	type CompanionCommand,
 	type CompanionState,
 	isCompanionPresetRef,
-} from "@/companion/companionProtocol";
-import { Drawer } from "@/components/Drawer";
-import { SimpleSelect } from "@/components/SimpleSelect";
-import { Switch } from "@/components/Switch";
+} from "@/feats/companion/companionProtocol";
 import { useBlendModeItems } from "@/hooks/useBlendModeItems";
 import { useCompositionModeItems } from "@/hooks/useCompositionModeItems";
 import { type LocalizeKeys, useTranslation } from "@/locales";

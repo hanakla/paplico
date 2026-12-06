@@ -1,13 +1,13 @@
 import { throttle } from "es-toolkit";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CompanionChannel } from "@/companion/CompanionChannel";
+import { CompanionChannel } from "@/feats/companion/CompanionChannel";
 import {
 	type CompanionAppearance,
 	type CompanionCommand,
 	type CompanionFilter,
 	type CompanionState,
 	isCompanionPresetRef,
-} from "@/companion/companionProtocol";
+} from "@/feats/companion/companionProtocol";
 import { useEventCallback } from "@/utils/hooks";
 
 /**

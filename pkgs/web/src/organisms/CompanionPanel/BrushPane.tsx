@@ -2,7 +2,7 @@ import { memo } from "react";
 import type {
 	CompanionCommand,
 	CompanionState,
-} from "@/companion/companionProtocol";
+} from "@/feats/companion/companionProtocol";
 
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";

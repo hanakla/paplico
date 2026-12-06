@@ -1,11 +1,14 @@
 import { parseInvite } from "@paplico/core/collaboration";
 import { Link, LogOut, ScanLine, Unplug, X } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import { OAUTH_PROVIDERS, type OAuthStrategy } from "@/auth/oauthProviders";
 import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
 import { Input } from "@/components/Input";
 import { Tooltip } from "@/components/Tooltip";
+import {
+	OAUTH_PROVIDERS,
+	type OAuthStrategy,
+} from "@/feats/auth/oauthProviders";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";

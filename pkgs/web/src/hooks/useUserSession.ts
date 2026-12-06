@@ -14,13 +14,13 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import { proxy, useSnapshot } from "valtio";
-import type { OAuthStrategy } from "@/auth/oauthProviders";
+import { webOrigin } from "@/configs";
+import type { OAuthStrategy } from "@/feats/auth/oauthProviders";
 import {
 	clearTauriToken,
 	getTauriToken,
 	tauriAuthenticate,
-} from "@/auth/tauriAuth";
-import { webOrigin } from "@/configs";
+} from "@/feats/auth/tauriAuth";
 import { useEventCallback } from "@/utils/hooks";
 import { IS_TAURI_ENV } from "@/utils/platform";
 

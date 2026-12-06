@@ -12,7 +12,7 @@ import {
 } from "@paplico/syrup";
 import * as monaco from "monaco-editor";
 import { useEffect, useRef } from "react";
-import { registerPaplicoScriptingApi } from "@/scripting/api";
+import { registerPaplicoScriptingApi } from "@/feats/scripting/api";
 import { useEventCallback } from "@/utils/hooks";
 
 // Serve Monaco from the bundle instead of the default CDN, which the Tauri CSP

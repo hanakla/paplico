@@ -17,14 +17,14 @@ import {
 import { throttle } from "es-toolkit";
 import { memo, useEffect, useMemo, useRef } from "react";
 import { proxy, useSnapshot } from "valtio";
-import { CompanionChannel } from "@/companion/CompanionChannel";
+import { webOrigin } from "@/configs";
+import { usePaplico, usePaplicoMaybe } from "@/contexts/PaplicoContext";
+import { CompanionChannel } from "@/feats/companion/CompanionChannel";
 import type {
 	CompanionCommand,
 	CompanionState,
-} from "@/companion/companionProtocol";
-import { mapShownMove } from "@/companion/mapShownMove";
-import { webOrigin } from "@/configs";
-import { usePaplico, usePaplicoMaybe } from "@/contexts/PaplicoContext";
+} from "@/feats/companion/companionProtocol";
+import { mapShownMove } from "@/feats/companion/mapShownMove";
 import { useFirstSelectedElement } from "@/hooks/paplico/useFirstSelectedElement";
 import { useAppConfig } from "@/hooks/useAppConfig";
 import { useBrushEdits } from "@/hooks/useBrushEdits";

@@ -18,14 +18,14 @@ import {
 	MoreHorizontal,
 } from "lucide-react";
 import { memo, useState } from "react";
+import { SimpleSelect } from "@/components/SimpleSelect";
+import { ToggleGroup } from "@/components/ToggleGroup";
 import type {
 	CompanionCommand,
 	CompanionElement,
 	CompanionLayer,
 	CompanionState,
-} from "@/companion/companionProtocol";
-import { SimpleSelect } from "@/components/SimpleSelect";
-import { ToggleGroup } from "@/components/ToggleGroup";
+} from "@/feats/companion/companionProtocol";
 import { useBlendModeItems } from "@/hooks/useBlendModeItems";
 import { useTranslation } from "@/locales";
 import { getElementTypeLabel } from "@/organisms/LayerPanel";

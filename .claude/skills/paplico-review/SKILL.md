@@ -196,12 +196,12 @@ rule applies in the current code; apply the rule to any new site the same way.
 
 ### Scripting
 
-Triggers: `pkgs/syrup`, `pkgs/web/src/scripting/`, `automationFileSystem`.
+Triggers: `pkgs/syrup`, `pkgs/web/src/feats/scripting/`, `automationFileSystem`.
 
 - **A script reaches nothing the user did not hand it.** The worker holds
   only compiled code, so every reach goes through a host call. Known sites:
   handle forging in `runner/marshal.ts`; `RunnerBroker` calling a function
-  the declarations in `scripting/api.ts` do not expose.
+  the declarations in `feats/scripting/api.ts` do not expose.
 - **A script touches only files the user picked in a dialog or the directory
   of the open document.** Known sites: token issuing in
   `automationFileSystem` and its Rust counterpart; path resolution that lets
