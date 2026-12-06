@@ -60,6 +60,9 @@ export function WgslRunner({
 	const [gpuUnsupported, setGpuUnsupported] = useState<string | null>(null);
 	const [pointer, setPointer] = useState(initialPointer);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const surfaceRef = useRef<SurfaceState | null>(null);
+	const resourcesRef = useRef<ReusableGpuResources | null>(null);
+	const compiledRef = useRef<CompiledPipeline | null>(null);
 	const showSolutionRef = useRef(showSolution);
 	showSolutionRef.current = showSolution;
 
@@ -98,18 +101,100 @@ export function WgslRunner({
 	const p2 = uniformParams[2];
 	const p3 = uniformParams[3];
 
+	const hasStorage = Boolean(storageFloats);
+	const useVertexBuffer = mode === "vertex" && Boolean(vertices);
+	const vertexFormatsKey = vertexFormats.join(",");
+	const useInstanceBuffer =
+		mode === "vertex" && Boolean(instanceFormats && instanceFormats.length > 0);
+	const instanceFormatsKey = instanceFormats?.join(",") ?? "";
+
+	const pipelineKey = JSON.stringify([
+		displayedSource,
+		mode,
+		worldUnit,
+		hasStorage,
+		useVertexBuffer,
+		vertexFormatsKey,
+		useInstanceBuffer,
+		instanceFormatsKey,
+		topology,
+		depthTest,
+	]);
+
+	const drawInputsRef = useRef<DrawInputs>({
+		width,
+		height,
+		pointerX: pointer.x,
+		pointerY: pointer.y,
+		p0,
+		p1,
+		p2,
+		p3,
+		storageFloats,
+		vertices,
+		instances,
+		indices,
+		depthTest,
+	});
+	drawInputsRef.current = {
+		width,
+		height,
+		pointerX: pointer.x,
+		pointerY: pointer.y,
+		p0,
+		p1,
+		p2,
+		p3,
+		storageFloats,
+		vertices,
+		instances,
+		indices,
+		depthTest,
+	};
+
+	const renderCurrentFrame = useEventCallback(() => {
+		const canvas = canvasRef.current;
+		const compiled = compiledRef.current;
+		if (!canvas || !compiled || compiled.key !== pipelineKey) return;
+
+		const surface = ensureCanvasSurface(
+			canvas,
+			compiled.device,
+			compiled.format,
+			drawInputsRef.current.width,
+			drawInputsRef.current.height,
+			surfaceRef,
+		);
+		if (!surface) return;
+
+		const resources = ensureGpuResources(compiled.device, resourcesRef);
+		try {
+			drawWithCompiledPipeline(
+				compiled,
+				surface,
+				resources,
+				drawInputsRef.current,
+			);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		}
+	});
+
+	// Cleanup GPU buffers/textures on unmount
+	useEffect(() => {
+		return () => {
+			destroyGpuResources(resourcesRef.current);
+			resourcesRef.current = null;
+			compiledRef.current = null;
+			surfaceRef.current = null;
+		};
+	}, []);
+
+	// Compile shader & pipeline only when WGSL code or pipeline layout changes
+	// biome-ignore lint/correctness/useExhaustiveDependencies: vertexFormats/instanceFormats compared via serialized keys in pipelineKey
 	useEffect(() => {
 		const canvas = canvasRef.current;
 		if (!canvas) return;
-
-		const dpr = window.devicePixelRatio || 1;
-		const pxW = Math.max(1, Math.round(width * dpr));
-		const pxH = Math.max(1, Math.round(height * dpr));
-		canvas.width = pxW;
-		canvas.height = pxH;
-		canvas.style.width = "100%";
-		canvas.style.maxWidth = `${width}px`;
-		canvas.style.aspectRatio = `${width} / ${height}`;
 
 		let cancelled = false;
 
@@ -124,13 +209,19 @@ export function WgslRunner({
 			}
 			setGpuUnsupported(null);
 
-			const context = canvas.getContext("webgpu");
-			if (!context) {
+			const format = navigator.gpu.getPreferredCanvasFormat();
+			const surface = ensureCanvasSurface(
+				canvas,
+				device,
+				format,
+				drawInputsRef.current.width,
+				drawInputsRef.current.height,
+				surfaceRef,
+			);
+			if (!surface) {
 				setGpuUnsupported("WebGPU キャンバスの初期化に失敗しました。");
 				return;
 			}
-			const format = navigator.gpu.getPreferredCanvasFormat();
-			context.configure({ device, format, alphaMode: "premultiplied" });
 
 			device.pushErrorScope("validation");
 			const userModule = device.createShaderModule({ code: displayedSource });
@@ -148,117 +239,56 @@ export function WgslRunner({
 				return;
 			}
 
-			const uniformData = new Float32Array([
-				width,
-				height,
-				pointer.x,
-				pointer.y,
-				p0,
-				p1,
-				p2,
-				p3,
-			]);
-			const uniformBuffer = device.createBuffer({
-				size: 32,
-				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-			});
-			device.queue.writeBuffer(uniformBuffer, 0, uniformData);
-
-			const storageData =
-				storageFloats && storageFloats.byteLength >= 16
-					? storageFloats
-					: padStorageFloats(storageFloats);
-			const storageBuffer = device.createBuffer({
-				size: storageData.byteLength,
-				usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-			});
-			device.queue.writeBuffer(
-				storageBuffer,
-				0,
-				storageData.buffer,
-				storageData.byteOffset,
-				storageData.byteLength,
-			);
-
-			const createdBuffers: GPUBuffer[] = [uniformBuffer, storageBuffer];
-			const createdTextures: GPUTexture[] = [];
-
 			device.pushErrorScope("validation");
+			let compiled: CompiledPipeline | null = null;
 			try {
-				if (mode === "fragment") {
-					runFragmentMode({
-						device,
-						context,
-						format,
-						userModule,
-						uniformBuffer,
-						storageBuffer,
-						hasStorage: Boolean(storageFloats),
-						worldUnit,
-					});
-				} else if (mode === "vertex") {
-					runVertexMode({
-						device,
-						context,
-						format,
-						userModule,
-						uniformBuffer,
-						storageBuffer,
-						hasStorage: Boolean(storageFloats),
-						vertices,
-						vertexFormats,
-						instances,
-						instanceFormats,
-						indices,
-						topology,
-						depthTest,
-						pxW,
-						pxH,
-						createdBuffers,
-						createdTextures,
-					});
-				} else {
-					runComputeMode({
-						device,
-						context,
-						format,
-						userModule,
-						uniformBuffer,
-						storageBuffer,
-						hasStorage: Boolean(storageFloats),
-						width: Math.round(width),
-						height: Math.round(height),
-						createdBuffers,
-						createdTextures,
-					});
-				}
+				compiled = compilePipelineForMode({
+					key: pipelineKey,
+					device,
+					format,
+					mode,
+					userModule,
+					worldUnit,
+					hasStorage,
+					useVertexBuffer,
+					vertexFormats,
+					useInstanceBuffer,
+					instanceFormats,
+					topology,
+					depthTest,
+				});
 			} catch (e) {
+				await device.popErrorScope();
 				if (!cancelled) {
 					setError(e instanceof Error ? e.message : String(e));
 				}
+				return;
 			}
 
 			const validationErr = await device.popErrorScope();
-			for (const b of createdBuffers) b.destroy();
-			for (const t of createdTextures) t.destroy();
-
 			if (cancelled) return;
 			if (validationErr) {
 				setError(`GPU パイプラインエラー:\n${validationErr.message}`);
-			} else {
-				setError(null);
+				return;
 			}
+
+			compiledRef.current = compiled;
+			setError(null);
+			renderCurrentFrame();
 		})();
 
 		return () => {
 			cancelled = true;
 		};
+	}, [pipelineKey]);
+
+	// Synchronously redraw on parameter, pointer, or buffer data updates without clearing or reconfiguring the canvas
+	// biome-ignore lint/correctness/useExhaustiveDependencies: triggers synchronous GPU writeBuffer + submit via renderCurrentFrame
+	useEffect(() => {
+		renderCurrentFrame();
 	}, [
-		displayedSource,
-		mode,
 		width,
 		height,
-		worldUnit,
 		pointer.x,
 		pointer.y,
 		p0,
@@ -267,11 +297,8 @@ export function WgslRunner({
 		p3,
 		storageFloats,
 		vertices,
-		vertexFormats,
 		instances,
-		instanceFormats,
 		indices,
-		topology,
 		depthTest,
 	]);
 
@@ -328,7 +355,7 @@ export function WgslRunner({
 						<canvas
 							ref={canvasRef}
 							onPointerMove={handlePointerMove}
-							className="block touch-none rounded-lg border border-border bg-background"
+							className="block touch-none rounded-lg border border-border bg-[#12141c]"
 						/>
 					)}
 					{controls}
@@ -337,6 +364,84 @@ export function WgslRunner({
 		</div>
 	);
 }
+
+type SurfaceState = {
+	canvas: HTMLCanvasElement;
+	context: GPUCanvasContext;
+	device: GPUDevice;
+	format: GPUTextureFormat;
+	pxW: number;
+	pxH: number;
+};
+
+type DynamicBufferSlot = {
+	buffer: GPUBuffer | null;
+	capacity: number;
+};
+
+type ReusableGpuResources = {
+	device: GPUDevice;
+	uniformBuffer: GPUBuffer;
+	storage: DynamicBufferSlot;
+	vertex: DynamicBufferSlot;
+	instance: DynamicBufferSlot;
+	index: DynamicBufferSlot;
+	depthTex: GPUTexture | null;
+	depthW: number;
+	depthH: number;
+	computeTex: GPUTexture | null;
+	computeW: number;
+	computeH: number;
+};
+
+type CompiledPipeline =
+	| {
+			key: string;
+			kind: "fragment";
+			device: GPUDevice;
+			format: GPUTextureFormat;
+			hasStorage: boolean;
+			bgl: GPUBindGroupLayout;
+			pipeline: GPURenderPipeline;
+	  }
+	| {
+			key: string;
+			kind: "vertex";
+			device: GPUDevice;
+			format: GPUTextureFormat;
+			hasStorage: boolean;
+			vertexStrideFloats: number;
+			instanceStrideFloats: number;
+			bgl: GPUBindGroupLayout;
+			pipeline: GPURenderPipeline;
+	  }
+	| {
+			key: string;
+			kind: "compute";
+			device: GPUDevice;
+			format: GPUTextureFormat;
+			hasStorage: boolean;
+			csBgl: GPUBindGroupLayout;
+			computePipeline: GPUComputePipeline;
+			blitPipeline: GPURenderPipeline;
+			sampler: GPUSampler;
+	  };
+
+type DrawInputs = {
+	width: number;
+	height: number;
+	pointerX: number;
+	pointerY: number;
+	p0: number;
+	p1: number;
+	p2: number;
+	p3: number;
+	storageFloats?: Float32Array;
+	vertices?: Float32Array;
+	instances?: Float32Array;
+	indices?: Uint32Array;
+	depthTest: boolean;
+};
 
 let sharedDevicePromise: Promise<GPUDevice | null> | null = null;
 
@@ -361,6 +466,655 @@ function getSharedGpuDevice(): Promise<GPUDevice | null> {
 		})();
 	}
 	return sharedDevicePromise;
+}
+
+function ensureCanvasSurface(
+	canvas: HTMLCanvasElement,
+	device: GPUDevice,
+	format: GPUTextureFormat,
+	width: number,
+	height: number,
+	surfaceRef: React.RefObject<SurfaceState | null>,
+): SurfaceState | null {
+	const dpr = window.devicePixelRatio || 1;
+	const pxW = Math.max(1, Math.round(width * dpr));
+	const pxH = Math.max(1, Math.round(height * dpr));
+
+	const maxWidthCss = `${width}px`;
+	const aspectCss = `${width} / ${height}`;
+	if (canvas.style.width !== "100%") canvas.style.width = "100%";
+	if (canvas.style.maxWidth !== maxWidthCss) {
+		canvas.style.maxWidth = maxWidthCss;
+	}
+	if (canvas.style.aspectRatio !== aspectCss) {
+		canvas.style.aspectRatio = aspectCss;
+	}
+
+	const current = surfaceRef.current;
+	if (
+		current &&
+		current.canvas === canvas &&
+		current.device === device &&
+		current.format === format &&
+		current.pxW === pxW &&
+		current.pxH === pxH &&
+		canvas.width === pxW &&
+		canvas.height === pxH
+	) {
+		return current;
+	}
+
+	if (canvas.width !== pxW) canvas.width = pxW;
+	if (canvas.height !== pxH) canvas.height = pxH;
+
+	const context =
+		current?.canvas === canvas ? current.context : canvas.getContext("webgpu");
+	if (!context) return null;
+
+	context.configure({ device, format, alphaMode: "premultiplied" });
+	const next: SurfaceState = { canvas, context, device, format, pxW, pxH };
+	surfaceRef.current = next;
+	return next;
+}
+
+function ensureGpuResources(
+	device: GPUDevice,
+	resourcesRef: React.RefObject<ReusableGpuResources | null>,
+): ReusableGpuResources {
+	const current = resourcesRef.current;
+	if (current && current.device === device) {
+		return current;
+	}
+	destroyGpuResources(current);
+	const uniformBuffer = device.createBuffer({
+		size: 32,
+		usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+	});
+	const next: ReusableGpuResources = {
+		device,
+		uniformBuffer,
+		storage: { buffer: null, capacity: 0 },
+		vertex: { buffer: null, capacity: 0 },
+		instance: { buffer: null, capacity: 0 },
+		index: { buffer: null, capacity: 0 },
+		depthTex: null,
+		depthW: 0,
+		depthH: 0,
+		computeTex: null,
+		computeW: 0,
+		computeH: 0,
+	};
+	resourcesRef.current = next;
+	return next;
+}
+
+function destroyGpuResources(resources: ReusableGpuResources | null) {
+	if (!resources) return;
+	resources.uniformBuffer.destroy();
+	resources.storage.buffer?.destroy();
+	resources.vertex.buffer?.destroy();
+	resources.instance.buffer?.destroy();
+	resources.index.buffer?.destroy();
+	resources.depthTex?.destroy();
+	resources.computeTex?.destroy();
+}
+
+function writeDynamicBuffer(
+	device: GPUDevice,
+	slot: DynamicBufferSlot,
+	usage: GPUBufferUsageFlags,
+	data: ArrayBufferView,
+): GPUBuffer {
+	const alignedBytes = Math.max(16, Math.ceil(data.byteLength / 4) * 4);
+	if (!slot.buffer || slot.capacity < alignedBytes) {
+		slot.buffer?.destroy();
+		const nextCap = Math.max(alignedBytes, slot.capacity * 2);
+		slot.buffer = device.createBuffer({
+			size: nextCap,
+			usage: usage | GPUBufferUsage.COPY_DST,
+		});
+		slot.capacity = nextCap;
+	}
+	if (data.byteLength > 0) {
+		device.queue.writeBuffer(
+			slot.buffer,
+			0,
+			data.buffer,
+			data.byteOffset,
+			data.byteLength,
+		);
+	}
+	return slot.buffer;
+}
+
+function compilePipelineForMode(opts: {
+	key: string;
+	device: GPUDevice;
+	format: GPUTextureFormat;
+	mode: WgslRunnerMode;
+	userModule: GPUShaderModule;
+	worldUnit: number;
+	hasStorage: boolean;
+	useVertexBuffer: boolean;
+	vertexFormats: GPUVertexFormat[];
+	useInstanceBuffer: boolean;
+	instanceFormats?: GPUVertexFormat[];
+	topology: GPUPrimitiveTopology;
+	depthTest: boolean;
+}): CompiledPipeline {
+	const {
+		key,
+		device,
+		format,
+		mode,
+		userModule,
+		worldUnit,
+		hasStorage,
+		useVertexBuffer,
+		vertexFormats,
+		useInstanceBuffer,
+		instanceFormats,
+		topology,
+		depthTest,
+	} = opts;
+
+	if (mode === "fragment") {
+		const vsCode = /* wgsl */ `
+struct Uniforms {
+	resolution: vec2f,
+	pointer: vec2f,
+	params: vec4f,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct VsOut {
+	@builtin(position) position: vec4f,
+	@location(0) world: vec2f,
+	@location(1) uv: vec2f,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> VsOut {
+	var pos = array<vec2f, 3>(
+		vec2f(-1.0, -1.0),
+		vec2f(3.0, -1.0),
+		vec2f(-1.0, 3.0),
+	);
+	let ndc = pos[vi];
+	var out: VsOut;
+	out.position = vec4f(ndc, 0.0, 1.0);
+	out.uv = vec2f((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5);
+	out.world = vec2f(
+		ndc.x * u.resolution.x * 0.5 / ${worldUnit.toFixed(4)},
+		ndc.y * u.resolution.y * 0.5 / ${worldUnit.toFixed(4)},
+	);
+	return out;
+}
+`;
+		const vsModule = device.createShaderModule({ code: vsCode });
+		const entries: GPUBindGroupLayoutEntry[] = [
+			{
+				binding: 0,
+				visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+				buffer: { type: "uniform" },
+			},
+		];
+		if (hasStorage) {
+			entries.push({
+				binding: 1,
+				visibility: GPUShaderStage.FRAGMENT,
+				buffer: { type: "read-only-storage" },
+			});
+		}
+		const bgl = device.createBindGroupLayout({ entries });
+		const pipeline = device.createRenderPipeline({
+			layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
+			vertex: { module: vsModule, entryPoint: "vs" },
+			fragment: {
+				module: userModule,
+				entryPoint: "fs",
+				targets: [
+					{
+						format,
+						blend: {
+							color: {
+								srcFactor: "src-alpha",
+								dstFactor: "one-minus-src-alpha",
+							},
+							alpha: {
+								srcFactor: "one",
+								dstFactor: "one-minus-src-alpha",
+							},
+						},
+					},
+				],
+			},
+			primitive: { topology: "triangle-list" },
+		});
+		return {
+			key,
+			kind: "fragment",
+			device,
+			format,
+			hasStorage,
+			bgl,
+			pipeline,
+		};
+	}
+
+	if (mode === "vertex") {
+		const bufferLayouts: GPUVertexBufferLayout[] = [];
+		let vertexStrideFloats = 0;
+		if (useVertexBuffer) {
+			const { layout, strideFloats } = buildVertexBufferLayout(
+				vertexFormats,
+				0,
+				"vertex",
+			);
+			bufferLayouts.push(layout);
+			vertexStrideFloats = strideFloats;
+		}
+
+		let instanceStrideFloats = 0;
+		if (useInstanceBuffer && instanceFormats) {
+			const { layout, strideFloats } = buildVertexBufferLayout(
+				instanceFormats,
+				useVertexBuffer ? vertexFormats.length : 0,
+				"instance",
+			);
+			bufferLayouts.push(layout);
+			instanceStrideFloats = strideFloats;
+		}
+
+		const entries: GPUBindGroupLayoutEntry[] = [
+			{
+				binding: 0,
+				visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+				buffer: { type: "uniform" },
+			},
+		];
+		if (hasStorage) {
+			entries.push({
+				binding: 1,
+				visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+				buffer: { type: "read-only-storage" },
+			});
+		}
+		const bgl = device.createBindGroupLayout({ entries });
+		const pipeline = device.createRenderPipeline({
+			layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
+			vertex: {
+				module: userModule,
+				entryPoint: "vs",
+				buffers: bufferLayouts,
+			},
+			fragment: {
+				module: userModule,
+				entryPoint: "fs",
+				targets: [
+					{
+						format,
+						blend: {
+							color: {
+								srcFactor: "src-alpha",
+								dstFactor: "one-minus-src-alpha",
+							},
+							alpha: {
+								srcFactor: "one",
+								dstFactor: "one-minus-src-alpha",
+							},
+						},
+					},
+				],
+			},
+			primitive: { topology },
+			...(depthTest && {
+				depthStencil: {
+					format: "depth24plus",
+					depthWriteEnabled: true,
+					depthCompare: "less",
+				},
+			}),
+		});
+		return {
+			key,
+			kind: "vertex",
+			device,
+			format,
+			hasStorage,
+			vertexStrideFloats,
+			instanceStrideFloats,
+			bgl,
+			pipeline,
+		};
+	}
+
+	const csEntries: GPUBindGroupLayoutEntry[] = [
+		{
+			binding: 0,
+			visibility: GPUShaderStage.COMPUTE,
+			buffer: { type: "uniform" },
+		},
+		{
+			binding: 2,
+			visibility: GPUShaderStage.COMPUTE,
+			storageTexture: { access: "write-only", format: "rgba8unorm" },
+		},
+	];
+	if (hasStorage) {
+		csEntries.push({
+			binding: 1,
+			visibility: GPUShaderStage.COMPUTE,
+			buffer: { type: "read-only-storage" },
+		});
+	}
+	const csBgl = device.createBindGroupLayout({ entries: csEntries });
+	const computePipeline = device.createComputePipeline({
+		layout: device.createPipelineLayout({ bindGroupLayouts: [csBgl] }),
+		compute: { module: userModule, entryPoint: "cs" },
+	});
+
+	const blitShader = device.createShaderModule({
+		code: /* wgsl */ `
+@group(0) @binding(0) var srcTex: texture_2d<f32>;
+@group(0) @binding(1) var srcSamp: sampler;
+
+struct Out {
+	@builtin(position) pos: vec4f,
+	@location(0) uv: vec2f,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> Out {
+	var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+	let ndc = p[vi];
+	var o: Out;
+	o.pos = vec4f(ndc, 0.0, 1.0);
+	o.uv = vec2f((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5);
+	return o;
+}
+
+@fragment
+fn fs(in: Out) -> @location(0) vec4f {
+	return textureSample(srcTex, srcSamp, in.uv);
+}
+`,
+	});
+	const sampler = device.createSampler({
+		magFilter: "nearest",
+		minFilter: "nearest",
+	});
+	const blitPipeline = device.createRenderPipeline({
+		layout: "auto",
+		vertex: { module: blitShader, entryPoint: "vs" },
+		fragment: {
+			module: blitShader,
+			entryPoint: "fs",
+			targets: [{ format }],
+		},
+	});
+
+	return {
+		key,
+		kind: "compute",
+		device,
+		format,
+		hasStorage,
+		csBgl,
+		computePipeline,
+		blitPipeline,
+		sampler,
+	};
+}
+
+function drawWithCompiledPipeline(
+	compiled: CompiledPipeline,
+	surface: SurfaceState,
+	resources: ReusableGpuResources,
+	inputs: DrawInputs,
+) {
+	const { device } = compiled;
+	const { context, pxW, pxH } = surface;
+
+	const uniformData = new Float32Array([
+		inputs.width,
+		inputs.height,
+		inputs.pointerX,
+		inputs.pointerY,
+		inputs.p0,
+		inputs.p1,
+		inputs.p2,
+		inputs.p3,
+	]);
+	device.queue.writeBuffer(resources.uniformBuffer, 0, uniformData);
+
+	let storageBuffer: GPUBuffer | null = null;
+	if (compiled.hasStorage) {
+		const storageData =
+			inputs.storageFloats && inputs.storageFloats.byteLength >= 16
+				? inputs.storageFloats
+				: padStorageFloats(inputs.storageFloats);
+		storageBuffer = writeDynamicBuffer(
+			device,
+			resources.storage,
+			GPUBufferUsage.STORAGE,
+			storageData,
+		);
+	}
+
+	if (compiled.kind === "fragment") {
+		const bgEntries: GPUBindGroupEntry[] = [
+			{ binding: 0, resource: { buffer: resources.uniformBuffer } },
+		];
+		if (storageBuffer) {
+			bgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
+		}
+		const bindGroup = device.createBindGroup({
+			layout: compiled.bgl,
+			entries: bgEntries,
+		});
+
+		const encoder = device.createCommandEncoder();
+		const pass = encoder.beginRenderPass({
+			colorAttachments: [
+				{
+					view: context.getCurrentTexture().createView(),
+					clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
+					loadOp: "clear",
+					storeOp: "store",
+				},
+			],
+		});
+		pass.setPipeline(compiled.pipeline);
+		pass.setBindGroup(0, bindGroup);
+		pass.draw(3);
+		pass.end();
+		device.queue.submit([encoder.finish()]);
+		return;
+	}
+
+	if (compiled.kind === "vertex") {
+		let vertexBuffer: GPUBuffer | null = null;
+		let vertexCount = 3;
+		if (compiled.vertexStrideFloats > 0) {
+			if (inputs.vertices && inputs.vertices.length > 0) {
+				vertexCount = Math.floor(
+					inputs.vertices.length / compiled.vertexStrideFloats,
+				);
+				vertexBuffer = writeDynamicBuffer(
+					device,
+					resources.vertex,
+					GPUBufferUsage.VERTEX,
+					inputs.vertices,
+				);
+			} else {
+				vertexCount = 0;
+			}
+		}
+
+		let instanceBuffer: GPUBuffer | null = null;
+		let instanceCount = 1;
+		if (compiled.instanceStrideFloats > 0) {
+			if (inputs.instances && inputs.instances.length > 0) {
+				instanceCount = Math.floor(
+					inputs.instances.length / compiled.instanceStrideFloats,
+				);
+				instanceBuffer = writeDynamicBuffer(
+					device,
+					resources.instance,
+					GPUBufferUsage.VERTEX,
+					inputs.instances,
+				);
+			} else {
+				instanceCount = 0;
+			}
+		}
+
+		let indexBuffer: GPUBuffer | null = null;
+		let indexCount = 0;
+		if (inputs.indices && inputs.indices.length > 0) {
+			indexCount = inputs.indices.length;
+			indexBuffer = writeDynamicBuffer(
+				device,
+				resources.index,
+				GPUBufferUsage.INDEX,
+				inputs.indices,
+			);
+		}
+
+		let depthTex: GPUTexture | null = null;
+		if (inputs.depthTest) {
+			if (
+				!resources.depthTex ||
+				resources.depthW !== pxW ||
+				resources.depthH !== pxH
+			) {
+				resources.depthTex?.destroy();
+				resources.depthTex = device.createTexture({
+					size: [pxW, pxH],
+					format: "depth24plus",
+					usage: GPUTextureUsage.RENDER_ATTACHMENT,
+				});
+				resources.depthW = pxW;
+				resources.depthH = pxH;
+			}
+			depthTex = resources.depthTex;
+		}
+
+		const bgEntries: GPUBindGroupEntry[] = [
+			{ binding: 0, resource: { buffer: resources.uniformBuffer } },
+		];
+		if (storageBuffer) {
+			bgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
+		}
+		const bindGroup = device.createBindGroup({
+			layout: compiled.bgl,
+			entries: bgEntries,
+		});
+
+		const encoder = device.createCommandEncoder();
+		const pass = encoder.beginRenderPass({
+			colorAttachments: [
+				{
+					view: context.getCurrentTexture().createView(),
+					clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
+					loadOp: "clear",
+					storeOp: "store",
+				},
+			],
+			...(depthTex && {
+				depthStencilAttachment: {
+					view: depthTex.createView(),
+					depthClearValue: 1.0,
+					depthLoadOp: "clear",
+					depthStoreOp: "discard",
+				},
+			}),
+		});
+
+		pass.setPipeline(compiled.pipeline);
+		pass.setBindGroup(0, bindGroup);
+		if (vertexBuffer) pass.setVertexBuffer(0, vertexBuffer);
+		if (instanceBuffer) {
+			pass.setVertexBuffer(
+				compiled.vertexStrideFloats > 0 ? 1 : 0,
+				instanceBuffer,
+			);
+		}
+		if (instanceCount > 0) {
+			if (indexBuffer && indexCount > 0) {
+				pass.setIndexBuffer(indexBuffer, "uint32");
+				pass.drawIndexed(indexCount, instanceCount);
+			} else if (vertexCount > 0) {
+				pass.draw(vertexCount, instanceCount);
+			}
+		}
+		pass.end();
+		device.queue.submit([encoder.finish()]);
+		return;
+	}
+
+	const texW = Math.max(1, Math.round(inputs.width));
+	const texH = Math.max(1, Math.round(inputs.height));
+	if (
+		!resources.computeTex ||
+		resources.computeW !== texW ||
+		resources.computeH !== texH
+	) {
+		resources.computeTex?.destroy();
+		resources.computeTex = device.createTexture({
+			size: [texW, texH],
+			format: "rgba8unorm",
+			usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+		});
+		resources.computeW = texW;
+		resources.computeH = texH;
+	}
+	const texView = resources.computeTex.createView();
+
+	const csBgEntries: GPUBindGroupEntry[] = [
+		{ binding: 0, resource: { buffer: resources.uniformBuffer } },
+		{ binding: 2, resource: texView },
+	];
+	if (storageBuffer) {
+		csBgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
+	}
+	const csBg = device.createBindGroup({
+		layout: compiled.csBgl,
+		entries: csBgEntries,
+	});
+
+	const blitBg = device.createBindGroup({
+		layout: compiled.blitPipeline.getBindGroupLayout(0),
+		entries: [
+			{ binding: 0, resource: texView },
+			{ binding: 1, resource: compiled.sampler },
+		],
+	});
+
+	const encoder = device.createCommandEncoder();
+	const cpass = encoder.beginComputePass();
+	cpass.setPipeline(compiled.computePipeline);
+	cpass.setBindGroup(0, csBg);
+	cpass.dispatchWorkgroups(Math.ceil(texW / 8), Math.ceil(texH / 8));
+	cpass.end();
+
+	const rpass = encoder.beginRenderPass({
+		colorAttachments: [
+			{
+				view: context.getCurrentTexture().createView(),
+				clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
+				loadOp: "clear",
+				storeOp: "store",
+			},
+		],
+	});
+	rpass.setPipeline(compiled.blitPipeline);
+	rpass.setBindGroup(0, blitBg);
+	rpass.draw(3);
+	rpass.end();
+
+	device.queue.submit([encoder.finish()]);
 }
 
 function padStorageFloats(src?: Float32Array): Float32Array {
@@ -412,476 +1166,4 @@ function buildVertexBufferLayout(
 		},
 		strideFloats: offset / 4,
 	};
-}
-
-function runFragmentMode(opts: {
-	device: GPUDevice;
-	context: GPUCanvasContext;
-	format: GPUTextureFormat;
-	userModule: GPUShaderModule;
-	uniformBuffer: GPUBuffer;
-	storageBuffer: GPUBuffer;
-	hasStorage: boolean;
-	worldUnit: number;
-}) {
-	const {
-		device,
-		context,
-		format,
-		userModule,
-		uniformBuffer,
-		storageBuffer,
-		hasStorage,
-		worldUnit,
-	} = opts;
-
-	const vsCode = /* wgsl */ `
-struct Uniforms {
-	resolution: vec2f,
-	pointer: vec2f,
-	params: vec4f,
-};
-@group(0) @binding(0) var<uniform> u: Uniforms;
-
-struct VsOut {
-	@builtin(position) position: vec4f,
-	@location(0) world: vec2f,
-	@location(1) uv: vec2f,
-};
-
-@vertex
-fn vs(@builtin(vertex_index) vi: u32) -> VsOut {
-	var pos = array<vec2f, 3>(
-		vec2f(-1.0, -1.0),
-		vec2f(3.0, -1.0),
-		vec2f(-1.0, 3.0),
-	);
-	let ndc = pos[vi];
-	var out: VsOut;
-	out.position = vec4f(ndc, 0.0, 1.0);
-	out.uv = vec2f((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5);
-	out.world = vec2f(
-		ndc.x * u.resolution.x * 0.5 / ${worldUnit.toFixed(4)},
-		ndc.y * u.resolution.y * 0.5 / ${worldUnit.toFixed(4)},
-	);
-	return out;
-}
-`;
-	const vsModule = device.createShaderModule({ code: vsCode });
-	const entries: GPUBindGroupLayoutEntry[] = [
-		{
-			binding: 0,
-			visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-			buffer: { type: "uniform" },
-		},
-	];
-	if (hasStorage) {
-		entries.push({
-			binding: 1,
-			visibility: GPUShaderStage.FRAGMENT,
-			buffer: { type: "read-only-storage" },
-		});
-	}
-	const bgl = device.createBindGroupLayout({ entries });
-	const pipeline = device.createRenderPipeline({
-		layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
-		vertex: { module: vsModule, entryPoint: "vs" },
-		fragment: {
-			module: userModule,
-			entryPoint: "fs",
-			targets: [
-				{
-					format,
-					blend: {
-						color: {
-							srcFactor: "src-alpha",
-							dstFactor: "one-minus-src-alpha",
-						},
-						alpha: {
-							srcFactor: "one",
-							dstFactor: "one-minus-src-alpha",
-						},
-					},
-				},
-			],
-		},
-		primitive: { topology: "triangle-list" },
-	});
-
-	const bgEntries: GPUBindGroupEntry[] = [
-		{ binding: 0, resource: { buffer: uniformBuffer } },
-	];
-	if (hasStorage) {
-		bgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
-	}
-	const bindGroup = device.createBindGroup({ layout: bgl, entries: bgEntries });
-
-	const encoder = device.createCommandEncoder();
-	const pass = encoder.beginRenderPass({
-		colorAttachments: [
-			{
-				view: context.getCurrentTexture().createView(),
-				clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
-				loadOp: "clear",
-				storeOp: "store",
-			},
-		],
-	});
-	pass.setPipeline(pipeline);
-	pass.setBindGroup(0, bindGroup);
-	pass.draw(3);
-	pass.end();
-	device.queue.submit([encoder.finish()]);
-}
-
-function runVertexMode(opts: {
-	device: GPUDevice;
-	context: GPUCanvasContext;
-	format: GPUTextureFormat;
-	userModule: GPUShaderModule;
-	uniformBuffer: GPUBuffer;
-	storageBuffer: GPUBuffer;
-	hasStorage: boolean;
-	vertices?: Float32Array;
-	vertexFormats: GPUVertexFormat[];
-	instances?: Float32Array;
-	instanceFormats?: GPUVertexFormat[];
-	indices?: Uint32Array;
-	topology: GPUPrimitiveTopology;
-	depthTest: boolean;
-	pxW: number;
-	pxH: number;
-	createdBuffers: GPUBuffer[];
-	createdTextures: GPUTexture[];
-}) {
-	const {
-		device,
-		context,
-		format,
-		userModule,
-		uniformBuffer,
-		storageBuffer,
-		hasStorage,
-		vertices,
-		vertexFormats,
-		instances,
-		instanceFormats,
-		indices,
-		topology,
-		depthTest,
-		pxW,
-		pxH,
-		createdBuffers,
-		createdTextures,
-	} = opts;
-
-	const bufferLayouts: GPUVertexBufferLayout[] = [];
-	let vertexCount = 3;
-	let vertexBuffer: GPUBuffer | null = null;
-
-	if (vertices && vertices.length > 0) {
-		const { layout, strideFloats } = buildVertexBufferLayout(
-			vertexFormats,
-			0,
-			"vertex",
-		);
-		bufferLayouts.push(layout);
-		vertexCount = Math.floor(vertices.length / strideFloats);
-		vertexBuffer = device.createBuffer({
-			size: Math.max(16, vertices.byteLength),
-			usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-		});
-		device.queue.writeBuffer(
-			vertexBuffer,
-			0,
-			vertices.buffer,
-			vertices.byteOffset,
-			vertices.byteLength,
-		);
-		createdBuffers.push(vertexBuffer);
-	}
-
-	let instanceCount = 1;
-	let instanceBuffer: GPUBuffer | null = null;
-	if (instances && instances.length > 0 && instanceFormats) {
-		const { layout, strideFloats } = buildVertexBufferLayout(
-			instanceFormats,
-			vertexFormats.length,
-			"instance",
-		);
-		bufferLayouts.push(layout);
-		instanceCount = Math.max(1, Math.floor(instances.length / strideFloats));
-		instanceBuffer = device.createBuffer({
-			size: Math.max(16, instances.byteLength),
-			usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-		});
-		device.queue.writeBuffer(
-			instanceBuffer,
-			0,
-			instances.buffer,
-			instances.byteOffset,
-			instances.byteLength,
-		);
-		createdBuffers.push(instanceBuffer);
-	}
-
-	let indexBuffer: GPUBuffer | null = null;
-	if (indices && indices.length > 0) {
-		const paddedByteLen = Math.ceil(indices.byteLength / 4) * 4;
-		indexBuffer = device.createBuffer({
-			size: Math.max(16, paddedByteLen),
-			usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-		});
-		device.queue.writeBuffer(
-			indexBuffer,
-			0,
-			indices.buffer,
-			indices.byteOffset,
-			indices.byteLength,
-		);
-		createdBuffers.push(indexBuffer);
-	}
-
-	const entries: GPUBindGroupLayoutEntry[] = [
-		{
-			binding: 0,
-			visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-			buffer: { type: "uniform" },
-		},
-	];
-	if (hasStorage) {
-		entries.push({
-			binding: 1,
-			visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-			buffer: { type: "read-only-storage" },
-		});
-	}
-	const bgl = device.createBindGroupLayout({ entries });
-
-	let depthTex: GPUTexture | null = null;
-	if (depthTest) {
-		depthTex = device.createTexture({
-			size: [pxW, pxH],
-			format: "depth24plus",
-			usage: GPUTextureUsage.RENDER_ATTACHMENT,
-		});
-		createdTextures.push(depthTex);
-	}
-
-	const pipeline = device.createRenderPipeline({
-		layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
-		vertex: {
-			module: userModule,
-			entryPoint: "vs",
-			buffers: bufferLayouts,
-		},
-		fragment: {
-			module: userModule,
-			entryPoint: "fs",
-			targets: [
-				{
-					format,
-					blend: {
-						color: {
-							srcFactor: "src-alpha",
-							dstFactor: "one-minus-src-alpha",
-						},
-						alpha: {
-							srcFactor: "one",
-							dstFactor: "one-minus-src-alpha",
-						},
-					},
-				},
-			],
-		},
-		primitive: { topology },
-		...(depthTest && {
-			depthStencil: {
-				format: "depth24plus",
-				depthWriteEnabled: true,
-				depthCompare: "less",
-			},
-		}),
-	});
-
-	const bgEntries: GPUBindGroupEntry[] = [
-		{ binding: 0, resource: { buffer: uniformBuffer } },
-	];
-	if (hasStorage) {
-		bgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
-	}
-	const bindGroup = device.createBindGroup({ layout: bgl, entries: bgEntries });
-
-	const encoder = device.createCommandEncoder();
-	const pass = encoder.beginRenderPass({
-		colorAttachments: [
-			{
-				view: context.getCurrentTexture().createView(),
-				clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
-				loadOp: "clear",
-				storeOp: "store",
-			},
-		],
-		...(depthTex && {
-			depthStencilAttachment: {
-				view: depthTex.createView(),
-				depthClearValue: 1.0,
-				depthLoadOp: "clear",
-				depthStoreOp: "discard",
-			},
-		}),
-	});
-
-	pass.setPipeline(pipeline);
-	pass.setBindGroup(0, bindGroup);
-	if (vertexBuffer) pass.setVertexBuffer(0, vertexBuffer);
-	if (instanceBuffer)
-		pass.setVertexBuffer(vertexBuffer ? 1 : 0, instanceBuffer);
-	if (indexBuffer && indices) {
-		pass.setIndexBuffer(indexBuffer, "uint32");
-		pass.drawIndexed(indices.length, instanceCount);
-	} else if (vertexCount > 0) {
-		pass.draw(vertexCount, instanceCount);
-	}
-	pass.end();
-	device.queue.submit([encoder.finish()]);
-}
-
-function runComputeMode(opts: {
-	device: GPUDevice;
-	context: GPUCanvasContext;
-	format: GPUTextureFormat;
-	userModule: GPUShaderModule;
-	uniformBuffer: GPUBuffer;
-	storageBuffer: GPUBuffer;
-	hasStorage: boolean;
-	width: number;
-	height: number;
-	createdBuffers: GPUBuffer[];
-	createdTextures: GPUTexture[];
-}) {
-	const {
-		device,
-		context,
-		format,
-		userModule,
-		uniformBuffer,
-		storageBuffer,
-		hasStorage,
-		width,
-		height,
-		createdTextures,
-	} = opts;
-
-	const storageTex = device.createTexture({
-		size: [width, height],
-		format: "rgba8unorm",
-		usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-	});
-	createdTextures.push(storageTex);
-
-	const csEntries: GPUBindGroupLayoutEntry[] = [
-		{
-			binding: 0,
-			visibility: GPUShaderStage.COMPUTE,
-			buffer: { type: "uniform" },
-		},
-		{
-			binding: 2,
-			visibility: GPUShaderStage.COMPUTE,
-			storageTexture: { access: "write-only", format: "rgba8unorm" },
-		},
-	];
-	if (hasStorage) {
-		csEntries.push({
-			binding: 1,
-			visibility: GPUShaderStage.COMPUTE,
-			buffer: { type: "read-only-storage" },
-		});
-	}
-	const csBgl = device.createBindGroupLayout({ entries: csEntries });
-	const computePipeline = device.createComputePipeline({
-		layout: device.createPipelineLayout({ bindGroupLayouts: [csBgl] }),
-		compute: { module: userModule, entryPoint: "cs" },
-	});
-
-	const csBgEntries: GPUBindGroupEntry[] = [
-		{ binding: 0, resource: { buffer: uniformBuffer } },
-		{ binding: 2, resource: storageTex.createView() },
-	];
-	if (hasStorage) {
-		csBgEntries.push({ binding: 1, resource: { buffer: storageBuffer } });
-	}
-	const csBg = device.createBindGroup({ layout: csBgl, entries: csBgEntries });
-
-	const blitShader = device.createShaderModule({
-		code: /* wgsl */ `
-@group(0) @binding(0) var srcTex: texture_2d<f32>;
-@group(0) @binding(1) var srcSamp: sampler;
-
-struct Out {
-	@builtin(position) pos: vec4f,
-	@location(0) uv: vec2f,
-};
-
-@vertex
-fn vs(@builtin(vertex_index) vi: u32) -> Out {
-	var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-	let ndc = p[vi];
-	var o: Out;
-	o.pos = vec4f(ndc, 0.0, 1.0);
-	o.uv = vec2f((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5);
-	return o;
-}
-
-@fragment
-fn fs(in: Out) -> @location(0) vec4f {
-	return textureSample(srcTex, srcSamp, in.uv);
-}
-`,
-	});
-	const sampler = device.createSampler({
-		magFilter: "nearest",
-		minFilter: "nearest",
-	});
-	const blitPipeline = device.createRenderPipeline({
-		layout: "auto",
-		vertex: { module: blitShader, entryPoint: "vs" },
-		fragment: {
-			module: blitShader,
-			entryPoint: "fs",
-			targets: [{ format }],
-		},
-	});
-	const blitBg = device.createBindGroup({
-		layout: blitPipeline.getBindGroupLayout(0),
-		entries: [
-			{ binding: 0, resource: storageTex.createView() },
-			{ binding: 1, resource: sampler },
-		],
-	});
-
-	const encoder = device.createCommandEncoder();
-	const cpass = encoder.beginComputePass();
-	cpass.setPipeline(computePipeline);
-	cpass.setBindGroup(0, csBg);
-	cpass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
-	cpass.end();
-
-	const rpass = encoder.beginRenderPass({
-		colorAttachments: [
-			{
-				view: context.getCurrentTexture().createView(),
-				clearValue: { r: 0.07, g: 0.08, b: 0.11, a: 1 },
-				loadOp: "clear",
-				storeOp: "store",
-			},
-		],
-	});
-	rpass.setPipeline(blitPipeline);
-	rpass.setBindGroup(0, blitBg);
-	rpass.draw(3);
-	rpass.end();
-
-	device.queue.submit([encoder.finish()]);
 }
