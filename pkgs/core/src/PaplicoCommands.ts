@@ -1170,28 +1170,24 @@ export class PaplicoCommands {
 		if (this.cannotMutate()) return null;
 		elementIds = elementIds.filter((id) => !this.isElementLocked(id));
 
-		const editingScopeId = this.ctx.store.editingScopeStack.at(-1)?.id;
-		if (editingScopeId) {
-			const scopedLayer = this.ctx.store.document.layers.find(
-				(layer) => layer.id === editingScopeId,
-			);
-			const parentGroup = this.ctx.store.document.objects[editingScopeId];
-			const scopedElementIds =
-				scopedLayer?.elementIds ??
-				(parentGroup && isGroup(parentGroup) ? parentGroup.childIds : null);
-			if (!scopedElementIds) return null;
-
-			const selectedWithIndex = elementIds
-				.map((id) => ({ id, index: scopedElementIds.indexOf(id) }))
-				.filter((item) => item.index !== -1);
-			if (selectedWithIndex.length < 2) return null;
-
-			selectedWithIndex.sort((a, b) => a.index - b.index);
-			const orderedIds = selectedWithIndex.map((item) => item.id);
-
+		// Elements sharing one parent group stay in it; anything else is grouped
+		// at a layer root, pulled together across layers below.
+		const owner = resolveBlendSourceContainer(
+			this.ctx.store.document,
+			elementIds,
+		);
+		const parentGroup = owner.ok
+			? this.ctx.store.document.objects[owner.parentId]
+			: undefined;
+		if (parentGroup && isGroup(parentGroup)) {
+			if (elementIds.length < 2) return null;
 			const groupId = this.ctx.yjsProvider.groupElements(
-				editingScopeId,
-				orderedIds,
+				parentGroup.id,
+				orderSourcesByContainer(
+					this.ctx.store.document,
+					parentGroup.id,
+					elementIds.map((id) => ({ id })),
+				).map((item) => item.id),
 				this.getMutationOrigin(),
 			);
 			if (!groupId) return null;
@@ -1403,9 +1399,7 @@ export class PaplicoCommands {
 
 	public ungroupElements(groupId: string): void {
 		if (this.cannotMutate() || this.isElementLocked(groupId)) return;
-		const parentId =
-			this.ctx.store.editingScopeStack.at(-1)?.id ??
-			this.ctx.store.currentLayerId;
+		const parentId = findDirectContainerId(this.ctx.store.document, groupId);
 		if (!parentId) return;
 
 		const objects = this.ctx.store.document.objects;
@@ -2160,9 +2154,7 @@ export class PaplicoCommands {
 	}
 
 	public createClipGroupFromTopmost(): string | null {
-		if (this.cannotMutate()) return null;
-		const layerId = this.ctx.store.currentLayerId;
-		if (!layerId) return null;
+		if (this.cannotMutate() || !this.ctx.store.currentLayerId) return null;
 
 		const selectedIds = this.ctx.store.selectedElementIds.filter(
 			(id) => !this.isElementLocked(id),
@@ -2172,61 +2164,22 @@ export class PaplicoCommands {
 			return null;
 		}
 
-		const editingScopeId = this.ctx.store.editingScopeStack.at(-1)?.id;
-
-		if (editingScopeId) {
-			// Inside an editing scope: use the group's childIds for index lookup
-			const parentGroup = this.ctx.store.document.objects[editingScopeId];
-			if (!parentGroup || !isGroup(parentGroup)) return null;
-
-			const selectedWithIndex = selectedIds
-				.map((id) => {
-					const index = parentGroup.childIds.indexOf(id);
-					return { id, index };
-				})
-				.filter((item) => item.index !== -1);
-
-			if (selectedWithIndex.length < 2) return null;
-
-			selectedWithIndex.sort((a, b) => a.index - b.index);
-
-			// Keep stacking order so the clip path ends up on top of the group.
-			const orderedIds = selectedWithIndex.map((item) => item.id);
-			const topmostId = orderedIds.at(-1)!;
-
-			const groupId = this.ctx.yjsProvider.groupElements(
-				editingScopeId,
-				orderedIds,
-				this.getMutationOrigin(),
-			);
-			if (!groupId) return null;
-
-			this.setClipPathForGroup(groupId, topmostId);
-			this.ctx.store.selectedElementIds = [groupId];
-
-			return groupId;
-		}
-
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
-		if (!layer) return null;
-
-		const selectedWithIndex = selectedIds
-			.map((id) => {
-				const index = layer.elementIds.indexOf(id);
-				return { id, index };
-			})
-			.filter((item) => item.index !== -1);
-
-		if (selectedWithIndex.length < 2) return null;
-
-		selectedWithIndex.sort((a, b) => a.index - b.index);
+		const owner = resolveBlendSourceContainer(
+			this.ctx.store.document,
+			selectedIds,
+		);
+		if (!owner.ok) return null;
 
 		// Keep stacking order so the clip path ends up on top of the group.
-		const orderedIds = selectedWithIndex.map((item) => item.id);
+		const orderedIds = orderSourcesByContainer(
+			this.ctx.store.document,
+			owner.parentId,
+			selectedIds.map((id) => ({ id })),
+		).map((item) => item.id);
 		const topmostId = orderedIds.at(-1)!;
 
 		const groupId = this.ctx.yjsProvider.groupElements(
-			layerId,
+			owner.parentId,
 			orderedIds,
 			this.getMutationOrigin(),
 		);
@@ -2271,54 +2224,34 @@ export class PaplicoCommands {
 			filters: deepClone(element.filters ?? []),
 		};
 
-		const editingScopeId = this.ctx.store.editingScopeStack.at(-1)?.id;
+		const { document } = this.ctx.store;
+		const parentId = findDirectContainerId(document, elementId);
+		if (!parentId) return null;
+		const parentGroup = document.objects[parentId];
+		const index = containerChildIds(document, parentId).indexOf(elementId);
+		const origin = this.getMutationOrigin();
 		let groupId: string | null = null;
 
-		if (editingScopeId) {
-			const parentGroup = this.ctx.store.document.objects[editingScopeId];
-			if (!parentGroup || !isGroup(parentGroup)) return null;
-			const index = parentGroup.childIds.indexOf(elementId);
-			if (index === -1) return null;
-
-			this.ctx.yjsProvider.transact(() => {
-				this.ctx.yjsProvider.addObjectOnly(rect, this.getMutationOrigin());
+		this.ctx.yjsProvider.transact(() => {
+			if (parentGroup && isGroup(parentGroup)) {
+				this.ctx.yjsProvider.addObjectOnly(rect, origin);
 				this.ctx.yjsProvider.addElementToGroup(
 					layerId,
-					editingScopeId,
+					parentId,
 					rect.id,
-					this.getMutationOrigin(),
+					origin,
 					index,
 				);
-				groupId = this.ctx.yjsProvider.groupElements(
-					editingScopeId,
-					[rect.id, elementId],
-					this.getMutationOrigin(),
-				);
-				if (groupId) this.setClipPathForGroup(groupId, elementId);
-			}, this.getMutationOrigin());
-		} else {
-			const layer = this.ctx.store.document.layers.find(
-				(l) => l.id === layerId,
+			} else {
+				this.ctx.yjsProvider.addElement(parentId, rect, origin, index);
+			}
+			groupId = this.ctx.yjsProvider.groupElements(
+				parentId,
+				[rect.id, elementId],
+				origin,
 			);
-			if (!layer) return null;
-			const index = layer.elementIds.indexOf(elementId);
-			if (index === -1) return null;
-
-			this.ctx.yjsProvider.transact(() => {
-				this.ctx.yjsProvider.addElement(
-					layerId,
-					rect,
-					this.getMutationOrigin(),
-					index,
-				);
-				groupId = this.ctx.yjsProvider.groupElements(
-					layerId,
-					[rect.id, elementId],
-					this.getMutationOrigin(),
-				);
-				if (groupId) this.setClipPathForGroup(groupId, elementId);
-			}, this.getMutationOrigin());
-		}
+			if (groupId) this.setClipPathForGroup(groupId, elementId);
+		}, origin);
 
 		if (groupId) this.ctx.store.selectedElementIds = [groupId];
 		return groupId;

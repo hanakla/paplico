@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **Elements**
+  - Fix Convert to Clip Object, Create Clip Group and Group doing nothing on elements whose parent group is not the current editing scope, such as paths inside a group in a clip group.
+  - Fix Ungroup on such a group leaving the group in place and moving its children by the group's transform a second time.
 - **Tools**
   - Fix Deselect All leaving the vertices selected in the path-edit tool.
   - Fix the selection outline keeping the pre-transform shape while the skew tool or the free-transform tool previews a transform.

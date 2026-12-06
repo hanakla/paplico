@@ -103,6 +103,34 @@ describe("PaplicoCommands", () => {
 			expect(updateElement.mock.calls[0][1]).toBe(front.id);
 			expect(updateElement.mock.calls[0][2]).toEqual({ filters: [] });
 		});
+
+		it("clips inside the selection's own parent group when it sits deeper than the editing scope", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			for (const id of ["back", "front", "other"]) {
+				provider.addElement("layer", createPath(id));
+			}
+			sync();
+			const innerId = provider.groupElements("layer", ["back", "front"]);
+			if (!innerId) throw new Error("group should be created");
+			sync();
+			const outerId = provider.groupElements("layer", [innerId, "other"]);
+			if (!outerId) throw new Error("group should be created");
+			sync();
+			store.editingScopeStack = [{ kind: "element", id: outerId }];
+			store.selectedElementIds = ["front", "back"];
+
+			const groupId = commands.createClipGroupFromTopmost();
+			sync();
+
+			const inner = store.document.objects[innerId];
+			expect(inner.type === "group" && inner.childIds).toEqual([groupId]);
+			const clipGroup = groupId ? store.document.objects[groupId] : undefined;
+			expect(clipGroup?.type === "group" && clipGroup.childIds).toEqual([
+				"back",
+				"front",
+			]);
+			expect(clipGroup?.type === "group" && clipGroup.clipPathId).toBe("front");
+		});
 	});
 
 	describe("convertToClipObject", () => {
@@ -163,10 +191,15 @@ describe("PaplicoCommands", () => {
 			expect(updateElement.mock.calls[0][2]).toEqual({ filters: [] });
 		});
 
-		it("groups inside the active editing scope instead of the layer root", () => {
+		it("groups inside the element's own parent group when it sits deeper than the editing scope", () => {
 			const path = createPath("orig");
-			const parentGroup = createGroup("scope-1", [path.id]);
-			const layer = createLayer("layer-1", [parentGroup.id]);
+			const parentGroup = createGroup("inner-1", [path.id]);
+			const clip = createPath("clip");
+			const clipGroup = {
+				...createGroup("clip-group-1", [parentGroup.id, clip.id]),
+				clipPathId: clip.id,
+			};
+			const layer = createLayer("layer-1", [clipGroup.id]);
 			const addObjectOnly = vi.fn<YjsProvider["addObjectOnly"]>();
 			const addElementToGroup = vi.fn<YjsProvider["addElementToGroup"]>();
 			const groupElements = vi.fn<YjsProvider["groupElements"]>(
@@ -177,10 +210,15 @@ describe("PaplicoCommands", () => {
 			const store = {
 				currentLayerId: layer.id,
 				selectedElementIds: [path.id],
-				editingScopeStack: [{ kind: "element", id: parentGroup.id }],
+				editingScopeStack: [{ kind: "element", id: clipGroup.id }],
 				document: {
 					layers: [layer],
-					objects: { [path.id]: path, [parentGroup.id]: parentGroup },
+					objects: {
+						[path.id]: path,
+						[parentGroup.id]: parentGroup,
+						[clip.id]: clip,
+						[clipGroup.id]: clipGroup,
+					},
 				},
 			} as unknown as RendererState;
 			const commands = new PaplicoCommands({
@@ -3332,6 +3370,27 @@ describe("PaplicoCommands", () => {
 			const outer = store.document.objects[outerId];
 			expect(outer.type === "group" && outer.childIds).toEqual(["a", "b", "c"]);
 			expect(store.document.objects[innerId]).toBeUndefined();
+		});
+
+		it("ungroupElements should put the children of a nested group into its own parent when no group is being edited", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			const innerId = addTransformedGroup(provider, sync, ["a", "b"]);
+			provider.addElement("layer", createPath("c"));
+			sync();
+			const outerId = provider.groupElements("layer", [innerId, "c"]);
+			if (!outerId) throw new Error("group should be created");
+			sync();
+			const before = ["a", "b"].map((id) => drawnOutline(store, id));
+
+			commands.ungroupElements(innerId);
+			sync();
+
+			const outer = store.document.objects[outerId];
+			expect(outer.type === "group" && outer.childIds).toEqual(["a", "b", "c"]);
+			expectSameOutlines(
+				["a", "b"].map((id) => drawnOutline(store, id)),
+				before,
+			);
 		});
 
 		it("extractChildFromGroup should keep the child drawn where it was, out of nested groups", () => {

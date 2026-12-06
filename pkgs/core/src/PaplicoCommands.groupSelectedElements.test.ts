@@ -172,6 +172,18 @@ describe("PaplicoCommands.groupSelectedElements", () => {
 		expect(store.selectedElementIds).toEqual(["group-1"]);
 	});
 
+	it("groups inside the selection's own parent group when no group is being edited", () => {
+		const groupId = commands.groupSelectedElements(["c2", "c0"]);
+
+		expect(groupId).toBe("group-1");
+		expect(groupElements.mock.calls[0]).toEqual([
+			"parent-group",
+			["c0", "c2"],
+			undefined,
+		]);
+		expect(moveElementToLayer).not.toHaveBeenCalled();
+	});
+
 	it("returns null in an editing scope when fewer than two selected elements are scope children", () => {
 		store.editingScopeStack = [{ kind: "element", id: "parent-group" }];
 
