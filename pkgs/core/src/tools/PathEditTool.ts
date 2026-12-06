@@ -2092,24 +2092,28 @@ export class PathEditTool implements Tool {
 
 	public onCancel(): void {
 		this.clearLongPressRing();
+		this.dragState = { mode: "idle" };
+		this.vertexFrameCursor = null;
+		this.hoveredRotateCorner = null;
+		this.hover = NO_HOVER;
+		this.context.uiSetHoveredElement(null);
+		this.onDeselectAll();
+		// Sculpting goes on after a cancelled drag, such as one a second
+		// finger interrupts to pan or zoom.
+		if (this.context.pathEditGetMode() === "cut") {
+			this.context.pathEditSetMode("edit");
+		}
+	}
+
+	public onDeselectAll(): void {
 		if (this.selectedMeshes.size > 0) {
 			this.context.clearDeformationPreview([...this.selectedMeshes.keys()]);
 		}
 		this.selectedMeshes.clear();
 		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
-		this.dragState = { mode: "idle" };
-		this.vertexFrameCursor = null;
-		this.hoveredRotateCorner = null;
-		this.hover = NO_HOVER;
-		this.context.uiSetHoveredElement(null);
 		this.clearSelection();
 		this.context.pathEditUpdateSelectedAnchors([]);
-		// Sculpting goes on after a cancelled drag, such as one a second
-		// finger interrupts to pan or zoom.
-		if (this.context.pathEditGetMode() === "cut") {
-			this.context.pathEditSetMode("edit");
-		}
 	}
 
 	public saveInterruptibleState(): unknown {

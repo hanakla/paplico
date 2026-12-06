@@ -1591,7 +1591,6 @@ export const en = {
 		hideElements: "Hide Selection",
 		exitEditingScope: "Exit Editing Scope",
 		exitEditingScopeAll: "Exit All Editing Scopes",
-		clearSelection: "Clear Selection",
 		selectAll: "Select All",
 		deselectAll: "Deselect All",
 		resetZoom: "Reset Zoom",

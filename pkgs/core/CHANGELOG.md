@@ -2,9 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking API changes**
+  - Remove the `paplico.clearSelection` command. Use `paplico.deselectAll` instead.
+- **Document**
+  - Escape only exits the editing scope instead of also clearing the selection.
+
 ### Fixed
 
 - **Tools**
+  - Fix Deselect All leaving the vertices selected in the path-edit tool.
   - Fix the selection outline keeping the pre-transform shape while the skew tool or the free-transform tool previews a transform.
 
 ## [0.15.0] - 2026-12-07

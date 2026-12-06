@@ -250,6 +250,12 @@ export interface Tool {
 	onSelectionHandedOver?(): void;
 
 	/**
+	 * Called by Deselect All after the element selection is cleared, so a tool
+	 * drops the selection it keeps on its own, such as path-edit's vertices.
+	 */
+	onDeselectAll?(): void;
+
+	/**
 	 * Called when a tool is disposed.
 	 * TODO: Requiring
 	 */

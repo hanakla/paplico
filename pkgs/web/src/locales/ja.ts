@@ -1589,7 +1589,6 @@ export const ja = {
 		hideElements: "選択オブジェクトを非表示",
 		exitEditingScope: "編集スコープを終了",
 		exitEditingScopeAll: "全ての編集スコープを終了",
-		clearSelection: "選択を解除",
 		selectAll: "すべて選択",
 		deselectAll: "選択をすべて解除",
 		resetZoom: "ズームをリセット",

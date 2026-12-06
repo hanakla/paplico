@@ -52,7 +52,6 @@ export const defaultShortcutCommands = {
 	"paplico.hideElements": "paplico.hideElements",
 	"paplico.exitEditingScope": "paplico.exitEditingScope",
 	"paplico.exitEditingScopeAll": "paplico.exitEditingScopeAll",
-	"paplico.clearSelection": "paplico.clearSelection",
 	"paplico.selectAll": "paplico.selectAll",
 	"paplico.deselectAll": "paplico.deselectAll",
 	"paplico.resetZoom": "paplico.resetZoom",
@@ -299,7 +298,6 @@ export class PaplicoShortcuts extends Emitter<ShortcutEvents> {
 					defaultShortcutCommands["paplico.deleteElements"],
 					defaultShortcutCommands["paplico.exitEditingScope"],
 					defaultShortcutCommands["paplico.exitEditingScopeAll"],
-					defaultShortcutCommands["paplico.clearSelection"],
 				].some((id) => id === b.commandId)
 					? undefined
 					: b.when

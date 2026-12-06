@@ -1594,6 +1594,26 @@ describe("PathEditTool", () => {
 		});
 	});
 
+	describe("Deselect All", () => {
+		it("should clear the vertex selection", () => {
+			tool.initWithSelectedPaths(
+				[cloneTestPath()],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			ctx.uiSetOverlay.mockClear();
+			ctx.pathEditUpdateSelectedAnchors.mockClear();
+
+			tool.onDeselectAll();
+
+			expect(lastOverlayCall(ctx, HANDLES_KEY)).toBeNull();
+			expect(ctx.pathEditUpdateSelectedAnchors.mock.calls.at(-1)?.[0]).toEqual(
+				[],
+			);
+		});
+	});
+
 	describe("Corner radius drag", () => {
 		/**
 		 * Rectangle path (world coords, Y-up):

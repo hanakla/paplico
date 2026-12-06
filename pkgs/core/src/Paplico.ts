@@ -724,7 +724,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			ctrlOrMeta: true,
 		});
 
-		// Navigation (registered before clearSelection for Escape priority)
+		// Navigation
 		s.registerCommand(Cmds["paplico.exitEditingScope"], "Navigation", () => {
 			return this.exitEditingScopeOneLevel();
 		});
@@ -742,15 +742,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			shift: true,
 		});
 
-		// Selection commands (clearSelection after exitEditingScope for Escape fallback)
-		s.registerCommand(Cmds["paplico.clearSelection"], "Selection", () => {
-			this.selection.clear();
-			return true;
-		});
-		s.registerDefaultKeybinding(Cmds["paplico.clearSelection"], {
-			code: "Escape",
-		});
-
+		// Selection commands
 		s.registerCommand(Cmds["paplico.selectAll"], "Selection", () => {
 			this.selection.selectAll();
 			return true;
@@ -762,6 +754,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		s.registerCommand(Cmds["paplico.deselectAll"], "Selection", () => {
 			this.selection.clear();
+			this.tool?.onDeselectAll?.();
 			return true;
 		});
 		s.registerDefaultKeybinding(Cmds["paplico.deselectAll"], {
