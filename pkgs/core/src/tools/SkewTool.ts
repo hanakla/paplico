@@ -352,7 +352,9 @@ export class SkewTool implements Tool {
 			this.accumSkewX + this.dragSkewX,
 			this.accumSkewY + this.dragSkewY,
 		);
-		if (updates) this.context.previewDeformation(updates);
+		if (!updates) return;
+		this.context.previewDeformation(updates);
+		this.context.uiRefreshSelectionUI(false);
 	}
 
 	private restoreOriginal(): void {

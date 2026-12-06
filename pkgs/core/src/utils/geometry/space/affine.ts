@@ -70,6 +70,22 @@ export function invertAffine(m: Affine2D): Affine2D {
 	};
 }
 
+/**
+ * The world-space transform that carries what `from` places onto where `to`
+ * places it (`to ∘ from⁻¹`), e.g. from a committed placement to a previewed one.
+ */
+export function transformBetween(
+	from: ElementTransform,
+	to: ElementTransform,
+): ElementTransform {
+	return affineToElementTransform(
+		composeAffine(
+			elementTransformToAffine(to),
+			invertAffine(elementTransformToAffine(from)),
+		),
+	);
+}
+
 export function applyAffineToPoint(
 	m: Affine2D,
 	p: { x: number; y: number },

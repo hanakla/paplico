@@ -62,6 +62,55 @@ describe("FreeTransformTool", () => {
 		]);
 	});
 
+	it("should redraw the selection outline after each warp preview", () => {
+		const ctx = makeContext();
+		const tool = new FreeTransformTool(ctx);
+
+		tool.onPointerDown(
+			ev(450, 250),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(480, 230),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		const lastPreview = ctx.previewDeformation.mock.invocationCallOrder.at(-1);
+		const lastRedraw = ctx.uiRefreshSelectionUI.mock.invocationCallOrder.at(-1);
+		expect(lastPreview).toBeDefined();
+		expect(lastRedraw).toBeGreaterThan(lastPreview ?? Infinity);
+		expect(ctx.uiRefreshSelectionUI.mock.calls.at(-1)?.[0]).toBe(false);
+	});
+
+	it("should redraw the selection outline after a cancelled warp", () => {
+		const ctx = makeContext();
+		const tool = new FreeTransformTool(ctx);
+
+		tool.onPointerDown(
+			ev(450, 250),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(480, 230),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onCancel();
+
+		const lastClear =
+			ctx.clearDeformationPreview.mock.invocationCallOrder.at(-1);
+		const lastRedraw = ctx.uiRefreshSelectionUI.mock.invocationCallOrder.at(-1);
+		expect(lastClear).toBeDefined();
+		expect(lastRedraw).toBeGreaterThan(lastClear ?? Infinity);
+	});
+
 	it("should bake via applyDeformation on pointer up", () => {
 		const ctx = makeContext();
 		const tool = new FreeTransformTool(ctx);

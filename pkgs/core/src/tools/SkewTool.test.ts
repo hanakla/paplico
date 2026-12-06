@@ -119,6 +119,34 @@ describe("SkewTool", () => {
 		expect(transform.skewY).toBeCloseTo(0, 5);
 	});
 
+	it("should redraw the selection outline after the skew preview changes", () => {
+		const ctx = makeContext();
+		const tool = new SkewTool(ctx);
+
+		tool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(450, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerUp();
+
+		// The outline is redrawn after the last preview, so the released skew
+		// stays outlined while the tool is still active.
+		const lastPreview = ctx.previewDeformation.mock.invocationCallOrder.at(-1);
+		const lastRedraw = ctx.uiRefreshSelectionUI.mock.invocationCallOrder.at(-1);
+		expect(lastPreview).toBeDefined();
+		expect(lastRedraw).toBeGreaterThan(lastPreview ?? Infinity);
+		expect(ctx.uiRefreshSelectionUI.mock.calls.at(-1)?.[0]).toBe(false);
+		expect(ctx.applyDeformation).not.toHaveBeenCalled();
+	});
+
 	it("should not wipe an in-progress skew when refreshUI fires mid-drag", () => {
 		const ctx = makeContext();
 		const tool = new SkewTool(ctx);

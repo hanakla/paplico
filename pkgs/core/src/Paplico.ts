@@ -107,6 +107,7 @@ import {
 	cloneAppearance,
 	colorToRawRGBA,
 	type Document,
+	type ElementTransform,
 	type EmbeddedFile,
 	type FillAppearance,
 	type FillColor,
@@ -115,6 +116,7 @@ import {
 	getArtboardBounds,
 	getTransform,
 	isAppearancePresetRef,
+	isPath,
 	isScene3D,
 	type Layer,
 	type Path,
@@ -182,13 +184,19 @@ import {
 } from "./utils/geometry/generate/selectionOutlines";
 import { buildArcLengthTable } from "./utils/geometry/measure/arcLength";
 import { brandWorldBBox } from "./utils/geometry/primitives/box";
+import { transformBetween } from "./utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
 	clientToWorld,
 	composeTransforms,
 	screenToWorld,
+	transformBounds,
 } from "./utils/geometry/space/coordinates";
 import { resolveSelectionFrame } from "./utils/geometry/space/selectionFrame";
+import {
+	getWorldSegments,
+	transformWorldSegments,
+} from "./utils/geometry/space/worldSegments";
 import { assertNonNull, deepClone } from "./utils/lang";
 import { transformPressure } from "./utils/pressureCurve";
 
@@ -2156,10 +2164,32 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			return;
 		}
 
+		// Previews live only in the element overrides, while the frame and
+		// outlines below are measured on the committed document. A geometry
+		// preview (the free-transform tool's warp) is read through
+		// previewGeometryOf; a transform preview (the skew tool before Enter) is
+		// carried onto its previewed placement by previewDeltas.
+		const previewDeltas = new Map(
+			selectedIds.flatMap((id) => {
+				const delta = this.previewTransformDelta(id);
+				return delta ? [[id, delta] as const] : [];
+			}),
+		);
+
 		const frame = resolveSelectionFrame(
 			selectedIds,
-			(id) => this.spatialIndex.getElementFrame(id),
-			(id) => this.spatialIndex.getWorldGeometryBounds(id),
+			(id) => {
+				const frame = this.spatialIndex.getElementFrame(id);
+				const delta = previewDeltas.get(id);
+				return frame && delta
+					? { ...frame, matrix: composeTransforms(delta, frame.matrix) }
+					: frame;
+			},
+			(id) => {
+				const bounds = this.spatialIndex.getWorldGeometryBounds(id);
+				const delta = previewDeltas.get(id);
+				return bounds && delta ? transformBounds(bounds, delta) : bounds;
+			},
 		);
 		if (!frame) {
 			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
@@ -2170,13 +2200,27 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const pathSegments: SelectionUIData["pathSegments"] = [];
 		const keyObjectSegments: SelectionUIData["keyObjectSegments"] = [];
 		for (const id of selectedIds) {
-			const element = this.rendererStore.document.objects[id];
+			const element = this.previewGeometryOf(id);
 			if (!element) continue;
+			const delta = previewDeltas.get(id);
 			const outlines = collectSelectionOutlines(
 				element,
-				(oid) => this.rendererStore.document.objects[oid],
+				(oid) => this.previewGeometryOf(oid),
 				(oid) => this.spatialIndex.getAncestorTransform(oid),
-				(oid) => this.spatialIndex.getElementWorldSegments(oid),
+				(oid) => {
+					if (!this.rendererStore.elementOverrides.has(oid)) {
+						return this.spatialIndex.getElementWorldSegments(oid);
+					}
+					const path = this.previewGeometryOf(oid);
+					return path && isPath(path) && path.segments.length > 0
+						? getWorldSegments(
+								path,
+								this.spatialIndex.getAncestorTransform(oid) ?? undefined,
+							)
+						: null;
+				},
+			).map((outline) =>
+				delta ? transformWorldSegments(outline, delta) : outline,
 			);
 			if (id === keyObjectId) keyObjectSegments.push(...outlines);
 			else pathSegments.push(...outlines);
@@ -2194,6 +2238,40 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					selectedIds.map((id) => this.rendererStore.document.objects[id]),
 				),
 			}),
+		);
+	}
+
+	/**
+	 * An element with its previewed shape and its committed transform, so a
+	 * geometry preview shows through while transform previews stay with
+	 * previewTransformDelta.
+	 */
+	private previewGeometryOf(elementId: string): AnyArtObject | undefined {
+		const committed = this.rendererStore.document.objects[elementId];
+		const preview = this.rendererStore.elementOverrides.get(elementId);
+		if (!committed || !preview) return committed;
+		return { ...preview, transform: committed.transform } as AnyArtObject;
+	}
+
+	/**
+	 * The world-space transform from where the document places an element to
+	 * where its override previews it, or null when the override keeps the
+	 * committed transform.
+	 */
+	private previewTransformDelta(elementId: string): ElementTransform | null {
+		const preview = this.rendererStore.elementOverrides.get(elementId);
+		const committed = this.rendererStore.document.objects[elementId];
+		if (!preview || !committed || preview.transform === committed.transform) {
+			return null;
+		}
+		const committedMatrix = this.spatialIndex.getElementWorldMatrix(elementId);
+		if (!committedMatrix) return null;
+		const ancestor = this.spatialIndex.getAncestorTransform(elementId);
+		return transformBetween(
+			committedMatrix,
+			ancestor
+				? composeTransforms(ancestor, preview.transform)
+				: preview.transform,
 		);
 	}
 

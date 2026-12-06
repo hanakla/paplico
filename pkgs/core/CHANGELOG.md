@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tools**
+  - Fix the selection outline keeping the pre-transform shape while the skew tool or the free-transform tool previews a transform.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added

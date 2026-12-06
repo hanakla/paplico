@@ -260,6 +260,7 @@ export class FreeTransformTool implements Tool {
 				quadToVec(this.sourceCorners),
 			),
 		);
+		this.context.uiRefreshSelectionUI(false);
 		this.emitGizmo();
 	}
 
@@ -272,6 +273,7 @@ export class FreeTransformTool implements Tool {
 	public onCancel(): void {
 		if (this.selectedIds.length) {
 			this.context.clearDeformationPreview(this.selectedIds);
+			this.context.uiRefreshSelectionUI(false);
 		}
 		this.drag = null;
 		this.refreshUI();

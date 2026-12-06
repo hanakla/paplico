@@ -115,6 +115,23 @@ export function transformSegmentsToWorld(
 	});
 }
 
+/** World segments carried through `transform`, which maps world to world. */
+export function transformWorldSegments(
+	segments: readonly WorldBezierSegment[],
+	transform: ElementTransform,
+): WorldBezierSegment[] {
+	const tp = (p: WorldBezierSegment["end"]) => {
+		const w = applyTransformToPoint(p.x, p.y, transform);
+		return toWorld(w.x, w.y);
+	};
+	return segments.map((seg) => ({
+		start: seg.start ? tp(seg.start) : undefined,
+		cp1: tp(seg.cp1),
+		cp2: tp(seg.cp2),
+		end: tp(seg.end),
+	}));
+}
+
 /**
  * Convert a path to world-space geometry while preserving segment metadata.
  * Returned path always has identity transform.
