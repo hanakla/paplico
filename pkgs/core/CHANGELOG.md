@@ -6,6 +6,8 @@
 
 - **Breaking API changes**
   - Remove the `paplico.clearSelection` command. Use `paplico.deselectAll` instead.
+- **Elements**
+  - A clip group from an imported SVG stacks its clip shape on top of the content instead of under it.
 - **Document**
   - Escape only exits the editing scope instead of also clearing the selection.
 

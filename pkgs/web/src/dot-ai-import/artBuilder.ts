@@ -2005,7 +2005,8 @@ export class ArtBuilder {
 	}
 
 	/**
-	 * Makes `clipIds` the clipping shape of `group`, listed before its content.
+	 * Makes `clipIds` the clipping shape of `group`, stacked on top of its content
+	 * like the clip groups the app makes.
 	 * A clip shape gives its outline only, so the paint Illustrator draws with
 	 * it moves to copies: the fill under the clipped content, and the stroke
 	 * into the returned objects, which belong over the group.
@@ -2052,7 +2053,7 @@ export class ArtBuilder {
 			this.register(clipGroup);
 			clipPathId = clipGroup.id;
 		}
-		group.childIds = [clipPathId, ...fillIds, ...content];
+		group.childIds = [...fillIds, ...content, clipPathId];
 		group.clipPathId = clipPathId;
 		return strokeIds;
 	}

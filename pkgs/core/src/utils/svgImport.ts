@@ -856,12 +856,12 @@ async function applyClipPath(
 		clipPathId = clipGroup.id;
 	}
 
-	// Create wrapper group with clip-path relationship preserved as a group
-	const allChildIds = [clipPathId, contentId];
+	// The clip shape sits on top of the content like the clip groups the app
+	// makes.
 	const wrapperGroup: Group = {
 		type: "group",
 		id: generateUid("obj"),
-		childIds: allChildIds,
+		childIds: [contentId, clipPathId],
 		opacity: 1,
 		blendMode: "normal",
 		transform: createIdentityTransform(),

@@ -4092,7 +4092,7 @@ ${rotation}`,
 
 		const group = onlyElement<Group>(doc);
 		expect(group.childIds).toHaveLength(2);
-		expect(group.clipPathId).toBe(group.childIds[0]);
+		expect(group.clipPathId).toBe(group.childIds.at(-1));
 		expect((doc.objects[group.clipPathId!] as Path).filters).toEqual([]);
 	});
 
@@ -4118,7 +4118,7 @@ ${rotation}`,
 		);
 
 		const group = onlyElement<Group>(doc);
-		const [clip, content] = group.childIds.map((id) => doc.objects[id] as Path);
+		const [content, clip] = group.childIds.map((id) => doc.objects[id] as Path);
 		expect(group.childIds).toHaveLength(2);
 		expect(group.clipPathId).toBe(clip.id);
 		expect(clip.segments).toHaveLength(3);
@@ -4144,7 +4144,7 @@ ${rotation}`,
 
 		const group = onlyElement<Group>(doc);
 		expect(group.childIds).toHaveLength(2);
-		expect(group.clipPathId).toBe(group.childIds[0]);
+		expect(group.clipPathId).toBe(group.childIds.at(-1));
 		expect((doc.objects[group.clipPathId!] as Path).segments).toHaveLength(3);
 	});
 
@@ -4169,7 +4169,7 @@ ${rotation}`,
 
 		const [groupId, strokeId] = doc.layers[0].elementIds;
 		const group = doc.objects[groupId] as Group;
-		const [clip, fill, content] = group.childIds.map(
+		const [fill, content, clip] = group.childIds.map(
 			(id) => doc.objects[id] as Path,
 		);
 		expect(group.clipPathId).toBe(clip.id);

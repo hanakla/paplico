@@ -791,7 +791,7 @@ describe("parseSvgToArtObjects – clip-path", () => {
 		const id = result.topLevelIds[0];
 		const wrapper = result.objects.get(id) as Group;
 		expect(wrapper.type).toBe("group");
-		expect(wrapper.clipPathId).toBeDefined();
+		expect(wrapper.clipPathId).toBe(wrapper.childIds.at(-1));
 
 		// clipPath shape and content should both be in objects map
 		const clipShape = result.objects.get(wrapper.clipPathId!);
