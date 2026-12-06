@@ -45,8 +45,8 @@ import {
 } from "../../../utils/geometry/measure/curveTolerance";
 import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
+import { toWorldPathWithGradients } from "../../../utils/geometry/reshape/resize";
 import type { GPUTransformAffine } from "../../../utils/geometry/space/coordinates";
-import { toWorldPath } from "../../../utils/geometry/space/worldSegments";
 import {
 	appendFillLines,
 	appendTriangleSoupLines,
@@ -433,14 +433,16 @@ export class PathElementRenderer {
 			elementsMap.get(id),
 		);
 		// Keys are baked onto the spine in their own transforms, so the world-baked
-		// source already sits at its drawn position.
-		const worldObjects = deformedObjects.map((o, i) => ({
-			...toWorldPath(o),
+		// source already sits at its drawn position. The intermediates interpolate
+		// these baked keys, so they inherit the keys' gradients as drawn.
+		const bakedObjects = deformedObjects.map(toWorldPathWithGradients);
+		const worldObjects = bakedObjects.map((o, i) => ({
+			...o,
 			id: `${blend.id}::src${i}`,
 		}));
 		const intermediates = this.deps
 			.getBlendCache()
-			.resolve(blend, deformedObjects, spineSource);
+			.resolve(blend, bakedObjects, spineSource);
 		const blendAlpha = alphaMultiplier * blend.opacity;
 
 		// Paint order is decoupled from the morph chain: worldObjects/intermediates

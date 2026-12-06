@@ -198,9 +198,9 @@ import {
 	mapGradientFilters,
 	mapSegments,
 	mapWithin,
-	mirrorStrokeWidths,
 	resizeAxisScale,
 	resizeRemainder,
+	resizeTurnAndMirror,
 	scaleStrokeFilters,
 	scaleTextContent,
 	scaleTextLayout,
@@ -209,6 +209,7 @@ import {
 import {
 	type Affine2D,
 	affineToElementTransform,
+	composeAffine,
 	elementTransformToAffine,
 	IDENTITY_AFFINE,
 	invertAffine,
@@ -3081,44 +3082,58 @@ export class PaplicoCommands {
 
 	/**
 	 * Bake `map`, a resize expressed in the element's own space, into the
-	 * element. A path takes it into its coordinates. A compound path, a blend
-	 * and a group hand it down to their content, each child taking it in its
-	 * own space. An image, a 3D reference and a text scale their rect by the
-	 * map's axis factors and fold what is left, a mirror, a turn or a shear,
-	 * into their transform. A mesh and a repeat fold it whole into theirs.
+	 * element. A compound path, a blend and a group hand it down to their
+	 * content, each child taking it in its own space. A path takes the map's
+	 * stretch and shear into its points and folds its turn and mirror into
+	 * its transform, so the appearance drawn in its local space turns and
+	 * mirrors with it while its stroke stays undistorted. An image, a 3D
+	 * reference and a text scale their rect by the map's axis factors and fold
+	 * what is left, a mirror, a turn or a shear, into their transform. A mesh
+	 * and a repeat fold it whole into theirs. Mask content follows the
+	 * content, the way a group's children do.
 	 */
 	private applyElementResize(element: AnyArtObject, map: Affine2D): void {
 		const currentLayerId = this.ctx.store.currentLayerId;
 		if (!currentLayerId) return;
 		const update = (updates: Partial<AnyArtObject>) =>
 			this.writeElement(currentLayerId, element.id, updates);
+
+		const axisScale = resizeAxisScale(map);
+		const pathTurn = element.type === "path" ? resizeTurnAndMirror(map) : null;
+		// What the element's content takes of the map: a path takes all but
+		// its turn and mirror, a rect kind scales by the axis factors and folds
+		// the rest into its transform, a mesh or repeat folds it whole.
+		const contentMap: Affine2D = pathTurn
+			? composeAffine(invertAffine(pathTurn), map)
+			: element.type === "image" ||
+					isScene3D(element) ||
+					element.type === "text"
+				? { a: axisScale.x, b: 0, c: 0, d: axisScale.y, e: 0, f: 0 }
+				: isMesh(element) || isRepeat(element)
+					? IDENTITY_AFFINE
+					: map;
+		// Sizes and widths follow the area of what the content takes; a mirror
+		// rides the transform or the geometry, never a negative size.
+		const uniformScale = Math.sqrt(
+			Math.abs(contentMap.a * contentMap.d - contentMap.b * contentMap.c),
+		);
+		// A child or a mask root sits in the element's local space, under its
+		// transform, so it takes what the content takes, in its own space.
 		const handDown = (childId: string) => {
 			const child = this.ctx.store.document.objects[childId];
 			if (!child) return;
 			this.applyElementResize(
 				child,
-				mapWithin(map, elementTransformToAffine(getTransform(child))),
+				mapWithin(contentMap, elementTransformToAffine(getTransform(child))),
 			);
 		};
-
-		const axisScale = resizeAxisScale(map);
-		const det = map.a * map.d - map.b * map.c;
-		// Sizes and widths follow the area of the map; a mirror rides the
-		// transform or the geometry, never a negative size.
-		const uniformScale = Math.sqrt(Math.abs(det));
-		// A mirror turns a path's left into its right (see mirrorStrokeWidths).
-		const flip: AxisFlip = { x: det < 0, y: false };
-		// What the element's content takes of the map: a rect kind scales by
-		// the axis factors and folds the rest into its transform, a mesh or
-		// repeat folds it whole.
-		const contentMap: Affine2D =
-			element.type === "image" || isScene3D(element) || element.type === "text"
-				? { a: axisScale.x, b: 0, c: 0, d: axisScale.y, e: 0, f: 0 }
-				: isMesh(element) || isRepeat(element)
-					? IDENTITY_AFFINE
-					: map;
+		if (!isIdentityAffine(contentMap)) {
+			for (const maskId of element.mask?.elementIds ?? []) handDown(maskId);
+		}
 		const mappedSegments =
-			element.type === "path" ? mapSegments(element.segments, map) : null;
+			element.type === "path"
+				? mapSegments(element.segments, contentMap)
+				: null;
 
 		// Common properties that apply to all element types
 		const commonUpdates: Record<string, unknown> = {};
@@ -3176,16 +3191,14 @@ export class PaplicoCommands {
 		const remainder = () =>
 			affineToElementTransform(resizeRemainder(map, axisScale));
 
-		if (mappedSegments && element.type === "path") {
+		if (mappedSegments && pathTurn && element.type === "path") {
 			update({
 				segments: mappedSegments,
 				...scaledDistanceRange(element, mappedSegments),
-				...(element.strokeWidths && {
-					strokeWidths: mirrorStrokeWidths(element.strokeWidths, flip),
-				}),
-				...(element.strokeErasure && {
-					strokeErasure: mirrorStrokeWidths(element.strokeErasure, flip),
-				}),
+				transform: composeTransforms(
+					getTransform(element),
+					affineToElementTransform(pathTurn),
+				),
 				...geometryUpdates,
 			});
 		} else if (element.type === "compound-path" || isBlend(element)) {
@@ -3262,7 +3275,15 @@ export class PaplicoCommands {
 	 */
 	private bakeWorldGeometry(
 		path: Path,
-	): Pick<Path, "segments" | "transform" | "distanceStart" | "distanceEnd"> {
+	): Pick<
+		Path,
+		| "segments"
+		| "transform"
+		| "distanceStart"
+		| "distanceEnd"
+		| "strokeWidths"
+		| "strokeErasure"
+	> {
 		const worldPath = toWorldPath(
 			path,
 			this.ctx.spatial.getAncestorTransform(path.id) ?? undefined,
@@ -3271,6 +3292,8 @@ export class PaplicoCommands {
 			segments: worldPath.segments,
 			distanceStart: worldPath.distanceStart,
 			distanceEnd: worldPath.distanceEnd,
+			strokeWidths: worldPath.strokeWidths,
+			strokeErasure: worldPath.strokeErasure,
 			transform: this.chainCancellingTransform(path.id),
 		};
 	}

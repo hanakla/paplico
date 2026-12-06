@@ -7,19 +7,28 @@ import {
 import { createIdentityTransform } from "./document/factory";
 import { SpatialIndex } from "./document/SpatialIndex";
 import { PaplicoCommands } from "./PaplicoCommands";
+import {
+	TransformFilterHandler,
+	type TransformParams,
+} from "./renderer/filters/TransformFilter/TransformFilter";
 import { createRendererState } from "./renderer/rendererState";
 import type {
 	AnyArtObject,
 	BoundingBox,
 	FillAppearance,
 	FillColor,
+	Filter,
 	ImageObject,
 	Layer,
 	Path,
 	Point,
 } from "./schema";
 import { rectPath } from "./testUtils/svgFixtures";
-import { applyTransformToPoint } from "./utils/geometry/space/coordinates";
+import {
+	applyTransformToPoint,
+	composeTransforms,
+	inverseTransformPoint,
+} from "./utils/geometry/space/coordinates";
 import { worldFrame } from "./utils/geometry/space/selectionFrame";
 
 const COMBINED_PATH_IDS = ["a", "b"];
@@ -51,6 +60,37 @@ describe("PaplicoCommands.resizeElements", () => {
 					original.minY + (before[i].y - original.minY) * 1.5,
 					6,
 				);
+			});
+		});
+	});
+
+	describe("stretching a rotated path along one world axis", () => {
+		it("should put the shear in its points and keep its transform a turn", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, []),
+				transform: { ...createIdentityTransform(), rotation: 0.5 },
+			});
+			const original = f.worldBounds("p");
+			const before = f.worldCorners("p");
+
+			f.commands.resizeElements(["p"], worldFrame(original), {
+				...original,
+				maxX: original.minX + original.width * 2,
+				width: original.width * 2,
+			});
+
+			const transform = f.element("p").transform;
+			expect(Math.abs(transform.scaleX)).toBeCloseTo(1, 6);
+			expect(Math.abs(transform.scaleY)).toBeCloseTo(1, 6);
+			expect(transform.skewX ?? 0).toBeCloseTo(0, 6);
+			expect(transform.skewY ?? 0).toBeCloseTo(0, 6);
+			f.worldCorners("p").forEach((corner, i) => {
+				expect(corner.x).toBeCloseTo(
+					original.minX + (before[i].x - original.minX) * 2,
+					6,
+				);
+				expect(corner.y).toBeCloseTo(before[i].y, 6);
 			});
 		});
 	});
@@ -326,8 +366,10 @@ describe("PaplicoCommands.resizeElements", () => {
 
 			f.commands.reflectElements(["p"], { x: 0, y: 0 }, 1.2);
 
-			// A mirror turns the left of travel into the right of travel.
-			expect((f.element("p") as Path).strokeWidths).toEqual([
+			// The mirror rides the transform, so the profile swaps its sides
+			// once the path is laid out in the world: a mirror turns the left of
+			// travel into the right of travel.
+			expect(f.worldPath("p").strokeWidths).toEqual([
 				{ t: 0, side1: 1, side2: 6 },
 				{ t: 1, side1: 2, side2: 4 },
 			]);
@@ -369,6 +411,90 @@ describe("PaplicoCommands.resizeElements", () => {
 			});
 
 			expectScaledInPlace(f, groupId);
+		});
+	});
+
+	describe("flipping a rotated path with a transform filter", () => {
+		it("should mirror the transformed copies with the path", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, [
+					makeTransformFilter({
+						scaleX: 1.3,
+						moveX: 10,
+						moveY: 4,
+						angle: 30,
+						copies: 1,
+						origin: "left",
+					}),
+				]),
+				transform: { ...createIdentityTransform(), x: 5, rotation: 0.5 },
+			});
+			const bounds = f.worldBounds("p");
+			const before = f.filteredWorldAnchors("p");
+
+			f.commands.flipElements(["p"], { x: true, y: false });
+
+			const mirrorX = (x: number) => bounds.minX + bounds.maxX - x;
+			f.filteredWorldAnchors("p").forEach((anchor, i) => {
+				expect(anchor.x).toBeCloseTo(mirrorX(before[i].x), 6);
+				expect(anchor.y).toBeCloseTo(before[i].y, 6);
+			});
+		});
+	});
+
+	describe("flipping a rotated path with a mask", () => {
+		it("should mirror the mask with the path", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("p", { x: 40, y: 20 }, 60, 30, []),
+				transform: { ...createIdentityTransform(), x: 5, rotation: 0.5 },
+			});
+			f.addMask("p", {
+				...rectPath("m", { x: 30, y: 15 }, 20, 10, []),
+				transform: { ...createIdentityTransform(), x: 3, rotation: 0.3 },
+			});
+			const bounds = f.worldBounds("p");
+			const before = f.maskWorldCorners("p", "m");
+
+			f.commands.flipElements(["p"], { x: true, y: false });
+
+			const mirrorX = (x: number) => bounds.minX + bounds.maxX - x;
+			f.maskWorldCorners("p", "m").forEach((corner, i) => {
+				expect(corner.x).toBeCloseTo(mirrorX(before[i].x), 6);
+				expect(corner.y).toBeCloseTo(before[i].y, 6);
+			});
+		});
+	});
+
+	describe("resizing a rotated image with a mask in its own frame", () => {
+		it("should stretch the mask with the image", () => {
+			const f = createFixture();
+			f.addElement(makeImage("i", 0.5));
+			f.addMask("i", rectPath("m", { x: 10, y: 5 }, 20, 10, []));
+			const frame = f.frame("i");
+			const before = f.maskWorldCorners("i", "m");
+			// In the image's own space the resize doubles the distance from the
+			// frame's left side.
+			const stretched = before.map((corner) => {
+				const local = inverseTransformPoint(corner.x, corner.y, frame.matrix);
+				return applyTransformToPoint(
+					frame.bounds.minX + (local.x - frame.bounds.minX) * 2,
+					local.y,
+					frame.matrix,
+				);
+			});
+
+			f.commands.resizeElements(["i"], frame, {
+				...frame.bounds,
+				maxX: frame.bounds.minX + frame.bounds.width * 2,
+				width: frame.bounds.width * 2,
+			});
+
+			f.maskWorldCorners("i", "m").forEach((corner, i) => {
+				expect(corner.x).toBeCloseTo(stretched[i].x, 6);
+				expect(corner.y).toBeCloseTo(stretched[i].y, 6);
+			});
 		});
 	});
 });
@@ -476,6 +602,49 @@ function createFixture() {
 				applyTransformToPoint(segment.end.x, segment.end.y, matrix),
 			);
 		},
+		/** A path laid out in the world, its transform baked into its points. */
+		worldPath(id: string): Path {
+			const path = spatial.getElementWorldPath(id);
+			if (!path) throw new Error(`${id} is not a path`);
+			return path;
+		},
+		/** A path's anchors after its transform filters, placed in the world. */
+		filteredWorldAnchors(id: string): Point[] {
+			const path = this.element(id);
+			if (path.type !== "path") throw new Error(`${id} is not a path`);
+			const matrix = spatial.getElementWorldMatrix(id);
+			if (!matrix) throw new Error(`no matrix for ${id}`);
+			const handler = new TransformFilterHandler();
+			const segments = (path.filters ?? []).reduce(
+				(segments, filter) =>
+					handler
+						.preProcessAppearance({ path: { segments } }, filter as Filter)
+						.flatMap((geometry) => geometry.path.segments),
+				path.segments,
+			);
+			return segments.map((segment) =>
+				applyTransformToPoint(segment.end.x, segment.end.y, matrix),
+			);
+		},
+		/** Put `mask` into the mask of `ownerId`, outside every layer. */
+		addMask(ownerId: string, mask: Path): void {
+			provider.addObjectOnly(mask);
+			provider.updateElement("layer", ownerId, {
+				mask: { elementIds: [mask.id] },
+			});
+			sync();
+		},
+		/** A mask path's anchors placed in the world through its owner. */
+		maskWorldCorners(ownerId: string, maskId: string): Point[] {
+			const mask = this.element(maskId);
+			if (mask.type !== "path") throw new Error(`${maskId} is not a path`);
+			const owner = spatial.getElementWorldMatrix(ownerId);
+			if (!owner) throw new Error(`no matrix for ${ownerId}`);
+			const matrix = composeTransforms(owner, mask.transform);
+			return mask.segments.map((segment) =>
+				applyTransformToPoint(segment.end.x, segment.end.y, matrix),
+			);
+		},
 		select(ids: string[]): void {
 			store.selectedElementIds = ids;
 		},
@@ -579,6 +748,34 @@ function makeImage(id: string, rotation: number): ImageObject {
 		opacity: 1,
 		blendMode: "normal",
 		transform: { ...createIdentityTransform(), rotation },
+	};
+}
+
+function makeTransformFilter(params: Partial<TransformParams>): Filter {
+	return {
+		uid: "app-transform",
+		processor: "transform",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				scaleX: 1,
+				scaleY: 1,
+				moveX: 0,
+				moveY: 0,
+				angle: 0,
+				reflectX: false,
+				reflectY: false,
+				copies: 0,
+				origin: "center",
+				random: false,
+				seed: 1,
+				transformPatterns: false,
+				scaleStrokes: false,
+				...params,
+			} satisfies TransformParams,
+		},
 	};
 }
 

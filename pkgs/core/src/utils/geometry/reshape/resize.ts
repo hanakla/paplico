@@ -7,6 +7,7 @@ import {
 	readStoredBrushSize,
 	withStoredBrushSize,
 } from "../../../brush/access";
+import { mapLocalAppearances } from "../../../document/appearancePresets";
 import {
 	type BoundingBox,
 	type CubicBezierSegment,
@@ -15,23 +16,28 @@ import {
 	type Filter,
 	type FilterEntry,
 	type FreeGradient,
+	getTransform,
 	isAppearancePresetRef,
 	type LinearGradient,
 	type MeshGradient,
+	type Path,
 	type RadialGradient,
 	type StrokeAppearance,
-	type StrokeWidthPoint,
 	type TextContent,
 	type TextLayout,
 	type TextStyle,
 } from "../../../schema";
+import { calculatePathBounds } from "../measure/pathBounds";
 import {
 	type Affine2D,
 	applyAffineToPoint,
 	composeAffine,
+	elementTransformToAffine,
+	IDENTITY_AFFINE,
 	invertAffine,
 	isIdentityAffine,
 } from "../space/affine";
+import { toWorldPath } from "../space/worldSegments";
 
 /** Which axes a resize mirrored, as reported by the dragged resize handle. */
 export type AxisFlip = { x: boolean; y: boolean };
@@ -93,6 +99,30 @@ export function resizeRemainder(map: Affine2D, scale: AxisScale): Affine2D {
 		b: map.b / scale.x,
 		c: map.c / scale.y,
 		d: map.d / scale.y,
+		e: map.e,
+		f: map.f,
+	};
+}
+
+/**
+ * The turn and mirror of `map`, translation included: what a path folds
+ * into its transform, so the transform never distorts what the path draws
+ * in its own space. Composing its inverse onto `map` leaves the stretch and
+ * shear the path's points take.
+ */
+export function resizeTurnAndMirror(map: Affine2D): Affine2D {
+	// The nearest turn or mirror to the linear part: adding the part's
+	// cofactor matrix cancels its stretch and keeps its orientation.
+	const sign = map.a * map.d - map.b * map.c < 0 ? -1 : 1;
+	const a = map.a + sign * map.d;
+	const b = map.b - sign * map.c;
+	const length = Math.hypot(a, b);
+	if (length === 0) return { ...IDENTITY_AFFINE, e: map.e, f: map.f };
+	return {
+		a: a / length,
+		b: b / length,
+		c: (-sign * b) / length,
+		d: (sign * a) / length,
 		e: map.e,
 		f: map.f,
 	};
@@ -162,21 +192,25 @@ export function mapGradientFilters(filters: Filter[], map: Affine2D): Filter[] {
 }
 
 /**
- * Mirror a path's width profile. Its sides are named by the travel direction,
- * which a mirror keeps, while a single-axis mirror turns the path's left into
- * its right; swapping the sides keeps the wide side on the part of the shape
- * it belonged to. A mirror on both axes is a half turn and keeps the sides.
+ * A path with its transform baked into its points that still draws its
+ * gradients where the transform put them. A gradient's geometry is stored
+ * relative to the bounds, so baking a turn or mirror into the points alone
+ * would leave the gradient unturned inside the new bounds.
  */
-export function mirrorStrokeWidths(
-	strokeWidths: StrokeWidthPoint[],
-	flip: AxisFlip,
-): StrokeWidthPoint[] {
-	if (flip.x === flip.y) return strokeWidths;
-	return strokeWidths.map(({ t, side1, side2 }) => ({
-		t,
-		side1: side2,
-		side2: side1,
-	}));
+export function toWorldPathWithGradients(path: Path): Path {
+	const world = toWorldPath(path);
+	if (!world.filters) return world;
+	const map = boundsRelativeMap(
+		elementTransformToAffine(getTransform(path)),
+		calculatePathBounds(path),
+		calculatePathBounds(world),
+	);
+	return {
+		...world,
+		filters: mapLocalAppearances(world.filters, (filters) =>
+			mapGradientFilters(filters, map),
+		),
+	};
 }
 
 /**

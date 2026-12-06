@@ -82,6 +82,9 @@ type TransformToolType = Extract<
 	"free-transform" | "mesh-deform" | "skew" | "reflect"
 >;
 
+/** How long a flyout stays open when it peeks after a keyboard change. */
+const PANEL_PEEK_MS = 800;
+
 export function Toolbar({
 	className,
 	side = "left",
@@ -276,39 +279,13 @@ export function Toolbar({
 		}
 	});
 
-	// Peek the shape panel when the picked preset changes while it is closed
-	// (M / L shortcuts), so the newly picked shape is visible. Repeated changes
-	// during a peek extend it; a panel the user opened stays open. A side count
-	// that matches no preset has nothing to show.
-	const shapePeekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const pickedShapeIndex = SHAPE_PRESETS.findIndex((shape) =>
-		isSameShape(shape, snap.shapeOption),
+	// Peek the shape panel when M / L picks another preset, so the newly picked
+	// shape is visible. A side count that matches no preset has nothing to show.
+	const clearShapePeek = usePanelPeek(
+		SHAPE_PRESETS.find((shape) => isSameShape(shape, snap.shapeOption)) ?? null,
+		shapePanelOpen,
+		setShapePanelOpen,
 	);
-	const prevPickedShapeIndex = useRef(pickedShapeIndex);
-
-	const clearShapePeek = useEventCallback(() => {
-		if (shapePeekTimer.current === null) return;
-		clearTimeout(shapePeekTimer.current);
-		shapePeekTimer.current = null;
-	});
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: useEventCallback keeps a stable reference
-	useEffect(() => {
-		if (prevPickedShapeIndex.current === pickedShapeIndex) return;
-		prevPickedShapeIndex.current = pickedShapeIndex;
-		if (pickedShapeIndex === -1) return;
-		if (shapePanelOpen && shapePeekTimer.current === null) return;
-
-		clearShapePeek();
-		setShapePanelOpen(true);
-		shapePeekTimer.current = setTimeout(() => {
-			shapePeekTimer.current = null;
-			setShapePanelOpen(false);
-		}, 800);
-	}, [pickedShapeIndex, shapePanelOpen]);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: useEventCallback keeps a stable reference
-	useEffect(() => clearShapePeek, []);
 
 	// Close shape panel on outside click
 	useEffect(() => {
@@ -335,24 +312,34 @@ export function Toolbar({
 	);
 	const transformLongPressed = useRef(false);
 	const [transformPanelOpen, setTransformPanelOpen] = useState(false);
-	const [lastTransformTool, setLastTransformTool] =
-		useState<TransformToolType>("free-transform");
+	// Starting from the active tool keeps a remount from counting as a change,
+	// which would peek the flyout.
+	const [lastTransformTool, setLastTransformTool] = useState(() =>
+		isTransformToolType(tools.state.currentTool)
+			? tools.state.currentTool
+			: "free-transform",
+	);
 
-	const isTransformTool =
-		snap.currentTool === "free-transform" ||
-		snap.currentTool === "mesh-deform" ||
-		snap.currentTool === "skew" ||
-		snap.currentTool === "reflect";
+	const isTransformTool = isTransformToolType(snap.currentTool);
 
 	// Track group membership changed outside the flyout too (keyboard cycle),
 	// so the group button's icon and re-entry target follow the active tool.
 	useEffect(() => {
-		if (isTransformTool) {
-			setLastTransformTool(snap.currentTool as TransformToolType);
+		if (isTransformToolType(snap.currentTool)) {
+			setLastTransformTool(snap.currentTool);
 		}
-	}, [isTransformTool, snap.currentTool]);
+	}, [snap.currentTool]);
+
+	// Peek the flyout when D steps to another member, so the active member is
+	// visible.
+	const clearTransformPeek = usePanelPeek(
+		lastTransformTool,
+		transformPanelOpen,
+		setTransformPanelOpen,
+	);
 
 	const handleTransformToolPointerDown = useEventCallback(() => {
+		clearTransformPeek();
 		transformLongPressed.current = false;
 		transformLongPressTimer.current = setTimeout(() => {
 			transformLongPressed.current = true;
@@ -377,6 +364,7 @@ export function Toolbar({
 
 	const handleTransformToolSelect = useEventCallback(
 		(type: TransformToolType) => {
+			clearTransformPeek();
 			setLastTransformTool(type);
 			tools.setCurrentTool(type);
 			setTransformPanelOpen(false);
@@ -818,6 +806,51 @@ export function Toolbar({
 }
 
 /**
+ * Opens a toolbar flyout briefly when `value` changes while it is closed, so a
+ * change made from the keyboard shows where it landed. Repeated changes during
+ * a peek extend it. A flyout the user opened, or just closed by picking from
+ * it, is left alone. `null` has nothing to show.
+ * @returns Stops a running peek without closing the flyout.
+ */
+function usePanelPeek<T>(
+	value: T | null,
+	open: boolean,
+	setOpen: (open: boolean) => void,
+) {
+	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const prevValue = useRef(value);
+	const prevOpen = useRef(open);
+
+	const clearPeek = useEventCallback(() => {
+		if (timer.current === null) return;
+		clearTimeout(timer.current);
+		timer.current = null;
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: useEventCallback keeps a stable reference
+	useEffect(() => {
+		const wasOpen = prevOpen.current;
+		prevOpen.current = open;
+		if (prevValue.current === value) return;
+		prevValue.current = value;
+		if (value === null) return;
+		if ((open || wasOpen) && timer.current === null) return;
+
+		clearPeek();
+		setOpen(true);
+		timer.current = setTimeout(() => {
+			timer.current = null;
+			setOpen(false);
+		}, PANEL_PEEK_MS);
+	}, [value, open]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: useEventCallback keeps a stable reference
+	useEffect(() => clearPeek, []);
+
+	return clearPeek;
+}
+
+/**
  * Frame for the panel docked next to the toolbar. On desktop it expands from the
  * toolbar edge and can be resized by its inner edge; on mobile it takes over the
  * screen, staying clear of the notch and the home indicator.
@@ -1180,5 +1213,14 @@ function BucketFillPanel() {
 				</Button>
 			</div>
 		</div>
+	);
+}
+
+function isTransformToolType(tool: ToolType): tool is TransformToolType {
+	return (
+		tool === "free-transform" ||
+		tool === "mesh-deform" ||
+		tool === "skew" ||
+		tool === "reflect"
 	);
 }

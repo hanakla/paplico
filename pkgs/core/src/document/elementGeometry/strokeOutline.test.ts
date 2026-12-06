@@ -132,6 +132,20 @@ describe("buildStrokeOutline", () => {
 		expect(result?.maskTransforms.get(mask.id)?.x).toBeCloseTo(200);
 	});
 
+	it("should keep a kept stroke's wide side where it was when the transform mirrors", () => {
+		const path: Path = {
+			...squarePath([stroke(), stroke({ brushSettings: { engine: "dab" } })]),
+			transform: { ...identity(), scaleY: -1 },
+			strokeWidths: [{ t: 0, side1: 2, side2: 0.5 }],
+		};
+
+		const result = buildStrokeOutline(path, deps([path]));
+
+		expect(result?.children[1].strokeWidths).toEqual([
+			{ t: 0, side1: 0.5, side2: 2 },
+		]);
+	});
+
 	it("should turn a filled compound path into one path of its combined shape", () => {
 		const { compound, sources } = unionOfSquares([fill()]);
 

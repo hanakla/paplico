@@ -253,6 +253,12 @@ export function transformLinearMatrix(t: ElementTransform): LinearMatrix2x2 {
 	};
 }
 
+/** Whether a transform mirrors what it places: its linear part flips orientation. */
+export function isMirrorTransform(t: ElementTransform): boolean {
+	const m = transformLinearMatrix(t);
+	return m.m00 * m.m11 - m.m01 * m.m10 < 0;
+}
+
 /** Multiply two 2×2 linear matrices: `a · b`. */
 export function multiplyLinearMatrix(
 	a: LinearMatrix2x2,

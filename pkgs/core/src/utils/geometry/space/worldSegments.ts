@@ -3,10 +3,10 @@ import {
 	type BezierPoint,
 	type CubicBezierSegment,
 	type ElementTransform,
-	getTransform,
 	isIdentityTransform,
 	type Path,
 	type PathSegment,
+	type StrokeWidthPoint,
 } from "../../../schema";
 import {
 	resolveSegment,
@@ -16,7 +16,8 @@ import {
 import { scaledDistanceRange } from "../primitives/strokeRange";
 import {
 	applyTransformToPoint,
-	composeTransforms,
+	isMirrorTransform,
+	placeElement,
 	toWorld,
 	type WorldBezierSegment,
 } from "./coordinates";
@@ -65,11 +66,10 @@ export function getWorldSegments(
 	ancestorTransform?: ElementTransform,
 	geometry: readonly PathSegment[] = element.segments,
 ): WorldBezierSegment[] {
-	const elementT = getTransform(element);
-	const t = ancestorTransform
-		? composeTransforms(ancestorTransform, elementT)
-		: elementT;
-	return transformSegmentsToWorld(geometry, t);
+	return transformSegmentsToWorld(
+		geometry,
+		placeElement(ancestorTransform ?? null, element),
+	);
 }
 
 /**
@@ -141,14 +141,43 @@ export function toWorldPath(
 	ancestorTransform?: ElementTransform,
 	geometry: readonly PathSegment[] = path.segments,
 ): Path {
-	const worldSegments = getWorldSegments(path, ancestorTransform, geometry);
-	const segments = reconstructSegmentsFromWorld(worldSegments, geometry);
+	const worldT = placeElement(ancestorTransform ?? null, path);
+	const segments = reconstructSegmentsFromWorld(
+		transformSegmentsToWorld(geometry, worldT),
+		geometry,
+	);
 
 	return {
 		...path,
 		segments,
 		...scaledDistanceRange(path, segments),
+		...strokeSidesThrough(path, worldT),
 		transform: createIdentityTransform(),
+	};
+}
+
+/**
+ * A path's width profile and erasure once `transform` is baked into its
+ * points. The sides are named by the travel direction, which a mirror keeps,
+ * while a mirror turns the path's left into its right; swapping them keeps
+ * the wide side on the part of the shape it belonged to.
+ */
+export function strokeSidesThrough(
+	path: Pick<Path, "strokeWidths" | "strokeErasure">,
+	transform: ElementTransform,
+): Pick<Path, "strokeWidths" | "strokeErasure"> {
+	const mirrored = isMirrorTransform(transform);
+	const through = (points: StrokeWidthPoint[]) =>
+		mirrored
+			? points.map((point) => ({
+					...point,
+					side1: point.side2,
+					side2: point.side1,
+				}))
+			: points;
+	return {
+		...(path.strokeWidths && { strokeWidths: through(path.strokeWidths) }),
+		...(path.strokeErasure && { strokeErasure: through(path.strokeErasure) }),
 	};
 }
 

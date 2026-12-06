@@ -242,6 +242,30 @@ describe("StrokeWidthEditTool", () => {
 		});
 	});
 
+	describe("a mirrored path", () => {
+		it("should put the side1 handle on the side the mirror draws side1", () => {
+			// Mirrored across the X axis, the left of travel (+y) lands on -y.
+			path = {
+				...createTestPath([{ t: 0.5, side1: 0.5, side2: 0.8 }]),
+				transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: -1 },
+			};
+			ctx.getPathById.mockReturnValue(path);
+
+			tool.initWithSelectedPath(
+				path,
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const middle = getHandleCircles(ctx).filter((p) => Math.abs(p.cx) < 1e-6);
+			const side1 = middle.find((p) => p.hitId.endsWith(":side1"));
+			const side2 = middle.find((p) => p.hitId.endsWith(":side2"));
+			expect(side1?.cy).toBeCloseTo(-5);
+			expect(side2?.cy).toBeCloseTo(8);
+		});
+	});
+
 	describe("onPointerMove (handle drag)", () => {
 		// A t=0.5 point whose two sides differ, so symmetric moves are visible.
 		// brushHalf = 10, so its side1 handle sits at world(0, 5) → screen(400,

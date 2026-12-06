@@ -599,6 +599,28 @@ describe("computeBlendIntermediates", () => {
 			expect(countSubPaths(resolved!.segments)).toBeGreaterThanOrEqual(2);
 		});
 
+		it("should place each source by its own transform", () => {
+			const square = makeRect("square", 0, 0, 10);
+			const moved: Path = {
+				...square,
+				transform: { ...createIdentityTransform(), x: 100, scaleX: -1 },
+			};
+			const compound: CompoundPath = {
+				type: "compound-path",
+				id: "cp-moved",
+				sources: [{ id: "square", op: "union" }],
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+			};
+
+			const resolved = resolveBlendSourcePath(compound, () => moved);
+
+			const xs = resolved!.segments.map((s) => s.end.x);
+			expect(Math.min(...xs)).toBeCloseTo(95);
+			expect(Math.max(...xs)).toBeCloseTo(105);
+		});
+
 		it("blends a compound with a plain path without throwing, finite output", () => {
 			const outer = makeRect("outer", 0, 0, 100);
 			const inner = makeRect("inner", 0, 0, 40);

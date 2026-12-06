@@ -52,6 +52,7 @@ import { generateRectangleSegments } from "../../../utils/geometry/generate/shap
 import type { WorldBBox } from "../../../utils/geometry/primitives/box";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import { groupRingsByContainment } from "../../../utils/geometry/query/ringContainment";
+import { toWorldPathWithGradients } from "../../../utils/geometry/reshape/resize";
 import { appendSubpath } from "../../../utils/geometry/reshape/segment";
 import { placeElement } from "../../../utils/geometry/space/coordinates";
 import {
@@ -1544,7 +1545,7 @@ interface ResolvedBlendItems {
  * Resolve a blend's keys + interpolated intermediates exactly as
  * ElementRenderer.renderBlend draws them (pre-filters baked; corner-radius
  * left as a numeric field so computeBlendIntermediates can interpolate it
- * smoothly), all world-baked (toWorldPath, no ancestor) so keys and
+ * smoothly), all world-baked (toWorldPathWithGradients) so keys and
  * intermediates share one coordinate space. When `interpolateOtherFilter` is
  * given, non-fill/stroke filters (e.g. an extrude3d appearance's
  * depth/rotation) interpolate between adjacent keys too, instead of each
@@ -1584,17 +1585,16 @@ function resolveBlendItems(
 	});
 
 	const spineSource = resolveBlendSpinePath(blend, (id) => elementsMap.get(id));
+	// Bake the keys once so keys and intermediates share one coordinate space
+	// before the shared blend-bbox fold below, and the intermediates inherit
+	// the keys' gradients as drawn.
+	const worldKeys = deformedKeys.map(toWorldPathWithGradients);
 	const intermediatePairs = computeBlendIntermediates(
 		blend,
-		deformedKeys,
+		worldKeys,
 		spineSource,
 		interpolateOtherFilter,
 	);
-	// computeBlendIntermediates world-bakes its own copy of each key
-	// internally (toWorldPath, no ancestor) to compute intermediates; bake our
-	// own copy the same way so keys and intermediates share one coordinate
-	// space before the shared blend-bbox fold below.
-	const worldKeys = deformedKeys.map((key) => toWorldPath(key));
 	return { worldKeys, intermediatePairs };
 }
 

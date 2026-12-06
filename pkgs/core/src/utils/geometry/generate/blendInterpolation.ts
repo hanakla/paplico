@@ -63,7 +63,7 @@ import {
 	type WorldBezierSegment,
 } from "../space/coordinates";
 import { toWorldPath, transformSegmentsToWorld } from "../space/worldSegments";
-import { computeBooleanOperation } from "./pathOps";
+import { bakeCompoundPathSegments } from "./compoundBake";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -298,13 +298,11 @@ export function resolveBlendSourcePath(
 ): Path | null {
 	if (isPath(source)) return source;
 	if (isCompoundPath(source)) {
-		const pathMap = new Map<string, Path>();
-		for (const s of source.sources) {
-			const child = resolveChild(s.id);
-			if (child && isPath(child)) pathMap.set(s.id, child);
-		}
-		if (pathMap.size === 0) return null;
-		const segments = computeBooleanOperation(source.sources, pathMap);
+		const segments = bakeCompoundPathSegments(
+			source,
+			resolveChild,
+			toWorldPath,
+		);
 		if (segments.length === 0) return null;
 		return {
 			type: "path",

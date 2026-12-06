@@ -26,10 +26,12 @@ import {
 } from "../utils/geometry/generate/strokeTessellator";
 import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
 import {
+	isMirrorTransform,
+	placeElement,
 	screenToWorld,
 	type WorldBezierSegment,
 } from "../utils/geometry/space/coordinates";
-import { getWorldSegments } from "../utils/geometry/space/worldSegments";
+import { transformSegmentsToWorld } from "../utils/geometry/space/worldSegments";
 import { clamp } from "../utils/math";
 import {
 	dragStartThresholdScreenPx,
@@ -76,6 +78,11 @@ export class StrokeWidthEditTool implements Tool {
 	private dragging = false;
 	private dragInitialWidths: StrokeWidthPoint[] | null = null;
 	private worldSegments: WorldBezierSegment[] = [];
+	/**
+	 * Whether the path is drawn mirrored. Its side1 is the left of travel in
+	 * its own space, which a mirror puts on the right of travel on screen.
+	 */
+	private mirrored = false;
 	/** Cumulative arc-lengths per segment for arc-length parameterization */
 	private segArcLengths: Float64Array = new Float64Array(0);
 	private totalArcLength = 0;
@@ -523,10 +530,12 @@ export class StrokeWidthEditTool implements Tool {
 		const ancestorTransform = this.ctx.getAncestorTransform(
 			this.targetElementId,
 		);
-		this.worldSegments = getWorldSegments(
-			this.targetPath,
-			ancestorTransform ?? undefined,
+		const worldTransform = placeElement(ancestorTransform, this.targetPath);
+		this.worldSegments = transformSegmentsToWorld(
+			this.targetPath.segments,
+			worldTransform,
 		);
+		this.mirrored = isMirrorTransform(worldTransform);
 
 		// Compute per-segment arc lengths (10-sample approximation per segment)
 		const ws = this.worldSegments;
@@ -604,9 +613,11 @@ export class StrokeWidthEditTool implements Tool {
 			return { x: pos.x, y: pos.y, nx: 0, ny: 1 };
 		}
 
-		// Normal = perpendicular to tangent (rotate 90° CCW)
-		const nx = -ty / tLen;
-		const ny = tx / tLen;
+		// Normal toward side1: perpendicular to the tangent, rotated 90° CCW,
+		// or CW when the path is drawn mirrored.
+		const sign = this.mirrored ? -1 : 1;
+		const nx = (-ty / tLen) * sign;
+		const ny = (tx / tLen) * sign;
 
 		return { x: pos.x, y: pos.y, nx, ny };
 	}

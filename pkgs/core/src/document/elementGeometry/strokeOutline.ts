@@ -19,6 +19,7 @@ import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange
 import { composeTransforms } from "../../utils/geometry/space/coordinates";
 import {
 	reconstructSegmentsFromWorld,
+	strokeSidesThrough,
 	transformSegmentsToWorld,
 } from "../../utils/geometry/space/worldSegments";
 import { localAppearances } from "../appearancePresets";
@@ -248,9 +249,8 @@ export function buildStrokeOutline(
 			transform: createIdentityTransform(),
 			segments: elementGeometry,
 			filters: [layer.paint],
-			strokeWidths: pathFields.strokeWidths,
+			...strokeSidesThrough(pathFields, transform),
 			strokeWidthsBaked: pathFields.strokeWidthsBaked,
-			strokeErasure: pathFields.strokeErasure,
 			...(element.type === "path" &&
 				scaledDistanceRange(element, elementGeometry)),
 		};

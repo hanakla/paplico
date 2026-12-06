@@ -1,23 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { readStoredBrushSize } from "../../../brush/access";
-import type {
-	BoundingBox,
-	CubicBezierSegment,
-	FillAppearance,
-	FillColor,
-	FreeGradient,
-	MeshGradient,
-	Path,
-	RadialGradient,
-	StrokeAppearance,
-	TextContent,
-	TextLayout,
-	TextStyle,
+import {
+	type BoundingBox,
+	type CubicBezierSegment,
+	type FillAppearance,
+	type FillColor,
+	type FreeGradient,
+	getTransform,
+	type LinearGradient,
+	type MeshGradient,
+	type Path,
+	type RadialGradient,
+	type StrokeAppearance,
+	type TextContent,
+	type TextLayout,
+	type TextStyle,
 } from "../../../schema";
+import { calculatePathBounds } from "../measure/pathBounds";
 import {
 	type Affine2D,
 	applyAffineToPoint,
+	composeAffine,
+	elementTransformToAffine,
 	IDENTITY_AFFINE,
+	invertAffine,
 } from "../space/affine";
 import { computeInverseCompositionTransform } from "../space/coordinates";
 import { getWorldSegments, toWorldPath } from "../space/worldSegments";
@@ -27,13 +33,14 @@ import {
 	mapGradientFilters,
 	mapSegments,
 	mapWithin,
-	mirrorStrokeWidths,
 	resizeAxisScale,
 	resizeRemainder,
+	resizeTurnAndMirror,
 	scaleStrokeFilters,
 	scaleTextContent,
 	scaleTextLayout,
 	scaleTextStyle,
+	toWorldPathWithGradients,
 } from "./resize";
 
 // --- Helpers ---
@@ -190,6 +197,50 @@ describe("resizeAxisScale / resizeRemainder", () => {
 			x: 1,
 			y: 2,
 		});
+	});
+});
+
+describe("resizeTurnAndMirror", () => {
+	it("should leave a symmetric stretch without translation once taken out of a map", () => {
+		// A turn of 0.5 rad followed by a stretch along the world X axis.
+		const cos = Math.cos(0.5);
+		const sin = Math.sin(0.5);
+		const map = { a: 2 * cos, b: sin, c: -2 * sin, d: cos, e: 7, f: -3 };
+
+		const turn = resizeTurnAndMirror(map);
+		const stretch = composeAffine(invertAffine(turn), map);
+
+		expect(turn.a * turn.a + turn.b * turn.b).toBeCloseTo(1);
+		expect(turn.a * turn.c + turn.b * turn.d).toBeCloseTo(0);
+		expect(turn.a * turn.d - turn.b * turn.c).toBeCloseTo(1);
+		expect(stretch.b).toBeCloseTo(stretch.c);
+		expect(stretch.e).toBeCloseTo(0);
+		expect(stretch.f).toBeCloseTo(0);
+	});
+
+	it("should keep the turn of a map that scales evenly", () => {
+		const cos = Math.cos(0.5);
+		const sin = Math.sin(0.5);
+
+		const turn = resizeTurnAndMirror({
+			a: 3 * cos,
+			b: 3 * sin,
+			c: -3 * sin,
+			d: 3 * cos,
+			e: 0,
+			f: 0,
+		});
+
+		expect(turn.a).toBeCloseTo(cos);
+		expect(turn.b).toBeCloseTo(sin);
+		expect(turn.c).toBeCloseTo(-sin);
+		expect(turn.d).toBeCloseTo(cos);
+	});
+
+	it("should keep the mirror of a map that flips one axis", () => {
+		expect(
+			resizeTurnAndMirror({ a: -2, b: 0, c: 0, d: 3, e: 1, f: 2 }),
+		).toEqual({ a: -1, b: 0, c: 0, d: 1, e: 1, f: 2 });
 	});
 });
 
@@ -422,25 +473,38 @@ describe("mapGradientFilters", () => {
 	});
 });
 
-describe("mirrorStrokeWidths", () => {
-	const widths = [
-		{ t: 0, side1: 2, side2: 0.5 },
-		{ t: 1, side1: 1, side2: 0 },
-	];
+describe("toWorldPathWithGradients", () => {
+	it("should keep a gradient where the turned and mirrored path drew it", () => {
+		const path: Path = {
+			...makePath(),
+			transform: {
+				x: 40,
+				y: -25,
+				rotation: 0.7,
+				scaleX: -1,
+				scaleY: 1,
+				skewX: 0,
+				skewY: 0,
+			},
+			filters: [
+				makeFillAppearance({
+					type: "linear",
+					x1: 0.1,
+					y1: 0.2,
+					x2: 0.9,
+					y2: 0.6,
+					stops: [],
+				}),
+			],
+		};
 
-	it("should swap the sides when mirrored on one axis", () => {
-		expect(mirrorStrokeWidths(widths, { x: true, y: false })).toEqual([
-			{ t: 0, side1: 0.5, side2: 2 },
-			{ t: 1, side1: 0, side2: 1 },
-		]);
-		expect(mirrorStrokeWidths(widths, { x: false, y: true })).toEqual([
-			{ t: 0, side1: 0.5, side2: 2 },
-			{ t: 1, side1: 0, side2: 1 },
-		]);
-	});
+		const drawn = gradientEnds(path);
+		const baked = gradientEnds(toWorldPathWithGradients(path));
 
-	it("should keep the sides when mirrored on both axes", () => {
-		expect(mirrorStrokeWidths(widths, { x: true, y: true })).toEqual(widths);
+		for (const [i, end] of drawn.entries()) {
+			expect(baked[i].x).toBeCloseTo(end.x, 6);
+			expect(baked[i].y).toBeCloseTo(end.y, 6);
+		}
 	});
 });
 
@@ -854,3 +918,20 @@ describe("scaleStrokeFilters with stored v2 brush settings", () => {
 		expect(scaled.properties.size?.curves?.length).toBe(1);
 	});
 });
+
+/** Where a path's linear fill gradient starts and ends once the path is placed. */
+function gradientEnds(path: Path): { x: number; y: number }[] {
+	const bounds = calculatePathBounds(path);
+	const fill = (path.filters?.[0] as FillAppearance).paramData.params
+		.fill as LinearGradient;
+	const place = elementTransformToAffine(getTransform(path));
+	return [
+		{ x: fill.x1, y: fill.y1 },
+		{ x: fill.x2, y: fill.y2 },
+	].map((p) =>
+		applyAffineToPoint(place, {
+			x: bounds.minX + p.x * bounds.width,
+			y: bounds.minY + p.y * bounds.height,
+		}),
+	);
+}

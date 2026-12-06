@@ -308,6 +308,39 @@ describe("toWorldPath", () => {
 		expect(worldPath).not.toHaveProperty("distanceStart");
 		expect(worldPath).not.toHaveProperty("distanceEnd");
 	});
+
+	describe("baking a mirror", () => {
+		const sides = {
+			strokeWidths: [
+				{ t: 0, side1: 2, side2: 0.5 },
+				{ t: 1, side1: 1, side2: 0 },
+			],
+			strokeErasure: [{ t: 0.5, side1: 0.3, side2: 0 }],
+		};
+		const mirror = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: -1 };
+
+		it("should swap the width and erasure sides of a mirrored path", () => {
+			const worldPath = toWorldPath({ ...createPath(mirror), ...sides });
+
+			expect(worldPath.strokeWidths).toEqual([
+				{ t: 0, side1: 0.5, side2: 2 },
+				{ t: 1, side1: 0, side2: 1 },
+			]);
+			expect(worldPath.strokeErasure).toEqual([
+				{ t: 0.5, side1: 0, side2: 0.3 },
+			]);
+		});
+
+		it("should keep the sides when a mirrored ancestor mirrors them back", () => {
+			const worldPath = toWorldPath(
+				{ ...createPath(mirror), ...sides },
+				mirror,
+			);
+
+			expect(worldPath.strokeWidths).toEqual(sides.strokeWidths);
+			expect(worldPath.strokeErasure).toEqual(sides.strokeErasure);
+		});
+	});
 });
 
 describe("transformWorldSegments", () => {
