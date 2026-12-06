@@ -257,14 +257,16 @@ function useHostState(
 							const enabled = entry.enabled !== false;
 
 							if (isAppearancePresetRef(entry)) {
+								const preset = appearancePresets?.find(
+									(candidate) => candidate.uid === entry.presetUid,
+								);
 								return {
 									type: "preset" as const,
 									uid: entry.uid,
-									name:
-										appearancePresets?.find(
-											(preset) => preset.uid === entry.presetUid,
-										)?.name ?? null,
+									name: preset?.name ?? null,
 									enabled,
+									processors:
+										preset?.filters.map((filter) => filter.processor) ?? [],
 								};
 							}
 
@@ -287,6 +289,11 @@ function useHostState(
 					}
 				: null,
 		[selectedElement, uiSnap.selectedElementIds.length, appearancePresets],
+	);
+
+	const offeredAppearancePresets = useMemo(
+		() => (appearancePresets ?? []).map(({ uid, name }) => ({ uid, name })),
+		[appearancePresets],
 	);
 
 	const selectedElementIds = uiSnap.selectedElementIds;
@@ -361,6 +368,7 @@ function useHostState(
 			canRedo: uiSnap.canRedo,
 			language,
 			selection,
+			appearancePresets: offeredAppearancePresets,
 			layers,
 			currentLayerId: uiSnap.currentLayerId,
 		}),
@@ -378,6 +386,7 @@ function useHostState(
 			language,
 			uiSnap.currentLayerId,
 			selection,
+			offeredAppearancePresets,
 			layers,
 		],
 	);
@@ -490,6 +499,11 @@ function useCommandApplier(
 				if (filter) commands.addFilterToSelectedElement(filter);
 				break;
 			}
+
+			// The same call the host's preset list makes on a tap.
+			case "addAppearancePresetRef":
+				commands.insertAppearancePresetRefToSelectedElements(command.presetUid);
+				break;
 
 			// Filters are named by uid on the wire because an index goes stale the
 			// moment anything is added or reordered here, and the commands below

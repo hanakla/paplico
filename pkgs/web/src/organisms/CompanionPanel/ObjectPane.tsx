@@ -29,7 +29,10 @@ import { useBlendModeItems } from "@/hooks/useBlendModeItems";
 import { useCompositionModeItems } from "@/hooks/useCompositionModeItems";
 import { type LocalizeKeys, useTranslation } from "@/locales";
 import { AddFilterSheet } from "@/organisms/FilterPanel/AddFilterSheet";
-import { FILTER_TEXT_KEYS } from "@/organisms/FilterPanel/constants";
+import {
+	FILTER_TEXT_KEYS,
+	getFilterIcon,
+} from "@/organisms/FilterPanel/constants";
 import { FilterEffectControls } from "@/organisms/FilterPanel/FilterEffectControls";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
@@ -209,7 +212,75 @@ export const ObjectPane = memo(function ObjectPane({
 					</Drawer.Content>
 				</Drawer.Root>
 			</section>
+
+			<AppearancePresetSection
+				presets={state.appearancePresets}
+				onCommand={onCommand}
+			/>
 		</div>
+	);
+});
+
+/**
+ * The document's presets, below the stack as on the host's appearance panel.
+ * A tap puts a ref to the preset at the end of the stack, as a click there does.
+ */
+const AppearancePresetSection = memo(function AppearancePresetSection({
+	presets,
+	onCommand,
+}: {
+	presets: CompanionState["appearancePresets"];
+	onCommand: (command: CompanionCommand) => void;
+}) {
+	const t = useTranslation();
+
+	return (
+		<section className="flex flex-col gap-2">
+			<h2 className="type-section text-muted-foreground">
+				{t("filterPanel.presetList")}
+			</h2>
+
+			{presets.length === 0 ? (
+				<p className="type-label text-muted-foreground py-2">
+					{t("filterPanel.presetNone")}
+				</p>
+			) : (
+				<ul className="flex flex-col gap-2">
+					{presets.map((preset) => (
+						<AppearancePresetRow
+							key={preset.uid}
+							preset={preset}
+							onCommand={onCommand}
+						/>
+					))}
+				</ul>
+			)}
+		</section>
+	);
+});
+
+const AppearancePresetRow = memo(function AppearancePresetRow({
+	preset,
+	onCommand,
+}: {
+	preset: CompanionState["appearancePresets"][number];
+	onCommand: (command: CompanionCommand) => void;
+}) {
+	const handleClick = useEventCallback(() => {
+		onCommand({ type: "addAppearancePresetRef", presetUid: preset.uid });
+	});
+
+	return (
+		<li>
+			<button
+				type="button"
+				onClick={handleClick}
+				className="flex w-full items-center gap-2 min-h-11 px-3 rounded-lg border border-border bg-muted/30 text-sm"
+			>
+				<Bookmark size={16} className="shrink-0 text-accent" />
+				<span className="truncate">{preset.name}</span>
+			</button>
+		</li>
 	);
 });
 
@@ -365,6 +436,23 @@ const AppearanceRow = memo(function AppearanceRow({
 				</div>
 			)}
 
+			{/* What the preset holds, topmost-painted first as the host's peek
+			    lists it. */}
+			{expanded && presetRef && presetRef.processors.length > 0 && (
+				<ul className="px-3 pb-3 flex flex-col gap-1">
+					{presetRef.processors.toReversed().map((processor, index) => (
+						<li
+							// biome-ignore lint/suspicious/noArrayIndexKey: the list is read-only and redrawn whole, and one preset can hold the same filter twice
+							key={index}
+							className="flex items-center gap-2 min-h-8 type-label text-muted-foreground"
+						>
+							{getFilterIcon(processor)}
+							<span className="truncate">{getFilterName(processor, t)}</span>
+						</li>
+					))}
+				</ul>
+			)}
+
 			{expanded && schemaFilter && (
 				<div
 					className={twm(
@@ -391,12 +479,16 @@ function getAppearanceName(
 		return entry.name ?? t("filterPanel.presetMissing");
 	}
 
-	const nameKey = getFilterNameKey(entry.processor);
-	return nameKey ? t(nameKey) : entry.processor;
+	return getFilterName(entry.processor, t);
 }
 
 /** The same processor→name mapping the host's filter panel labels its rows
- *  with; null for a processor this build has no name for. */
-function getFilterNameKey(processor: string): LocalizeKeys | null {
-	return FILTER_TEXT_KEYS[processor as keyof typeof FILTER_TEXT_KEYS] ?? null;
+ *  with, falling back to the processor for one this build has no name for. */
+function getFilterName(
+	processor: string,
+	t: ReturnType<typeof useTranslation>,
+): string {
+	const nameKey: LocalizeKeys | undefined =
+		FILTER_TEXT_KEYS[processor as keyof typeof FILTER_TEXT_KEYS];
+	return nameKey ? t(nameKey) : processor;
 }

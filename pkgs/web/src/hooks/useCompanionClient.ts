@@ -226,6 +226,8 @@ const FIELDS_BY_COMMAND: Record<
 	// Nothing is claimed: the new filter's uid is the host's to invent, so
 	// there is no local guess for an echo to walk back.
 	addFilter: [],
+	// Likewise: the ref's uid is the host's to invent.
+	addAppearancePresetRef: [],
 	updateFilter: ["selection"],
 	removeFilter: ["selection"],
 	moveFilter: ["selection"],
@@ -313,9 +315,10 @@ function applyLocally(
 			return patchElement(state, command.layerId, command.elementId, {
 				visible: command.visible,
 			});
-		// The uid the host will give it is unknowable here, and a filter row
-		// without one cannot be updated or removed. Wait for the real thing.
+		// The uid the host will give it is unknowable here, and a row without
+		// one cannot be updated or removed. Wait for the real thing.
 		case "addFilter":
+		case "addAppearancePresetRef":
 			return state;
 		case "updateFilter":
 			return patchFilter(state, command.filterUid, (entry) => {

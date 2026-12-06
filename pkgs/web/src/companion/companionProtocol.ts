@@ -41,6 +41,9 @@ export type CompanionState = {
 	language: CompanionLanguage;
 	/** Null when nothing is selected, so the panel can say so rather than lie. */
 	selection: CompanionSelection | null;
+	/** The document's appearance presets, which the panel offers to put on the
+	 *  selection. */
+	appearancePresets: CompanionAppearancePreset[];
 	layers: CompanionLayer[];
 	currentLayerId: string | null;
 };
@@ -81,8 +84,9 @@ export type CompanionFilter = {
 };
 
 /**
- * A preset ref on the selected object. Carries the preset's name because the
- * preset lives in the document, which the remote does not hold.
+ * A preset ref on the selected object. Carries the preset's name and what it
+ * holds because the preset lives in the document, which the remote does not
+ * hold.
  */
 type CompanionPresetRef = {
 	type: "preset";
@@ -90,6 +94,10 @@ type CompanionPresetRef = {
 	/** Null when the document no longer has the preset. */
 	name: string | null;
 	enabled: boolean;
+	/** The preset's filters in the order they are applied, empty when the
+	 *  document no longer has the preset. Only named: the remote shows them
+	 *  and edits the preset nowhere. */
+	processors: string[];
 };
 
 type CompanionLanguage = "ja" | "en";
@@ -127,6 +135,13 @@ type CompanionBrushPreset = {
 	builtin: boolean;
 };
 
+/** Only what a row needs. The filters stay on the host, where the preset is
+ *  applied. */
+type CompanionAppearancePreset = {
+	uid: string;
+	name: string;
+};
+
 export type CompanionCommand =
 	| { type: "setTool"; tool: ToolType }
 	| { type: "applyBrushPreset"; presetUid: string }
@@ -148,6 +163,8 @@ export type CompanionCommand =
 			visible: boolean;
 	  }
 	| { type: "addFilter"; processor: string }
+	/** Puts a ref to the document preset at the end of the selection's stack. */
+	| { type: "addAppearancePresetRef"; presetUid: string }
 	| {
 			type: "updateFilter";
 			filterUid: string;
@@ -347,6 +364,8 @@ function isCompanionCommand(value: unknown): value is CompanionCommand {
 			);
 		case "addFilter":
 			return typeof value.processor === "string";
+		case "addAppearancePresetRef":
+			return typeof value.presetUid === "string";
 		case "updateFilter":
 			return (
 				typeof value.filterUid === "string" &&
@@ -393,6 +412,8 @@ function isCompanionState(value: unknown): value is CompanionState {
 		typeof value.canRedo === "boolean" &&
 		(value.language === "ja" || value.language === "en") &&
 		(value.selection === null || isCompanionSelection(value.selection)) &&
+		Array.isArray(value.appearancePresets) &&
+		value.appearancePresets.every(isCompanionAppearancePreset) &&
 		Array.isArray(value.layers) &&
 		value.layers.every(isCompanionLayer) &&
 		(value.currentLayerId === null || typeof value.currentLayerId === "string")
@@ -428,7 +449,9 @@ export function isCompanionPresetRef(
 		value.type === "preset" &&
 		typeof value.uid === "string" &&
 		(value.name === null || typeof value.name === "string") &&
-		typeof value.enabled === "boolean"
+		typeof value.enabled === "boolean" &&
+		Array.isArray(value.processors) &&
+		value.processors.every((processor) => typeof processor === "string")
 	);
 }
 
@@ -478,6 +501,16 @@ function isLayerTarget(value: Record<string, unknown>): boolean {
 	return (
 		typeof value.type === "string" &&
 		(!value.type.startsWith("setLayer") || typeof value.layerId === "string")
+	);
+}
+
+function isCompanionAppearancePreset(
+	value: unknown,
+): value is CompanionAppearancePreset {
+	return (
+		isRecord(value) &&
+		typeof value.uid === "string" &&
+		typeof value.name === "string"
 	);
 }
 

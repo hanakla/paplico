@@ -45,6 +45,7 @@ describe("companionProtocol", () => {
 						compositionMode: "normal",
 						filters: [],
 					},
+					appearancePresets: [{ uid: "appearance-1", name: "Shadow" }],
 					layers: [
 						{
 							id: "layer-1",
@@ -203,6 +204,41 @@ describe("companionProtocol", () => {
 				type: "command",
 				command: { type: "addFilter", processor: "@paplico/blur" },
 			});
+		});
+
+		it("should let an addAppearancePresetRef command through", () => {
+			expect(
+				decodeText(
+					'{"type":"command","command":{"type":"addAppearancePresetRef","presetUid":"appearance-1"}}',
+				),
+			).toEqual({
+				type: "command",
+				command: { type: "addAppearancePresetRef", presetUid: "appearance-1" },
+			});
+		});
+
+		it("should return null for an addAppearancePresetRef that names no preset", () => {
+			expect(
+				decodeText(
+					'{"type":"command","command":{"type":"addAppearancePresetRef","presetUid":1}}',
+				),
+			).toBe(null);
+		});
+
+		it("should return null for a state whose appearance preset has no name", () => {
+			const payload = {
+				type: "state",
+				state: {
+					...SAMPLE_STATE,
+					appearancePresets: [{ uid: "appearance-1" }],
+				},
+			};
+
+			expect(
+				decodeCompanionMessage(
+					new TextEncoder().encode(JSON.stringify(payload)),
+				),
+			).toBe(null);
 		});
 
 		// The params belong to the processor, so they are carried as they came.
@@ -385,12 +421,14 @@ describe("companionProtocol", () => {
 								uid: "ref-1",
 								name: "Shadow",
 								enabled: false,
+								processors: ["fill", "blur"],
 							},
 							{
 								type: "preset",
 								uid: "ref-2",
 								name: null,
 								enabled: true,
+								processors: [],
 							},
 						],
 					},
@@ -400,6 +438,36 @@ describe("companionProtocol", () => {
 			expect(decodeCompanionMessage(encodeCompanionMessage(message))).toEqual(
 				message,
 			);
+		});
+
+		it("should reject a preset ref whose filters are not named by strings", () => {
+			const payload = {
+				type: "state",
+				state: {
+					...SAMPLE_STATE,
+					selection: {
+						count: 1,
+						opacity: 1,
+						blendMode: "normal",
+						compositionMode: "normal",
+						filters: [
+							{
+								type: "preset",
+								uid: "ref-1",
+								name: "Shadow",
+								enabled: true,
+								processors: [{ processor: "blur" }],
+							},
+						],
+					},
+				},
+			};
+
+			expect(
+				decodeCompanionMessage(
+					new TextEncoder().encode(JSON.stringify(payload)),
+				),
+			).toBe(null);
 		});
 
 		// The panel draws a row as a preset ref by its type alone. A filter that
@@ -504,6 +572,7 @@ const SAMPLE_STATE: CompanionState = {
 	canRedo: false,
 	language: "en",
 	selection: null,
+	appearancePresets: [],
 	layers: [],
 	currentLayerId: null,
 };
