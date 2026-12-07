@@ -4,6 +4,7 @@ import {
 	readStoredBrushStroking,
 	withStoredBrushSize,
 } from "@paplico/core/brush";
+import { createStrokeBrushSettings } from "@paplico/core/document";
 import type {
 	AnyArtObject,
 	BrushStroking,
@@ -84,9 +85,9 @@ function StrokeWidthControl({
 
 		for (const el of elements) {
 			const stroke = getTopStroke(el.filters);
-			const bs = stroke?.paramData.params.brushSettings;
-			if (!stroke || !bs) continue;
+			if (!stroke) continue;
 
+			const bs = stroke.paramData.params.brushSettings;
 			const newFilters = el.filters?.map((f) => {
 				if (f !== stroke) return f;
 				return {
@@ -95,7 +96,11 @@ function StrokeWidthControl({
 						...f.paramData,
 						params: {
 							...stroke.paramData.params,
-							brushSettings: withStoredBrushSize(bs, value),
+							// A stroke without brush settings is drawn as the default
+							// geometric stroke, so the new width goes onto those defaults.
+							brushSettings: bs
+								? withStoredBrushSize(bs, value)
+								: createStrokeBrushSettings(value),
 						},
 					},
 				};
@@ -110,8 +115,11 @@ function StrokeWidthControl({
 
 			for (const el of elements) {
 				const stroke = getTopStroke(el.filters);
-				const bs = stroke?.paramData.params.brushSettings;
-				if (bs?.engine !== "geometric") continue;
+				if (!stroke) continue;
+
+				const bs =
+					stroke.paramData.params.brushSettings ?? createStrokeBrushSettings(1);
+				if (bs.engine !== "geometric") continue;
 
 				const prev = readStoredBrushStroking(bs);
 				const newFilters = el.filters?.map((f) => {
@@ -147,7 +155,10 @@ function StrokeWidthControl({
 	const isMixed = resolvedWidth === MIXED;
 
 	const firstStroke = getTopStroke(elements[0]?.filters);
-	const normalizedFirst = firstStroke?.paramData.params.brushSettings;
+	const normalizedFirst =
+		firstStroke &&
+		(firstStroke.paramData.params.brushSettings ??
+			createStrokeBrushSettings(1));
 	const showStroking = normalizedFirst?.engine === "geometric";
 	const stroking =
 		normalizedFirst?.engine === "geometric"

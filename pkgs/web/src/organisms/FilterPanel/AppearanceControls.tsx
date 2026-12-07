@@ -3,6 +3,7 @@ import {
 	readStoredBrushSize,
 	withStoredBrushSize,
 } from "@paplico/core/brush";
+import { createStrokeBrushSettings } from "@paplico/core/document";
 import type {
 	BlendMode,
 	BrushStroking,
@@ -151,6 +152,18 @@ export const StrokeAppearanceControls = memo(function StrokeAppearanceControls({
 		}),
 	);
 
+	const handleWidthChange = useEventCallback((width: number) =>
+		stack.updateFilter(index, {
+			params: {
+				// A stroke without brush settings is drawn as the default
+				// geometric stroke, so the new width goes onto those defaults.
+				brushSettings: params.brushSettings
+					? withStoredBrushSize(params.brushSettings, width)
+					: createStrokeBrushSettings(width),
+			},
+		}),
+	);
+
 	const closeSurface = useAppearanceSurfaceClose();
 	const handleEditBrush = useEventCallback(() => {
 		closeSurface();
@@ -196,16 +209,7 @@ export const StrokeAppearanceControls = memo(function StrokeAppearanceControls({
 							if (val == null) return;
 							const parsed = Number.parseFloat(val.trim());
 							if (Number.isNaN(parsed)) return;
-							const clamped = Math.min(100, Math.max(0.5, parsed));
-							if (!params.brushSettings) return;
-							stack.updateFilter(index, {
-								params: {
-									brushSettings: withStoredBrushSize(
-										params.brushSettings,
-										clamped,
-									),
-								},
-							});
+							handleWidthChange(Math.min(100, Math.max(0.5, parsed)));
 						}}
 					/>
 				</div>
@@ -214,14 +218,7 @@ export const StrokeAppearanceControls = memo(function StrokeAppearanceControls({
 					max={100}
 					step={0.5}
 					value={readStoredBrushSize(params.brushSettings) ?? 1}
-					onValueChange={(val) => {
-						if (!params.brushSettings) return;
-						stack.updateFilter(index, {
-							params: {
-								brushSettings: withStoredBrushSize(params.brushSettings, val),
-							},
-						});
-					}}
+					onValueChange={handleWidthChange}
 				/>
 			</div>
 
