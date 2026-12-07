@@ -9,7 +9,6 @@ import {
 import { GeometryEpsilon } from "../primitives/bezier";
 import { splitIntoSubPaths } from "../primitives/segment";
 import { measureSegmentsLength } from "../primitives/strokeRange";
-import { pointInPolygon } from "../query/hitTest";
 import type { Segment } from "../query/segmentIntersection";
 import {
 	type BooleanOp,
@@ -127,35 +126,23 @@ export function triangleSoupOutline(
 	if (rings.length === 0) return [];
 
 	const geo = new GeometryEpsilon();
-	let shapes = groupHoleRings(rings).map((shape) =>
-		shape.map((ring) =>
-			cubicSegmentsToContour(
-				ring
-					.slice(1)
-					.map((coord, i) =>
-						straightSegment(
-							{ x: ring[i][0], y: ring[i][1] },
-							{ x: coord[0], y: coord[1] },
-						),
+	const contours = rings.map((ring) =>
+		cubicSegmentsToContour(
+			ring
+				.slice(1)
+				.map((coord, i) =>
+					straightSegment(
+						{ x: ring[i][0], y: ring[i][1] },
+						{ x: coord[0], y: coord[1] },
 					),
-				geo,
-			),
+				),
+			geo,
 		),
 	);
-	// Pairwise union as a balanced tree, so each step merges two shapes of
-	// similar size instead of one growing result against every next shape.
-	while (shapes.length > 1) {
-		const merged: Segment[][][] = [];
-		for (let i = 0; i < shapes.length; i += 2) {
-			merged.push(
-				i + 1 < shapes.length
-					? booleanOp(shapes[i], shapes[i + 1], "union")
-					: shapes[i],
-			);
-		}
-		shapes = merged;
-	}
-	return shapes[0].flatMap((contour) => {
+	// The rings of overlapping strips cross and chain into one another, so
+	// which ring encloses which says nothing about the covered area. One
+	// sweep over all of them reads it from their summed winding instead.
+	return booleanOp(contours, [], "union").flatMap((contour) => {
 		const ring: Ring = contour.map((seg) => seg.start());
 		ring.push(ring[0]);
 		// The union leaves slivers where shapes touched along an edge; a region
@@ -296,36 +283,6 @@ function splitAtCorners(edges: BoundaryEdge[], grid: number): BoundaryEdge[] {
 		];
 		return points.slice(1).map((to, i) => ({ from: points[i], to }));
 	});
-}
-
-/**
- * Group boundary rings into shapes for the boolean union: a clockwise ring
- * is the hole of the smallest counter-clockwise ring around it and goes into
- * that ring's shape, so the union keeps the gap instead of filling it as a
- * shape of its own.
- */
-function groupHoleRings(rings: Ring[]): Ring[][] {
-	const solids: { ring: Ring; area: number; shape: Ring[] }[] = [];
-	const holes: Ring[] = [];
-	for (const ring of rings) {
-		const area = ringArea(ring);
-		if (area > 0) solids.push({ ring, area, shape: [ring] });
-		else holes.push(ring);
-	}
-	for (const hole of holes) {
-		const [x, y] = hole[0];
-		const owner = solids
-			.filter((solid) =>
-				pointInPolygon(
-					x,
-					y,
-					solid.ring.map(([px, py]) => ({ x: px, y: py })),
-				),
-			)
-			.sort((a, b) => a.area - b.area)[0];
-		if (owner) owner.shape.push(hole);
-	}
-	return solids.map((solid) => solid.shape);
 }
 
 /** Length of a polygon ring's edges. */

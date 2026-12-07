@@ -1369,7 +1369,6 @@ export class PaplicoCommands {
 
 		const deps = {
 			objects,
-			elementsMap: new Map(Object.entries(objects)),
 			filterRenderer: this.filterLookup,
 		};
 		const replacements: AnyArtObject[] = [];

@@ -121,6 +121,7 @@ export const ExportDialog = memo(function ExportDialog({
 	const [embedPsdIcc, setEmbedPsdIcc] = useState(true);
 	const [disableIncompatibleSvgFilters, setDisableIncompatibleSvgFilters] =
 		useState(false);
+	const [outlineSvgStrokes, setOutlineSvgStrokes] = useState(false);
 	const [profileValue, setProfileValue] = useState<string>("");
 	const { profiles: systemProfiles, loading: systemProfilesLoading } =
 		useSystemIccProfiles();
@@ -388,6 +389,7 @@ export const ExportDialog = memo(function ExportDialog({
 				exporter: new SVGExporter({
 					backgroundColor: { r: 0, g: 0, b: 0, a: 0 },
 					disableIncompatibleFilters: disableIncompatibleSvgFilters,
+					outlineStrokes: outlineSvgStrokes,
 				}),
 			};
 		},
@@ -436,6 +438,9 @@ export const ExportDialog = memo(function ExportDialog({
 	);
 	const handleToggleDisableIncompatibleSvgFilters = useEventCallback(
 		(checked: boolean) => setDisableIncompatibleSvgFilters(checked),
+	);
+	const handleToggleOutlineSvgStrokes = useEventCallback((checked: boolean) =>
+		setOutlineSvgStrokes(checked),
 	);
 	const handleProfileSelect = useEventCallback(async (value: string) => {
 		if (value.startsWith("system:")) {
@@ -759,9 +764,31 @@ export const ExportDialog = memo(function ExportDialog({
 							</div>
 						)}
 
+						{/* SVG: paint strokes as filled shapes, as the outline command does */}
+						{format === "svg" && (
+							<div className="flex items-center gap-1">
+								{/* biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component */}
+								<label className="flex items-center gap-2 cursor-pointer">
+									<Checkbox
+										checked={outlineSvgStrokes}
+										onCheckedChange={handleToggleOutlineSvgStrokes}
+									/>
+									<span className="text-xs text-muted-foreground">
+										{t("exportDialog.outlineSvgStrokes")}
+									</span>
+								</label>
+								<Tooltip content={t("exportDialog.outlineSvgStrokesNote")}>
+									<Info
+										size={13}
+										className="text-muted-foreground cursor-help"
+									/>
+								</Tooltip>
+							</div>
+						)}
+
 						{/* SVG: drop filters SVG cannot express instead of rasterizing */}
 						{format === "svg" && (
-							<div className="space-y-1">
+							<div className="flex items-center gap-1">
 								{/* biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component */}
 								<label className="flex items-center gap-2 cursor-pointer">
 									<Checkbox
@@ -772,9 +799,14 @@ export const ExportDialog = memo(function ExportDialog({
 										{t("exportDialog.disableIncompatibleSvgFilters")}
 									</span>
 								</label>
-								<div className="text-[10px] text-muted-foreground">
-									{t("exportDialog.disableIncompatibleSvgFiltersNote")}
-								</div>
+								<Tooltip
+									content={t("exportDialog.disableIncompatibleSvgFiltersNote")}
+								>
+									<Info
+										size={13}
+										className="text-muted-foreground cursor-help"
+									/>
+								</Tooltip>
 							</div>
 						)}
 

@@ -99,6 +99,8 @@ export interface SerializeContext {
 	 */
 	cullBounds: BoundingBox;
 	filterResolver: Pick<FilterRenderer, "getHandler" | "calculateExpansion">;
+	/** Paint glyph strokes as the filled shape of their band (SVGExporter's outlineStrokes). */
+	outlineStrokes: boolean;
 	outlineText(element: TextElement): Promise<{
 		outlinedPaths: OutlinedGlyphPath[];
 		bounds: BoundingBox;
@@ -513,11 +515,7 @@ function registerPathHoleMask(d: string, ctx: SerializeContext): string {
 	return id;
 }
 
-/**
- * Paint a variable-width stroke as the filled outline of its band. The band is
- * tessellated in local space exactly as the renderer does, mapped through the
- * element transform, and unioned into non-overlapping rings.
- */
+/** Paint a variable-width stroke as the filled outline of its band. */
 function outlinedStrokeNode(
 	appearance: StrokeAppearance,
 	localSegments: CubicBezierSegment[],
@@ -530,6 +528,29 @@ function outlinedStrokeNode(
 	if (params.strokeColor.type !== "solid") return null;
 	if (!isVisibleStroke(appearance)) return null;
 
+	return strokeBandNode(
+		localSegments,
+		shape,
+		localToWorld,
+		colorToSvgPaint(params.strokeColor.color),
+		appearance.opacity * elementAlpha,
+		ctx,
+	);
+}
+
+/**
+ * Fill the band a stroke paints along `localSegments`. The band is tessellated
+ * in local space exactly as the renderer does, mapped through `localToWorld`,
+ * and unioned into non-overlapping rings.
+ */
+function strokeBandNode(
+	localSegments: CubicBezierSegment[],
+	shape: GeometricStrokeShape,
+	localToWorld: WorldAffine,
+	paint: SvgPaint,
+	opacity: number,
+	ctx: SerializeContext,
+): SvgNode | null {
 	const { triangles } = tessellateGeometricStroke(
 		localSegments,
 		shape,
@@ -544,16 +565,12 @@ function outlinedStrokeNode(
 	const d = triangleUnionPathData(triangles, localToWorld, ctx.mapper);
 	if (!d) return null;
 
-	const paint = colorToSvgPaint(params.strokeColor.color);
 	return {
 		tag: "path",
 		attrs: {
 			d,
 			fill: paint.paint,
-			...opacityAttr(
-				"fill-opacity",
-				paint.opacity * appearance.opacity * elementAlpha,
-			),
+			...opacityAttr("fill-opacity", paint.opacity * opacity),
 		},
 	};
 }
@@ -1094,6 +1111,7 @@ async function serializeText(
 		fillKey,
 		runIndex,
 		paragraphIndex,
+		path,
 		worldSegments,
 		fill: layerFill,
 	} of glyphs) {
@@ -1106,9 +1124,9 @@ async function serializeText(
 		const fill =
 			layerFill ?? style.fill ?? paintSource.defaultStyle.fill ?? null;
 		const stroke = style.stroke ?? paintSource.defaultStyle.stroke ?? null;
-		const strokeWidth =
-			(style.strokeWidth ?? paintSource.defaultStyle.strokeWidth ?? 1) *
-			strokeScale;
+		const localStrokeWidth =
+			style.strokeWidth ?? paintSource.defaultStyle.strokeWidth ?? 1;
+		const strokeWidth = localStrokeWidth * strokeScale;
 
 		// Per-glyph culling: glyphs that cannot reach the visible region are
 		// dropped; glyphs crossing the edge are kept whole.
@@ -1149,7 +1167,17 @@ async function serializeText(
 		}
 		if (stroke?.type === "solid") {
 			const paint = colorToSvgPaint(stroke.color);
-			if (paint.opacity > 0) {
+			if (ctx.outlineStrokes) {
+				const band = strokeBandNode(
+					path.segments,
+					roundStrokeShape(localStrokeWidth),
+					localToWorld,
+					paint,
+					elementAlpha,
+					ctx,
+				);
+				if (band) strokeNodes.push(band);
+			} else if (paint.opacity > 0) {
 				strokeNodes.push({
 					tag: "path",
 					attrs: {
@@ -1177,6 +1205,17 @@ async function serializeText(
 		svgFilter !== null,
 		svgFilter,
 	);
+}
+
+/** The round-capped, round-joined constant-width band the renderer strokes glyphs with. */
+function roundStrokeShape(width: number): GeometricStrokeShape {
+	return {
+		width,
+		sizeByPressure: 0,
+		lineCap: "round",
+		lineJoin: "round",
+		miterLimit: 4,
+	};
 }
 
 /** Glyph outlines are already world-positioned; apply only a non-identity element transform. */
