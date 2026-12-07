@@ -99,6 +99,7 @@ import {
 	localAppearances,
 	resolveElementAppearance,
 } from "./appearancePresets";
+import { ClipPathStrokeCache } from "./clipPathStroke";
 import type { EditingScope } from "./editingScope";
 import { CompoundPathCache } from "./elementGeometry/CompoundPathCache";
 import type { FilterCapabilityLookup } from "./elementGeometry/filterCapabilities";
@@ -162,7 +163,10 @@ interface HitListingRule {
 	/** Whether a container is listed ahead of its children. */
 	listsContainer: (container: AnyArtObject) => boolean;
 	listsGuides: boolean;
-	/** Whether the shape a clip group clips with is listed; it is never painted. */
+	/**
+	 * Whether the shape a clip group clips with is listed where only its fill
+	 * is, which is never painted. Where its stroke is, it is always listed.
+	 */
 	listsClipShapes: boolean;
 }
 
@@ -190,6 +194,7 @@ export class SpatialIndex {
 	 * dropped so both caches share one invalidation discipline.
 	 */
 	private localBoundsCache: LocalBoundsCache = new Map();
+	private readonly clipPathStrokeCache = new ClipPathStrokeCache();
 
 	/** Memoized inverse warp per mesh; see getMeshWarpInverse. */
 	private meshInverseCache = new Map<
@@ -1488,15 +1493,12 @@ export class SpatialIndex {
 				this.resolveElementWorldTransform(element.id, element),
 			);
 
-			return this.findPathInChildren(
-				pathSearchChildIds,
+			return this.findPathInContainer(
+				element,
 				local.x,
 				local.y,
 				tolerance,
-				this.getChildPreFilters(
-					element,
-					this.collectInheritedPreFilters(element.id),
-				),
+				this.collectInheritedPreFilters(element.id),
 			);
 		}
 
@@ -2081,30 +2083,54 @@ export class SpatialIndex {
 				!this.store.editingScopeStack.some((scope) => scope.id === child.id)
 			)
 				continue;
-			const nestedChildIds = getContainerChildIds(child);
-			if (!nestedChildIds) continue;
-
 			const local = this.toElementLocal(child, x, y);
-
-			// Clip path rejection
-			if (
-				isGroup(child) &&
-				child.clipPathId &&
-				!this.isInsideClipPath(child.clipPathId!, local.x, local.y)
-			) {
-				continue;
-			}
-
-			const found = this.findPathInChildren(
-				nestedChildIds,
+			const found = this.findPathInContainer(
+				child,
 				local.x,
 				local.y,
 				tolerance,
-				this.getChildPreFilters(child, inheritedPreFilters),
+				inheritedPreFilters,
 			);
 			if (found) return found;
 		}
 		return null;
+	}
+
+	/**
+	 * Find the frontmost path inside a container at a point in the container's
+	 * local space. Outside a clip group's clip, only the stroke of its clip
+	 * path is seen.
+	 */
+	private findPathInContainer(
+		container: AnyArtObject,
+		x: LocalCoord,
+		y: LocalCoord,
+		tolerance: number,
+		inheritedPreFilters: readonly Filter[],
+	): Path | null {
+		const childIds = getContainerChildIds(container);
+		if (!childIds) return null;
+		if (
+			isGroup(container) &&
+			container.clipPathId &&
+			!this.isInsideClipPath(container.clipPathId, x, y)
+		) {
+			const clipPath = this.findClipPathByStrokeAt(
+				container,
+				x,
+				y,
+				tolerance,
+				inheritedPreFilters,
+			);
+			return clipPath && isPath(clipPath) ? clipPath : null;
+		}
+		return this.findPathInChildren(
+			childIds,
+			x,
+			y,
+			tolerance,
+			this.getChildPreFilters(container, inheritedPreFilters),
+		);
 	}
 
 	/**
@@ -2125,14 +2151,25 @@ export class SpatialIndex {
 		const childIds = getContainerChildIds(element);
 		if (!childIds) return element;
 
+		// The clip path stroke is drawn over the whole group.
+		const clipPath = this.findClipPathByStrokeAt(
+			element,
+			x,
+			y,
+			tolerance,
+			inheritedPreFilters,
+		);
+		if (clipPath) return clipPath;
 		const clipPathId = isGroup(element) ? element.clipPathId : null;
+		if (clipPathId && !this.isInsideClipPath(clipPathId, x, y)) return element;
+
 		const childPreFilters = this.getChildPreFilters(
 			element,
 			inheritedPreFilters,
 		);
 		for (let i = childIds.length - 1; i >= 0; i--) {
 			const child = this.store.document.objects[childIds[i]];
-			// The clip shape only masks its siblings; it is never painted. Locked
+			// The clip shape only masks its siblings; its fill is never painted. Locked
 			// children stay reachable because a lock guards editing, not looks.
 			if (!child || child.id === clipPathId || !isElementVisible(child))
 				continue;
@@ -2180,7 +2217,19 @@ export class SpatialIndex {
 		if (listed) hits.push({ element, depth });
 		const childDepth = listed ? depth + 1 : depth;
 
+		// The clip path stroke is drawn over the whole group, so it is listed
+		// ahead of the children. Outside the clip, nothing else is seen.
+		const clipPath = this.findClipPathByStrokeAt(
+			element,
+			x,
+			y,
+			tolerance,
+			inheritedPreFilters,
+		);
+		if (clipPath) hits.push({ element: clipPath, depth: childDepth });
 		const clipPathId = isGroup(element) ? element.clipPathId : null;
+		const insideClip = !clipPathId || this.isInsideClipPath(clipPathId, x, y);
+
 		const childPreFilters = this.getChildPreFilters(
 			element,
 			inheritedPreFilters,
@@ -2189,7 +2238,9 @@ export class SpatialIndex {
 			const child = this.store.document.objects[childIds[i]];
 			if (
 				!child ||
-				(!rule.listsClipShapes && child.id === clipPathId) ||
+				(child.id === clipPathId
+					? clipPath != null || !rule.listsClipShapes
+					: !insideClip) ||
 				!isElementVisible(child) ||
 				(!rule.listsGuides && child.isGuide)
 			)
@@ -2256,6 +2307,36 @@ export class SpatialIndex {
 			);
 		}
 		return true;
+	}
+
+	/**
+	 * The clip path of a clip group when a point in the group's local space is
+	 * on the clip path's stroke, which is drawn over the group uncut by its
+	 * clip. Null otherwise. The stroke is drawn beside the group, so it takes
+	 * the pre-filters the group inherits.
+	 */
+	private findClipPathByStrokeAt(
+		group: AnyArtObject,
+		x: LocalCoord,
+		y: LocalCoord,
+		tolerance: number,
+		inheritedPreFilters: readonly Filter[],
+	): AnyArtObject | null {
+		if (!isGroup(group) || !group.clipPathId) return null;
+		const elementsMap = this.getElementsMapCached();
+		const resolvedGroup = elementsMap.get(group.id);
+		const stroke =
+			resolvedGroup &&
+			this.clipPathStrokeCache.getStrokeElement(resolvedGroup, (id) =>
+				elementsMap.get(id),
+			);
+		if (
+			!stroke ||
+			!isElementVisible(stroke) ||
+			!this.isPointOnElement(stroke, x, y, tolerance, inheritedPreFilters)
+		)
+			return null;
+		return this.store.document.objects[group.clipPathId] ?? null;
 	}
 
 	/**
@@ -2736,13 +2817,21 @@ export class SpatialIndex {
 			const childIds = getContainerChildIds(element);
 			if (!childIds || childIds.length === 0) return false;
 
-			// If this is a clip group, reject points outside the clip path shape
+			// Outside the clip, only the stroke of the clip path is seen.
 			if (
 				isGroup(element) &&
 				element.clipPathId &&
-				!this.isInsideClipPath(element.clipPathId!, x, y)
+				!this.isInsideClipPath(element.clipPathId, x, y)
 			) {
-				return false;
+				return (
+					this.findClipPathByStrokeAt(
+						element,
+						x,
+						y,
+						tolerance,
+						inheritedPreFilters,
+					) != null
+				);
 			}
 
 			const hitChild = childIds.some((id) => {

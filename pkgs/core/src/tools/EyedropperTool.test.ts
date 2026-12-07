@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AnyArtObject, Filter } from "../schema";
+import { createIdentityTransform } from "../document/factory";
+import { SpatialIndex } from "../document/SpatialIndex";
+import type { RendererState } from "../renderer/types";
+import type { AnyArtObject, Filter, Layer } from "../schema";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -192,6 +195,43 @@ describe("EyedropperTool", () => {
 			expect(ctx.findPaintedElementsAtPoint).not.toHaveBeenCalled();
 		});
 	});
+
+	describe("on the stroke of a clip group's clip path", () => {
+		// The clip square spans ±50 and its 20px stroke lies outside it. The
+		// child spans ±200, reaching under the stroke.
+		beforeEach(() => {
+			const index = createClipGroupIndex();
+			ctx = createMockToolContext({
+				findLeafElementAtPoint: vi.fn((x: number, y: number) =>
+					index.findLeafElementAtPoint("layer-1", x, y),
+				),
+				findPaintedElementsAtPoint: vi.fn((x: number, y: number) =>
+					index.findPaintedElementsAtPoint("layer-1", x, y),
+				),
+				getElement: vi.fn((id: string) => clipGroupObjects()[id] ?? null),
+			});
+			tool = new EyedropperTool(ctx, callbacks);
+		});
+
+		it("should pick the stroke color of the clip path outside the clip", () => {
+			// screen(460,300) → world(60,0), on the stroke.
+			toolClick(tool, 460, 300);
+
+			const stroke =
+				callbacks.onPick.mock.calls[0][0].strokeAppearance?.paramData.params
+					.strokeColor;
+			expect(stroke?.color.b).toBe(1);
+		});
+
+		it("should offer the clip path as the only candidate outside the clip", () => {
+			press(tool, 460, 300, 2);
+
+			expect(ctx.uiSetToolSession.mock.calls.at(-1)?.[0]).toMatchObject({
+				type: "element-candidates",
+				candidates: [{ elementId: "clip-shape", depth: 0 }],
+			});
+		});
+	});
 });
 
 function createMockCallbacks() {
@@ -250,4 +290,102 @@ function makeFilledElement(id: string, red: number): AnyArtObject {
 		blendMode: "normal",
 		filters: [fill],
 	} as unknown as AnyArtObject;
+}
+
+/** A clip group whose 100×100 clip square has a blue 20px outside stroke. */
+function clipGroupObjects(): Record<string, AnyArtObject> {
+	const transform = createIdentityTransform();
+	const corner = (x: number, y: number) => ({
+		cp1: { x: 0, y: 0 },
+		cp2: { x: 0, y: 0 },
+		end: { x, y },
+		isMoved: false,
+		startTiltX: 0,
+		startTiltY: 0,
+		endTiltX: 0,
+		endTiltY: 0,
+		startDeltaTime: 0,
+		endDeltaTime: 0,
+	});
+	return {
+		"clip-1": {
+			type: "group",
+			id: "clip-1",
+			childIds: ["child-1", "clip-shape"],
+			clipPathId: "clip-shape",
+			opacity: 1,
+			blendMode: "normal",
+			transform,
+		},
+		"clip-shape": {
+			type: "path",
+			id: "clip-shape",
+			segments: [
+				{ ...corner(50, -50), start: { x: -50, y: -50 } },
+				corner(50, 50),
+				corner(-50, 50),
+				{ ...corner(-50, -50), isClosed: true },
+			],
+			opacity: 1,
+			blendMode: "normal",
+			transform,
+			filters: [
+				{
+					uid: "clip-stroke",
+					processor: "stroke",
+					enabled: true,
+					paramData: {
+						version: "1",
+						params: {
+							strokeColor: {
+								type: "solid",
+								color: { type: "rgb", r: 0, g: 0, b: 1, a: 1 },
+							},
+							brushSettings: {
+								version: 2,
+								engine: "dab",
+								strokeOpacity: 1,
+								paintMode: "buildup",
+								properties: { size: { base: 20 } },
+								randomSeed: 0,
+								stroking: { align: "outside" },
+							},
+						},
+					},
+				} as unknown as Filter,
+			],
+		},
+		"child-1": {
+			...makeFilledElement("child-1", 1),
+			segments: [
+				{ ...corner(200, -200), start: { x: -200, y: -200 } },
+				corner(200, 200),
+				corner(-200, 200),
+				{ ...corner(-200, -200), isClosed: true },
+			],
+			transform,
+		} as unknown as AnyArtObject,
+	} as unknown as Record<string, AnyArtObject>;
+}
+
+function createClipGroupIndex(): SpatialIndex {
+	const layer: Layer = {
+		id: "layer-1",
+		name: "layer-1",
+		visible: true,
+		locked: false,
+		opacity: 1,
+		blendMode: "normal",
+		elementIds: ["clip-1"],
+	};
+	const index = new SpatialIndex({
+		editingScopeStack: [],
+		document: {
+			layers: [layer],
+			objects: clipGroupObjects(),
+			artboards: [],
+		},
+	} as unknown as RendererState);
+	index.rebuildAllIndices();
+	return index;
 }

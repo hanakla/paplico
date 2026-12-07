@@ -1417,6 +1417,147 @@ describe("SpatialIndex", () => {
 		});
 	});
 
+	describe("the stroke of a clip group's clip path", () => {
+		// The clip square spans ±50 and its stroke lies outside it, out to ±70.
+		// The child spans ±200, so it reaches under the stroke and beyond.
+		const createIndex = (
+			clipShape: AnyArtObject = makeStrokedClipSquare(),
+			extra: Record<string, AnyArtObject> = {},
+			groupOverrides: Partial<Group> = {},
+		) => {
+			const child = makeImage("child-1", 0, 0, 400, 400);
+			const clipGroup = makeGroup("clip-1", ["child-1", "clip-shape"], {
+				clipPathId: "clip-shape",
+				...groupOverrides,
+			});
+			const layer = makeLayer("layer-1", ["clip-1"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], {
+					"clip-1": clipGroup,
+					"clip-shape": clipShape,
+					"child-1": child,
+					...extra,
+				}),
+			);
+			idx.rebuildAllIndices();
+			return { idx, clipGroup, clipShape, child };
+		};
+
+		it("should select the clip group by a click on the stroke outside the clip", () => {
+			const { idx, clipGroup } = createIndex();
+
+			expect(idx.findElementAtPoint("layer-1", 60, 0)).toBe(clipGroup);
+			// Past the stroke, only the cut-away child is there.
+			expect(idx.findElementAtPoint("layer-1", 100, 0)).toBeNull();
+		});
+
+		it("should still reject a point just outside the clip when the clip path has no stroke", () => {
+			const { idx } = createIndex(makeClosedPath("clip-shape"));
+
+			expect(idx.findElementAtPoint("layer-1", 53, 0)).toBeNull();
+		});
+
+		it("should ignore the stroke of a hidden clip path", () => {
+			const { idx } = createIndex({
+				...makeStrokedClipSquare(),
+				visible: false,
+			});
+
+			expect(idx.findElementAtPoint("layer-1", 60, 0)).toBeNull();
+		});
+
+		it("should hit the stroke where a transformed clip group draws it", () => {
+			const { idx, clipGroup } = createIndex(undefined, undefined, {
+				transform: { ...createIdentityTransform(), x: 300 },
+			});
+
+			expect(idx.findElementAtPoint("layer-1", 360, 0)).toBe(clipGroup);
+			expect(idx.findElementAtPoint("layer-1", 60, 0)).toBeNull();
+		});
+
+		it("should hit the stroke of a compound clip path", () => {
+			const square = makeClosedPath("square");
+			const clipShape: CompoundPath = {
+				type: "compound-path",
+				id: "clip-shape",
+				sources: [{ id: "square", op: "union" }],
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				filters: [clipStroke()],
+			};
+			const { idx, clipGroup } = createIndex(clipShape, { square });
+
+			expect(idx.findElementAtPoint("layer-1", 60, 0)).toBe(clipGroup);
+			expect(idx.findElementAtPoint("layer-1", 100, 0)).toBeNull();
+		});
+
+		it("should pick the clip path as the painted leaf on its stroke", () => {
+			const { idx, clipShape, child } = createIndex();
+
+			expect(idx.findLeafElementAtPoint("layer-1", 60, 0)).toBe(clipShape);
+			expect(idx.findLeafElementAtPoint("layer-1", 0, 0)).toBe(child);
+		});
+
+		it("should list only the clip path as painted on the stroke outside the clip", () => {
+			const { idx } = createIndex();
+			const painted = (x: number) =>
+				idx
+					.findPaintedElementsAtPoint("layer-1", x, 0)
+					.map((hit) => [hit.element.id, hit.depth]);
+
+			expect(painted(60)).toEqual([["clip-shape", 0]]);
+			expect(painted(0)).toEqual([["child-1", 0]]);
+		});
+
+		it("should list the clip path ahead of the children where its stroke covers them inside the clip", () => {
+			const { idx } = createIndex(makeStrokedClipSquare("center"));
+
+			expect(
+				idx
+					.findPaintedElementsAtPoint("layer-1", 45, 0)
+					.map((hit) => hit.element.id),
+			).toEqual(["clip-shape", "child-1"]);
+		});
+
+		it("should list the clip group and its clip path as selectable on the stroke", () => {
+			const { idx } = createIndex();
+
+			expect(
+				idx
+					.findSelectableElementsAtPoint("layer-1", 60, 0)
+					.map((hit) => [hit.element.id, hit.depth]),
+			).toEqual([
+				["clip-1", 0],
+				["clip-shape", 1],
+			]);
+		});
+
+		it("should find the clip path, not a path cut away under its stroke", () => {
+			// path-a runs along y=0 from x=-100 to x=100, under the stroke.
+			const pathA: Path = {
+				...makePath("path-a"),
+				transform: { ...createIdentityTransform(), scaleX: 2 },
+			};
+			const clipShape = makeStrokedClipSquare();
+			const clipGroup = makeGroup("clip-1", ["path-a", "clip-shape"], {
+				clipPathId: "clip-shape",
+			});
+			const layer = makeLayer("layer-1", ["clip-1"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], {
+					"clip-1": clipGroup,
+					"clip-shape": clipShape,
+					"path-a": pathA,
+				}),
+			);
+			idx.rebuildAllIndices();
+
+			expect(idx.findPathAtPoint("layer-1", 60, 0, 5, true)).toBe(clipShape);
+			expect(idx.findPathAtPoint("layer-1", 90, 0, 5, true)).toBeNull();
+		});
+	});
+
 	describe("findLeafElementAtPoint", () => {
 		it("should return the clipped child instead of the clip group", () => {
 			const clipShape = makeClosedPath("clip-shape");
@@ -2962,4 +3103,36 @@ function makeFilledSquare(id: string, half: number): Path {
 			} as unknown as Filter,
 		],
 	};
+}
+
+/** A 20px stroke on the given side of the path. */
+function clipStroke(align: "outside" | "center" = "outside"): Filter {
+	return {
+		uid: "clip-stroke",
+		processor: "stroke",
+		enabled: true,
+		paramData: {
+			version: "1",
+			params: {
+				strokeColor: {
+					type: "solid",
+					color: { type: "rgb", r: 0, g: 0, b: 1, a: 1 },
+				},
+				brushSettings: {
+					version: 2,
+					engine: "dab",
+					strokeOpacity: 1,
+					paintMode: "buildup",
+					properties: { size: { base: 20 } },
+					randomSeed: 0,
+					stroking: { align },
+				},
+			},
+		},
+	} as unknown as Filter;
+}
+
+/** The 100×100 square of makeClosedPath with a 20px stroke. */
+function makeStrokedClipSquare(align: "outside" | "center" = "outside"): Path {
+	return { ...makeClosedPath("clip-shape"), filters: [clipStroke(align)] };
 }
