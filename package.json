@@ -19,6 +19,7 @@
 		"build": "yarn workspace pap build",
 		"build:desktop": "yarn workspace @paplico/desktop build",
 		"build:ios": "yarn workspace @paplico/desktop build:ios",
+		"icons:update": "tsx scripts/gen-app-icons.ts",
 		"lint": "biome check",
 		"lint:fix": "biome check --write",
 		"lint:unused": "tsx scripts/lint-unused.ts",

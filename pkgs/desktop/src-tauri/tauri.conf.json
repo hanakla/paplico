@@ -6,7 +6,7 @@
 	"build": {
 		"beforeDevCommand": "yarn workspace pap dev:tauri",
 		"devUrl": "http://localhost:5006",
-		"beforeBuildCommand": "yarn workspace pap build:tauri",
+		"beforeBuildCommand": "yarn icons:update && yarn workspace pap build:tauri",
 		"frontendDist": "../../web/out"
 	},
 	"app": {
