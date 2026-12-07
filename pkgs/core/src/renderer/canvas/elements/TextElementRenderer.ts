@@ -10,7 +10,6 @@ import {
 	type Path,
 	type StrokeParams,
 	type TextElement,
-	type TextStyle,
 } from "../../../schema";
 import type { TextGlyphPath } from "../../../typography/TextRenderer";
 import {
@@ -236,6 +235,10 @@ export class TextElementRenderer {
 		return paths;
 	}
 
+	/**
+	 * The paths a text is drawn as, in paint order and in element-local space,
+	 * each carrying the fills and strokes it is painted with.
+	 */
 	private resolveDrawPaths(element: TextElement, glyphs: Path[]): Path[] {
 		// Content-derived paint comes from the flow-chain head (the single
 		// owner of runs/styles); flow targets have empty content of their own.
@@ -243,7 +246,18 @@ export class TextElementRenderer {
 		const paintStyle =
 			this.deps.textState.renderer?.getFlowHead(element).defaultStyle ??
 			element.defaultStyle;
-		return resolveTextElementDrawPaths(element, glyphs, paintStyle);
+		return resolveTextDrawPaths({
+			elementId: element.id,
+			glyphs,
+			elementFilters: localAppearances(element.filters),
+			defaultFill: paintStyle.fill ?? null,
+			defaultStroke: paintStyle.stroke ?? null,
+			defaultBrushWidth: defaultTextStrokeWidth(paintStyle),
+		}).map((path) => ({
+			...path,
+			opacity: element.opacity,
+			blendMode: element.blendMode,
+		}));
 	}
 
 	/**
@@ -441,31 +455,6 @@ export class TextElementRenderer {
 		pendingPathLoads.set(cacheKey, load);
 		return load;
 	}
-}
-
-/**
- * The paths a text is drawn as, in paint order and in element-local space
- * before the text's x/y offset, each carrying the fills and strokes it is
- * painted with and the text's opacity and blend. `paintStyle` is the default
- * style of the text's flow-chain head.
- */
-export function resolveTextElementDrawPaths(
-	element: TextElement,
-	glyphs: TextGlyphPath[],
-	paintStyle: TextStyle,
-): Path[] {
-	return resolveTextDrawPaths({
-		elementId: element.id,
-		glyphs,
-		elementFilters: localAppearances(element.filters),
-		defaultFill: paintStyle.fill ?? null,
-		defaultStroke: paintStyle.stroke ?? null,
-		defaultBrushWidth: defaultTextStrokeWidth(paintStyle),
-	}).map((path) => ({
-		...path,
-		opacity: element.opacity,
-		blendMode: element.blendMode,
-	}));
 }
 
 /**

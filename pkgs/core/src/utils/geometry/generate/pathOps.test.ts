@@ -3,7 +3,6 @@ import {
 	expect,
 	it,
 } from "../../../../../../node_modules/vitest/dist/index";
-import { tessellateGeometricStroke } from "../../../document/elementGeometry/geometricStroke";
 import { createIdentityTransform } from "../../../document/factory";
 import type {
 	BezierPoint,
@@ -218,20 +217,6 @@ function segmentsBounds(segments: CubicBezierSegment[]): {
 // ============================================================================
 // Test helpers — after all test cases
 // ============================================================================
-
-/** A closed polygon as straight segments through `points`. */
-function polygonSegments(points: [number, number][]): CubicBezierSegment[] {
-	return points.map(([x, y], i) => {
-		const [nx, ny] = points[(i + 1) % points.length];
-		return {
-			...(i === 0 ? { start: { x, y }, isMoved: true } : {}),
-			cp1: { x: 0, y: 0 },
-			cp2: { x: 0, y: 0 },
-			end: { x: nx, y: ny },
-			...(i === points.length - 1 ? { isClosed: true } : {}),
-		} as CubicBezierSegment;
-	});
-}
 
 /** An axis-aligned rectangle as two triangles. */
 function rectTriangles(x0: number, y0: number, x1: number, y1: number) {
@@ -627,45 +612,6 @@ describe("triangleSoupOutline", () => {
 		);
 
 		expect(outline.filter((seg) => seg.isMoved)).toHaveLength(2);
-	});
-
-	it("should keep the gaps of two stroked outlines that overlap each other", () => {
-		// The edges of a bracket-shaped glyph contour and of a bar crossing its
-		// left side, as a font draws them. Their strokes' boundary rings chain
-		// into each other.
-		const bracket = polygonSegments([
-			[292.004, 35.712],
-			[308.78, 35.712],
-			[308.78, 2.232],
-			[292.004, 2.232],
-			[292.004, 9.648],
-			[301.508, 9.648],
-			[301.508, 28.296],
-			[292.004, 28.296],
-		]);
-		const bar = polygonSegments([
-			[288.62, 35.712],
-			[295.604, 35.712],
-			[295.604, -3.384],
-			[288.62, -3.384],
-		]);
-		const shape = {
-			width: 2.16,
-			sizeByPressure: 0,
-			lineCap: "round",
-			lineJoin: "round",
-			miterLimit: 4,
-		} as const;
-
-		const outline = triangleSoupOutline(
-			tessellateGeometricStroke([...bracket, ...bar], shape, 0, false)
-				.triangles,
-			0.1,
-		);
-
-		expect(windingAt(outline, { x: 305, y: 20 })).toBe(0);
-		expect(windingAt(outline, { x: 298, y: 19 })).toBe(0);
-		expect(windingAt(outline, { x: 308.78, y: 20 })).not.toBe(0);
 	});
 
 	it("should fit a finely tessellated smooth outline with a few curves", () => {

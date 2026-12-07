@@ -1405,12 +1405,9 @@ export const ja = {
 		exporting: "書き出し中…",
 		colorProfile: "カラープロファイル",
 		embedIccProfile: "ICCプロファイルを埋め込む",
-		disableIncompatibleSvgFilters: "SVGで表示できないフィルターを外す",
+		disableIncompatibleSvgFilters: "SVGで表せないフィルターを外して書き出す",
 		disableIncompatibleSvgFiltersNote:
-			"SVGフィルターとパス変形のアウトラインだけを残し、<br/>オブジェクトの形状を出来るだけパスにします。",
-		outlineSvgStrokes: "アウトライン化",
-		outlineSvgStrokesNote:
-			"線を塗りの形にして書き出します。<br/>単色でない線とブラシの線は対象外です。",
+			"SVGフィルターとパス変形のフィルターだけを残します。画像に置き換わる部分が減ります。",
 		jpegQuality: "画質",
 		profileNone: "埋め込みなし",
 		loadIccFile: "ICCプロファイルを読み込む…",

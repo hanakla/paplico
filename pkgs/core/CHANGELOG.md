@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [0.16.0] - 2026-12-07
-
 ### Added
 
 - **Tools**
@@ -12,8 +10,6 @@
 - **Document**
   - `USER_COLORS` in `@paplico/core/collaboration` lists the colors the built-in transports pick a participant's color from.
   - `commands.reflectElements` mirrors elements across a world line through a given point at a given angle.
-- **Export**
-  - The `outlineStrokes` option of `SVGExporter` writes each solid-color geometric stroke and text stroke as the filled shape of its band.
 
 ### Changed
 
@@ -37,7 +33,6 @@
 - **Elements**
   - Fix Convert to Clip Object, Create Clip Group and Group doing nothing on elements whose parent group is not the current editing scope, such as paths inside a group in a clip group.
   - Fix Ungroup on such a group leaving the group in place and moving its children by the group's transform a second time.
-  - Fix the Outline command, the `stroke-outline` filter and the `scribble` filter filling the gaps inside a stroke whose subpaths overlap, as in many Japanese glyphs.
 - **Tools**
   - Fix Deselect All leaving the vertices selected in the path-edit tool.
   - Fix the path-edit tool leaving the selection frame of a pasted object, or of an earlier picked image, on screen after another object is selected.

@@ -1,30 +1,16 @@
 import {
-	localAppearances,
 	mapLocalAppearances,
 	resolveElementsMapAppearance,
 } from "../../document/appearancePresets";
 import { classifyFilterHandler } from "../../document/elementGeometry/filterCapabilities";
-import { isOutlinableStroke } from "../../document/elementGeometry/geometricStroke";
 import {
-	buildStrokeOutline,
-	type StrokeOutlineResult,
-} from "../../document/elementGeometry/strokeOutline";
-import { resolveTextElementDrawPaths } from "../../renderer/canvas/elements/TextElementRenderer";
-import {
-	type AnyArtObject,
 	type Document,
 	type Filter,
-	type Group,
 	generateUid,
 	getArtboardBounds,
-	isAppearancePresetRef,
-	isFilterEnabled,
-	type Path,
 	type RawRGBA,
-	type TextElement,
 	toRGBColor,
 } from "../../schema";
-import { isPaintAppearance } from "./svg/appearanceCopies";
 import { type ClassifyOptions, collectTextAxisPathIds } from "./svg/classify";
 import { colorToSvgPaint } from "./svg/paintServer";
 import { createCoordMapper } from "./svg/pathData";
@@ -51,12 +37,6 @@ interface SVGExportOptions {
 	 * rasterized. The document itself is left untouched.
 	 */
 	disableIncompatibleFilters?: boolean;
-	/**
-	 * Export every solid-color geometric stroke and text stroke as the filled
-	 * shape of its band. Paths go through the outline command's conversion on
-	 * a copy of the document; the document itself is left untouched.
-	 */
-	outlineStrokes?: boolean;
 }
 
 interface SVGExportResult extends ExportResult {
@@ -77,7 +57,9 @@ export class SVGExporter implements IExporter {
 		ctx: ExportContext,
 		artboardId: string,
 	): Promise<SVGExportResult | null> {
-		const doc = await prepareDocument(ctx.document, ctx.renderer, this.options);
+		const doc = this.options.disableIncompatibleFilters
+			? withoutIncompatibleFilters(ctx.document, ctx.renderer)
+			: ctx.document;
 		const artboard = doc.artboards.find((a) => a.id === artboardId);
 		if (!artboard) {
 			console.error(`Artboard not found: ${artboardId}`);
@@ -93,7 +75,7 @@ export class SVGExporter implements IExporter {
 			return await this.renderInner(ctx.renderer, doc, artboard);
 		} finally {
 			restoreTextDocumentResolver();
-			// The rewritten copy renders its raster chunks under its own cache
+			// The filtered copy renders its raster chunks under its own cache
 			// scope; nothing will draw that document again.
 			if (doc !== ctx.document) ctx.renderer.dropDocumentCaches(doc.id);
 		}
@@ -230,7 +212,6 @@ export class SVGExporter implements IExporter {
 					[],
 					silhouetteBlack,
 				),
-			outlineStrokes: this.options.outlineStrokes ?? false,
 			patternBaseIds: new Map(),
 			state: { invertFilterId: null },
 		};
@@ -238,44 +219,14 @@ export class SVGExporter implements IExporter {
 }
 
 /**
- * The document to export: the live one, or a copy rewritten by the options.
- * The copy gets its own id so its renders never share cache entries with the
- * live document's elements.
+ * A copy of the document whose filters SVG cannot express are disabled,
+ * sub-filters and preset appearances included. It gets its own id so its
+ * renders never share cache entries with the live document's elements.
  */
-async function prepareDocument(
+function withoutIncompatibleFilters(
 	doc: Document,
 	renderer: ExportRenderer,
-	options: SVGExportOptions,
-): Promise<Document> {
-	if (!options.disableIncompatibleFilters && !options.outlineStrokes) {
-		return doc;
-	}
-	// Preset appearances are expanded first so their filters are rewritten too.
-	const elements = new Map(Object.entries(doc.objects));
-	resolveElementsMapAppearance(elements, doc);
-	if (options.disableIncompatibleFilters) {
-		disableIncompatibleFilters(elements, renderer);
-	}
-	const objects = Object.fromEntries(elements);
-	if (options.outlineStrokes) {
-		// Texts are laid out from the live document, whose flow chains and
-		// axis bindings the copy is still rewriting.
-		const restoreTextDocumentResolver =
-			renderer.ensureTextDocumentResolver(doc);
-		try {
-			await outlineStrokes(doc, objects, renderer);
-		} finally {
-			restoreTextDocumentResolver();
-		}
-	}
-	return { ...doc, id: generateUid("svg-export"), objects };
-}
-
-/** Disable the filters SVG cannot express, sub-filters included. */
-function disableIncompatibleFilters(
-	elements: Map<string, AnyArtObject>,
-	renderer: ExportRenderer,
-): void {
+): Document {
 	const disable = (filter: Filter): Filter => {
 		const compatible =
 			isSvgNativeFilter(filter.processor) ||
@@ -289,207 +240,24 @@ function disableIncompatibleFilters(
 				: {}),
 		};
 	};
-	for (const [id, element] of elements) {
-		if (!element.filters) continue;
-		elements.set(id, {
-			...element,
-			filters: mapLocalAppearances(element.filters, (filters) =>
-				filters.map(disable),
-			),
-		});
-	}
-}
-
-/**
- * Replace every drawn path and compound path in `objects` with its stroke
- * outline. The walk follows layers, group children, masks and defs, so
- * compound path sources, clip shapes and text axis paths keep their geometry
- * for the elements that read it. An outlined owner moves its mask elements
- * before they are reached, so their own outline starts from where they draw.
- * A knockout group's child that would become a group is split into its paths
- * instead (see splitIntoKnockoutUnits). A text whose stroke the outline can
- * reproduce turns into the paths it is drawn as first (see
- * replaceTextWithDrawPaths).
- */
-async function outlineStrokes(
-	doc: Document,
-	objects: Record<string, AnyArtObject>,
-	renderer: ExportRenderer,
-): Promise<void> {
-	const deps = {
-		objects,
-		filterRenderer: {
-			getHandler: (processor: string) => renderer.getFilterHandler(processor),
-		},
-	};
-	const textAxisPathIds = collectTextAxisPathIds(doc);
-	const knockoutParentIds = new Map<string, string>();
-	const visited = new Set<string>();
-	const pending = [
-		...doc.layers.flatMap((layer) => layer.elementIds),
-		...Object.values(doc.defs ?? {}).flatMap((def) => def.rootElementIds),
-	];
-	for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-		// Broken documents can reference an element from inside itself.
-		if (visited.has(id)) continue;
-		visited.add(id);
-		const element = objects[id];
-		if (!element || element.isGuide) continue;
-		pending.push(...(element.mask?.elementIds ?? []));
-		if (element.type === "group") {
-			const childIds = element.childIds.filter(
-				(childId) => childId !== element.clipPathId,
-			);
-			if (element.compositionMode === "knockout") {
-				for (const childId of childIds) knockoutParentIds.set(childId, id);
-			}
-			pending.push(...childIds);
-			continue;
-		}
-		if (element.type === "text") {
-			pending.push(
-				...(await replaceTextWithDrawPaths(objects, element, renderer)),
-			);
-			continue;
-		}
-		if (element.type !== "path" && element.type !== "compound-path") continue;
-		if (textAxisPathIds.has(id)) continue;
-
-		const result = buildStrokeOutline(element, deps);
-		if (!result) continue;
-		for (const [maskId, transform] of result.maskTransforms) {
-			objects[maskId] = { ...objects[maskId], transform };
-		}
-		const knockoutParentId = knockoutParentIds.get(id);
-		if (knockoutParentId && isSplittable(result.root)) {
-			splitIntoKnockoutUnits(objects, knockoutParentId, result);
-			continue;
-		}
-		for (const outlined of [result.root, ...result.children]) {
-			objects[outlined.id] = outlined;
-		}
-	}
-}
-
-/**
- * Put the paths each text of `element`'s flow chain is drawn as in its place,
- * under a group that takes over the text's id, transform, mask and
- * visibility, and return the ids of those paths. A text with a solid
- * geometric stroke appearance otherwise exports as an image, because the
- * serializer only paints a text's own run styles. A chain turns into paths as
- * a whole or not at all: the serializer lays out each text of a chain from
- * the other texts in the copy, and a group in their place would leave it
- * nothing to read. A chain with any other enabled filter or bound to an axis
- * path stays as it is, since those reshape or underlay the glyphs in ways
- * the paths do not carry.
- */
-async function replaceTextWithDrawPaths(
-	objects: Record<string, AnyArtObject>,
-	element: TextElement,
-	renderer: ExportRenderer,
-): Promise<string[]> {
-	const textRenderer = renderer.getTextRenderer();
-	if (!textRenderer) return [];
-	const texts = (textRenderer.getFlowChainMembers(element) ?? [element]).map(
-		(member) => {
-			const copy = objects[member.id];
-			return copy?.type === "text" ? copy : member;
-		},
-	);
-	if (
-		!texts.some((text) =>
-			localAppearances(text.filters).some(isOutlinableStroke),
-		) ||
-		texts.some(
-			(text) =>
-				text.axisBinding ||
-				localAppearances(text.filters).some(
-					(filter) =>
-						isFilterEnabled(filter) &&
-						filter.processor !== "content" &&
-						!isPaintAppearance(filter),
-				),
-		)
-	) {
-		return [];
-	}
-
-	const pathIds: string[] = [];
-	for (const text of texts) {
-		const { paths: glyphs } = await textRenderer.textElementToPaths(text);
-		const drawPaths = resolveTextElementDrawPaths(
-			text,
-			glyphs,
-			textRenderer.getFlowHead(text).defaultStyle,
-		);
-		// The glyphs sit at the text's x/y inside its transform.
-		const placement = {
-			x: text.x,
-			y: text.y,
-			rotation: 0,
-			scaleX: 1,
-			scaleY: 1,
-		};
-		for (const path of drawPaths) {
-			objects[path.id] = { ...path, transform: placement };
-			pathIds.push(path.id);
-		}
-		objects[text.id] = {
-			type: "group",
-			id: text.id,
-			childIds: drawPaths.map((path) => path.id),
-			opacity: 1,
-			blendMode: "normal",
-			compositionMode: text.compositionMode,
-			visible: text.visible,
-			mask: text.mask,
-			transform: text.transform,
-		} satisfies Group;
-	}
-	return pathIds;
-}
-
-/**
- * Whether an outlined element can stand in its knockout group as its paths
- * alone: a group root that carries nothing but its content.
- */
-function isSplittable(root: Path | Group): root is Group {
-	return (
-		root.type === "group" &&
-		(root.filters ?? []).every(
-			(entry) => !isAppearancePresetRef(entry) && entry.processor === "content",
-		)
-	);
-}
-
-/**
- * Put an outlined element's paths in its place in the knockout group, each
- * carrying the element's opacity, blend and mask. A knockout group knocks out
- * each fill and stroke of a path on its own, so the paths knock out exactly
- * as the element's paints did, and each stays a vector unit instead of the
- * rasterized unit a group child becomes.
- */
-function splitIntoKnockoutUnits(
-	objects: Record<string, AnyArtObject>,
-	knockoutParentId: string,
-	{ root, children }: StrokeOutlineResult,
-): void {
-	for (const child of children) {
-		objects[child.id] = {
-			...child,
-			opacity: root.opacity,
-			blendMode: root.blendMode,
-			compositionMode: root.compositionMode,
-			visible: root.visible,
-			mask: root.mask,
-		};
-	}
-	const parent = objects[knockoutParentId];
-	if (parent?.type !== "group") return;
-	objects[knockoutParentId] = {
-		...parent,
-		childIds: parent.childIds.flatMap((childId) =>
-			childId === root.id ? children.map((child) => child.id) : [childId],
+	// Preset appearances are expanded first so their filters are judged too.
+	const elements = new Map(Object.entries(doc.objects));
+	resolveElementsMapAppearance(elements, doc);
+	return {
+		...doc,
+		id: generateUid("svg-export"),
+		objects: Object.fromEntries(
+			elements.entries().map(([id, element]) => [
+				id,
+				element.filters
+					? {
+							...element,
+							filters: mapLocalAppearances(element.filters, (filters) =>
+								filters.map(disable),
+							),
+						}
+					: element,
+			]),
 		),
 	};
 }
