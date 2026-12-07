@@ -558,6 +558,7 @@ pkgs/web/
     │   ├── deviceLobby/   # Finding the account's other devices and handing a session's key over
     │   ├── devtools/      # Development menu tools (perf check, stroke recorder)
     │   ├── documentImport/ # Opening files written by other applications as documents
+    │   ├── documentSerialize/ # Writing the document as papf on a worker
     │   ├── encryptedRoom/ # End-to-end encrypted rooms: a device's stay in one (EncryptedRoomSession), the transport (E2EECollaboration) and the room key helpers
     │   └── scripting/     # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── hooks/             # Domain-logic hooks ONLY (useUserSession, useFontPreview, etc.). Generic UI utility hooks go in utils/hooks.ts

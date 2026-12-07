@@ -54,6 +54,7 @@ import { TimelapseDialog } from "@/dialogs/TimelapseDialog";
 import { createAutomationScriptRepository } from "@/feats/automation/repository";
 import type { AutomationRuntimeFactory } from "@/feats/automation/types";
 import { openableDocumentExtension } from "@/feats/documentImport";
+import { serializeDocumentOnWorker } from "@/feats/documentSerialize";
 import { createPaplicoAutomationRuntime } from "@/feats/scripting/runtime";
 import {
 	appConfig,
@@ -540,6 +541,7 @@ export default function Page() {
 					),
 					fallbackFontUrl: "/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
 					getBuiltinProfileBytes,
+					serializeDocument: serializeDocumentOnWorker,
 					filterShortcutEvents: ignoreShortcutsInOptedOutSubtree,
 					// A phone or tablet ends a page at far less memory than a
 					// desktop does. Every view-sized texture grows by the margin, and

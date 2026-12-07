@@ -245,6 +245,13 @@ interface PaplicoOptions {
 	 */
 	getBuiltinProfileBytes: (id: BuiltinIccProfileId) => Promise<Uint8Array>;
 	/**
+	 * Writes a document as papf in place of the engine's own writer, for a
+	 * host that runs `serializeDocument` off the engine's thread. It must copy
+	 * the document before it first yields, because later edits change the
+	 * object it receives.
+	 */
+	serializeDocument?: typeof serializeDocument;
+	/**
 	 * GPU memory the renderer's caches may keep across frames, shared equally
 	 * by the open canvases. Textures a frame is drawing with are not counted.
 	 * Image textures may hold half of this amount on top of it.
@@ -441,6 +448,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private readonly getBuiltinProfileBytes: (
 		id: BuiltinIccProfileId,
 	) => Promise<Uint8Array>;
+	private readonly serializeDocument: typeof serializeDocument;
 	private readonly gpuCacheBudgetBytes: number | undefined;
 	private readonly panMarginPx: number | undefined;
 	private readonly documentResolutionScale: number | undefined;
@@ -518,6 +526,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		});
 		this.filterShortcutEvents = options?.filterShortcutEvents ?? null;
 		this.getBuiltinProfileBytes = options.getBuiltinProfileBytes;
+		this.serializeDocument = options.serializeDocument ?? serializeDocument;
 	}
 
 	private syncTextToolFromStore(tool: TextTool): void {
@@ -2782,16 +2791,16 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const recording = timelapse
 			? this.timelapseRecorder.getPackedTimelapseData()
 			: null;
+		const document = snapshot(this.rendererStore).document;
 		const doc = {
-			...snapshot(this.rendererStore).document,
-			viewport:
-				primaryTarget?.getViewport() ?? this.rendererStore.document.viewport,
+			...document,
+			viewport: primaryTarget?.getViewport() ?? document.viewport,
 			timelapse: (await recording) ?? undefined,
 		};
 		const { document: gcedDoc } = gcDocument(doc as Document);
-		if (!rewriteSourcePath) return serializeDocument(gcedDoc, appData);
+		if (!rewriteSourcePath) return this.serializeDocument(gcedDoc, appData);
 
-		return serializeDocument(
+		return this.serializeDocument(
 			{
 				...gcedDoc,
 				files: gcedDoc.files.map((file) =>

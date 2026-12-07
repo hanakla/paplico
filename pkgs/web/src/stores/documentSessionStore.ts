@@ -307,7 +307,12 @@ function documentExportOptions(
 		timelapse: saveOptions.timelapse,
 		rewriteSourcePath: saveOptions.keepLinks ? keptSourcePath : () => undefined,
 		appData: {
-			paplico: { schema: PAPLICO_APP_DATA_SCHEMA, saveOptions },
+			paplico: {
+				schema: PAPLICO_APP_DATA_SCHEMA,
+				// The remembered options are a Valtio proxy, which cannot be
+				// posted to the worker that writes the file.
+				saveOptions: { ...saveOptions },
+			},
 		},
 	};
 }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Package**
+  - The `serializeDocument` option of `Paplico.create` takes a function that `exportDocument` and `exportDocumentFile` write the papf with, in place of the engine's own writer.
+
 ## [0.16.0] - 2026-12-07
 
 ### Added

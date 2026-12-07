@@ -1,10 +1,11 @@
 import type { Paplico } from "@paplico/core";
-import type { FileHandle } from "@/infra/filesystem";
+import { type FileHandle, FileSystem } from "@/infra/filesystem";
 import {
 	type DocumentSaveOptions,
 	documentSessionState,
 	exportDocumentCopy,
 	openDocumentFile,
+	overwriteDocumentFile,
 	setDocumentFileHandle,
 	setExternalDocumentSession,
 	setInternalDocumentSession,
@@ -200,9 +201,27 @@ describe("exportDocumentCopy", () => {
 	});
 });
 
+describe("overwriteDocumentFile", () => {
+	it("should hand the remembered save options over as data a worker can receive", async () => {
+		vi.spyOn(FileSystem, "overwrite").mockResolvedValue();
+		setInternalDocumentSession("internal-document");
+		const handle = createFileHandle("saved.papf");
+		setDocumentFileHandle(handle, CHOSEN_OPTIONS);
+		const paplico = createPaplico();
+
+		await overwriteDocumentFile(paplico, handle);
+
+		const [options] = vi.mocked(paplico.exportDocumentFile).mock.calls[0];
+		expect(structuredClone(options?.appData)).toEqual({
+			paplico: { schema: 1, saveOptions: CHOSEN_OPTIONS },
+		});
+	});
+});
+
 function createPaplico(): Paplico {
 	return {
 		exportDocumentFile: vi.fn(async () => new Blob()),
+		uiState: { document: { files: [] } },
 	} as unknown as Paplico;
 }
 
