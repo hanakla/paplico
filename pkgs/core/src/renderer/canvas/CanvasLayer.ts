@@ -9,6 +9,7 @@ import {
 	localAppearances,
 	resolveElementsMapAppearance,
 } from "../../document/appearancePresets";
+import { ClipPathStrokeCache } from "../../document/clipPathStroke";
 import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../document/constants";
 import type { EditingScope } from "../../document/editingScope";
 import { collectDrawableAppearances } from "../../document/elementGeometry/appearancePasses";
@@ -130,6 +131,7 @@ import {
 	splitGroupAppearances,
 	unionBoundingBoxes,
 	visibleBoundsToBox,
+	withClipPathStrokes,
 } from "./CanvasLayer.helpers";
 import {
 	type AssetState,
@@ -695,6 +697,7 @@ export class CanvasLayer {
 		collectIsolatingGroups,
 		concatResults,
 	);
+	private readonly clipPathStrokeCache = new ClipPathStrokeCache();
 	private readonly clipGroupsOf = memoizeByIdentity(
 		(elementsMap: Map<string, AnyArtObject>) =>
 			[...elementsMap.values()].filter(
@@ -1636,14 +1639,27 @@ export class CanvasLayer {
 		// there would leak onto everything else. Reserve slots (inheriting the
 		// container's transform, which is what they draw under) before the atlas
 		// renders the mask, so the clip path lands in the members' space.
-		this.viewportManager.reserveAuxiliaryMaskSlots(
-			meshClipGroups.flatMap((group) =>
+		// A clip path stroke is no document element either. It draws under a
+		// slot of its own with the clip path's transform: the clip path's slot
+		// carries the mask its clip shape is drawn into the atlas with.
+		const clipPathStrokes = this.clipGroupsOf(elementsMap).flatMap((group) => {
+			const stroke = this.clipPathStrokeCache.getStrokeElement(group, (id) =>
+				elementsMap.get(id),
+			);
+			return stroke ? [{ group, stroke }] : [];
+		});
+		this.viewportManager.reserveAuxiliaryMaskSlots([
+			...meshClipGroups.flatMap((group) =>
 				[group.id, ...group.memberIds].map((id) => ({
 					id,
 					inheritFromId: group.meshId,
 				})),
 			),
-		);
+			...clipPathStrokes.map(({ group, stroke }) => ({
+				id: stroke.id,
+				inheritFromId: group.clipPathId as string,
+			})),
+		]);
 
 		const requests: MaskRenderRequest[] = [
 			...clipGroups.map((entry) => ({
@@ -1800,6 +1816,13 @@ export class CanvasLayer {
 		this.maskEntriesByKey = masksByKey;
 		this.inlineClipGroupIds = inlineClipGroupIds;
 		this.maskBoundsContext = boundsContext;
+
+		// A clip path stroke draws right over its group, so it takes the masks
+		// the group itself is drawn with.
+		for (const { group, stroke } of clipPathStrokes) {
+			const mask = assignment.get(group.id);
+			if (mask) assignment.set(stroke.id, mask);
+		}
 
 		// Hand each clipped transient its warped mask (slots were reserved above).
 		for (const group of meshClipGroups) {
@@ -4950,6 +4973,24 @@ export class CanvasLayer {
 						ctx.mainCompositeContext,
 						ctx.localBoundsCache,
 					);
+					// The clip path stroke sits over the children, beside the group,
+					// and carries the group's opacity already.
+					const clipPathStroke = this.clipPathStrokeCache.getStrokeElement(
+						scopeElement,
+						(id) => ctx.elementsMap.get(id),
+					);
+					dimPass = this.renderElements(
+						dimPass,
+						clipPathStroke ? [clipPathStroke] : [],
+						ctx.filteredTextures,
+						ctx.elementsMap,
+						ancestorOpacity,
+						this.viewportManager.getAncestorMatrix(scopeElement.id),
+						undefined,
+						"main",
+						ctx.mainCompositeContext,
+						ctx.localBoundsCache,
+					);
 				} else if (
 					scopeElement &&
 					(isBlend(scopeElement) || isCompoundPath(scopeElement))
@@ -7708,7 +7749,12 @@ export class CanvasLayer {
 		let activePass = passEncoder;
 		const ribbons = compositeContext ? this.brushRenderer.ribbons : null;
 
-		for (const element of elements) {
+		for (const element of withClipPathStrokes(
+			elements,
+			elementsMap,
+			this.clipPathStrokeCache,
+			skipElementIds,
+		)) {
 			// Skip invisible elements (visible === false; undefined/true means visible)
 			if (element.visible === false) {
 				continue;
@@ -7760,11 +7806,13 @@ export class CanvasLayer {
 					: this.renderState.boundsCache?.get(element.id)) ??
 				calculateElementBounds(element, elementsMap, localBoundsCache);
 
+			const strokeOwner =
+				this.clipPathStrokeCache.getClipGroupOfStroke(element);
 			elementBounds = this.deformedWorldBounds(
 				element,
 				elementBounds,
 				elementsMap,
-				parentMatrix,
+				strokeOwner ? placeElement(parentMatrix, strokeOwner) : parentMatrix,
 				parentPreFilters,
 			);
 			// An extrude appearance projects a 3D solid that extends past the flat

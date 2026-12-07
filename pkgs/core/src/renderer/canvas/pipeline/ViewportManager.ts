@@ -697,11 +697,12 @@ export class ViewportManager {
 
 	/**
 	 * Reserve transform slots for ids that are not document elements — mesh warp
-	 * transients, which are normally drawn under their container's slot. A clip
-	 * mask is stored per slot, so a masked transient needs one of its own (the
-	 * shared identity slot 0 would leak the mask onto everything else). Each
-	 * slot copies its container's transform, since that is what the transient
-	 * would otherwise have been drawn with.
+	 * transients, which are normally drawn under their container's slot, and
+	 * clip path strokes, drawn with their clip path's transform. A clip mask is
+	 * stored per slot, so a masked transient needs one of its own (the shared
+	 * identity slot 0 would leak the mask onto everything else). Each slot
+	 * copies the transform of the element it would otherwise have been drawn
+	 * with.
 	 *
 	 * Call before writeMaskInfoOnly; ids absent from `entries` release theirs.
 	 */
@@ -748,19 +749,17 @@ export class ViewportManager {
 			if (slot < minSlot) minSlot = slot;
 			if (slot > maxSlot) maxSlot = slot;
 			const offset = slot * GPU_TRANSFORM_VALUES;
-			if (sourceSlot === undefined) {
-				writeGPUTransform(
-					this.cachedF32,
-					offset,
-					IDENTITY_GPU_TRANSFORM,
-					this.cachedU32,
-				);
-				continue;
-			}
+			writeGPUTransform(
+				this.cachedF32,
+				offset,
+				IDENTITY_GPU_TRANSFORM,
+				this.cachedU32,
+			);
+			if (sourceSlot === undefined) continue;
 			const from = sourceSlot * GPU_TRANSFORM_VALUES;
-			// Transform fields only (0..7); the mask fields (8..13) follow from
-			// writeMaskInfoOnly.
-			for (let i = 0; i < 8; i++) {
+			// Transform fields only (0..5). The source's mask fields belong to the
+			// source; this slot's follow from writeMaskInfoOnly.
+			for (let i = 0; i < 6; i++) {
 				this.cachedF32[offset + i] = this.cachedF32[from + i];
 			}
 		}

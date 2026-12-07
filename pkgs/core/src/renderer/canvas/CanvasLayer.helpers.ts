@@ -1,3 +1,4 @@
+import type { ClipPathStrokeCache } from "../../document/clipPathStroke";
 import {
 	type AnyArtObject,
 	type BoundingBox,
@@ -836,4 +837,24 @@ function findOwningOuter(
 		}
 	}
 	return owner;
+}
+
+/**
+ * `elements` with each clip group followed by its clip path stroke. A skipped
+ * clip group takes its stroke with it. Returns `elements` itself when there is
+ * no stroke to add.
+ */
+export function withClipPathStrokes(
+	elements: readonly AnyArtObject[],
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	clipPathStrokes: ClipPathStrokeCache,
+	skipElementIds?: ReadonlySet<string>,
+): readonly AnyArtObject[] {
+	const getObject = (id: string) => elementsMap.get(id);
+	if (!elements.some((el) => clipPathStrokes.getStrokeElement(el, getObject)))
+		return elements;
+	return elements.flatMap((el) => {
+		const stroke = clipPathStrokes.getStrokeElement(el, getObject);
+		return stroke && !skipElementIds?.has(el.id) ? [el, stroke] : [el];
+	});
 }

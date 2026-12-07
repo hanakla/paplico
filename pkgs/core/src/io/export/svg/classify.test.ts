@@ -466,6 +466,27 @@ describe("classifyElement", () => {
 		).toBe("raster");
 	});
 
+	it("should rasterize a clip group whose clip path stroke has no SVG form", () => {
+		const clipGroupWith = (stroke: StrokeAppearance) => {
+			const clipPath = basePath({ filters: [solidFill(), stroke] });
+			const group: Group = {
+				type: "group",
+				id: `group-${uidCounter++}`,
+				opacity: 1,
+				blendMode: "normal",
+				transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+				childIds: [clipPath.id],
+				clipPathId: clipPath.id,
+			};
+			return classifyElement(group, makeOptions([group, clipPath]));
+		};
+
+		expect(clipGroupWith(solidStroke(geometricBrush()))).toBe("pure");
+		expect(clipGroupWith(solidStroke(geometricBrush({ engine: "dab" })))).toBe(
+			"raster",
+		);
+	});
+
 	it("should ignore invisible appearances instead of rasterizing", () => {
 		// A transparent dab stroke beside a clean gradient fill must not drag
 		// the element into rasterization.

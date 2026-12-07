@@ -4,6 +4,7 @@ import {
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
+	createStrokeBrushSettings,
 } from "../../document/factory";
 import type {
 	Document,
@@ -14,6 +15,8 @@ import type {
 	Path,
 	PathSegment,
 	RawRGBA,
+	StrokeAlign,
+	StrokeAppearance,
 	Viewport,
 } from "../../schema";
 import {
@@ -265,6 +268,114 @@ describe("filtered child of a clip group", () => {
 });
 
 /**
+ * A clip group of green squares spanning ±160, clipped by a ±80 rect that has
+ * a black fill and a 10 px black stroke.
+ *
+ *   x:  0       inside the clip: the green content, never the clip fill
+ *   x: 83       past the clip edge, inside the stroke: black
+ *   x: 120      past the stroke: the content is clipped away
+ */
+describe("clip path stroke", () => {
+	it.each([
+		["a single child drawn inline", 1],
+		["several children drawn into the group bake", 2],
+	])(
+		"should draw the stroke over %s, uncut by the clip",
+		async (_, childCount) => {
+			const pixels = await renderPresented(
+				createStrokedClipDocument(childCount),
+			);
+
+			expect(pixels[presentedIndex(0, 0) + 1]).toBe(204);
+			expect(pixels[presentedIndex(83, 0) + 1]).toBeLessThan(40);
+			expect(pixels[presentedIndex(120, 0) + 1]).not.toBe(204);
+			expect(pixels[presentedIndex(120, 0) + 1]).toBeGreaterThan(200);
+		},
+		240_000,
+	);
+
+	it.each([
+		["outside", 87, 77],
+		["inside", 73, 83],
+	] as const)(
+		"should place a stroke aligned %s on that side of the clip edge",
+		async (align, onStroke, offStroke) => {
+			const doc = createStrokedClipDocument(1);
+			(doc.objects[CLIP_ID] as Path).filters = [stroke(10, align)];
+
+			const pixels = await renderPresented(doc);
+
+			expect(pixels[presentedIndex(onStroke, 0) + 1]).toBeLessThan(40);
+			expect(pixels[presentedIndex(offStroke, 0) + 1]).toBeGreaterThan(200);
+		},
+		240_000,
+	);
+
+	it("should draw the stroke of a moved clip group where the group was moved to", async () => {
+		// The children sit 1000 to the left in the group's space, and the group
+		// moves them back, so the clip group lands where the other cases do.
+		const doc = createStrokedClipDocument(1);
+		(doc.objects["clipped-0"] as Path).segments = rectSegments(
+			-1160,
+			-840,
+			-160,
+			160,
+		);
+		(doc.objects[CLIP_ID] as Path).segments = rectSegments(
+			-1080,
+			-920,
+			-80,
+			80,
+		);
+		(doc.objects[CLIP_GROUP_ID] as Group).transform = {
+			...createDefaultTransform(),
+			x: 1000,
+		};
+
+		const pixels = await renderPresented(doc);
+
+		expect(pixels[presentedIndex(0, 0) + 1]).toBe(204);
+		expect(pixels[presentedIndex(83, 0) + 1]).toBeLessThan(40);
+	}, 240_000);
+
+	it("should draw the stroke while the clip group is being edited", async () => {
+		const pixels = await renderEditedGroup(
+			createStrokedClipDocument(1),
+			CLIP_GROUP_ID,
+		);
+
+		expect(pixels[presentedIndex(83, 0) + 1]).toBeLessThan(40);
+	}, 240_000);
+
+	it("should cut the stroke with the clip of an enclosing clip group", async () => {
+		const doc = createStrokedClipDocument(1);
+		const outerClip: Path = {
+			...(doc.objects[CLIP_ID] as Path),
+			id: "outer-clip-rect",
+			segments: rectSegments(-82, 82, -82, 82),
+			filters: [],
+		};
+		const outerGroup: Group = {
+			id: "outer-clip-group",
+			type: "group",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			childIds: [CLIP_GROUP_ID, outerClip.id],
+			clipPathId: outerClip.id,
+		};
+		doc.objects[outerClip.id] = outerClip;
+		doc.objects[outerGroup.id] = outerGroup;
+		doc.layers[0].elementIds = [outerGroup.id];
+
+		const pixels = await renderPresented(doc);
+
+		expect(pixels[presentedIndex(81, 0) + 1]).toBeLessThan(40);
+		expect(pixels[presentedIndex(84, 0) + 1]).toBeGreaterThan(200);
+	}, 240_000);
+});
+
+/**
  * Two red squares, each with an inverted mask that hides a white square at
  * its middle.
  *
@@ -451,6 +562,26 @@ async function capturePresented(
 	return captureTexturePixels(device, texture, CANVAS_WIDTH, CANVAS_HEIGHT);
 }
 
+/** Render `doc` once on a fresh renderer and read the presented frame back. */
+async function renderPresented(doc: Document): Promise<Uint8Array> {
+	const { renderer, canvas } = await createTestRenderer();
+	const device = renderer.getDevice();
+	if (!device) throw new Error("no GPU device");
+	renderFrame(renderer, doc, UNCHANGED);
+	await device.queue.onSubmittedWorkDone();
+	return capturePresented(renderer, canvas);
+}
+
+/** Byte offset of the presented pixel at world (`x`, `y`) under
+ *  BASE_VIEWPORT. */
+function presentedIndex(x: number, y: number): number {
+	return (
+		(Math.round(CANVAS_HEIGHT / 2 - y) * CANVAS_WIDTH +
+			Math.round(CANVAS_WIDTH / 2 + x)) *
+		4
+	);
+}
+
 /** Counts prebuf passes rendered under a partial-redraw scissor. */
 function trackPartialPasses(device: GPUDevice): { count: number } {
 	return trackPassLabel(device, "Canvas Layer Prebuf Pass (partial)");
@@ -602,6 +733,49 @@ function createClipDocument(clipHalfExtent: number): Document {
 	document.objects[content.id] = content;
 	document.objects[clipPath.id] = clipPath;
 	document.objects[group.id] = group;
+	layer.elementIds.push(group.id);
+	document.layers = [layer];
+	return document;
+}
+
+/** A clip group of `childCount` green squares spanning ±160, clipped by a
+ *  ±80 rect with a black fill and a 10 px black stroke. */
+function createStrokedClipDocument(childCount: number): Document {
+	const document = createDefaultDocument("clip-path-stroke");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const children = Array.from(
+		{ length: childCount },
+		(_, index): Path => ({
+			id: `clipped-${index}`,
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: rectSegments(-160, 160, -160, 160),
+			filters: [fill({ r: 0.1, g: 0.8, b: 0.1, a: 1 })],
+		}),
+	);
+	const clipPath: Path = {
+		id: CLIP_ID,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-80, 80, -80, 80),
+		filters: [fill({ r: 0, g: 0, b: 0, a: 1 }), stroke(10)],
+	};
+	const group: Group = {
+		id: CLIP_GROUP_ID,
+		type: "group",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		childIds: [...children.map((child) => child.id), clipPath.id],
+		clipPathId: clipPath.id,
+	};
+	for (const object of [...children, clipPath, group]) {
+		document.objects[object.id] = object;
+	}
 	layer.elementIds.push(group.id);
 	document.layers = [layer];
 	return document;
@@ -879,6 +1053,33 @@ function fill(color: RawRGBA): FillAppearance {
 			version: "1",
 			params: {
 				fill: { type: "solid", color: { type: "rgb", ...color } },
+			},
+		},
+	};
+}
+
+function stroke(width: number, align?: StrokeAlign): StrokeAppearance {
+	return {
+		uid: "stroke-1",
+		processor: "stroke",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				strokeColor: {
+					type: "solid",
+					color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
+				},
+				brushSettings: createStrokeBrushSettings(
+					width,
+					align && {
+						lineCap: "butt",
+						lineJoin: "miter",
+						miterLimit: 4,
+						align,
+					},
+				),
 			},
 		},
 	};

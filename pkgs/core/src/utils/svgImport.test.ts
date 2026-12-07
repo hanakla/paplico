@@ -798,6 +798,24 @@ describe("parseSvgToArtObjects – clip-path", () => {
 		expect(clipShape?.type).toBe("path");
 	});
 
+	it("should drop the stroke of a clip shape, which SVG never paints", async () => {
+		const result = await parseSvgToArtObjects(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <defs>
+          <clipPath id="cp-stroked">
+            <rect x="0" y="0" width="50" height="50" stroke="black" stroke-width="4"/>
+          </clipPath>
+        </defs>
+        <rect x="0" y="0" width="100" height="100" fill="red" clip-path="url(#cp-stroked)"/>
+      </svg>`,
+			0,
+			0,
+		);
+		const wrapper = result.objects.get(result.topLevelIds[0]) as Group;
+		const clipShape = result.objects.get(wrapper.clipPathId!);
+		expect(clipShape?.filters).toEqual([]);
+	});
+
 	it("clip-path via CSS class → wrapper Group with clipPathId", async () => {
 		const result = await parseSvgToArtObjects(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">

@@ -837,6 +837,12 @@ async function applyClipPath(
 	// Clip shapes only contribute geometry, so no inherited paint context.
 	const clipIds = await processChildren(clipEl, clipCtm, state, {});
 	if (clipIds.length === 0) return contentId;
+	// SVG paints nothing of a clip shape, while the app draws the stroke of a
+	// clip path, so a stroke the shape carries is dropped.
+	for (const id of clipIds) {
+		const shape = state.objects.get(id);
+		if (shape) state.objects.set(id, { ...shape, filters: [] });
+	}
 
 	// Wrap clip shapes into a single node if multiple
 	let clipPathId: string;

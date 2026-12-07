@@ -1,4 +1,5 @@
 import { localAppearances } from "../../../document/appearancePresets";
+import { buildClipPathStrokeElement } from "../../../document/clipPathStroke";
 import {
 	type GeometricStrokeShape,
 	hasVariableStrokeWidth,
@@ -306,6 +307,18 @@ function classifyElementInner(
 					clipSource.type !== "path" &&
 					clipSource.type !== "compound-path" &&
 					clipSource.type !== "text"
+				) {
+					return "raster";
+				}
+				// The serializer writes the clip path stroke beside the group,
+				// so a stroke it cannot write takes the group to raster.
+				const stroke = buildClipPathStrokeElement(
+					element,
+					(id) => opts.document.objects[id],
+				);
+				if (
+					stroke &&
+					classifyElementInner(stroke, opts, visited, composed) === "raster"
 				) {
 					return "raster";
 				}

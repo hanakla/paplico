@@ -1,4 +1,5 @@
 import { localAppearances } from "../../../document/appearancePresets";
+import { buildClipPathStrokeElement } from "../../../document/clipPathStroke";
 import { calculatePreFilteredElementBounds } from "../../../document/elementGeometry/filteredBounds";
 import {
 	type GeometricStrokeShape,
@@ -643,18 +644,44 @@ async function serializeGroup(
 					{ ...ctx, cullBounds: childCullBounds },
 					composed,
 				);
-	if (children.length === 0) return null;
+	const clipSource = group.clipPathId
+		? ctx.document.objects[group.clipPathId]
+		: undefined;
+	// The clip path stroke sits over the group, outside its clip.
+	const clipPathStroke = buildClipPathStrokeElement(
+		group,
+		(id) => ctx.document.objects[id],
+	);
+	const clipPathStrokeNode = clipPathStroke
+		? await serializeVectorElement(clipPathStroke, ctx, composed)
+		: null;
+	const groupNode =
+		children.length > 0
+			? await wrapElement(
+					children,
+					group,
+					ctx,
+					composed,
+					await clipPathAttrs(clipSource, ctx, composed),
+					true,
+					svgFilter,
+				)
+			: null;
+	if (!clipPathStrokeNode) return groupNode;
+	if (!groupNode) return clipPathStrokeNode;
+	return { tag: "g", attrs: {}, children: [groupNode, clipPathStrokeNode] };
+}
 
-	const attrs: Record<string, string | number> = {};
-	if (group.clipPathId) {
-		const clipSource = ctx.document.objects[group.clipPathId];
-		if (clipSource) {
-			const clipId = await registerClipPath(clipSource, ctx, composed);
-			if (clipId) attrs["clip-path"] = `url(#${clipId})`;
-		}
-	}
-
-	return wrapElement(children, group, ctx, composed, attrs, true, svgFilter);
+/** The clip-path attribute of a group clipped by `clipSource`, which
+ *  registers the clip path def. */
+async function clipPathAttrs(
+	clipSource: AnyArtObject | undefined,
+	ctx: SerializeContext,
+	composed: ElementTransform,
+): Promise<Record<string, string | number>> {
+	if (!clipSource) return {};
+	const clipId = await registerClipPath(clipSource, ctx, composed);
+	return clipId ? { "clip-path": `url(#${clipId})` } : {};
 }
 
 interface KnockoutUnit {

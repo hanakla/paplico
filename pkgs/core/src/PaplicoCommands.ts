@@ -2145,8 +2145,9 @@ export class PaplicoCommands {
 	// --- Clipping Path Operations ---
 
 	/**
-	 * Assign the group's clip path and strip that element's appearance: a clip
-	 * path only contributes its shape, so its fills and strokes must not paint.
+	 * Assign the group's clip path and strip that element's appearance: the
+	 * shape it brings in becomes a bare clip, and a stroke it is given later
+	 * is drawn over the group.
 	 */
 	private setClipPathForGroup(groupId: string, clipPathId: string): void {
 		const layerId = this.ctx.store.currentLayerId;

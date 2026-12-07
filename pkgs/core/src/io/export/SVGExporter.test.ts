@@ -615,6 +615,33 @@ describe("SVGExporter", () => {
 		expect(result?.svg).toContain(`stroke-width="8"`);
 	});
 
+	it("should write a clip path stroke over its clip group, outside the clip and without the clip path fill", async () => {
+		const content = path("content", { filters: [solidFill(1, 0, 0)] });
+		const clipPath = path("clip", {
+			filters: [solidFill(0, 0, 1), geometricStroke(4)],
+		});
+		const group: Group = {
+			type: "group",
+			id: "clip-group",
+			opacity: 1,
+			blendMode: "normal",
+			transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+			childIds: [content.id, clipPath.id],
+			clipPathId: clipPath.id,
+		};
+		const doc = makeDocument(
+			[content, clipPath, group],
+			[{ elementIds: [group.id] }],
+		);
+		const ctx = makeContext(makeMockRenderer(), doc);
+		const svg = (await new SVGExporter().export(ctx, "artboard1"))?.svg ?? "";
+
+		expect(svg).not.toContain("#0000ff");
+		expect(svg).toMatch(
+			/<g clip-path="url\(#[^)]+\)">[\s\S]*?<\/g>\s*<path [^>]*fill="none"[^>]*stroke="#000000"/,
+		);
+	});
+
 	it("should merge a fill and the stroke above it into a single <path>", async () => {
 		const filled = path("fs1", {
 			filters: [solidFill(1, 0, 0), geometricStroke(4)],
