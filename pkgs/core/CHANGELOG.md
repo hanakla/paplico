@@ -2,10 +2,14 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-08
+
 ### Added
 
 - **Package**
   - The `serializeDocument` option of `Paplico.create` takes a function that `exportDocument` and `exportDocumentFile` write the papf with, in place of the engine's own writer.
+- **Elements**
+  - An experimental `paplico.setGuidesLocked` locks every guide against picking, selecting and editing without writing to the document, and drops guides from the selection when it locks them.
 
 ### Changed
 
@@ -43,6 +47,7 @@
   - The skew tool shears a multi-object selection as one shape around its bounds centre instead of each object around its own centre. `tools.setSkewPivot("each")` shears each object around its own centre.
 - **Elements**
   - A clip group from an imported SVG stacks its clip shape on top of the content instead of under it.
+  - Resizing or flipping a path keeps the turn and mirror in its transform instead of baking them into its points.
 - **Document**
   - Escape only exits the editing scope instead of also clearing the selection.
   - The fill and stroke color commands, the color swap and the brush settings update edit the fill and stroke painted last, which the appearance panel lists at the top, instead of the first ones.
@@ -50,10 +55,15 @@
 ### Fixed
 
 - **Elements**
+  - Fix a resized or flipped element leaving its mask behind, and a flipped path drawing its Transform, 3D and stroke gradient appearances unmirrored.
+  - Fix a mirrored path's width profile switching sides when the path tool extends it, its stroke is outlined, a mesh warps it or a blend uses it as a key.
+  - Fix a blend drawing a compound path key out of place after the key's source paths are moved, resized or flipped.
+  - Fix a blend drawing the gradient of a turned or mirrored key, and of the steps next to it, unturned and unmirrored.
   - Fix Convert to Clip Object, Create Clip Group and Group doing nothing on elements whose parent group is not the current editing scope, such as paths inside a group in a clip group.
   - Fix Ungroup on such a group leaving the group in place and moving its children by the group's transform a second time.
   - Fix the Outline command, the `stroke-outline` filter and the `scribble` filter filling the gaps inside a stroke whose subpaths overlap, as in many Japanese glyphs.
 - **Tools**
+  - Fix the stroke-width-edit tool showing and editing the opposite side of a mirrored path.
   - Fix Deselect All leaving the vertices selected in the path-edit tool.
   - Fix the path-edit tool leaving the selection frame of a pasted object, or of an earlier picked image, on screen after another object is selected.
   - Fix the selection frame appearing after an edit or an undo in the mesh-deform and stroke-width-edit tools, which hide it.

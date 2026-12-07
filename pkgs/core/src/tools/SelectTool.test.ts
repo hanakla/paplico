@@ -2445,6 +2445,36 @@ describe("SelectTool guides", () => {
 
 		expect(context.selectionSelectMultiple.mock.calls[0][0]).toEqual(["guide"]);
 	});
+
+	describe("while guides are locked", () => {
+		it("does not select a guide when clicking on its outline", () => {
+			const { context, tool, index } = setupGuideScene([filledSquare("guide")]);
+			index.setGuidesLocked(true);
+
+			drag(tool, [450, 300], [450, 300]);
+
+			expect(context.elementSelect).not.toHaveBeenCalled();
+		});
+
+		it("does not select a guide with a marquee crossing its outline", () => {
+			const { context, tool, index } = setupGuideScene([filledSquare("guide")]);
+			index.setGuidesLocked(true);
+
+			drag(tool, [420, 280], [470, 320]);
+
+			expect(context.selectionSelectMultiple).not.toHaveBeenCalled();
+		});
+
+		it("selects a guide on its outline again once guides are unlocked", () => {
+			const { context, tool, index } = setupGuideScene([filledSquare("guide")]);
+			index.setGuidesLocked(true);
+			index.setGuidesLocked(false);
+
+			drag(tool, [450, 300], [450, 300]);
+
+			expect(context.elementSelect.mock.calls[0][0]).toBe("guide");
+		});
+	});
 });
 
 /**
@@ -2549,7 +2579,7 @@ function setupGuideScene(
 		getWorldGeometryBounds: (id) => index.getWorldGeometryBounds(id),
 		selectGetSelectionMode: () => "rectangle",
 	});
-	return { context, tool: new SelectTool(context) };
+	return { context, index, tool: new SelectTool(context) };
 }
 
 /** A filled guide square centered on the origin, 100×100 by default. */

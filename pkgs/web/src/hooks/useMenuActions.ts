@@ -23,6 +23,7 @@ import {
 	setDocumentFileHandle,
 } from "@/stores/documentSessionStore";
 import {
+	setGuidesLocked,
 	setPixelPreviewEnabled,
 	uiState,
 	whileLoadingDocument,
@@ -48,6 +49,7 @@ type MenuActions = {
 	handleOpenExportDialog: () => void;
 	handleOpenDocumentSettingsDialog: () => void;
 	handleTogglePixelPreview: () => void;
+	handleToggleGuidesLocked: () => void;
 	handleOpenLicensesDialog: () => void;
 	handleReloadApp: () => void;
 	handleEmulateDisconnect: () => void;
@@ -278,6 +280,12 @@ export function useMenuActions(
 		paplicoRef.current?.setPixelPreview(next);
 	});
 
+	const handleToggleGuidesLocked = useEventCallback(() => {
+		const next = !uiState.guidesLocked;
+		setGuidesLocked(next);
+		paplicoRef.current?.setGuidesLocked(next);
+	});
+
 	const handleOpenLicensesDialog = useEventCallback(() => {
 		LicensesDialog.call();
 	});
@@ -362,6 +370,7 @@ export function useMenuActions(
 		handleOpenExportDialog,
 		handleOpenDocumentSettingsDialog,
 		handleTogglePixelPreview,
+		handleToggleGuidesLocked,
 		handleOpenLicensesDialog,
 		handleReloadApp,
 		handleEmulateDisconnect,
