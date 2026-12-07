@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LineCap } from "../../schema";
+import type { LineCap, StrokeWidthPoint } from "../../schema";
 import { closedRectSegments, lineSeg } from "../../testUtils/segmentFactory";
 import { coversPoint } from "../../testUtils/triangleSoup";
 import {
@@ -89,6 +89,51 @@ describe("tessellateGeometricStroke with zero-length dashes", () => {
 	});
 });
 
+describe("tessellateGeometricStroke with a width profile", () => {
+	it.each([
+		false,
+		true,
+	])("should stretch the profile once over every subpath of the path (arc params: %s)", (wantArcParams) => {
+		// Two 10-unit subpaths: t = 0.25 of the whole path is x = 5.
+		const { triangles } = tessellateGeometricStroke(
+			[
+				lineSeg({ x: 10, y: 0 }, { start: { x: 0, y: 0 } }),
+				lineSeg({ x: 30, y: 0 }, { start: { x: 20, y: 0 }, isMoved: true }),
+			],
+			profiled(PEAK_AT_QUARTER),
+			0,
+			wantArcParams,
+		);
+
+		expect(widestX(triangles, [0, 10, 20, 30])).toBeCloseTo(5, 0);
+		expect(halfWidthAt(triangles, 25)).toBeLessThan(
+			halfWidthAt(triangles, 5) / 2,
+		);
+	});
+
+	it("should read the profile at each dash's place along the whole path", () => {
+		// Dashes cover 0..5 and 10..15; t = 0.625 of the path is x = 12.5.
+		const { triangles } = tessellateGeometricStroke(
+			[lineSeg({ x: 20, y: 0 }, { start: { x: 0, y: 0 } })],
+			{
+				...profiled([
+					{ t: 0, side1: 0.2, side2: 0.2 },
+					{ t: 0.625, side1: 1, side2: 1 },
+					{ t: 1, side1: 0.2, side2: 0.2 },
+				]),
+				dashArray: [5, 5],
+			},
+			0,
+			false,
+		);
+
+		expect(widestX(triangles, [0, 5, 10, 15])).toBeCloseTo(12.5, 0);
+		expect(halfWidthAt(triangles, 3)).toBeLessThan(
+			halfWidthAt(triangles, 12.5) / 2,
+		);
+	});
+});
+
 /** A 1-unit-wide stroke dashed as a dot every 3 units. */
 function dotted(lineCap: LineCap): GeometricStrokeShape {
 	return {
@@ -99,4 +144,47 @@ function dotted(lineCap: LineCap): GeometricStrokeShape {
 		miterLimit: 4,
 		dashArray: [0, 3],
 	};
+}
+
+const PEAK_AT_QUARTER: StrokeWidthPoint[] = [
+	{ t: 0, side1: 0.2, side2: 0.2 },
+	{ t: 0.25, side1: 1, side2: 1 },
+	{ t: 0.5, side1: 0.2, side2: 0.2 },
+	{ t: 1, side1: 0.2, side2: 0.2 },
+];
+
+/** A 4-unit-wide butt-capped stroke resized by `strokeWidths`. */
+function profiled(strokeWidths: StrokeWidthPoint[]): GeometricStrokeShape {
+	return {
+		width: 4,
+		sizeByPressure: 0,
+		lineCap: "butt",
+		lineJoin: "round",
+		miterLimit: 4,
+		strokeWidths,
+	};
+}
+
+/** The x, sampled every 0.5 inside the drawn ranges, where the band is widest. */
+function widestX(triangles: number[], ranges: number[]): number {
+	let best = { x: Number.NaN, halfWidth: -1 };
+	for (let i = 0; i < ranges.length; i += 2) {
+		for (let x = ranges[i] + 0.25; x < ranges[i + 1]; x += 0.5) {
+			const halfWidth = halfWidthAt(triangles, x);
+			if (halfWidth > best.halfWidth) best = { x, halfWidth };
+		}
+	}
+	return best.x;
+}
+
+/** How far the band reaches above a horizontal path at `x`. */
+function halfWidthAt(triangles: number[], x: number): number {
+	let covered = 0;
+	let uncovered = 10;
+	while (uncovered - covered > 1e-3) {
+		const y = (covered + uncovered) / 2;
+		if (coversPoint(triangles, x, y)) covered = y;
+		else uncovered = y;
+	}
+	return covered;
 }
