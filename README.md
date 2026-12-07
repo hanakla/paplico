@@ -1,5 +1,7 @@
 **English** | [日本語](./README_ja.md)
 
+<p align="center"><img src="./assets/logo.svg" width="360" alt="Paplico"></p>
+
 # Paplico
 
 ![Paplico Screenshot](./assets/app-screenshot.png)

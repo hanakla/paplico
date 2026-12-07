@@ -34,7 +34,10 @@ export function DocsShell({
 				>
 					&larr; {backLink.label}
 				</Link>
-				<span className="text-sm font-semibold text-foreground">{title}</span>
+				<span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+					<img src="/icon-192.png" alt="" className="size-5" />
+					{title}
+				</span>
 			</header>
 
 			{/* Sidebar */}

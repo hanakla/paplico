@@ -1,8 +1,10 @@
 [English](./README.md) | **日本語**
 
+<p align="center"><img src="./assets/logo.svg" width="360" alt="Paplico"></p>
+
 # Paplico
 
-![Paplico Screenshot](./assets/app-screenshot.png)
+![Paplico のスクリーンショット](./assets/app-screenshot-ja.png)
 
 **どこまでも描ける。いつまでも磨ける。— ベジェの精密さと、イマドキの使い心地で。**
 
