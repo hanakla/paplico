@@ -9,7 +9,7 @@ import {
 } from "@paplico/core/tools";
 import type { FontMetadata } from "@paplico/core/typography";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { proxy } from "valtio";
+import { proxy, ref } from "valtio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uiState } from "@/stores/uiStore";
 import { useActiveFontSettings } from "./useCurrentFontSetting";
@@ -46,6 +46,17 @@ describe("useActiveFontSettings", () => {
 		expect(result.current.isMixedSize).toBe(true);
 		expect(result.current.currentFontWeight).toBeUndefined();
 	});
+	it("keeps the selected text cloneable after copying its style to the tool", async () => {
+		const element = paplico.uiState.document.objects["text-1"];
+		const { result } = renderHook(() => useActiveFontSettings());
+		await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+		expect(paplico.tools.state.textDefaultStyle.fill).toEqual(
+			element.defaultStyle.fill,
+		);
+		expect(() => structuredClone(element)).not.toThrow();
+	});
+
 	it("resolves a selected text's local face by its saved source", async () => {
 		const { result } = renderHook(() => useActiveFontSettings());
 		await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -248,11 +259,12 @@ function makePaplico() {
 		uiState: proxy({
 			selectedElementIds: [element.id],
 			currentLayerId: "layer-1",
-			document: { objects: { [element.id]: element } },
+			// The engine stores this record as a Valtio ref.
+			document: { objects: ref({ [element.id]: element }) },
 		}),
 		tools: {
 			state: proxy({
-				textDefaultStyle: { ...element.defaultStyle },
+				textDefaultStyle: structuredClone(element.defaultStyle),
 				textDefaultAlignment: "left",
 				textDefaultWritingMode: "horizontal-tb",
 			}),

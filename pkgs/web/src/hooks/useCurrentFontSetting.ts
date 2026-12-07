@@ -8,6 +8,7 @@ import { useSelectedElements } from "@/hooks/paplico/useSelectedElements";
 import { uiState } from "@/stores/uiStore";
 import { buildFontSource } from "@/utils/font";
 import { useEventCallback } from "@/utils/hooks";
+import { deepClone } from "@/utils/lang";
 
 // ---------------------------------------------------------------------------
 // Main hook: useActiveFontSettings
@@ -198,7 +199,10 @@ export function useActiveFontSettings(): ActiveFontSettings {
 	useEffect(() => {
 		if (textElements.length === 0 || isMixed) return;
 		const el = textElements[0];
-		Object.assign(tools.state.textDefaultStyle, el.defaultStyle);
+		// Valtio turns an object written into a proxy into proxies in place, so
+		// writing the element's own style objects would leave proxies inside the
+		// document record, which structuredClone cannot copy.
+		Object.assign(tools.state.textDefaultStyle, deepClone(el.defaultStyle));
 		tools.state.textDefaultAlignment =
 			el.content.paragraphs[0]?.alignment ?? "left";
 		tools.state.textDefaultWritingMode = el.layout.writingMode;
