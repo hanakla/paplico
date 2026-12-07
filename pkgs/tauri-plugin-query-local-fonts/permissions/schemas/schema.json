@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the has_native_change_events command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-has-native-change-events",
+          "markdownDescription": "Enables the has_native_change_events command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the has_native_change_events command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-has-native-change-events",
+          "markdownDescription": "Denies the has_native_change_events command without any pre-configured scope."
+        },
+        {
           "description": "Enables the query_local_fonts command without any pre-configured scope.",
           "type": "string",
           "const": "allow-query-local-fonts",
@@ -331,10 +343,10 @@
           "markdownDescription": "Denies the read_font_range command without any pre-configured scope."
         },
         {
-          "description": "Lists the fonts installed on the device and reads their files.\n#### This default permission set includes:\n\n- `allow-query-local-fonts`\n- `read-fonts`",
+          "description": "Lists the fonts installed on the device and reads their files.\n#### This default permission set includes:\n\n- `allow-query-local-fonts`\n- `allow-has-native-change-events`\n- `read-fonts`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Lists the fonts installed on the device and reads their files.\n#### This default permission set includes:\n\n- `allow-query-local-fonts`\n- `read-fonts`"
+          "markdownDescription": "Lists the fonts installed on the device and reads their files.\n#### This default permission set includes:\n\n- `allow-query-local-fonts`\n- `allow-has-native-change-events`\n- `read-fonts`"
         },
         {
           "description": "Reads the files of the fonts the last query returned, whole or in part.",

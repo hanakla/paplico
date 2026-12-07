@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+### Added
+
+- **Font change events**
+  - `onLocalFontsChanged(listener)` calls `listener` when fonts are installed or removed on macOS and Windows.
+  - `hasNativeChangeEvents()` tells whether the platform reports changes. Linux does not, so list the fonts again from time to time there.
+
 ## 0.2.0
 
 ### Changed
