@@ -173,28 +173,52 @@ export function tessellateGeometricStroke(
 	const params: number[] = [];
 	const hasDash = !!shape.dashArray?.length;
 
-	for (const subPath of splitIntoSubPaths(segments)) {
-		const { points: flatPoints, pressures: flatPressures } =
-			flattenBezierPathWithPressure(subPath, { curveTolerance });
-		if (flatPoints.length < 4) continue;
+	// The polyline each subpath is tessellated along. A closed one with a dash
+	// is closed explicitly before splitting.
+	const flattened = splitIntoSubPaths(segments).flatMap((subPath) => {
+		const { points, pressures } = flattenBezierPathWithPressure(subPath, {
+			curveTolerance,
+		});
+		if (points.length < 4) return [];
 
 		const isClosed = subPath.at(-1)!.isClosed === true;
+		const lastX = points[points.length - 2];
+		const lastY = points[points.length - 1];
+		const closesOpenEnd =
+			hasDash &&
+			isClosed &&
+			(Math.abs(points[0] - lastX) > 1e-6 ||
+				Math.abs(points[1] - lastY) > 1e-6);
+		const dashPoints = closesOpenEnd
+			? [...points, points[0], points[1]]
+			: points;
+		return [
+			{
+				flatPoints: points,
+				isClosed,
+				dashPoints,
+				dashPressures: closesOpenEnd ? [...pressures, pressures[0]] : pressures,
+				arcLength: polylineArcLength(dashPoints),
+			},
+		];
+	});
+	// strokeWidths and strokeErasure span the whole path, across subpaths.
+	const pathArcTotal = flattened.reduce(
+		(total, { arcLength }) => total + arcLength,
+		0,
+	);
+
+	let pathArcOffset = 0;
+	for (const {
+		flatPoints,
+		isClosed,
+		dashPoints,
+		dashPressures,
+		arcLength,
+	} of flattened) {
 		// Resolved on the whole ring: the open fragments a dash split yields
 		// carry no winding for the sign to come from.
 		const alignShift = resolveAlignShift(shape.align, isClosed, flatPoints);
-		let dashPoints = flatPoints;
-		let dashPressures = flatPressures;
-		// For closed paths with dash, close the polyline before splitting.
-		if (hasDash && isClosed) {
-			const firstX = flatPoints[0];
-			const firstY = flatPoints[1];
-			const lastX = flatPoints[flatPoints.length - 2];
-			const lastY = flatPoints[flatPoints.length - 1];
-			if (Math.abs(firstX - lastX) > 1e-6 || Math.abs(firstY - lastY) > 1e-6) {
-				dashPoints = [...flatPoints, firstX, firstY];
-				dashPressures = [...flatPressures, flatPressures[0]];
-			}
-		}
 
 		const subPolylines = hasDash
 			? applyDashPattern(
@@ -205,18 +229,12 @@ export function tessellateGeometricStroke(
 				)
 			: [
 					{
-						points: flatPoints,
-						pressures: flatPressures,
+						points: dashPoints,
+						pressures: dashPressures,
 						arcOffset: 0,
 						direction: undefined,
 					},
 				];
-
-		// Whole-polyline arc length so dash sub-polylines map their local
-		// t into the full stroke's range.
-		const subPathArcTotal = wantArcParams
-			? polylineArcLength(hasDash ? dashPoints : flatPoints)
-			: 0;
 
 		for (const { points, pressures, arcOffset, direction } of subPolylines) {
 			if (points.length < 4) continue;
@@ -236,8 +254,12 @@ export function tessellateGeometricStroke(
 				alignShift,
 				dotDirection: direction,
 				arcParams: wantArcParams
-					? { arcOffset, totalArcLength: subPathArcTotal }
+					? { arcOffset, totalArcLength: arcLength }
 					: undefined,
+				profileArc: {
+					arcOffset: pathArcOffset + arcOffset,
+					totalArcLength: pathArcTotal,
+				},
 				zoom: 2 ** scaleBucket,
 			});
 			for (const v of result.vertices) triangles.push(v);
@@ -245,6 +267,7 @@ export function tessellateGeometricStroke(
 				for (const v of result.vertexParams) params.push(v);
 			}
 		}
+		pathArcOffset += arcLength;
 	}
 
 	return { triangles, params };

@@ -6,6 +6,8 @@
 
 - **Tools**
   - Fix the stroke width tool showing a width point away from where the stroke swells on a curve.
+- **Renderer**
+  - Fix a geometric stroke's width profile and erasure repeating in each subpath and each dash instead of stretching once over the whole path.
 
 ## [0.17.0] - 2026-12-08
 
