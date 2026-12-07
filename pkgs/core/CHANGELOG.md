@@ -12,6 +12,11 @@
 - **Export**
   - PSD layers are written from the rendered pixels as they are, instead of after a pass through a 2D canvas.
 
+### Fixed
+
+- **Elements**
+  - Fix a stroke given to the clip path of a clip group not being drawn on the canvas or in exports. It is drawn over the group, uncut by its clip, and the clip path's fill stays undrawn.
+
 ## [0.16.0] - 2026-12-07
 
 ### Added
