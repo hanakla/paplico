@@ -102,22 +102,6 @@ describe("PSDExporter", () => {
 		});
 	});
 
-	describe("imageDataToCanvas", () => {
-		// Skip: happy-dom doesn't fully support Canvas 2D context
-		it.skip("should convert ImageData to HTMLCanvasElement", () => {
-			const imageData = {
-				width: 100,
-				height: 100,
-				data: new Uint8ClampedArray(100 * 100 * 4),
-			} as ImageData;
-			const canvas = (exporter as any).imageDataToCanvas(imageData);
-
-			expect(canvas).toBeInstanceOf(HTMLCanvasElement);
-			expect(canvas.width).toBe(100);
-			expect(canvas.height).toBe(100);
-		});
-	});
-
 	describe("renderLayerToImageData", () => {
 		it("should return null for invisible layers", async () => {
 			const invisibleLayer: Layer = {

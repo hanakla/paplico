@@ -2843,9 +2843,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			prepareMigrationContext(stored, this.fonts),
 		);
 
-		const target = new CanvasTarget(
-			globalThis.document.createElement("canvas"),
-		);
+		const target = new CanvasTarget(new OffscreenCanvas(300, 150));
 		await this.renderer.initCanvasTarget(target, { isolated: true });
 		try {
 			const pages = await renderPdfPreviewPages({

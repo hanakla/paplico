@@ -78,14 +78,12 @@ export class PSDExporter implements IExporter {
 
 			if (!imageData) continue;
 
-			const canvas = this.imageDataToCanvas(imageData);
-
 			psdLayers.push({
 				name: layer.name,
 				opacity: Math.round(layer.opacity * 255),
 				blendMode: this.mapBlendMode(layer.blendMode ?? "normal"),
 				hidden: !layer.visible,
-				canvas,
+				imageData,
 			});
 		}
 
@@ -167,20 +165,5 @@ export class PSDExporter implements IExporter {
 			luminosity: "luminosity",
 		};
 		return mapping[paplicoMode];
-	}
-
-	/**
-	 * Convert ImageData to HTMLCanvasElement (ag-psd requirement).
-	 */
-	private imageDataToCanvas(imageData: ImageData): HTMLCanvasElement {
-		const canvas = globalThis.document.createElement("canvas");
-		canvas.width = imageData.width;
-		canvas.height = imageData.height;
-		const ctx = canvas.getContext("2d");
-		if (!ctx) {
-			throw new Error("Failed to get 2D context for PSD export");
-		}
-		ctx.putImageData(imageData, 0, 0);
-		return canvas;
 	}
 }

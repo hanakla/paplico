@@ -232,6 +232,9 @@ export class Scene3DService implements Scene3DServiceApi {
 
 	private async createRenderer(): Promise<THREE.WebGPURenderer> {
 		const renderer = new THREE.WebGPURenderer({
+			// Without one the renderer builds a canvas through the page's
+			// document, which a worker does not have.
+			canvas: new OffscreenCanvas(1, 1),
 			device: this.options.device,
 			// Fixed byte output type keeps the renderer off navigator.gpu's
 			// preferred canvas format query (there is no canvas).

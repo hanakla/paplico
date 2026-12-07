@@ -399,10 +399,7 @@ export class RenderOrchestrator {
 			this.profiler = new GPUTimingProfiler(this.device, 256);
 
 			// Probe rgba16float support regardless of hdrEnabled
-			const testCanvas = globalThis.document?.createElement("canvas");
-			const testCtx = testCanvas?.getContext(
-				"webgpu",
-			) as GPUCanvasContext | null;
+			const testCtx = new OffscreenCanvas(1, 1).getContext("webgpu");
 			if (testCtx) {
 				try {
 					testCtx.configure({
