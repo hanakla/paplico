@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-has-native-change-events"
+description = "Enables the has_native_change_events command without any pre-configured scope."
+commands.allow = ["has_native_change_events"]
+
+[[permission]]
+identifier = "deny-has-native-change-events"
+description = "Denies the has_native_change_events command without any pre-configured scope."
+commands.deny = ["has_native_change_events"]

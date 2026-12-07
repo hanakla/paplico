@@ -1,12 +1,5 @@
 # Changelog
 
-## 0.3.0
-
-### Changed
-
-- **Breaking API changes**
-  - The plugin requires Tauri 3.0 alpha instead of Tauri 2. Rust 1.95 or newer is required.
-
 ## 0.2.1
 
 ### Added
