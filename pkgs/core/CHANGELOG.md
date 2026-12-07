@@ -8,6 +8,8 @@
 
 - **Package**
   - The `serializeDocument` option of `Paplico.create` takes a function that `exportDocument` and `exportDocumentFile` write the papf with, in place of the engine's own writer.
+- **Elements**
+  - An experimental `paplico.setGuidesLocked` locks every guide against picking, selecting and editing without writing to the document, and drops guides from the selection when it locks them.
 
 ### Changed
 

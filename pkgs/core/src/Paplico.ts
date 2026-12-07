@@ -2040,6 +2040,24 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.markDirty("render");
 	}
 
+	/**
+	 * Lock or unlock every guide for picking, selecting and editing. The lock
+	 * is a view preference of the local user and is not written to the
+	 * document. Locking drops guides from the selection.
+	 */
+	public setGuidesLocked(locked: boolean): void {
+		this.spatialIndex.setGuidesLocked(locked);
+		if (!locked) return;
+
+		const selectedIds = this.rendererStore.selectedElementIds;
+		const keptIds = selectedIds.filter(
+			(id) => this.spatialIndex.findGuideOwnerId(id) === null,
+		);
+		if (keptIds.length === selectedIds.length) return;
+		if (keptIds.length === 0) this.selection.clear();
+		else this.selection.selectMultiple(keptIds);
+	}
+
 	public async setSoftProof(enabled: boolean): Promise<boolean> {
 		if (!enabled) {
 			this.softProof.active = false;

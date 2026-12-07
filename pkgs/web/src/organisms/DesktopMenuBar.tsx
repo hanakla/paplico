@@ -21,6 +21,7 @@ import {
 	ImageDown,
 	ImagePlus,
 	Link,
+	Lock,
 	MonitorSmartphone,
 	PanelLeftClose,
 	Redo,
@@ -169,6 +170,7 @@ export function DesktopMenuBar({
 		handleSave,
 		handleLoadImageToDocument,
 		handleTogglePixelPreview,
+		handleToggleGuidesLocked,
 		handleOpenLicensesDialog,
 		handleReloadApp,
 		handleEmulateDisconnect,
@@ -436,6 +438,12 @@ export function DesktopMenuBar({
 						<Grid2x2 size={16} />
 						{t("menubar.pixelPreview")}
 						{appUiState.pixelPreviewEnabled && <Check size={16} />}
+					</Menubar.Item>
+					<Menubar.Separator />
+					<Menubar.Item onClick={handleToggleGuidesLocked} disabled={!paplico}>
+						<Lock size={16} />
+						{t("menubar.lockGuides")}
+						{appUiState.guidesLocked && <Check size={16} />}
 					</Menubar.Item>
 					<Menubar.Separator />
 					<Menubar.Item
