@@ -48,8 +48,6 @@ export interface UIState {
 	softProofEnabled: boolean;
 	/** Whether pixel preview (rasterization-DPI display) is enabled (UI-only, not synced) */
 	pixelPreviewEnabled: boolean;
-	/** Whether guides are locked against picking and editing (UI-only, not synced) */
-	guidesLocked: boolean;
 	/** Measured rects of the floating UI overlapping the canvas, keyed per UI.
 	 *  Only the CSS describes where those sit, so the placement of the context
 	 *  actions bar reads the measured values from here. */
@@ -82,7 +80,6 @@ export const uiState = proxy<UIState>({
 	mobilePanelOpen: null,
 	softProofEnabled: false,
 	pixelPreviewEnabled: false,
-	guidesLocked: false,
 	canvasObstacles: {},
 	isLoadingDocument: false,
 });
@@ -178,10 +175,6 @@ export function setSoftProofEnabled(enabled: boolean): void {
 
 export function setPixelPreviewEnabled(enabled: boolean): void {
 	uiState.pixelPreviewEnabled = enabled;
-}
-
-export function setGuidesLocked(locked: boolean): void {
-	uiState.guidesLocked = locked;
 }
 
 export function setAutomationPanelWidth(width: number): void {

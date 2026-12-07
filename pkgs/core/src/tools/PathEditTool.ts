@@ -443,7 +443,7 @@ export class PathEditTool implements Tool {
 			);
 			if (
 				axisPath &&
-				!this.context.isElementLocked(axisPath.id) &&
+				!axisPath.locked &&
 				!paths.some((p) => p.id === axisPath.id)
 			) {
 				paths.push(axisPath);

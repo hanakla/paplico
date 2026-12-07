@@ -2,13 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import { UI_THEME } from "../renderer/ui/theme";
-import type {
-	ImageObject,
-	MeshArtObject,
-	Path,
-	PathSegment,
-	TextElement,
-} from "../schema";
+import type { ImageObject, MeshArtObject, Path, PathSegment } from "../schema";
 import {
 	createMockToolContext,
 	type MockToolContext,
@@ -293,28 +287,6 @@ describe("PathEditTool", () => {
 
 			expect(ctx.uiUpdateSelectionUI.mock.calls.at(-1)?.[0]).toBeNull();
 			expect(ctx.pathSelect.mock.calls.at(-1)?.[0]).toBe(path.id);
-		});
-
-		it("should not take the axis path of a selected bound text when the axis path is locked", () => {
-			const axisPath = cloneTestPath();
-			const text = {
-				id: "text-1",
-				type: "text",
-				axisBinding: { mode: "onPath", pathObjectId: axisPath.id },
-			} as unknown as TextElement;
-			ctx.getViewport.mockReturnValue({
-				viewport: testViewport,
-				canvasWidth: testCanvasWidth,
-				canvasHeight: testCanvasHeight,
-			});
-			ctx.getSelectedElementIds.mockReturnValue([text.id]);
-			ctx.getElement.mockReturnValue(text);
-			ctx.getPathById.mockReturnValue(axisPath);
-			ctx.isElementLocked.mockImplementation((id) => id === axisPath.id);
-
-			tool.onSelectionHandedOver();
-
-			expect(ctx.pathSelect).not.toHaveBeenCalled();
 		});
 
 		it("should clear all selection on empty click", () => {

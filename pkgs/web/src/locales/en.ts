@@ -34,7 +34,6 @@ export const en = {
 		ungroup: "Ungroup",
 		resetRotationAndZoom: "Reset Rotation & Zoom",
 		pixelPreview: "Pixel Preview",
-		lockGuides: "Lock Guides",
 		splitView: "Split View",
 		documentSettings: "Document Settings",
 		home: "Home",

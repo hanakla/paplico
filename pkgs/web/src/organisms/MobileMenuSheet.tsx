@@ -18,7 +18,6 @@ import {
 	ImageDown,
 	ImagePlus,
 	Link,
-	Lock,
 	MonitorSmartphone,
 	PanelLeftClose,
 	Redo,
@@ -128,7 +127,6 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 		handleSave,
 		handleLoadImageToDocument,
 		handleTogglePixelPreview,
-		handleToggleGuidesLocked,
 		handleOpenLicensesDialog,
 		handleReloadApp,
 		handleEmulateDisconnect,
@@ -340,12 +338,6 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 					{appUiState.pixelPreviewEnabled && (
 						<Check size={16} className="ml-auto" />
 					)}
-				</MenuItem>
-				<MenuSeparator />
-				<MenuItem onClick={item(handleToggleGuidesLocked)}>
-					<Lock size={16} />
-					{t("menubar.lockGuides")}
-					{appUiState.guidesLocked && <Check size={16} className="ml-auto" />}
 				</MenuItem>
 				<MenuSeparator />
 				<MenuItem onClick={item(onToggleSplitView)}>

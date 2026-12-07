@@ -246,16 +246,6 @@ export class SpatialIndex {
 		this.filterHandlers = { getHandler };
 	}
 
-	/**
-	 * Whether every guide counts as locked. This is a view preference of the
-	 * local user, so it lives here instead of in the document.
-	 */
-	private guidesLocked = false;
-
-	public setGuidesLocked(locked: boolean): void {
-		this.guidesLocked = locked;
-	}
-
 	private parentGroupMap = new Map<string, string>();
 
 	/** Cached elementsMap (preset refs resolved); rebuilt when document.objects or appearancePresets change. */
@@ -785,12 +775,9 @@ export class SpatialIndex {
 
 	/**
 	 * Check if an element is effectively locked by checking the element itself,
-	 * its ancestor groups, and its containing layer. While guides are locked,
-	 * a guide and everything inside one count as locked too.
+	 * its ancestor groups, and its containing layer.
 	 */
 	public isElementLocked(elementId: string): boolean {
-		if (this.guidesLocked && this.findGuideOwnerId(elementId) !== null)
-			return true;
 		return isEffectivelyLocked(
 			elementId,
 			this.store.document.objects,
