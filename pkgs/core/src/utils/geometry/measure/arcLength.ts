@@ -94,7 +94,7 @@ export interface SampledPoint {
 	t: number;
 }
 
-interface ArcLengthEntry {
+export interface ArcLengthEntry {
 	segmentIndex: number;
 	localT: number;
 	cumulativeLength: number;
@@ -152,43 +152,13 @@ export function samplePathAtArcLength(
 ): SampledPoint | null {
 	if (segments.length === 0) return null;
 
-	// Binary search to find the arc length entry
-	let low = 0;
-	let high = arcLengthTable.length - 1;
-
-	while (low < high - 1) {
-		const mid = Math.floor((low + high) / 2);
-		if (arcLengthTable[mid].cumulativeLength <= targetLength) {
-			low = mid;
-		} else {
-			high = mid;
-		}
-	}
-
-	const entry0 = arcLengthTable[low];
-	const entry1 = arcLengthTable[high];
-
-	// Interpolate between the two entries
-	const lengthDiff = entry1.cumulativeLength - entry0.cumulativeLength;
-	let interpT = 0;
-	if (lengthDiff > 0.0001) {
-		interpT = (targetLength - entry0.cumulativeLength) / lengthDiff;
-	}
-
-	// Handle segment boundary crossing
-	let segmentIndex: number;
-	let localT: number;
-
-	if (entry0.segmentIndex === entry1.segmentIndex) {
-		segmentIndex = entry0.segmentIndex;
-		localT = entry0.localT + (entry1.localT - entry0.localT) * interpT;
-	} else {
-		segmentIndex = entry1.segmentIndex;
-		localT = entry1.localT * interpT;
-	}
+	const { segmentIndex: locatedIndex, localT } = locateArcLength(
+		arcLengthTable,
+		targetLength,
+	);
 
 	// Ensure valid indices
-	segmentIndex = Math.min(segmentIndex, segments.length - 1);
+	const segmentIndex = Math.min(locatedIndex, segments.length - 1);
 
 	const segment = segments[segmentIndex];
 	const prevEnd = segmentIndex > 0 ? segments[segmentIndex - 1].end : undefined;
@@ -214,6 +184,61 @@ export function samplePathAtArcLength(
 	const arcLengthT = targetLength / totalLength;
 
 	return { x: point.x, y: point.y, pressure, normalX, normalY, t: arcLengthT };
+}
+
+/**
+ * The segment and its Bezier parameter that sit `targetLength` along the
+ * path, read from a table built by buildArcLengthTable.
+ */
+export function locateArcLength(
+	arcLengthTable: ArcLengthEntry[],
+	targetLength: number,
+): { segmentIndex: number; localT: number } {
+	let low = 0;
+	let high = arcLengthTable.length - 1;
+
+	while (low < high - 1) {
+		const mid = Math.floor((low + high) / 2);
+		if (arcLengthTable[mid].cumulativeLength <= targetLength) {
+			low = mid;
+		} else {
+			high = mid;
+		}
+	}
+
+	const entry0 = arcLengthTable[low];
+	const entry1 = arcLengthTable[high];
+
+	const lengthDiff = entry1.cumulativeLength - entry0.cumulativeLength;
+	// Only the path's end lands on a run of samples with no length between
+	// them, which zero-length segments at the tail make. Step back to the end
+	// of the last segment that has length, whose direction is defined.
+	if (lengthDiff <= 0.0001) {
+		let index = low;
+		while (
+			index > 0 &&
+			arcLengthTable[index - 1].cumulativeLength >=
+				entry0.cumulativeLength - 0.0001
+		) {
+			index--;
+		}
+		const { segmentIndex, localT } = arcLengthTable[index];
+		return { segmentIndex, localT };
+	}
+	const interpT = (targetLength - entry0.cumulativeLength) / lengthDiff;
+
+	// Crossing a segment boundary: entry0 is the previous segment's end,
+	// which is the next segment's t = 0.
+	if (entry0.segmentIndex !== entry1.segmentIndex) {
+		return {
+			segmentIndex: entry1.segmentIndex,
+			localT: entry1.localT * interpT,
+		};
+	}
+	return {
+		segmentIndex: entry0.segmentIndex,
+		localT: entry0.localT + (entry1.localT - entry0.localT) * interpT,
+	};
 }
 
 function interpolatePressure(

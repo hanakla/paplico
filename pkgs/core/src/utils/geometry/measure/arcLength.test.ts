@@ -3,11 +3,12 @@ import {
 	expect,
 	it,
 } from "../../../../../../node_modules/vitest/dist/index";
-import { threeSegmentPath } from "../../../testUtils/segmentFactory";
+import { lineSeg, threeSegmentPath } from "../../../testUtils/segmentFactory";
 import {
 	arcLengthRatioAt,
 	arcLengthRatios,
 	buildArcLengthTable,
+	locateArcLength,
 	samplePathAtArcLength,
 } from "./arcLength";
 
@@ -58,5 +59,21 @@ describe("samplePathAtArcLength", () => {
 
 		expect(point.x).toBeCloseTo(start.x + (end.x - start.x) * 0.25);
 		expect(point.y).toBeCloseTo(start.y + (end.y - start.y) * 0.25);
+	});
+});
+
+describe("locateArcLength", () => {
+	it("should resolve the path's end to the last segment with length when zero-length segments trail it", () => {
+		const segments = [
+			lineSeg({ x: 100, y: 0 }, { start: { x: 0, y: 0 } }),
+			lineSeg({ x: 100, y: 0 }),
+		];
+		const table = buildArcLengthTable(segments);
+		const total = table.at(-1)?.cumulativeLength ?? 0;
+
+		expect(locateArcLength(table, total)).toEqual({
+			segmentIndex: 0,
+			localT: 1,
+		});
 	});
 });

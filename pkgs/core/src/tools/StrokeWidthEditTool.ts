@@ -24,6 +24,11 @@ import {
 	erasureForBoundary,
 	interpolateStrokeWidths,
 } from "../utils/geometry/generate/strokeTessellator";
+import {
+	type ArcLengthEntry,
+	buildArcLengthTable,
+	locateArcLength,
+} from "../utils/geometry/measure/arcLength";
 import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
 import {
 	isMirrorTransform,
@@ -83,9 +88,11 @@ export class StrokeWidthEditTool implements Tool {
 	 * its own space, which a mirror puts on the right of travel on screen.
 	 */
 	private mirrored = false;
-	/** Cumulative arc-lengths per segment for arc-length parameterization */
-	private segArcLengths: Float64Array = new Float64Array(0);
-	private totalArcLength = 0;
+	/**
+	 * Arc lengths of the path in its own space, where the renderer measures
+	 * the t of strokeWidths.
+	 */
+	private arcLengthTable: ArcLengthEntry[] = [];
 	/**
 	 * Actual rendered half width per t with pressure evaluated. Rebuilt only
 	 * with the world segments: a profile edit recreates the Path object
@@ -325,8 +332,7 @@ export class StrokeWidthEditTool implements Tool {
 		this.dragInitialWidths = null;
 		this.clearLongPress();
 		this.worldSegments = [];
-		this.segArcLengths = new Float64Array(0);
-		this.totalArcLength = 0;
+		this.arcLengthTable = [];
 		this.halfWidthSampler = null;
 		this.updateStrokeWidthOverlay(null);
 	}
@@ -512,8 +518,7 @@ export class StrokeWidthEditTool implements Tool {
 	private rebuildWorldSegments(): void {
 		if (!this.targetPath || !this.targetElementId) {
 			this.worldSegments = [];
-			this.segArcLengths = new Float64Array(0);
-			this.totalArcLength = 0;
+			this.arcLengthTable = [];
 			this.halfWidthSampler = null;
 			return;
 		}
@@ -537,56 +542,22 @@ export class StrokeWidthEditTool implements Tool {
 		);
 		this.mirrored = isMirrorTransform(worldTransform);
 
-		// Compute per-segment arc lengths (10-sample approximation per segment)
-		const ws = this.worldSegments;
-		this.segArcLengths = new Float64Array(ws.length);
-		this.totalArcLength = 0;
-		for (let si = 0; si < ws.length; si++) {
-			const p0 = ws[si].start ?? (si > 0 ? ws[si - 1].end : ws[si].end);
-			const p1 = ws[si].cp1;
-			const p2 = ws[si].cp2;
-			const p3 = ws[si].end;
-
-			let len = 0;
-			let px = p0.x;
-			let py = p0.y;
-			for (let i = 1; i <= 10; i++) {
-				const t = i * 0.1;
-				const pos = evalCubicBezier(p0, p1, p2, p3, t);
-				const dx = pos.x - px;
-				const dy = pos.y - py;
-				len += Math.sqrt(dx * dx + dy * dy);
-				px = pos.x;
-				py = pos.y;
-			}
-			this.segArcLengths[si] = len;
-			this.totalArcLength += len;
-		}
+		this.arcLengthTable = buildArcLengthTable(this.targetPath.segments);
 	}
 
-	// Evaluate path position and normal in world space using cached world segments.
-	// Uses arc-length parameterization to match StampGenerator's pathT.
+	// Evaluate path position and normal in world space at pathT, an arc-length
+	// ratio measured in the path's own space as the renderer reads it.
 	private evaluateWorldPath(
 		pathT: number,
 	): { x: number; y: number; nx: number; ny: number } | null {
 		const ws = this.worldSegments;
 		if (ws.length === 0) return null;
 
-		// Convert arc-length pathT to (segIndex, localT)
-		const targetLen = Math.max(0, Math.min(1, pathT)) * this.totalArcLength;
-		let cumLen = 0;
-		let segIndex = 0;
-		let localT = 0;
-		for (let i = 0; i < ws.length; i++) {
-			const segLen = this.segArcLengths[i];
-			if (cumLen + segLen >= targetLen || i === ws.length - 1) {
-				segIndex = i;
-				localT = segLen > 0 ? (targetLen - cumLen) / segLen : 0;
-				localT = Math.max(0, Math.min(1, localT));
-				break;
-			}
-			cumLen += segLen;
-		}
+		const totalLength = this.arcLengthTable.at(-1)?.cumulativeLength ?? 0;
+		const { segmentIndex: segIndex, localT } = locateArcLength(
+			this.arcLengthTable,
+			clamp(pathT, 0, 1) * totalLength,
+		);
 
 		const p0 =
 			ws[segIndex].start ??

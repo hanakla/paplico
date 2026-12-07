@@ -183,6 +183,74 @@ describe("StrokeWidthEditTool", () => {
 			);
 			expect(crossLines).toHaveLength(2);
 		});
+
+		it("should place a width point where the stroke swells on a curve with uneven speed", () => {
+			// Every control point lies on y=0, so the arc length is the x
+			// distance from the start, while the Bezier t runs ahead of it.
+			const uneven = {
+				...createTestPath([{ t: 0.25, side1: 2, side2: 2 }]),
+				segments: [
+					{
+						start: { x: -100, y: 0 },
+						cp1: { x: 150, y: 0 },
+						cp2: { x: 0, y: 0 },
+						end: { x: 100, y: 0 },
+						isMoved: true,
+					},
+				],
+			} as Path;
+			ctx.getPathById.mockReturnValue(uneven);
+
+			tool.initWithSelectedPath(
+				uneven,
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			// A quarter of the 200-long path from x = -100
+			const explicit = getCenterCircles(ctx).filter((c) => c.hitId != null);
+			expect(explicit).toHaveLength(1);
+			expect(explicit[0].cx).toBeCloseTo(-50, 0);
+		});
+
+		it("should measure a width point along the path before a non-uniform scale stretches it", () => {
+			// An L whose horizontal leg the transform stretches 3x. The renderer
+			// reads t before the stretch, where both legs are 100 long.
+			const stretched = {
+				...createTestPath([{ t: 0.25, side1: 2, side2: 2 }]),
+				segments: [
+					{
+						start: { x: -100, y: 0 },
+						cp1: { x: 0, y: 0 },
+						cp2: { x: 0, y: 0 },
+						end: { x: 0, y: 0 },
+						isMoved: true,
+					},
+					{
+						cp1: { x: 0, y: 0 },
+						cp2: { x: 0, y: 0 },
+						end: { x: 0, y: 100 },
+						isMoved: true,
+					},
+				],
+				transform: { x: 0, y: 0, rotation: 0, scaleX: 3, scaleY: 1 },
+			} as Path;
+			ctx.getPathById.mockReturnValue(stretched);
+
+			tool.initWithSelectedPath(
+				stretched,
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			// Halfway along the horizontal leg: x = -50 before the stretch
+			const explicit = getCenterCircles(ctx).filter((c) => c.hitId != null);
+			expect(explicit).toHaveLength(1);
+			expect(explicit[0].cx).toBeCloseTo(-150, 0);
+			expect(explicit[0].cy).toBeCloseTo(0, 0);
+		});
 	});
 
 	describe("onPointerDown", () => {

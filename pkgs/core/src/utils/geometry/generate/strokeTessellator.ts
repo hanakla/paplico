@@ -25,14 +25,6 @@ export interface StrokeTessellateInput {
 	 */
 	arcParams?: { arcOffset: number; totalArcLength: number };
 	/**
-	 * Where this polyline sits on the whole path that `strokeWidths` and
-	 * `strokeErasure` span: the arc length before its start and the path's
-	 * total. A path is cut into several polylines by its subpaths and dashes,
-	 * yet its profile is stretched once over all of them. Defaults to the
-	 * polyline alone.
-	 */
-	profileArc?: { arcOffset: number; totalArcLength: number };
-	/**
 	 * Viewport zoom that sizes round join/cap arc subdivision to a
 	 * device-space error budget. Defaults to 1 (world units = screen px).
 	 */
@@ -88,7 +80,6 @@ export function tessellateStroke(
 		distanceStart = 0,
 		distanceEnd = 0,
 		arcParams,
-		profileArc,
 		zoom = 1,
 		alignShift = 0,
 		dotDirection,
@@ -129,7 +120,6 @@ export function tessellateStroke(
 		strokeErasure ?? [],
 		arcLengths,
 		totalArcLength,
-		profileArc ?? { arcOffset: 0, totalArcLength },
 	);
 	const visibleSubpaths = splitVisibleSubpaths(samples, isClosed);
 	const result: StrokeTessellateResult = {
@@ -176,10 +166,7 @@ interface StrokeSample {
 	baseHalfWidth: number;
 	centerRatio: number;
 	halfRatio: number;
-	/**
-	 * Arc ratio 0..1 within the input polyline (0 when arc data is absent),
-	 * not the whole-path t the profile is read at.
-	 */
+	/** Arc ratio 0..1 within the input polyline (0 when arc data is absent). */
 	pathT: number;
 }
 
@@ -203,26 +190,18 @@ function buildStrokeSamples(
 	strokeErasure: StrokeWidthPoint[],
 	arcLengths: Float64Array | null,
 	totalArcLength: number,
-	profileArc: { arcOffset: number; totalArcLength: number },
 ): StrokeSample[] {
-	const hasProfile =
-		(strokeWidths.length > 0 || strokeErasure.length > 0) &&
-		profileArc.totalArcLength > 0;
-	// The whole-path t the profile is read at, from a local arc ratio.
-	const profileT = (pathT: number): number =>
-		(profileArc.arcOffset + pathT * totalArcLength) / profileArc.totalArcLength;
-
-	if (!hasProfile || !arcLengths || totalArcLength <= 0) {
-		// A zero-length polyline still takes the profile at its place.
-		const { centerRatio, halfRatio } = hasProfile
-			? profileRatios(strokeWidths, strokeErasure, profileT(0))
-			: { centerRatio: 0, halfRatio: 1 };
+	if (
+		(strokeWidths.length === 0 && strokeErasure.length === 0) ||
+		!arcLengths ||
+		totalArcLength <= 0
+	) {
 		return Array.from({ length: points.length / 2 }, (_, index) => ({
 			x: points[index * 2],
 			y: points[index * 2 + 1],
 			baseHalfWidth: halfWidths[index],
-			centerRatio,
-			halfRatio,
+			centerRatio: 0,
+			halfRatio: 1,
 			pathT:
 				arcLengths && totalArcLength > 0
 					? arcLengths[index] / totalArcLength
@@ -235,39 +214,33 @@ function buildStrokeSamples(
 		...[
 			...strokeWidthSamplePathTs(strokeWidths),
 			...strokeWidthSamplePathTs(strokeErasure),
-		].map((t) =>
-			Math.min(
-				1,
-				Math.max(
-					0,
-					(t * profileArc.totalArcLength - profileArc.arcOffset) /
-						totalArcLength,
-				),
-			),
-		),
+		].map((t) => Math.min(1, Math.max(0, t))),
 	].sort((a, b) => a - b);
 	const uniquePathTs = pathTs.filter(
 		(pathT, index) => index === 0 || pathT - pathTs[index - 1] > 1e-10,
 	);
 
-	return uniquePathTs.map((pathT) => ({
-		...samplePolyline(points, halfWidths, arcLengths, totalArcLength, pathT),
-		...profileRatios(strokeWidths, strokeErasure, profileT(pathT)),
-		pathT,
-	}));
-}
-
-/** The band's center offset and half width, as ratios, at whole-path `t`. */
-function profileRatios(
-	strokeWidths: StrokeWidthPoint[],
-	strokeErasure: StrokeWidthPoint[],
-	t: number,
-): { centerRatio: number; halfRatio: number } {
-	const { side1, side2 } = composeStrokeErasure(
-		interpolateStrokeWidths(strokeWidths, t),
-		interpolateStrokeWidths(strokeErasure, t),
-	);
-	return { centerRatio: (side1 - side2) / 2, halfRatio: (side1 + side2) / 2 };
+	return uniquePathTs.map((pathT) => {
+		const { x, y, baseHalfWidth } = samplePolyline(
+			points,
+			halfWidths,
+			arcLengths,
+			totalArcLength,
+			pathT,
+		);
+		const { side1, side2 } = composeStrokeErasure(
+			interpolateStrokeWidths(strokeWidths, pathT),
+			interpolateStrokeWidths(strokeErasure, pathT),
+		);
+		return {
+			x,
+			y,
+			baseHalfWidth,
+			centerRatio: (side1 - side2) / 2,
+			halfRatio: (side1 + side2) / 2,
+			pathT,
+		};
+	});
 }
 
 function samplePolyline(
