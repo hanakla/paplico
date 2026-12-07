@@ -1,18 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Added
-
-- **Font change events**
-  - `onLocalFontsChanged(listener)` calls `listener` when fonts are installed or removed on macOS and Windows.
-  - `hasNativeChangeEvents()` tells whether the platform reports changes. Linux does not, so list the fonts again from time to time there.
-
-### Changed
-
-- **Breaking API changes**
-  - The plugin requires Tauri 3.0 alpha instead of Tauri 2. Rust 1.95 or newer is required.
-
 ## 0.2.0
 
 ### Changed
