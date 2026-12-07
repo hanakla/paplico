@@ -249,21 +249,6 @@ export async function tauriFileHandleFromPath(
 	return { handle: path, file: new File([data], fileName(path)) } as FileHandle;
 }
 
-export async function domFSFileHandleFromTransferItem(
-	item: DataTransferItem,
-	file: File,
-): Promise<FileHandle | null> {
-	if (!("getAsFileSystemHandle" in item)) return null;
-
-	try {
-		const handle = await item.getAsFileSystemHandle();
-		if (handle?.kind !== "file") return null;
-		return { handle, file } as FileHandle;
-	} catch {
-		return null;
-	}
-}
-
 /** Opens the folder holding a saved file, with the file selected. */
 export async function tauriRevealFileInFolder(
 	handle: FileHandle,

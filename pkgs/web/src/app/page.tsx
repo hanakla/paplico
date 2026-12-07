@@ -82,8 +82,8 @@ import { createAutomationFileSystem } from "@/infra/automationFileSystem";
 import { getBuiltinProfileBytes } from "@/infra/builtinIccProfiles";
 import { db } from "@/infra/documentDB.web";
 import {
-	domFSFileHandleFromTransferItem,
 	type FileHandle,
+	FileSystem,
 	tauriFileHandleFromPath,
 } from "@/infra/filesystem";
 import { createFontLoaders } from "@/infra/fontLoaders";
@@ -871,7 +871,7 @@ export default function Page() {
 		if (documentIndex === -1) return;
 		e.preventDefault();
 
-		const fileHandle = await domFSFileHandleFromTransferItem(
+		const fileHandle = await FileSystem.fileHandleFromDrop(
 			items[documentIndex],
 			files[documentIndex],
 		);
