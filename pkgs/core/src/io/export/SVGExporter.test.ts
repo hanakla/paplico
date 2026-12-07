@@ -286,6 +286,153 @@ describe("SVGExporter", () => {
 		});
 	});
 
+	describe("outlineStrokes", () => {
+		it("should export a stroke as the filled shape of its band", async () => {
+			const doc = makeDocument(
+				[path("p1", { filters: [geometricStroke(4)] })],
+				[{ elementIds: ["p1"] }],
+			);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeMockRenderer(), doc),
+				"artboard1",
+			);
+
+			expect(result?.svg).not.toContain("stroke=");
+			expect(result?.svg).toContain(`fill="#000000"`);
+			expect(doc.objects.p1.filters).toEqual([geometricStroke(4)]);
+		});
+
+		it("should export a text's edge as the filled shape of its band", async () => {
+			const glyph: Path = path("glyph", {
+				segments: [
+					seg({ start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, isMoved: true }),
+					seg({ end: { x: 5, y: 10 }, isClosed: true }),
+				],
+			});
+			const doc = makeDocument(
+				[
+					textElement({
+						...runStyle(),
+						stroke: {
+							type: "solid",
+							color: { type: "rgb", r: 1, g: 0, b: 0, a: 1 },
+						},
+						strokeWidth: 2,
+					}),
+				],
+				[{ elementIds: ["t1"] }],
+			);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeGlyphRenderer([glyph]), doc),
+				"artboard1",
+			);
+
+			expect(result?.svg).not.toContain("stroke=");
+			expect(result?.svg).toContain(`fill="#ff0000"`);
+		});
+
+		it("should export the stroke a text got from the stroke color as the filled shape of its band", async () => {
+			const glyph: Path = path("glyph", {
+				segments: [
+					seg({ start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, isMoved: true }),
+					seg({ end: { x: 5, y: 10 }, isClosed: true }),
+				],
+			});
+			const doc = makeDocument(
+				[{ ...textElement(runStyle()), filters: [geometricStroke(2)] }],
+				[{ elementIds: ["t1"] }],
+			);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeGlyphRenderer([glyph]), doc),
+				"artboard1",
+			);
+
+			expect(renderRasterChunk).not.toHaveBeenCalled();
+			expect(result?.svg).not.toContain("stroke=");
+			expect(result?.svg).toContain(`fill="#0000ff"`);
+			expect(result?.svg).toContain(`fill="#000000"`);
+			expect(doc.objects.t1.type).toBe("text");
+		});
+
+		it("should export every text of a flow chain as filled shapes when one of them has a stroke", async () => {
+			const glyph: Path = path("glyph", {
+				segments: [
+					seg({ start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, isMoved: true }),
+					seg({ end: { x: 5, y: 10 }, isClosed: true }),
+				],
+			});
+			const head: TextElement = {
+				...textElement(runStyle()),
+				flow: { nextTextElementId: "t2" },
+				filters: [geometricStroke(2)],
+			};
+			const target: TextElement = {
+				...textElement(runStyle()),
+				id: "t2",
+				content: { paragraphs: [] },
+			};
+			const doc = makeDocument([head, target], [{ elementIds: ["t1", "t2"] }]);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeGlyphRenderer([glyph], [], [head, target]), doc),
+				"artboard1",
+			);
+
+			expect(renderRasterChunk).not.toHaveBeenCalled();
+			expect(result?.svg).not.toContain("stroke=");
+			expect(result?.svg.match(/fill="#0000ff"/g)).toHaveLength(2);
+			expect(doc.objects.t1.type).toBe("text");
+		});
+
+		it("should keep each paint of a path in a knockout group a vector shape", async () => {
+			const doc = makeDocument(
+				[
+					path("p1", { filters: [solidFill(1, 0, 0), geometricStroke(4)] }),
+					{
+						type: "group",
+						id: "g1",
+						opacity: 1,
+						blendMode: "normal",
+						compositionMode: "knockout",
+						transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+						childIds: ["p1"],
+					} as Group,
+				],
+				[{ elementIds: ["g1"] }],
+			);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeMockRenderer(), doc),
+				"artboard1",
+			);
+
+			expect(renderRasterChunk).not.toHaveBeenCalled();
+			expect(result?.svg).not.toContain("stroke=");
+		});
+
+		it("should outline strokes inside groups", async () => {
+			const doc = makeDocument(
+				[
+					path("p1", { filters: [geometricStroke(4)] }),
+					{
+						type: "group",
+						id: "g1",
+						opacity: 1,
+						blendMode: "normal",
+						transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+						childIds: ["p1"],
+					} as Group,
+				],
+				[{ elementIds: ["g1"] }],
+			);
+			const result = await new SVGExporter({ outlineStrokes: true }).export(
+				makeContext(makeMockRenderer(), doc),
+				"artboard1",
+			);
+
+			expect(result?.svg).not.toContain("stroke=");
+			expect(result?.svg).toContain(`fill="#000000"`);
+		});
+	});
+
 	it("should skip invisible and transient layers", async () => {
 		const doc = makeDocument(
 			[
@@ -459,31 +606,7 @@ describe("SVGExporter", () => {
 	it("should scale geometric stroke widths with a uniform transform", async () => {
 		const stroked = path("s1", {
 			transform: { x: 0, y: 0, rotation: 0, scaleX: 2, scaleY: 2 },
-			filters: [
-				{
-					uid: "stroke-1",
-					processor: "stroke",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: {
-						version: "1",
-						params: {
-							strokeColor: {
-								type: "solid",
-								color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
-							},
-							brushSettings: {
-								version: 2,
-								engine: "geometric",
-								strokeOpacity: 1,
-								paintMode: "buildup",
-								properties: { size: { base: 4 } },
-								randomSeed: 0,
-							},
-						},
-					},
-				} as Filter,
-			],
+			filters: [geometricStroke(4)],
 		});
 		const doc = makeDocument([stroked], [{ elementIds: ["s1"] }]);
 		const ctx = makeContext(makeMockRenderer(), doc);
@@ -494,32 +617,7 @@ describe("SVGExporter", () => {
 
 	it("should merge a fill and the stroke above it into a single <path>", async () => {
 		const filled = path("fs1", {
-			filters: [
-				solidFill(1, 0, 0),
-				{
-					uid: "stroke-fs1",
-					processor: "stroke",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: {
-						version: "1",
-						params: {
-							strokeColor: {
-								type: "solid",
-								color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
-							},
-							brushSettings: {
-								version: 2,
-								engine: "geometric",
-								strokeOpacity: 1,
-								paintMode: "buildup",
-								properties: { size: { base: 4 } },
-								randomSeed: 0,
-							},
-						},
-					},
-				} as Filter,
-			],
+			filters: [solidFill(1, 0, 0), geometricStroke(4)],
 		});
 		const doc = makeDocument([filled], [{ elementIds: ["fs1"] }]);
 		const ctx = makeContext(makeMockRenderer(), doc);
@@ -531,32 +629,7 @@ describe("SVGExporter", () => {
 
 	it("should merge a stroke below its fill via paint-order", async () => {
 		const stroked = path("sf1", {
-			filters: [
-				{
-					uid: "stroke-sf1",
-					processor: "stroke",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: {
-						version: "1",
-						params: {
-							strokeColor: {
-								type: "solid",
-								color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
-							},
-							brushSettings: {
-								version: 2,
-								engine: "geometric",
-								strokeOpacity: 1,
-								paintMode: "buildup",
-								properties: { size: { base: 4 } },
-								randomSeed: 0,
-							},
-						},
-					},
-				} as Filter,
-				solidFill(1, 0, 0),
-			],
+			filters: [geometricStroke(4), solidFill(1, 0, 0)],
 		});
 		const doc = makeDocument([stroked], [{ elementIds: ["sf1"] }]);
 		const ctx = makeContext(makeMockRenderer(), doc);
@@ -729,6 +802,32 @@ describe("SVGExporter", () => {
 
 // --- Helpers ---
 
+function geometricStroke(size: number): Filter {
+	return {
+		uid: "stroke-1",
+		processor: "stroke",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				strokeColor: {
+					type: "solid",
+					color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
+				},
+				brushSettings: {
+					version: 2,
+					engine: "geometric",
+					strokeOpacity: 1,
+					paintMode: "buildup",
+					properties: { size: { base: size } },
+					randomSeed: 0,
+				},
+			},
+		},
+	} as Filter;
+}
+
 function svgOffset(input: string): Filter {
 	return {
 		uid: "svg-offset-1",
@@ -796,11 +895,13 @@ function textElement(style: TextStyle): TextElement {
 
 /**
  * An export renderer whose text renderer outlines every text as `glyphs`,
- * with `layerFills` as the color glyph layer paint of each glyph.
+ * with `layerFills` as the color glyph layer paint of each glyph and
+ * `flowChain` as the one flow chain of the document, head first.
  */
 function makeGlyphRenderer(
 	glyphs: Path[],
 	layerFills: (FillColor | undefined)[] = [],
+	flowChain: TextElement[] = [],
 ): ExportRenderer {
 	return {
 		getTextRenderer: () => ({
@@ -820,10 +921,18 @@ function makeGlyphRenderer(
 					height: 10,
 				},
 			})),
-			getFlowHead: (el: TextElement) => el,
+			textElementToPaths: vi.fn(async () => ({
+				paths: glyphs,
+				bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10, width: 10, height: 10 },
+			})),
+			getFlowHead: (el: TextElement) =>
+				flowChain.some((member) => member.id === el.id) ? flowChain[0] : el,
+			getFlowChainMembers: (el: TextElement) =>
+				flowChain.some((member) => member.id === el.id) ? flowChain : null,
 		}),
 		getFilterHandler: () => undefined,
 		ensureTextDocumentResolver: () => () => {},
+		dropDocumentCaches: vi.fn(),
 	} as unknown as ExportRenderer;
 }
 

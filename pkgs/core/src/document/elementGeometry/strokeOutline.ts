@@ -45,7 +45,7 @@ import {
  * transform is baked into the geometry, so its mask content gets
  * `maskTransforms` to stay where it was drawn.
  */
-interface StrokeOutlineResult {
+export interface StrokeOutlineResult {
 	root: Path | Group;
 	children: Path[];
 	maskTransforms: Map<string, ElementTransform>;
@@ -53,7 +53,6 @@ interface StrokeOutlineResult {
 
 interface OutlineDeps {
 	objects: Readonly<Record<string, AnyArtObject>>;
-	elementsMap: ReadonlyMap<string, AnyArtObject>;
 	filterRenderer: FilterCapabilityLookup;
 }
 
