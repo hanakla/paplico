@@ -20,7 +20,7 @@ export const DESKTOP_MAX_STORED_DOCUMENTS = 10;
 // --- Collaboration ---
 
 /** Collab server host (`host:port`) serving cloud rooms and the E2EE relay. */
-export const PARTYKIT_HOST =
+export const PARTYSERVER_HOST =
 	process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "localhost:1999";
 
 /**

@@ -14,7 +14,7 @@ import {
 	type RelaySocket,
 } from "@paplico/core/collaboration";
 import { Emitter } from "@paplico/core/utils";
-import { PARTYKIT_HOST } from "@/configs";
+import { PARTYSERVER_HOST } from "@/configs";
 import {
 	decryptMessage,
 	encryptMessage,
@@ -50,7 +50,7 @@ export class CompanionChannel extends Emitter<CompanionChannelEventMap> {
 		roomId,
 		roomKey,
 		createSocket = (relayRoom) =>
-			createPartyRelaySocket(relayRoom, PARTYKIT_HOST),
+			createPartyRelaySocket(relayRoom, PARTYSERVER_HOST),
 	}: {
 		roomId: string;
 		roomKey: CryptoKey;

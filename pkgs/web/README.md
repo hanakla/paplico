@@ -166,7 +166,7 @@ This is part of a Yarn 4 monorepo:
 | ----------------------------- | -------------------------------------------- |
 | `pkgs/web`                    | Main application (this package)              |
 | `pkgs/core`                   | Shared utilities and types (`@paplico/core`) |
-| `pkgs/partykit-collab-server` | PartyServer collaboration server             |
+| `pkgs/partyserver-collab-server` | PartyServer collaboration server             |
 
 ## Architecture
 

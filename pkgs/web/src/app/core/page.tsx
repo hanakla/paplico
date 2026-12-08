@@ -39,7 +39,7 @@ const FEATURES = [
 	{
 		icon: Users,
 		title: "Collaboration on Yjs",
-		body: "Documents are CRDTs. Plug in the WebSocket, PartyKit or end-to-end encrypted transport, or write your own.",
+		body: "Documents are CRDTs. Plug in the WebSocket, PartyServer or end-to-end encrypted transport, or write your own.",
 	},
 	{
 		icon: History,
@@ -85,11 +85,11 @@ paplico.commands.updateElement(layerId, element.id, {
 `;
 
 const COLLAB_SNIPPET = `
-import { PartyKitCollaboration } from "@paplico/core/collaboration";
+import { PartyServerCollaboration } from "@paplico/core/collaboration";
 
 paplico.connectCollaboration(
   (ydoc) =>
-    new PartyKitCollaboration(ydoc, {
+    new PartyServerCollaboration(ydoc, {
       roomId,
       relayHost,
       cursorSendIntervalMs: 300,
@@ -227,7 +227,7 @@ export default function CoreLandingPage() {
 						<CollabDemo />
 					</div>
 					<div className="mx-auto mt-8 max-w-2xl">
-						<Code code={COLLAB_SNIPPET} title="Connect to a PartyKit room" />
+						<Code code={COLLAB_SNIPPET} title="Connect to a PartyServer room" />
 						<p className="text-center text-sm text-sky-950/70">
 							Read how the demo transport works in the{" "}
 							<Link

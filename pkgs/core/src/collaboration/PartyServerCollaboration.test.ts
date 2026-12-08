@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { PartyKitCollaboration } from "./PartyKitCollaboration";
+import { PartyServerCollaboration } from "./PartyServerCollaboration";
 
 const providerHandlers = vi.hoisted(
 	() => new Map<string, (payload: string) => void>(),
@@ -28,13 +28,13 @@ vi.mock("y-partyserver/provider", () => ({
 	},
 }));
 
-describe("PartyKitCollaboration", () => {
-	let collab: PartyKitCollaboration;
+describe("PartyServerCollaboration", () => {
+	let collab: PartyServerCollaboration;
 	let onAwarenessUpdate: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-		collab = new PartyKitCollaboration(new Y.Doc(), {
+		collab = new PartyServerCollaboration(new Y.Doc(), {
 			roomId: "room",
 			relayHost: "localhost:1999",
 			cursorSendIntervalMs: 300,
@@ -81,6 +81,23 @@ describe("PartyKitCollaboration", () => {
 
 			expect(onAwarenessUpdate).toHaveBeenCalledTimes(2);
 			expect(collab.awareness.getLocalState()?.cursor).toEqual({ x: 20, y: 0 });
+		});
+
+		it("should send every position of separate tasks when no interval is given", () => {
+			collab.destroy();
+			collab = new PartyServerCollaboration(new Y.Doc(), {
+				roomId: "room",
+				relayHost: "localhost:1999",
+			});
+			onAwarenessUpdate = vi.fn();
+			collab.awareness.on("update", onAwarenessUpdate);
+
+			collab.updateCursor(1, 0);
+			vi.advanceTimersByTime(0);
+			collab.updateCursor(2, 0);
+
+			expect(onAwarenessUpdate).toHaveBeenCalledTimes(2);
+			expect(collab.awareness.getLocalState()?.cursor).toEqual({ x: 2, y: 0 });
 		});
 
 		it("should send nothing more once the pointer rests", () => {

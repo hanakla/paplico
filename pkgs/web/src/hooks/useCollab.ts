@@ -4,7 +4,7 @@ import {
 	Collaboration,
 	type CollaborationConfig,
 	type ICollaboration,
-	PartyKitCollaboration,
+	PartyServerCollaboration,
 } from "@paplico/core/collaboration";
 import { LATEST_SCHEMA_VERSION } from "@paplico/core/io";
 import { delay } from "es-toolkit";
@@ -14,7 +14,7 @@ import { ConfirmDialog } from "@/components/AlertDialog";
 import { toastManager } from "@/components/Toast";
 import {
 	AWARENESS_SEND_INTERVAL_MS,
-	PARTYKIT_HOST,
+	PARTYSERVER_HOST,
 	webOrigin,
 } from "@/configs";
 import { confirmCloseDocument } from "@/dialogs/CloseDocumentDialog";
@@ -271,7 +271,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 				// Verify room exists and determine reconnect eligibility
 				const metaUrl =
 					process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud"
-						? `https://${PARTYKIT_HOST}/parties/main/${roomId}`
+						? `https://${PARTYSERVER_HOST}/parties/main/${roomId}`
 						: `${webOrigin()}/api/collaboration/${roomId}/meta`;
 
 				try {
@@ -354,7 +354,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 		}: {
 			quiet?: boolean;
 		} = {}): EncryptedRoomSessionOptions => ({
-			relayHost: PARTYKIT_HOST,
+			relayHost: PARTYSERVER_HOST,
 			awarenessSendIntervalMs: AWARENESS_SEND_INTERVAL_MS,
 			getUser: () => ({ name: appConfig.collaborationUserName || undefined }),
 			onAttach: (transport, { awaitingHost }) => {
@@ -624,16 +624,16 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 
 /**
  * Picks the transport for a room kept on a server: NEXT_PUBLIC_COLLAB_MODE
- * decides between the PartyKit cloud and the local y-websocket server.
+ * decides between the PartyServer cloud and the local y-websocket server.
  */
 function createCollaboration(
 	config: CollaborationConfig,
 ): (ydoc: Y.Doc) => ICollaboration {
 	return (ydoc) =>
 		process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud"
-			? new PartyKitCollaboration(ydoc, {
+			? new PartyServerCollaboration(ydoc, {
 					...config,
-					relayHost: PARTYKIT_HOST,
+					relayHost: PARTYSERVER_HOST,
 					cursorSendIntervalMs: AWARENESS_SEND_INTERVAL_MS,
 				})
 			: new Collaboration(ydoc, config);

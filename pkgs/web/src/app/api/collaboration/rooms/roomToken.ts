@@ -8,7 +8,7 @@
  *
  * Used by the API Route to issue tokens.
  * Verification is done on the collab server (Cloudflare Workers)
- * via pkgs/partykit-collab-server/src/roomToken.ts.
+ * via pkgs/partyserver-collab-server/src/roomToken.ts.
  */
 
 import { createHmac } from "node:crypto";

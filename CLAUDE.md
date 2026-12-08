@@ -75,7 +75,7 @@ This ensures continuity and prevents losing context between sessions.
 - `pkgs/syrup` - Syrup scripting language (`@paplico/syrup`): parser, type checker, JS emitter, worker sandbox and Monaco integration. Knows nothing about Paplico — see "Syrup Automation Scripting"
 - `pkgs/avif-hdr` - AVIF HDR encode/decode (`@paplico/avif-hdr`)
 - `pkgs/tauri-plugin-query-local-fonts` - Tauri plugin that lists installed fonts in the shape of the browser's `window.queryLocalFonts()` (`@paplico/tauri-plugin-query-local-fonts` on npm, `tauri-plugin-paplico-query-local-fonts` on crates.io): CoreText on macOS, DirectWrite on Windows, fontdb elsewhere
-- `pkgs/partykit-collab-server` - PartyServer server (Cloudflare Workers) for cloud collaboration mode
+- `pkgs/partyserver-collab-server` - PartyServer server (Cloudflare Workers) for cloud collaboration mode
 
 ## Commands
 
@@ -391,7 +391,7 @@ All drawing tools implement the `Tool` interface with pointer event handlers:
 
 - Two modes switchable via `NEXT_PUBLIC_COLLAB_MODE` env var:
   - `local` (default): `Collaboration` class using `y-websocket` + custom `server.mjs`
-  - `cloud`: `PartyKitCollaboration` class using `y-partyserver` + Supabase session JWT auth
+  - `cloud`: `PartyServerCollaboration` class using `y-partyserver` + Supabase session JWT auth
 - `createCollaboration()` in `pkgs/web/src/hooks/useCollab.ts` selects the implementation and passes the relay host in `CollaborationConfig`; `@paplico/core` never reads `NEXT_PUBLIC_*`
 - `ICollaboration` interface abstracts both modes. Transports, including host-app ones, extend `CollaborationBase`
 - `Paplico.connectCollaboration(factory, { document })` is the only way to attach a transport. `factory` receives the Y.Doc to sync. `document: "fromRemote"` discards the local document before connecting; `"keepForRemote"` keeps it and merges with the room
@@ -520,7 +520,7 @@ pkgs/core/
     │   ├── geometry/      # GPU mesh geometry (extrude and revolve meshes, stroke strips)
     │   └── shaders/       # Shared pipeline WGSL shaders (filter-specific WGSL lives in filters/)
     ├── tools/             # Drawing tools (Pen, Path, Shape, Text, Select, Eraser, Gradient, MeshDeform, PathEdit, Artboard) + ToolContext (tool -> engine bridge) + TextToolController
-    ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyKitCollaboration, relay socket
+    ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyServerCollaboration, relay socket
     ├── typography/        # Text system
     │   ├── fonts/         # Font loading (Google Fonts, Local Fonts, FontManager)
     │   ├── TextLayoutEngine.ts

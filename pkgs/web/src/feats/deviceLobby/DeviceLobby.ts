@@ -9,7 +9,7 @@
 
 import type { RelaySocket } from "@paplico/core/collaboration";
 import { Emitter } from "@paplico/core/utils";
-import { PARTYKIT_HOST } from "@/configs";
+import { PARTYSERVER_HOST } from "@/configs";
 import {
 	createKeyRequest,
 	type SessionSecret,
@@ -55,7 +55,7 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 		userId,
 		getToken,
 		deviceName,
-		createSocket = () => createLobbySocket(userId, PARTYKIT_HOST, getToken),
+		createSocket = () => createLobbySocket(userId, PARTYSERVER_HOST, getToken),
 		requestTimeoutMs = KEY_REQUEST_TIMEOUT_MS,
 	}: {
 		userId: string;

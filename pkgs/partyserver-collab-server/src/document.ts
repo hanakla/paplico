@@ -26,7 +26,7 @@ const CollabMessage = {
 
 /**
  * Asks every client to send its awareness again. The string travels as one of
- * y-partyserver's custom messages, and `PartyKitCollaboration` answers it.
+ * y-partyserver's custom messages, and `PartyServerCollaboration` answers it.
  */
 const ANNOUNCE_PRESENCE_MESSAGE = "announce-presence";
 

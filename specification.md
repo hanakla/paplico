@@ -43,7 +43,7 @@ Paplico は、複数人でリアルタイムに共同編集できる。描画は
 - **カスタム HTTPS サーバー** - local モードで、Next.js と WebSocket を1つのサーバーで提供する。
   - `pkgs/web/server.mjs`
 - **PartyServer** - cloud モードのサーバーと、E2EE のリレーを提供する。自分の Cloudflare アカウントの Worker と Durable Object で動く。
-  - `pkgs/partykit-collab-server`
+  - `pkgs/partyserver-collab-server`
 - **Supabase** - セッション認証を提供する。cloud モードでは、PartyServer のサーバーが Supabase の JWT を検証する。
 
 ### データ形式
@@ -62,7 +62,7 @@ pkgs/
 ├── desktop/                # Tauri v2 のデスクトップ・iOS ラッパー。Rust は src-tauri/
 ├── syrup/                  # @paplico/syrup - Syrup スクリプト言語。Paplico に依存しない
 ├── avif-hdr/               # @paplico/avif-hdr - Pure TypeScript の AVIF HDR エンコーダ
-└── partykit-collab-server/ # cloud モード用の PartyServer サーバー
+└── partyserver-collab-server/ # cloud モード用の PartyServer サーバー
 ```
 
 **重要：描画エンジンは `pkgs/core/src/` に実装する。**
@@ -1086,7 +1086,7 @@ Y.Doc の変更は、`syncYjsToValtio` で Valtio に反映する。React は、
      - ホストは、エンジンが `collaborationReady` を出すまで、ドキュメントの要求に答えない。それより前のドキュメントは、スキーマのバージョンの印を持たないからである。答えられるようになったら `HostArrived` を送る。待っている参加者は、これを受けて要求を出し直す。
      - ホストは、ドキュメント全体を送る直前に `StateFollows` を送る。入り直した参加者は、これより前に届いた差分を、待っているドキュメントとはみなさない。
      - 切り替えを知らないバージョンの参加者は付いてこない。ルームが閉じたものとして扱う。
-2. `NEXT_PUBLIC_COLLAB_MODE === "cloud"`：**`PartyKitCollaboration`**
+2. `NEXT_PUBLIC_COLLAB_MODE === "cloud"`：**`PartyServerCollaboration`**
    - `y-partyserver` を使う。
    - Supabase のセッショントークンを、クエリの `token` で送る。
    - PartyServer のサーバーが、`jose` で JWT を検証する。鍵は、Supabase プロジェクトが公開する JWKS から取る。JWKS の場所は、`SUPABASE_URL` の `/auth/v1/.well-known/jwks.json` である。

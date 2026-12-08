@@ -74,7 +74,7 @@ export interface CollaborationConfig {
 	roomId: string;
 	/** WebSocket endpoint for local mode. */
 	wsUrl?: string;
-	/** Collab server host (`host:port`) for transports that reach a PartyKit server. */
+	/** Collab server host (`host:port`) for transports that reach a PartyServer server. */
 	relayHost?: string;
 	user?: {
 		name?: string;

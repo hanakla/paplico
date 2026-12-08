@@ -52,7 +52,7 @@ Yarn 4のmonorepoです。
 | `pkgs/desktop`                | Tauri v2 デスクトップアプリラッパー                                       |
 | `pkgs/syrup`                  | Syrupスクリプト言語: パーサ・型検査器・JSエミッタ・ワーカーサンドボックス |
 | `pkgs/avif-hdr`               | AVIF HDRのエンコード/デコード                                             |
-| `pkgs/partykit-collab-server` | クラウド共同編集モード用のPartyServerサーバ                               |
+| `pkgs/partyserver-collab-server` | クラウド共同編集モード用のPartyServerサーバ                               |
 
 ## はじめかた
 
@@ -140,7 +140,7 @@ User Input → Tool → PaplicoCommands → YjsProvider → Yjs Doc
 | `pkgs/core`                           | AGPL-3.0-or-later | [LICENSE](./pkgs/core/LICENSE)                                         |
 | `pkgs/web`                            | AGPL-3.0-or-later | [LICENSE](./pkgs/web/LICENSE)                                          |
 | `pkgs/desktop`                        | AGPL-3.0-or-later | [LICENSE](./pkgs/desktop/LICENSE)                                      |
-| `pkgs/partykit-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partykit-collab-server/LICENSE)                       |
+| `pkgs/partyserver-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partyserver-collab-server/LICENSE)                       |
 | `pkgs/syrup`                          | MIT               | [LICENSE](./pkgs/syrup/LICENSE)                                        |
 | `pkgs/tauri-plugin-query-local-fonts` | MIT               | [LICENSE](./pkgs/tauri-plugin-query-local-fonts/LICENSE)               |
 | `pkgs/avif-hdr`                       | BSD-2-Clause      | [LICENSE](./pkgs/avif-hdr/LICENSE)、[PATENTS](./pkgs/avif-hdr/PATENTS) |

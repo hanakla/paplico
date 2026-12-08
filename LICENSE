@@ -5,7 +5,7 @@ Package                              License             License file
 pkgs/core                            AGPL-3.0-or-later   pkgs/core/LICENSE
 pkgs/web                             AGPL-3.0-or-later   pkgs/web/LICENSE
 pkgs/desktop                         AGPL-3.0-or-later   pkgs/desktop/LICENSE
-pkgs/partykit-collab-server          AGPL-3.0-or-later   pkgs/partykit-collab-server/LICENSE
+pkgs/partyserver-collab-server          AGPL-3.0-or-later   pkgs/partyserver-collab-server/LICENSE
 pkgs/syrup                           MIT                 pkgs/syrup/LICENSE
 pkgs/tauri-plugin-query-local-fonts  MIT                 pkgs/tauri-plugin-query-local-fonts/LICENSE
 pkgs/avif-hdr                        BSD-2-Clause        pkgs/avif-hdr/LICENSE, pkgs/avif-hdr/PATENTS

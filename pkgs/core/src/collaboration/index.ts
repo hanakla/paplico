@@ -14,7 +14,7 @@ export {
 	parseInvite,
 	readKeyFromFragment,
 } from "./inviteUrl";
-export { PartyKitCollaboration } from "./PartyKitCollaboration";
+export { PartyServerCollaboration } from "./PartyServerCollaboration";
 export { createPartyRelaySocket, type RelaySocket } from "./relaySocket";
 export { parseSessionCode } from "./sessionCode";
 export type { YjsProvider } from "./YjsProvider";

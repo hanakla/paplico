@@ -3,10 +3,10 @@
 	"packageManager": "yarn@4.9.3",
 	"license": "AGPL-3.0-or-later",
 	"scripts": {
-		"dev": "run-p dev:server dev:storybook dev:partykit",
+		"dev": "run-p dev:server dev:storybook dev:partyserver",
 		"dev:server": "node server.mjs -p 5005 --http-port 5006",
 		"dev:storybook": "storybook dev -p 6006 --no-open",
-		"dev:partykit": "yarn workspace @paplico/partykit-collab-server dev --local-protocol https --https-key-path ../../.certs/localhost-key.pem --https-cert-path ../../.certs/localhost-cert.pem",
+		"dev:partyserver": "yarn workspace @paplico/partyserver-collab-server dev --local-protocol https --https-key-path ../../.certs/localhost-key.pem --https-cert-path ../../.certs/localhost-cert.pem",
 		"build": "next build",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest",

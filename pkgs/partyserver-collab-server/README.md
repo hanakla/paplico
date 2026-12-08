@@ -1,4 +1,4 @@
-# @paplico/partykit-collab-server
+# @paplico/partyserver-collab-server
 
 PartyServer collaboration server for Paplico, running as a Cloudflare Worker with Durable Objects.
 Yjs document synchronization and Supabase JWT authentication at the edge.

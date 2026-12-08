@@ -1,5 +1,5 @@
 /**
- * PartyKitCollaboration - Cloud mode WebSocket connection via y-partyserver
+ * PartyServerCollaboration - Cloud mode WebSocket connection via y-partyserver
  *
  * Same public interface as Collaboration.ts (y-websocket based),
  * but uses y-partyserver/provider + the PartyServer collab server.
@@ -23,7 +23,7 @@ import { relayProtocolForPage } from "./relaySocket";
 
 const ANNOUNCE_PRESENCE_MESSAGE = "announce-presence";
 
-export class PartyKitCollaboration extends CollaborationBase {
+export class PartyServerCollaboration extends CollaborationBase {
 	private provider: YProvider;
 	public readonly awareness: YProvider["awareness"];
 	public readonly isOwner: boolean;
@@ -40,16 +40,17 @@ export class PartyKitCollaboration extends CollaborationBase {
 			/**
 			 * The shortest time between two sends of this peer's cursor. A pointer
 			 * reports far more positions than a peer can make use of, and the
-			 * provider sends every write to awareness as its own message.
+			 * provider sends every write to awareness as its own message. Without
+			 * it, a position waits only for the running task to end.
 			 */
-			cursorSendIntervalMs: number;
+			cursorSendIntervalMs?: number;
 		},
 	) {
 		super();
-		this.cursorSendIntervalMs = config.cursorSendIntervalMs;
+		this.cursorSendIntervalMs = config.cursorSendIntervalMs ?? 0;
 
 		if (!config.relayHost) {
-			throw new Error("PartyKitCollaboration requires a relay host");
+			throw new Error("PartyServerCollaboration requires a relay host");
 		}
 
 		const color =
@@ -85,7 +86,7 @@ export class PartyKitCollaboration extends CollaborationBase {
 
 		// Status listeners
 		this.provider.on("status", (event: { status: string }) => {
-			console.log(`PartyKit WebSocket status: ${event.status}`);
+			console.log(`PartyServer WebSocket status: ${event.status}`);
 			this.emit(
 				"status",
 				event.status === "connected" ? "connected" : "disconnected",
@@ -93,12 +94,14 @@ export class PartyKitCollaboration extends CollaborationBase {
 		});
 
 		this.provider.on("sync", (isSynced: boolean) => {
-			console.log(`PartyKit sync status: ${isSynced ? "synced" : "syncing"}`);
+			console.log(
+				`PartyServer sync status: ${isSynced ? "synced" : "syncing"}`,
+			);
 			this.emit("synced", isSynced);
 		});
 
 		this.provider.on("connection-error", (error: Event) => {
-			console.error("PartyKit connection error:", error);
+			console.error("PartyServer connection error:", error);
 		});
 
 		// A server room that slept has forgotten every participant, and asks
@@ -122,7 +125,7 @@ export class PartyKitCollaboration extends CollaborationBase {
 		});
 
 		console.log(
-			`PartyKit provider initialized for room: ${config.roomId} on ${config.relayHost}`,
+			`PartyServer provider initialized for room: ${config.roomId} on ${config.relayHost}`,
 		);
 	}
 

@@ -10,11 +10,11 @@ Every Paplico document is a [Yjs](https://yjs.dev) document. Collaboration means
 `connectCollaboration` takes a factory and a document mode. The factory receives the Y.Doc to sync and returns a transport built around it.
 
 ```ts
-import { PartyKitCollaboration } from "@paplico/core/collaboration";
+import { PartyServerCollaboration } from "@paplico/core/collaboration";
 
 const collab = paplico.connectCollaboration(
 	(ydoc) =>
-		new PartyKitCollaboration(ydoc, {
+		new PartyServerCollaboration(ydoc, {
 			roomId,
 			relayHost,
 			cursorSendIntervalMs: 300,
@@ -39,7 +39,7 @@ All of them take a `CollaborationConfig` with at least a `roomId`.
 | Transport | Server | Needs |
 | --- | --- | --- |
 | `Collaboration` | Any `y-websocket` server | `wsUrl` |
-| `PartyKitCollaboration` | The PartyKit server in `pkgs/partykit-collab-server` | `relayHost` and `cursorSendIntervalMs`, plus `authToken` and `roomToken` when the server checks them |
+| `PartyServerCollaboration` | The PartyServer server in `pkgs/partyserver-collab-server` | `relayHost`, plus `authToken` and `roomToken` when the server checks them |
 
 A transport of your own that encrypts can carry its key in the invite. Pass the encoded key to `buildInviteUrl` as `encodedKey`. It goes into the URL fragment, which browsers never send to a server. The receiving side reads it back with `parseInvite`.
 

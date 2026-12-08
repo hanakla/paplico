@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Document**
+  - `cursorSendIntervalMs` in the config of `PartyServerCollaboration`: the shortest time between two sends of the local cursor.
+
+### Changed
+
+- **Breaking API changes**
+  - `PartyKitCollaboration` is renamed `PartyServerCollaboration`.
+
 ### Fixed
 
 - **Tools**

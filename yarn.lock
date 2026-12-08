@@ -3280,9 +3280,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@paplico/partykit-collab-server@workspace:pkgs/partykit-collab-server":
+"@paplico/partyserver-collab-server@workspace:pkgs/partyserver-collab-server":
   version: 0.0.0-use.local
-  resolution: "@paplico/partykit-collab-server@workspace:pkgs/partykit-collab-server"
+  resolution: "@paplico/partyserver-collab-server@workspace:pkgs/partyserver-collab-server"
   dependencies:
     "@cloudflare/workers-types": "npm:^5.20261129.1"
     "@dotenvx/dotenvx": "npm:^2.38.2"
