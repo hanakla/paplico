@@ -33,6 +33,8 @@ export type EncryptedRoomSessionOptions = {
 		transport: E2EECollaboration,
 		state: { awaitingHost: boolean },
 	) => void;
+	/** A guest asked this host to save the document to its file. */
+	onSaveRequested: () => void;
 };
 
 export class EncryptedRoomSession {
@@ -122,6 +124,11 @@ export class EncryptedRoomSession {
 		});
 	}
 
+	/** Asks the host of this room to save the document to its file. */
+	public async requestHostSave(): Promise<void> {
+		await this.transport?.requestHostSave();
+	}
+
 	/**
 	 * `paplico.importDocument` for a device that may be hosting this room. The
 	 * room stays open and the devices in it receive the new document.
@@ -166,6 +173,7 @@ export class EncryptedRoomSession {
 					awarenessSendIntervalMs: this.options.awarenessSendIntervalMs,
 					user: this.options.getUser(),
 					onHostSwitching: this.isHost ? undefined : this.rejoinSwitchedRoom,
+					onSaveRequested: this.options.onSaveRequested,
 				}),
 			{ document: keepDocument ? "keepForRemote" : "fromRemote" },
 		);

@@ -5,23 +5,13 @@ import {
 } from "@paplico/core/document";
 import { isGroup } from "@paplico/core/schema";
 import type React from "react";
-import { toastManager } from "@/components/Toast";
 import { confirmCloseDocument } from "@/dialogs/CloseDocumentDialog";
 import { LicensesDialog } from "@/dialogs/LicensesDialog";
-import { SaveOptionsDialog } from "@/dialogs/SaveOptionsDialog";
 import { openableDocumentExtensions } from "@/feats/documentImport";
-import { type FileHandle, FileSystem, nativePathOf } from "@/infra/filesystem";
+import { useDocumentSave } from "@/hooks/useDocumentSave";
+import { FileSystem } from "@/infra/filesystem";
 import { useTranslation } from "@/locales";
-import {
-	DEFAULT_SAVE_OPTIONS,
-	type DocumentSaveOptions,
-	documentSessionState,
-	exportDocumentCopy,
-	openDocumentFile,
-	overwriteDocumentFile,
-	rememberSaveOptions,
-	setDocumentFileHandle,
-} from "@/stores/documentSessionStore";
+import { openDocumentFile } from "@/stores/documentSessionStore";
 import {
 	setGuidesLocked,
 	setPixelPreviewEnabled,
@@ -31,7 +21,7 @@ import {
 import { codeFromError, reportError } from "@/utils/errorReporting";
 import { useEventCallback } from "@/utils/hooks";
 
-type MenuActions = {
+type MenuActions = ReturnType<typeof useDocumentSave> & {
 	handleUndo: () => void;
 	handleRedo: () => void;
 	handleCopy: () => void;
@@ -43,8 +33,6 @@ type MenuActions = {
 	handleGroup: () => void;
 	handleUngroup: () => void;
 	handleImport: () => Promise<void>;
-	handleSaveCopy: () => Promise<void>;
-	handleSave: () => Promise<void>;
 	handleLoadImageToDocument: () => Promise<void>;
 	handleOpenExportDialog: () => void;
 	handleOpenDocumentSettingsDialog: () => void;
@@ -67,6 +55,7 @@ export function useMenuActions(
 	},
 ): MenuActions {
 	const t = useTranslation();
+	const documentSave = useDocumentSave(paplicoRef);
 
 	const handleUndo = useEventCallback(() => {
 		paplicoRef.current?.commands.undo();
@@ -126,83 +115,6 @@ export function useMenuActions(
 		const element = p.uiState.document.objects[selectedIds[0]];
 		if (element && isGroup(element)) {
 			p.commands.ungroupElements(element.id);
-		}
-	});
-
-	/**
-	 * Saves the document to a file the user picks. Only a save that is not a
-	 * copy makes that file, and the options chosen for it, the document's own.
-	 */
-	const saveToPickedFile = useEventCallback(async (asCopy: boolean) => {
-		try {
-			const p = paplicoRef.current;
-			if (!p) return;
-
-			const target = await pickSaveTarget(!asCopy);
-			if (!target) return;
-
-			const { handle, saveOptions, filename } = target;
-			if (!handle) {
-				await FileSystem.exportFile(
-					await exportDocumentCopy(p, saveOptions, null),
-					filename,
-				);
-				if (!asCopy) rememberSaveOptions(saveOptions);
-				return;
-			}
-
-			if (asCopy) {
-				await FileSystem.overwrite(
-					handle,
-					await exportDocumentCopy(p, saveOptions, nativePathOf(handle)),
-				);
-			} else {
-				await overwriteDocumentFile(p, handle, saveOptions);
-				setDocumentFileHandle(handle, saveOptions);
-			}
-			toastManager.add({
-				title: t("menubar.documentSaved", { name: handle.file.name }),
-				type: "success",
-			});
-		} catch (cause) {
-			reportError({
-				code: "SAVE_FAILED",
-				cause,
-				action: {
-					labelKey: "errors.retryAction",
-					onClick: () => saveToPickedFile(asCopy),
-				},
-			});
-		}
-	});
-
-	const handleSaveCopy = useEventCallback(() => saveToPickedFile(true));
-
-	const handleSave = useEventCallback(async () => {
-		const p = paplicoRef.current;
-		if (!p) return;
-
-		const handle = documentSessionState.fileHandle;
-		if (!handle) {
-			await saveToPickedFile(false);
-			return;
-		}
-
-		const toastId = toastManager.add({
-			title: t("menubar.savingDocument"),
-			type: "loading",
-		});
-
-		try {
-			await overwriteDocumentFile(p, handle);
-			toastManager.update(toastId, {
-				title: t("menubar.documentSaved", { name: handle.file.name }),
-				type: "success",
-			});
-		} catch (error) {
-			toastManager.close(toastId);
-			reportError({ code: "SAVE_FAILED", cause: error });
-			await saveToPickedFile(false);
 		}
 	});
 
@@ -353,6 +265,7 @@ export function useMenuActions(
 	});
 
 	return {
+		...documentSave,
 		handleUndo,
 		handleRedo,
 		handleCopy,
@@ -364,8 +277,6 @@ export function useMenuActions(
 		handleGroup,
 		handleUngroup,
 		handleImport,
-		handleSaveCopy,
-		handleSave,
 		handleLoadImageToDocument,
 		handleOpenExportDialog,
 		handleOpenDocumentSettingsDialog,
@@ -378,39 +289,4 @@ export function useMenuActions(
 		handleCopyLastStroke,
 		handleSendLastStroke,
 	};
-}
-
-/**
- * Lets the user pick where the document goes and what the file holds.
- * `handle` is `null` where the platform only hands files over as a
- * download, under `filename`. There, `reuseSaveOptions` downloads with the
- * options the document already has instead of asking again. `null` means
- * the user called it off.
- */
-async function pickSaveTarget(reuseSaveOptions: boolean): Promise<{
-	handle: FileHandle | null;
-	saveOptions: DocumentSaveOptions;
-	filename: string;
-} | null> {
-	const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const filename = `paplico-${timestamp}.papf`;
-
-	if (!FileSystem.canRequestSaveFile()) {
-		const known = reuseSaveOptions ? documentSessionState.saveOptions : null;
-		const saveOptions = known ?? (await askSaveOptions());
-		return saveOptions && { handle: null, saveOptions, filename };
-	}
-
-	const handle = await FileSystem.requestSaveFile(filename);
-	if (!handle) return null;
-
-	const saveOptions = await askSaveOptions();
-	return saveOptions && { handle, saveOptions, filename };
-}
-
-/** Asks for save options, starting from the ones the document has. */
-function askSaveOptions(): Promise<DocumentSaveOptions | null> {
-	return SaveOptionsDialog.call({
-		saveOptions: documentSessionState.saveOptions ?? DEFAULT_SAVE_OPTIONS,
-	});
 }

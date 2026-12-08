@@ -74,6 +74,7 @@ import { useCanvasObstacle } from "@/hooks/useCanvasObstacle";
 import { getEncryptedRoomCredentials, useCollab } from "@/hooks/useCollab";
 import { useDeviceLobbyHost } from "@/hooks/useDeviceLobby";
 import { useCurrentDocumentName } from "@/hooks/useDocumentQueries";
+import { useDocumentSave } from "@/hooks/useDocumentSave";
 import { useLayoutMode } from "@/hooks/useLayoutMode";
 import { useLinkedFileWatcher } from "@/hooks/useLinkedFileWatcher";
 import { useMenuActions } from "@/hooks/useMenuActions";
@@ -200,7 +201,25 @@ export default function Page() {
 		onSaveStart: handleAutoSaveStart,
 	});
 
-	const collab = useCollab(paplicoRef);
+	// A guest's save reaches this host as a message, not a click, so it only
+	// overwrites the file already open here: asking where to save, or starting
+	// a download, is not for another device to set off. Requests that arrive
+	// while one is saving are dropped, or the saves would write the same file
+	// at once.
+	const documentSave = useDocumentSave(paplicoRef);
+	const hostSaveRunningRef = useRef(false);
+	const handleHostSaveRequested = useEventCallback(async () => {
+		if (hostSaveRunningRef.current) return;
+		hostSaveRunningRef.current = true;
+		try {
+			await documentSave.handleSaveToOpenFile();
+		} finally {
+			hostSaveRunningRef.current = false;
+		}
+	});
+	const collab = useCollab(paplicoRef, {
+		onHostSaveRequested: handleHostSaveRequested,
+	});
 	useDeviceLobbyHost(collab.inviteUrl);
 
 	// A signed-in device always hosts an encrypted room for the open document,
@@ -826,12 +845,12 @@ export default function Page() {
 		setIsSplitView((prev) => !prev);
 	});
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: menuActions.handleSave is stable (useEventCallback)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: documentSave.handleSave is stable (useEventCallback)
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if ((e.metaKey || e.ctrlKey) && e.key === "s") {
 				e.preventDefault();
-				void menuActions.handleSave();
+				void documentSave.handleSave();
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);

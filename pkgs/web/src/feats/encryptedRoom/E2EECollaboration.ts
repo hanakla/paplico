@@ -42,6 +42,8 @@ export type E2EECollaborationConfig = CollaborationConfig & {
 	 * document. What this peer holds is the old one, so it has to rejoin.
 	 */
 	onHostSwitching?: () => void;
+	/** A guest asked the host to save the document to its file. */
+	onSaveRequested?: () => void;
 	/**
 	 * For a host whose document is not ready to hand out when it connects.
 	 * Requests for the document go unanswered until `beginServing` is called.
@@ -73,6 +75,8 @@ const RelayMessage = {
 	HostArrived: 7,
 	/** The host's next update is the whole document, answering a request. */
 	StateFollows: 8,
+	/** A guest asking the host to save the document to its file. */
+	SaveRequest: 9,
 } as const;
 
 /**
@@ -106,6 +110,7 @@ export class E2EECollaboration extends CollaborationBase {
 	private hostConnectionId: string | null = null;
 	private readonly awaitingHost: boolean;
 	private readonly onHostSwitching: (() => void) | undefined;
+	private readonly onSaveRequested: (() => void) | undefined;
 	/** The host said it is switching documents, so its leaving ends nothing. */
 	private hostSwitching = false;
 	/** The host said the whole document is on its way. */
@@ -137,6 +142,7 @@ export class E2EECollaboration extends CollaborationBase {
 		this.roomKey = config.roomKey;
 		this.awaitingHost = config.awaitingHost ?? false;
 		this.onHostSwitching = config.onHostSwitching;
+		this.onSaveRequested = config.onSaveRequested;
 		this.serving = !config.deferServing;
 		this.awarenessSendIntervalMs = config.awarenessSendIntervalMs;
 
@@ -218,6 +224,16 @@ export class E2EECollaboration extends CollaborationBase {
 	public beginServing(): void {
 		this.serving = true;
 		void this.sendEncrypted(RelayMessage.HostArrived, new Uint8Array(0));
+	}
+
+	// --- Guest actions ---
+
+	/**
+	 * Asks the host to save the document to its file. The document a guest
+	 * holds came from the host, and the file it was opened from is there.
+	 */
+	public requestHostSave(): Promise<void> {
+		return this.sendEncrypted(RelayMessage.SaveRequest, new Uint8Array(0));
 	}
 
 	// --- Lifecycle ---
@@ -450,6 +466,10 @@ export class E2EECollaboration extends CollaborationBase {
 				if (!this.isOwner && !this.synced && !this.stateFollows) {
 					this.requestState(SYNC_TIMEOUT_MS);
 				}
+				break;
+
+			case RelayMessage.SaveRequest:
+				if (this.isOwner) this.onSaveRequested?.();
 				break;
 
 			case RelayMessage.Kick:

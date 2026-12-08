@@ -486,6 +486,30 @@ describe("E2EECollaboration", () => {
 			expect(onBystanderKicked).not.toHaveBeenCalled();
 		});
 	});
+
+	describe("saving on the host", () => {
+		it("should ask only the host to save when a guest saves", async () => {
+			const onHostSaveRequested = vi.fn();
+			const onGuestSaveRequested = vi.fn();
+			createPeer(relay, roomKey, {
+				isOwner: true,
+				onSaveRequested: onHostSaveRequested,
+			});
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			createPeer(relay, roomKey, {
+				isOwner: false,
+				onSaveRequested: onGuestSaveRequested,
+			});
+			await relay.settle();
+
+			await guest.collab.requestHostSave();
+
+			await vi.waitFor(() => {
+				expect(onHostSaveRequested).toHaveBeenCalledTimes(1);
+			});
+			expect(onGuestSaveRequested).not.toHaveBeenCalled();
+		});
+	});
 });
 
 type Peer = {

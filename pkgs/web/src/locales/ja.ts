@@ -12,6 +12,8 @@ export const ja = {
 		newWindow: "新しいウィンドウ",
 		openDocument: "ドキュメントを開く",
 		saveToFile: "ファイルに保存",
+		saveToFileOnHost: "ホストでファイルを保存",
+		hostSaveRequested: "ホストに保存を依頼しました",
 		saveCopyAs: "別名で複製を保存…",
 		downloadFile: "ファイルをダウンロード",
 		savingDocument: "保存中…",

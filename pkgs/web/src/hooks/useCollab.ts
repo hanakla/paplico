@@ -82,6 +82,24 @@ export function getEncryptedRoomCredentials(): {
 }
 
 /**
+ * Whether this device is a guest of an encrypted room. A guest's saves go to
+ * the host, where the file the document came from is.
+ */
+export function isEncryptedRoomGuest(): boolean {
+	return isGuestOfEncryptedRoom(collabState);
+}
+
+/** `isEncryptedRoomGuest` for a component that shows it. */
+export function useIsEncryptedRoomGuest(): boolean {
+	return isGuestOfEncryptedRoom(useSnapshot(collabState));
+}
+
+/** Asks the host of the encrypted room this device is in to save to its file. */
+export async function requestHostSave(): Promise<void> {
+	await encryptedRoomSession?.requestHostSave();
+}
+
+/**
  * How long the loading dialog may wait for a joined document to be drawn. A
  * window that draws no frames, as a hidden one does, would otherwise keep it
  * up for good.
@@ -100,7 +118,15 @@ const collabState = proxy<CollabState>({
 	isSyncing: false,
 });
 
-export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
+export function useCollab(
+	paplicoRef: React.RefObject<Paplico | null>,
+	{
+		onHostSaveRequested,
+	}: {
+		/** A guest in the encrypted room this device hosts asked it to save. */
+		onHostSaveRequested: () => void;
+	},
+) {
 	const snap = useSnapshot(collabState);
 	const session = useUserSession();
 	const t = useTranslation();
@@ -362,6 +388,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 				// The host's new document still has to arrive.
 				if (awaitingHost) collabState.isSyncing = true;
 			},
+			onSaveRequested: onHostSaveRequested,
 		}),
 	);
 
@@ -642,4 +669,10 @@ function createCollaboration(
 /** The local-mode y-websocket endpoint, served by the web app's own server. */
 function collaborationWsUrl(): string {
 	return `wss://${new URL(webOrigin()).host}/api/collaboration`;
+}
+
+function isGuestOfEncryptedRoom(
+	state: Pick<CollabState, "isEncryptedRoom" | "isRoomOwner">,
+): boolean {
+	return state.isEncryptedRoom && !state.isRoomOwner;
 }

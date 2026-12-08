@@ -46,6 +46,7 @@ import { Menu } from "@/components/Menu";
 import { Menubar } from "@/components/Menubar";
 import { Popover } from "@/components/Popover";
 import { useCanvasObstacle } from "@/hooks/useCanvasObstacle";
+import { useIsEncryptedRoomGuest } from "@/hooks/useCollab";
 import { useCurrentCanvasTargetResolver } from "@/hooks/useCurrentCanvasTarget";
 import { useCurrentDocumentName } from "@/hooks/useDocumentQueries";
 import { useLayoutMode } from "@/hooks/useLayoutMode";
@@ -118,6 +119,7 @@ export function DesktopMenuBar({
 	const layoutMode = useLayoutMode();
 	const menuBarObstacleRef = useCanvasObstacle("menubar");
 	const t = useTranslation();
+	const isEncryptedRoomGuest = useIsEncryptedRoomGuest();
 	const { getCurrentCanvasTarget } = useCurrentCanvasTargetResolver();
 
 	// Subscribe to uiState so canUndo/canRedo/selectedElementIds drive
@@ -321,7 +323,9 @@ export function DesktopMenuBar({
 					</Menubar.Item>
 					<Menubar.Item onClick={handleSave} shortcut="⌘S">
 						<Save size={16} />
-						{t("menubar.saveToFile")}
+						{isEncryptedRoomGuest
+							? t("menubar.saveToFileOnHost")
+							: t("menubar.saveToFile")}
 					</Menubar.Item>
 					<Menubar.Item onClick={handleSaveCopy} shortcut="⇧⌘S">
 						<FileDown size={16} />

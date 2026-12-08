@@ -12,6 +12,8 @@ export const en = {
 		newWindow: "New Window",
 		openDocument: "Open Document",
 		saveToFile: "Save",
+		saveToFileOnHost: "Save on Host",
+		hostSaveRequested: "Asked the host to save",
 		saveCopyAs: "Save a Copy…",
 		downloadFile: "Download",
 		savingDocument: "Saving…",

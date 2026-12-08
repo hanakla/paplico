@@ -163,6 +163,7 @@ function options(
 		awarenessSendIntervalMs: 300,
 		getUser: () => ({ name: "Tester" }),
 		onAttach: () => {},
+		onSaveRequested: () => {},
 		...overrides,
 	};
 }

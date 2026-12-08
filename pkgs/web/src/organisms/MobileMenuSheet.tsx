@@ -39,6 +39,7 @@ import {
 import { memo, type ReactNode, useEffect, useRef } from "react";
 import { useSnapshot } from "valtio";
 import { Accordion } from "@/components/Accordion";
+import { useIsEncryptedRoomGuest } from "@/hooks/useCollab";
 import { useCurrentCanvasTargetResolver } from "@/hooks/useCurrentCanvasTarget";
 import { useMenuActions } from "@/hooks/useMenuActions";
 import { useTranslation } from "@/locales";
@@ -103,6 +104,7 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 	onClose,
 }: MobileMenuProps & { onClose: () => void }) {
 	const t = useTranslation();
+	const isEncryptedRoomGuest = useIsEncryptedRoomGuest();
 	const { getCurrentCanvasTarget } = useCurrentCanvasTargetResolver();
 	const uiState = useSnapshot(paplico.uiState);
 	const appUiState = useUIState();
@@ -255,7 +257,9 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 				</MenuItem>
 				<MenuItem onClick={item(handleSave)}>
 					<Save size={16} />
-					{t("menubar.saveToFile")}
+					{isEncryptedRoomGuest
+						? t("menubar.saveToFileOnHost")
+						: t("menubar.saveToFile")}
 				</MenuItem>
 				<MenuItem onClick={item(handleSaveCopy)}>
 					<FileDown size={16} />
