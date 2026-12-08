@@ -13,6 +13,8 @@
 
 - **Breaking API changes**
   - `PartyKitCollaboration` is renamed `PartyServerCollaboration`.
+- **Tools**
+  - A Shift marquee or lasso in the select tool deselects the covered elements that were already selected instead of keeping them.
 
 ### Fixed
 

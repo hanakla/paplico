@@ -162,6 +162,8 @@ type DragState =
 	| {
 			mode: "lasso";
 			path: Array<{ x: number; y: number }>;
+			/** The selection when the lasso started, which Shift toggles the hits against */
+			baseSelectedIds: string[];
 	  }
 	| {
 			mode: "extrude-rotate";
@@ -940,6 +942,7 @@ export class SelectTool implements Tool {
 						{ x: this.dragState.dragStartX, y: this.dragState.dragStartY },
 						{ x: worldX, y: worldY },
 					],
+					baseSelectedIds: [...this.context.getSelectedElementIds()],
 				};
 				this.updateMarqueeOverlay({
 					startX: 0,
@@ -1457,16 +1460,10 @@ export class SelectTool implements Tool {
 		);
 
 		if (elementsInRect.length > 0) {
-			const newIds = elementsInRect.map((el) => el.id);
-			if (this.shiftKey) {
-				const existing = this.context.getSelectedElementIds();
-				this.context.selectionSelectMultiple([
-					...new Set([...existing, ...newIds]),
-				]);
-			} else {
-				this.context.selectionSelectMultiple(newIds);
-			}
-
+			this.selectRegionHits(
+				elementsInRect.map((el) => el.id),
+				this.context.getSelectedElementIds(),
+			);
 			this.refreshUI();
 		}
 	}
@@ -1531,18 +1528,7 @@ export class SelectTool implements Tool {
 			}
 		}
 
-		if (hits.length > 0) {
-			if (this.shiftKey) {
-				const existing = this.context.getSelectedElementIds();
-				this.context.selectionSelectMultiple([
-					...new Set([...existing, ...hits]),
-				]);
-			} else {
-				this.context.selectionSelectMultiple(hits);
-			}
-		} else if (!this.shiftKey) {
-			this.context.selectionClear();
-		}
+		this.selectRegionHits(hits, state.baseSelectedIds);
 	}
 
 	private finalizeLassoDrag(
@@ -1574,17 +1560,28 @@ export class SelectTool implements Tool {
 		}
 
 		if (hits.length > 0) {
-			const newIds = hits;
-			if (this.shiftKey) {
-				const existing = this.context.getSelectedElementIds();
-				this.context.selectionSelectMultiple([
-					...new Set([...existing, ...newIds]),
-				]);
-			} else {
-				this.context.selectionSelectMultiple(newIds);
-			}
+			this.selectRegionHits(hits, state.baseSelectedIds);
 			this.refreshUI();
 		}
+	}
+
+	/**
+	 * Select the elements a marquee or lasso covers. With Shift, each hit
+	 * flips its state in `baseSelectedIds`: unselected hits join and
+	 * selected hits leave, like a Shift+click on each.
+	 */
+	private selectRegionHits(hits: string[], baseSelectedIds: string[]): void {
+		const ids = this.shiftKey
+			? [
+					...baseSelectedIds.filter((id) => !hits.includes(id)),
+					...hits.filter((id) => !baseSelectedIds.includes(id)),
+				]
+			: hits;
+		if (ids.length === 0) {
+			this.context.selectionClear();
+			return;
+		}
+		this.context.selectionSelectMultiple(ids);
 	}
 
 	public saveInterruptibleState(): unknown {

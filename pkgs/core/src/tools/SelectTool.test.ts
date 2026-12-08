@@ -2477,6 +2477,59 @@ describe("SelectTool guides", () => {
 	});
 });
 
+describe("SelectTool Shift region selection", () => {
+	it("should drop already-selected elements and add the others on a Shift marquee", () => {
+		const { context, tool, selection } = setupRegionScene("rectangle", [
+			"a",
+			"b",
+		]);
+
+		drag(tool, [300, 200], [500, 400], { shiftKey: true });
+
+		expect(selection()).toEqual(["a", "c"]);
+		expect(context.selectionClear).not.toHaveBeenCalled();
+	});
+
+	it("should replace the selection on a marquee without Shift", () => {
+		const { tool, selection } = setupRegionScene("rectangle", ["a"]);
+
+		drag(tool, [300, 200], [500, 400]);
+
+		expect(selection()).toEqual(["b", "c"]);
+	});
+
+	it("should clear the selection when a Shift marquee covers only selected elements", () => {
+		const { context, tool, selection } = setupRegionScene(
+			"rectangle",
+			["b", "c"],
+			["b", "c"],
+		);
+
+		drag(tool, [300, 200], [500, 400], { shiftKey: true });
+
+		expect(selection()).toEqual([]);
+		expect(context.selectionClear).toHaveBeenCalled();
+	});
+
+	it("should toggle against the selection from before the drag on a Shift lasso", () => {
+		const { tool, selection } = setupRegionScene("lasso", ["a", "b"]);
+
+		lassoDrag(
+			tool,
+			[
+				[300, 200],
+				[500, 200],
+				[500, 400],
+				[300, 400],
+				[310, 210],
+			],
+			{ shiftKey: true },
+		);
+
+		expect(selection()).toEqual(["a", "c"]);
+	});
+});
+
 /**
  * A selected 200×200 path centered on the origin whose resize edges snap to
  * the given world lines: `x` is a vertical line, `y` a horizontal one.
@@ -2530,6 +2583,79 @@ function drag(
 	);
 	tool.onPointerUp(
 		ev(...to, modifiers),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
+}
+
+/**
+ * A select tool whose marquee and lasso cover the elements `covered`
+ * (b and c by default), starting from the selection `selected`. The
+ * returned `selection` reads the selection the tool left behind.
+ */
+function setupRegionScene(
+	mode: "lasso" | "rectangle",
+	selected: string[],
+	covered = ["b", "c"],
+) {
+	const layer: Layer = {
+		id: "layer-1",
+		name: "Layer 1",
+		visible: true,
+		locked: false,
+		opacity: 1,
+		blendMode: "normal",
+		elementIds: ["a", "b", "c"],
+	};
+	let current = [...selected];
+	const context = createMockToolContext({
+		getCurrentLayer: () => layer,
+		getSelectedElementIds: () => current,
+		selectionSelectMultiple: vi.fn((ids: string[]) => {
+			current = [...ids];
+		}),
+		selectionClear: vi.fn(() => {
+			current = [];
+		}),
+		findElementsInRect: () => covered.map(mockPath),
+		getBounds: () =>
+			brandWorldBBox({
+				minX: -10,
+				minY: -10,
+				maxX: 10,
+				maxY: 10,
+				width: 20,
+				height: 20,
+			}),
+		selectGetSelectionMode: () => mode,
+	});
+	return { context, tool: new SelectTool(context), selection: () => current };
+}
+
+/** Press at the first point, move through the rest, release at the last. */
+function lassoDrag(
+	tool: SelectTool,
+	points: Array<[number, number]>,
+	modifiers: { shiftKey?: boolean } = {},
+) {
+	const [first, ...rest] = points;
+	tool.onPointerDown(
+		ev(...first, modifiers),
+		testViewport,
+		testCanvasWidth,
+		testCanvasHeight,
+	);
+	for (const point of rest) {
+		tool.onPointerMove(
+			ev(...point, modifiers),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+	}
+	tool.onPointerUp(
+		ev(...(rest.at(-1) ?? first), modifiers),
 		testViewport,
 		testCanvasWidth,
 		testCanvasHeight,
