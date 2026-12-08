@@ -17,21 +17,15 @@ export interface StrokeTessellateInput {
 	distanceStart?: number;
 	/** Path.distanceEnd */
 	distanceEnd?: number;
+	/** Request per-vertex gradient params (t, u) in `vertexParams`. */
+	emitArcParams?: boolean;
 	/**
-	 * Request per-vertex gradient params (t, u). Maps this polyline's local arc
-	 * length into the whole stroke's range: dash sub-polylines pass their start
-	 * offset and the undashed polyline's total; undashed strokes pass 0 and
-	 * their own total.
+	 * Where this polyline sits on the whole path: the arc length before its
+	 * start and the path's total. A path is cut into several polylines by its
+	 * subpaths and dashes, yet `strokeWidths`, `strokeErasure` and the gradient
+	 * t run once over all of them. Defaults to the polyline alone.
 	 */
-	arcParams?: { arcOffset: number; totalArcLength: number };
-	/**
-	 * Where this polyline sits on the whole path that `strokeWidths` and
-	 * `strokeErasure` span: the arc length before its start and the path's
-	 * total. A path is cut into several polylines by its subpaths and dashes,
-	 * yet its profile is stretched once over all of them. Defaults to the
-	 * polyline alone.
-	 */
-	profileArc?: { arcOffset: number; totalArcLength: number };
+	pathArc?: { arcOffset: number; totalArcLength: number };
 	/**
 	 * Viewport zoom that sizes round join/cap arc subdivision to a
 	 * device-space error budget. Defaults to 1 (world units = screen px).
@@ -66,7 +60,7 @@ interface StrokeTessellateResult {
 	 * Per-vertex gradient params [t, u, ...] (2 floats per vertex), aligned
 	 * with `vertices`. t = whole-stroke arc ratio (remapped by
 	 * distanceStart/distanceEnd), u = cross-stroke position 0..1. Join/cap vertices
-	 * carry their sample's t. Empty unless `arcParams` was requested.
+	 * carry their sample's t. Empty unless `emitArcParams` was set.
 	 */
 	vertexParams: number[];
 }
@@ -87,8 +81,8 @@ export function tessellateStroke(
 		strokeErasure,
 		distanceStart = 0,
 		distanceEnd = 0,
-		arcParams,
-		profileArc,
+		emitArcParams = false,
+		pathArc,
 		zoom = 1,
 		alignShift = 0,
 		dotDirection,
@@ -112,7 +106,7 @@ export function tessellateStroke(
 	// Arc-length parameterization (matches StampGenerator's pathT = cumulativeDist / totalLength)
 	let arcLengths: Float64Array | null = null;
 	let totalArcLength = 0;
-	if (hasSideProfile || arcParams) {
+	if (hasSideProfile || emitArcParams) {
 		arcLengths = new Float64Array(pointCount);
 		for (let i = 1; i < pointCount; i++) {
 			const dx = points[i * 2] - points[(i - 1) * 2];
@@ -121,6 +115,7 @@ export function tessellateStroke(
 		}
 		totalArcLength = arcLengths[pointCount - 1];
 	}
+	const arc = pathArc ?? { arcOffset: 0, totalArcLength };
 
 	const samples = buildStrokeSamples(
 		points,
@@ -129,7 +124,7 @@ export function tessellateStroke(
 		strokeErasure ?? [],
 		arcLengths,
 		totalArcLength,
-		profileArc ?? { arcOffset: 0, totalArcLength },
+		arc,
 	);
 	const visibleSubpaths = splitVisibleSubpaths(samples, isClosed);
 	const result: StrokeTessellateResult = {
@@ -139,14 +134,11 @@ export function tessellateStroke(
 	};
 
 	// Maps a sample's local arc ratio into the whole stroke's t range.
-	const globalArcTotal = arcParams
-		? arcParams.totalArcLength || totalArcLength || 1
-		: 1;
+	const globalArcTotal = arc.totalArcLength || 1;
 	const span = strokeSpan(distanceStart, globalArcTotal, distanceEnd);
 	const toGlobalT = (localT: number): number =>
 		span.start +
-		((span.end - span.start) *
-			((arcParams?.arcOffset ?? 0) + localT * totalArcLength)) /
+		((span.end - span.start) * (arc.arcOffset + localT * totalArcLength)) /
 			globalArcTotal;
 
 	for (const subpath of visibleSubpaths) {
@@ -157,7 +149,7 @@ export function tessellateStroke(
 			lineJoin,
 			miterLimit,
 			zoom,
-			arcParams
+			emitArcParams
 				? subpath.samples.map(({ pathT }) => toGlobalT(pathT))
 				: undefined,
 			dotDirection,
@@ -203,14 +195,14 @@ function buildStrokeSamples(
 	strokeErasure: StrokeWidthPoint[],
 	arcLengths: Float64Array | null,
 	totalArcLength: number,
-	profileArc: { arcOffset: number; totalArcLength: number },
+	pathArc: { arcOffset: number; totalArcLength: number },
 ): StrokeSample[] {
 	const hasProfile =
 		(strokeWidths.length > 0 || strokeErasure.length > 0) &&
-		profileArc.totalArcLength > 0;
+		pathArc.totalArcLength > 0;
 	// The whole-path t the profile is read at, from a local arc ratio.
 	const profileT = (pathT: number): number =>
-		(profileArc.arcOffset + pathT * totalArcLength) / profileArc.totalArcLength;
+		(pathArc.arcOffset + pathT * totalArcLength) / pathArc.totalArcLength;
 
 	if (!hasProfile || !arcLengths || totalArcLength <= 0) {
 		// A zero-length polyline still takes the profile at its place.
@@ -240,8 +232,7 @@ function buildStrokeSamples(
 				1,
 				Math.max(
 					0,
-					(t * profileArc.totalArcLength - profileArc.arcOffset) /
-						totalArcLength,
+					(t * pathArc.totalArcLength - pathArc.arcOffset) / totalArcLength,
 				),
 			),
 		),

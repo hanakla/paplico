@@ -986,7 +986,8 @@ describe("tessellateStroke zero-length dash", () => {
 				pressures: [1, 1],
 				lineCap: "round",
 				dotDirection: [1, 0],
-				arcParams: { arcOffset: 30, totalArcLength: 100 },
+				emitArcParams: true,
+				pathArc: { arcOffset: 30, totalArcLength: 100 },
 			}),
 		);
 
@@ -1012,7 +1013,7 @@ describe("applyDashPattern arc offsets", () => {
 });
 
 describe("tessellateStroke gradient params", () => {
-	it("should not emit params when arcParams is absent", () => {
+	it("should not emit params unless emitArcParams is set", () => {
 		const result = tessellateStroke(
 			makeInput({ points: [0, 0, 100, 0], pressures: [1, 1] }),
 		);
@@ -1020,12 +1021,13 @@ describe("tessellateStroke gradient params", () => {
 		expect(result.vertexParams).toEqual([]);
 	});
 
-	it("should emit one (t, u) pair per vertex when arcParams is requested", () => {
+	it("should emit one (t, u) pair per vertex when emitArcParams is set", () => {
 		const result = tessellateStroke(
 			makeInput({
 				points: [0, 0, 100, 0],
 				pressures: [1, 1],
-				arcParams: { arcOffset: 0, totalArcLength: 100 },
+				emitArcParams: true,
+				pathArc: { arcOffset: 0, totalArcLength: 100 },
 			}),
 		);
 
@@ -1038,7 +1040,8 @@ describe("tessellateStroke gradient params", () => {
 			makeInput({
 				points: [0, 0, 100, 0],
 				pressures: [1, 1],
-				arcParams: { arcOffset: 0, totalArcLength: 100 },
+				emitArcParams: true,
+				pathArc: { arcOffset: 0, totalArcLength: 100 },
 			}),
 		);
 
@@ -1058,7 +1061,8 @@ describe("tessellateStroke gradient params", () => {
 			makeInput({
 				points: second.points,
 				pressures: second.pressures,
-				arcParams: { arcOffset: second.arcOffset, totalArcLength: 100 },
+				emitArcParams: true,
+				pathArc: { arcOffset: second.arcOffset, totalArcLength: 100 },
 			}),
 		);
 
@@ -1077,7 +1081,8 @@ describe("tessellateStroke gradient params", () => {
 				pressures: [1, 1],
 				distanceStart: 50,
 				distanceEnd: 50,
-				arcParams: { arcOffset: 0, totalArcLength: 100 },
+				emitArcParams: true,
+				pathArc: { arcOffset: 0, totalArcLength: 100 },
 			}),
 		);
 

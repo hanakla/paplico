@@ -202,7 +202,8 @@ export function tessellateGeometricStroke(
 			},
 		];
 	});
-	// strokeWidths and strokeErasure span the whole path, across subpaths.
+	// strokeWidths, strokeErasure and the gradient t span the whole path,
+	// across subpaths.
 	const pathArcTotal = flattened.reduce(
 		(total, { arcLength }) => total + arcLength,
 		0,
@@ -253,10 +254,8 @@ export function tessellateGeometricStroke(
 				distanceEnd: shape.distanceEnd,
 				alignShift,
 				dotDirection: direction,
-				arcParams: wantArcParams
-					? { arcOffset, totalArcLength: arcLength }
-					: undefined,
-				profileArc: {
+				emitArcParams: wantArcParams,
+				pathArc: {
 					arcOffset: pathArcOffset + arcOffset,
 					totalArcLength: pathArcTotal,
 				},

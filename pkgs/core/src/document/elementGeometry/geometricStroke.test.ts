@@ -89,6 +89,30 @@ describe("tessellateGeometricStroke with zero-length dashes", () => {
 	});
 });
 
+describe("tessellateGeometricStroke gradient t", () => {
+	it("should count t over every subpath of the path", () => {
+		// Two 10-unit subpaths: the first spans t 0..0.5, the second 0.5..1.
+		const { triangles, params } = tessellateGeometricStroke(
+			[
+				lineSeg({ x: 10, y: 0 }, { start: { x: 0, y: 0 } }),
+				lineSeg({ x: 30, y: 0 }, { start: { x: 20, y: 0 }, isMoved: true }),
+			],
+			profiled(),
+			0,
+			true,
+		);
+
+		const tsAt = (fromX: number, toX: number) =>
+			params.filter(
+				(_, i) => i % 2 === 0 && triangles[i] >= fromX && triangles[i] <= toX,
+			);
+		expect(Math.min(...tsAt(0, 10))).toBeCloseTo(0);
+		expect(Math.max(...tsAt(0, 10))).toBeCloseTo(0.5);
+		expect(Math.min(...tsAt(20, 30))).toBeCloseTo(0.5);
+		expect(Math.max(...tsAt(20, 30))).toBeCloseTo(1);
+	});
+});
+
 describe("tessellateGeometricStroke with a width profile", () => {
 	it.each([
 		false,
@@ -153,8 +177,8 @@ const PEAK_AT_QUARTER: StrokeWidthPoint[] = [
 	{ t: 1, side1: 0.2, side2: 0.2 },
 ];
 
-/** A 4-unit-wide butt-capped stroke resized by `strokeWidths`. */
-function profiled(strokeWidths: StrokeWidthPoint[]): GeometricStrokeShape {
+/** A 4-unit-wide butt-capped stroke, resized by `strokeWidths` when given. */
+function profiled(strokeWidths?: StrokeWidthPoint[]): GeometricStrokeShape {
 	return {
 		width: 4,
 		sizeByPressure: 0,
