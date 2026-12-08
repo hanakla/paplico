@@ -266,6 +266,10 @@ export class PaplicoTools {
 	public setSelectSelectionMode(mode: "lasso" | "rectangle"): void {
 		this.store.selectSelectionMode = mode;
 	}
+
+	public setSelectCurrentLayerOnly(enabled: boolean): void {
+		this.store.selectCurrentLayerOnly = enabled;
+	}
 }
 
 function fillColorToStrokeColor(fill: FillColor | null): StrokeColor | null {

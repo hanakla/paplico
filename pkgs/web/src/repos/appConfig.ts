@@ -21,6 +21,7 @@ export interface PersistedConfig {
 	touchDrawOffsetEnabled?: boolean;
 	touchDrawOffsetScale?: number;
 	selectSelectionMode?: string;
+	selectCurrentLayerOnly?: boolean;
 	pathEditSelectionMode?: string;
 	maxZoomScale?: number;
 }
@@ -62,6 +63,7 @@ const configSchema = z.object({
 	touchDrawOffsetEnabled: fallback(z.optional(z.boolean())),
 	touchDrawOffsetScale: fallback(z.optional(z.number())),
 	selectSelectionMode: fallback(z.optional(z.string())),
+	selectCurrentLayerOnly: fallback(z.optional(z.boolean())),
 	pathEditSelectionMode: fallback(z.optional(z.string())),
 	maxZoomScale: fallback(z.optional(z.number())),
 });

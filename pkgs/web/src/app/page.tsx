@@ -574,6 +574,7 @@ export default function Page() {
 				);
 				p.tools.state.selectStrokeAfterDraw = appConfig.selectStrokeAfterDraw;
 				p.tools.state.selectSelectionMode = appConfig.selectSelectionMode;
+				p.tools.setSelectCurrentLayerOnly(appConfig.selectCurrentLayerOnly);
 				p.tools.state.pathEditSelectionMode = appConfig.pathEditSelectionMode;
 				p.tools.setPressureCurve(appConfig.pressureCurvePoints);
 				p.tools.setTouchDrawOffsetScale(resolveTouchDrawOffsetScale());

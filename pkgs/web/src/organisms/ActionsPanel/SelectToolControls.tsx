@@ -1,6 +1,7 @@
 import { BoxSelect, LassoSelect } from "lucide-react";
 import { memo } from "react";
 import { useSnapshot } from "valtio";
+import { Checkbox } from "@/components/Checkbox";
 import { ToggleGroup } from "@/components/ToggleGroup";
 import { usePaplico } from "@/contexts/PaplicoContext";
 import { appConfig } from "@/hooks/useAppConfig";
@@ -20,6 +21,11 @@ export const SelectToolControls = memo(function SelectToolControls() {
 			tools.setSelectSelectionMode(mode);
 			appConfig.selectSelectionMode = mode;
 		}
+	});
+
+	const handleCurrentLayerOnlyChange = useEventCallback((checked: boolean) => {
+		tools.setSelectCurrentLayerOnly(checked);
+		appConfig.selectCurrentLayerOnly = checked;
 	});
 
 	return (
@@ -48,6 +54,16 @@ export const SelectToolControls = memo(function SelectToolControls() {
 					</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			</div>
+			<span className="flex items-center gap-2 text-muted-foreground type-label">
+				<Checkbox
+					id="select-current-layer-only"
+					checked={toolSnap.selectCurrentLayerOnly}
+					onCheckedChange={(v) => handleCurrentLayerOnlyChange(!!v)}
+				/>
+				<label htmlFor="select-current-layer-only" className="cursor-pointer">
+					{t("actionsPanel.selectCurrentLayerOnly")}
+				</label>
+			</span>
 		</div>
 	);
 });

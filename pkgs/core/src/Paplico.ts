@@ -2989,22 +2989,30 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private findInTopmostLayer(
 		find: (layerId: string) => AnyArtObject | null,
 	): AnyArtObject | null {
-		const layers = this.rendererStore.document.layers;
-		for (let i = layers.length - 1; i >= 0; i--) {
-			const layer = layers[i];
-			if (!layer.visible || layer.locked) continue;
+		for (const layer of this.pickableLayersTopmostFirst()) {
 			const element = find(layer.id);
 			if (element) return element;
 		}
 		return null;
 	}
 
-	/** Concatenate `find` over the visible, unlocked layers, topmost first. */
+	/** Concatenate `find` over the pickable layers, topmost first. */
 	private flatMapPickableLayers<T>(find: (layerId: string) => T[]): T[] {
-		return this.rendererStore.document.layers
-			.filter((layer) => layer.visible && !layer.locked)
-			.toReversed()
-			.flatMap((layer) => find(layer.id));
+		return this.pickableLayersTopmostFirst().flatMap((layer) => find(layer.id));
+	}
+
+	/** The layers the tools pick elements from; the select tool may narrow them to the current layer. */
+	private pickableLayersTopmostFirst(): Layer[] {
+		const { document, currentLayerId } = this.rendererStore;
+		if (
+			!(this.tool instanceof SelectTool) ||
+			!this.toolSettings.selectCurrentLayerOnly
+		) {
+			return filterPickableLayersTopmostFirst(document.layers, null);
+		}
+		// With no current layer, "current layer only" leaves nothing to pick.
+		if (currentLayerId == null) return [];
+		return filterPickableLayersTopmostFirst(document.layers, currentLayerId);
 	}
 
 	private createToolContext(): ToolContext {
@@ -3154,23 +3162,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				),
 			findRepeatInstanceAtPoint: (repeatId, x, y, tolerance) =>
 				this.spatialIndex.findRepeatInstanceAtPoint(repeatId, x, y, tolerance),
-			findElementsInRect: (minX, minY, maxX, maxY) => {
-				const layers = this.rendererStore.document.layers;
-				const results: AnyArtObject[] = [];
-				for (let i = layers.length - 1; i >= 0; i--) {
-					const layer = layers[i];
-					if (!layer.visible || layer.locked) continue;
-					const elements = this.spatialIndex.findElementsInRect(
-						layer.id,
-						minX,
-						minY,
-						maxX,
-						maxY,
-					);
-					results.push(...elements);
-				}
-				return results;
-			},
+			findElementsInRect: (minX, minY, maxX, maxY) =>
+				this.flatMapPickableLayers((layerId) =>
+					this.spatialIndex.findElementsInRect(layerId, minX, minY, maxX, maxY),
+				),
 			enterEditingScope: (elementId, instanceIndex) =>
 				this.selection.enterEditingScope(elementId, instanceIndex),
 			exitEditingScopeOneLevel: () => void this.exitEditingScopeOneLevel(),
@@ -3304,10 +3299,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				} satisfies Path);
 			},
 			findPathAtPoint: (x, y, tolerance, deepSearch) => {
-				const layers = this.rendererStore.document.layers;
-				for (let i = layers.length - 1; i >= 0; i--) {
-					const layer = layers[i];
-					if (!layer.visible || layer.locked) continue;
+				for (const layer of this.pickableLayersTopmostFirst()) {
 					const path = this.spatialIndex.findPathAtPoint(
 						layer.id,
 						x,
@@ -4704,6 +4696,23 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 }
 
+/**
+ * The visible, unlocked layers elements are picked from, topmost first.
+ * A non-null `onlyLayerId` keeps just that layer.
+ */
+export function filterPickableLayersTopmostFirst(
+	layers: readonly Layer[],
+	onlyLayerId: string | null,
+): Layer[] {
+	return layers
+		.filter(
+			(layer) =>
+				layer.visible &&
+				!layer.locked &&
+				(onlyLayerId == null || layer.id === onlyLayerId),
+		)
+		.toReversed();
+}
 /**
  * Resolve the ICC profile bytes for a proof profile reference (builtin or
  * embedded). Returns null when the ref is absent or the referenced embedded

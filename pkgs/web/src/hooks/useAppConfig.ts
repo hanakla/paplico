@@ -74,6 +74,8 @@ interface AppConfig {
 	touchDrawOffsetScale: number;
 	/** Selection mode for the Select tool: lasso or rectangle marquee */
 	selectSelectionMode: "lasso" | "rectangle";
+	/** Whether the Select tool picks elements only on the current layer */
+	selectCurrentLayerOnly: boolean;
 	/** Selection mode for the PathEdit tool: lasso or rectangle marquee */
 	pathEditSelectionMode: "lasso" | "rectangle";
 	/** Highest zoom the user can interactively reach (wheel/pinch/gesture, and
@@ -164,6 +166,7 @@ export const appConfig = proxy<AppConfig>({
 	touchDrawOffsetEnabled: true,
 	touchDrawOffsetScale: 1,
 	selectSelectionMode: "rectangle",
+	selectCurrentLayerOnly: false,
 	pathEditSelectionMode: "rectangle",
 	maxZoomScale: 100,
 });
@@ -187,6 +190,7 @@ subscribe(appConfig, () => {
 		touchDrawOffsetEnabled: appConfig.touchDrawOffsetEnabled,
 		touchDrawOffsetScale: appConfig.touchDrawOffsetScale,
 		selectSelectionMode: appConfig.selectSelectionMode,
+		selectCurrentLayerOnly: appConfig.selectCurrentLayerOnly,
 		pathEditSelectionMode: appConfig.pathEditSelectionMode,
 		maxZoomScale: appConfig.maxZoomScale,
 	});
@@ -336,6 +340,8 @@ export async function initAppConfig(): Promise<void> {
 		appConfig.selectSelectionMode = stored.selectSelectionMode as
 			| "lasso"
 			| "rectangle";
+	if (stored.selectCurrentLayerOnly !== undefined)
+		appConfig.selectCurrentLayerOnly = stored.selectCurrentLayerOnly;
 	if (stored.pathEditSelectionMode !== undefined)
 		appConfig.pathEditSelectionMode = stored.pathEditSelectionMode as
 			| "lasso"

@@ -152,6 +152,8 @@ export interface ToolSettings {
 	skewPivot: SkewPivot;
 	/** Selection mode for Select tool: lasso or rectangle marquee */
 	selectSelectionMode: "lasso" | "rectangle";
+	/** Select tool: pick only elements on the current layer instead of every pickable layer */
+	selectCurrentLayerOnly: boolean;
 	/** Selected anchor points in PathEdit tool (for ActionsPanel button enable/disable) */
 	pathEditSelectedAnchors: Array<{
 		pathId: string;
@@ -231,6 +233,7 @@ export function createToolSettings(): ToolSettings {
 		strokeWidthEditTarget: "width",
 		skewPivot: "selection",
 		selectSelectionMode: "rectangle",
+		selectCurrentLayerOnly: false,
 		pathEditSelectedAnchors: [],
 		selectStrokeAfterDraw: false,
 		pressureCurvePoints: [...DEFAULT_PRESSURE_CURVE],

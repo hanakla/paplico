@@ -481,6 +481,7 @@ export const en = {
 		eyedropperFilters: "Filters",
 		eyedropperAppearance: "Appearance",
 		eyedropperFontStyle: "Font Style",
+		selectCurrentLayerOnly: "Select within current layer",
 		pathEditSelectionMode: "Selection Mode",
 		pathEditLasso: "Lasso",
 		pathEditRectangle: "Rectangle",

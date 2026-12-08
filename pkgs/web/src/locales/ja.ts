@@ -482,6 +482,7 @@ export const ja = {
 		eyedropperFilters: "フィルター",
 		eyedropperAppearance: "外観",
 		eyedropperFontStyle: "フォントスタイル",
+		selectCurrentLayerOnly: "現在のレイヤー内で選択",
 		pathEditSelectionMode: "選択モード",
 		pathEditLasso: "投げ縄",
 		pathEditRectangle: "矩形",

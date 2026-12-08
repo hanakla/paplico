@@ -6,6 +6,8 @@
 
 - **Document**
   - `cursorSendIntervalMs` in the config of `PartyServerCollaboration`: the shortest time between two sends of the local cursor.
+- **Tools**
+  - `paplico.tools.setSelectCurrentLayerOnly` makes the select tool pick elements only on the current layer.
 
 ### Changed
 
