@@ -23,6 +23,11 @@ import { type Connection, Server, type WSMessage } from "partyserver";
 const PEER_LEFT_PREFIX = "left:";
 
 export class RelayServer extends Server {
+	// A room is billed for every second it stays awake, and its sockets stay
+	// open for as long as a device has a document open. Hibernating lets it
+	// sleep between messages.
+	public static options = { hibernate: true };
+
 	public onMessage(sender: Connection, message: WSMessage) {
 		// Strings are this party's own voice, so one sent by a client would
 		// reach the others as a notice the relay never gave.
