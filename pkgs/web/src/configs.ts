@@ -24,6 +24,12 @@ export const PARTYKIT_HOST =
 	process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "localhost:1999";
 
 /**
+ * The shortest time (ms) between two sends of a device's cursor and presence
+ * to a room. The collab server is billed per message it receives.
+ */
+export const AWARENESS_SEND_INTERVAL_MS = 300;
+
+/**
  * Origin of the web app: where its API is served and where shared links
  * should point. The desktop build runs off tauri://localhost, an origin that
  * exists only inside that app — neither a request nor a link built from it

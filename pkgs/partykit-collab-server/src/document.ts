@@ -24,6 +24,16 @@ const CollabMessage = {
 	RoomClosed: 4,
 } as const;
 
+/**
+ * Asks every client to send its awareness again. The string travels as one of
+ * y-partyserver's custom messages, and `PartyKitCollaboration` answers it.
+ */
+const ANNOUNCE_PRESENCE_MESSAGE = "announce-presence";
+
+const AWARENESS_MESSAGE = 1;
+
+const ROOM_READONLY_KEY = "roomReadonly";
+
 const ROOM_TOKEN_VERIFIED_HEADER = "X-Room-Token-Verified";
 
 const SNAPSHOT_CHUNK_COUNT_KEY = "snapshot:count";
@@ -36,17 +46,25 @@ interface RoomMetadata {
 	createdAt: string;
 }
 
+/**
+ * What the room knows of one connection. It lives on the connection, not in a
+ * field of the server, because the server's memory is gone after each sleep.
+ */
 interface ConnectionState {
 	readonly?: boolean;
+	isOwner?: boolean;
+	/**
+	 * The awareness client this connection announced and the clock of its
+	 * newest state. A kick names the client, and telling the others that the
+	 * client left takes the clock.
+	 */
+	presence?: { clientId: number; clock: number };
 }
 
 export class DocumentServer extends YServer {
-	private ownerConnId: string | null = null;
-	private ownerId: string | null = null;
-	/** Room-level readonly flag set by owner. Non-owner clients inherit this. */
-	private roomReadonly = false;
-	/** Maps connection ID → awareness clientID for kick targeting */
-	private connClientIds = new Map<string, number>();
+	// A room is billed for every second it stays awake, and its sockets stay
+	// open for as long as its participants keep the document open.
+	public static options = { hibernate: true };
 
 	/**
 	 * Runs in the Worker before the request reaches the Durable Object, so an
@@ -92,16 +110,26 @@ export class DocumentServer extends YServer {
 
 	public async onStart() {
 		await super.onStart();
-		// A kick names an awareness client id, so remember which connection
-		// announced each one.
 		this.document.awareness.on(
 			"update",
-			({ added }: { added: number[] }, origin: Connection | null) => {
+			(
+				{ added, updated }: { added: number[]; updated: number[] },
+				origin: Connection<ConnectionState> | null,
+			) => {
 				if (!origin) return;
-				for (const clientId of added)
-					this.connClientIds.set(origin.id, clientId);
+				for (const clientId of [...added, ...updated]) {
+					const clock = this.document.awareness.meta.get(clientId)?.clock;
+					if (clock === undefined) continue;
+					origin.setState((prev) => ({
+						...prev,
+						presence: { clientId, clock },
+					}));
+				}
 			},
 		);
+		// The awareness of a room that slept is empty, while its sockets stayed
+		// open. Without this a participant who joins now would learn of nobody.
+		this.broadcastCustomMessage(ANNOUNCE_PRESENCE_MESSAGE);
 	}
 
 	public async onLoad() {
@@ -146,7 +174,7 @@ export class DocumentServer extends YServer {
 	}
 
 	public isReadOnly(connection: Connection) {
-		return (connection.state as ConnectionState | null)?.readonly === true;
+		return connectionState(connection).readonly === true;
 	}
 
 	public async onConnect(conn: Connection, ctx: ConnectionContext) {
@@ -175,17 +203,16 @@ export class DocumentServer extends YServer {
 			});
 		}
 
-		if (isOwner) {
-			this.ownerConnId = conn.id;
-			this.ownerId = userId;
-			if (url.searchParams.get("roomReadonly") === "1") {
-				this.roomReadonly = true;
-			}
+		if (isOwner && url.searchParams.get("roomReadonly") === "1") {
+			await this.ctx.storage.put(ROOM_READONLY_KEY, true);
 		}
 
 		// Owner is never readonly; non-owner clients inherit room-level readonly
 		conn.setState({
-			readonly: !isOwner && this.roomReadonly,
+			isOwner,
+			readonly:
+				!isOwner &&
+				((await this.ctx.storage.get<boolean>(ROOM_READONLY_KEY)) ?? false),
 		} satisfies ConnectionState);
 
 		super.onConnect(conn, ctx);
@@ -193,12 +220,16 @@ export class DocumentServer extends YServer {
 
 	public onMessage(sender: Connection, message: WSMessage) {
 		if (!isCustomMessage(message)) {
+			// y-partyserver takes every client an awareness message names as the
+			// sender's own and removes them all when the sender leaves. A client
+			// speaks for itself only, so a message naming several is dropped.
+			if (awarenessClientCount(message) > 1) return;
 			super.onMessage(sender, message);
 			return;
 		}
 
 		// Only owner can send custom control messages
-		if (sender.id !== this.ownerConnId) return;
+		if (!connectionState(sender).isOwner) return;
 
 		const decoder = decoding.createDecoder(new Uint8Array(message));
 		decoding.readVarUint(decoder);
@@ -208,8 +239,7 @@ export class DocumentServer extends YServer {
 			const targetClientId = decoding.readVarUint(decoder);
 			// Find connection by clientId and kick
 			for (const conn of this.getConnections()) {
-				const clientId = this.connClientIds.get(conn.id);
-				if (clientId === targetClientId) {
+				if (connectionState(conn).presence?.clientId === targetClientId) {
 					const enc = encoding.createEncoder();
 					encoding.writeVarUint(enc, CollabMessage.Custom);
 					encoding.writeVarUint(enc, CollabMessage.Kicked);
@@ -227,8 +257,6 @@ export class DocumentServer extends YServer {
 				conn.send(encoding.toUint8Array(enc));
 				setTimeout(() => conn.close(), 100);
 			}
-			this.ownerConnId = null;
-			this.ownerId = null;
 		}
 	}
 
@@ -238,12 +266,16 @@ export class DocumentServer extends YServer {
 		reason: string,
 		wasClean: boolean,
 	) {
-		super.onClose(conn, code, reason, wasClean);
-		this.connClientIds.delete(conn.id);
-		if (conn.id === this.ownerConnId) {
-			// Null out connection but keep ownerId for reconnection
-			this.ownerConnId = null;
+		const { presence } = connectionState(conn);
+		// y-partyserver announces a departure only for a client its awareness
+		// holds, and a room that just woke holds none.
+		if (
+			presence &&
+			!this.document.awareness.getStates().has(presence.clientId)
+		) {
+			this.broadcast(encodeAwarenessRemoval(presence), [conn.id]);
 		}
+		super.onClose(conn, code, reason, wasClean);
 	}
 
 	/** HTTP endpoint: GET /parties/main/{roomId} returns Y.Doc meta as JSON. */
@@ -294,6 +326,41 @@ function isCustomMessage(message: WSMessage): message is ArrayBuffer {
 		decoding.readVarUint(decoding.createDecoder(new Uint8Array(message))) ===
 		CollabMessage.Custom
 	);
+}
+
+function connectionState(conn: Connection): ConnectionState {
+	return (conn.state as ConnectionState | null) ?? {};
+}
+
+/** How many clients an awareness message carries, or 0 for any other message. */
+function awarenessClientCount(message: WSMessage): number {
+	if (typeof message === "string") return 0;
+	const decoder = decoding.createDecoder(
+		message instanceof ArrayBuffer
+			? new Uint8Array(message)
+			: new Uint8Array(message.buffer, message.byteOffset, message.byteLength),
+	);
+	if (decoding.readVarUint(decoder) !== AWARENESS_MESSAGE) return 0;
+	return decoding.readVarUint(
+		decoding.createDecoder(decoding.readVarUint8Array(decoder)),
+	);
+}
+
+/**
+ * An awareness message that removes one client. A removal carries the clock
+ * of the state it removes.
+ */
+function encodeAwarenessRemoval(presence: { clientId: number; clock: number }) {
+	const update = encoding.createEncoder();
+	encoding.writeVarUint(update, 1);
+	encoding.writeVarUint(update, presence.clientId);
+	encoding.writeVarUint(update, presence.clock);
+	encoding.writeVarString(update, JSON.stringify(null));
+
+	const message = encoding.createEncoder();
+	encoding.writeVarUint(message, AWARENESS_MESSAGE);
+	encoding.writeVarUint8Array(message, encoding.toUint8Array(update));
+	return encoding.toUint8Array(message);
 }
 
 function snapshotChunkKeys(count: number) {

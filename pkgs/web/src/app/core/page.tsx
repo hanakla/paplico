@@ -88,7 +88,12 @@ const COLLAB_SNIPPET = `
 import { PartyKitCollaboration } from "@paplico/core/collaboration";
 
 paplico.connectCollaboration(
-  (ydoc) => new PartyKitCollaboration(ydoc, { roomId, relayHost }),
+  (ydoc) =>
+    new PartyKitCollaboration(ydoc, {
+      roomId,
+      relayHost,
+      cursorSendIntervalMs: 300,
+    }),
   { document: "keepForRemote" },
 );
 `;

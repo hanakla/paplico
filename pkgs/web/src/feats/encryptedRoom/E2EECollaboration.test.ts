@@ -217,6 +217,84 @@ describe("E2EECollaboration", () => {
 	});
 
 	describe("awareness", () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it("should say nothing more of itself while it is alone in the room", async () => {
+			vi.useFakeTimers();
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			await vi.advanceTimersByTimeAsync(0);
+
+			host.collab.updateCursor(1, 2);
+			host.collab.updateCursor(3, 4);
+			await vi.advanceTimersByTimeAsync(60_000);
+			vi.useRealTimers();
+			await relay.settle();
+
+			// Naming its connection, announcing its arrival and introducing
+			// itself, all on connecting.
+			expect(relay.transmitted.length).toBe(3);
+		});
+
+		it("should introduce an idle host to a guest that joins", async () => {
+			const host = createPeer(relay, roomKey, {
+				isOwner: true,
+				user: { name: "Host" },
+			});
+			await relay.settle();
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				const state = guest.collab
+					.getAwarenessStates()
+					.get(host.collab.localClientId) as
+					| { user?: { name: string } }
+					| undefined;
+				expect(state?.user?.name).toBe("Host");
+			});
+		});
+
+		it("should send the cursor at most once per 300ms, ending on the newest position", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			await vi.waitFor(() => {
+				expect(host.collab.getAwarenessStates().size).toBe(2);
+			});
+			await relay.settle();
+			const sentBefore = relay.transmitted.length;
+
+			for (let x = 1; x <= 20; x++) host.collab.updateCursor(x, 0);
+			await relay.settle();
+			expect(relay.transmitted.length - sentBefore).toBe(1);
+
+			await vi.waitFor(() => {
+				const state = guest.collab
+					.getAwarenessStates()
+					.get(host.collab.localClientId) as { cursor?: unknown } | undefined;
+				expect(state?.cursor).toEqual({ x: 20, y: 0 });
+			});
+			expect(relay.transmitted.length - sentBefore).toBe(2);
+		});
+
+		it("should keep idle peers known to each other", async () => {
+			vi.useFakeTimers();
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			for (let elapsed = 0; elapsed < 120_000; elapsed += 5_000) {
+				await vi.advanceTimersByTimeAsync(5_000);
+				await finishPendingCrypto();
+			}
+
+			expect(
+				guest.collab.getAwarenessStates().has(host.collab.localClientId),
+			).toBe(true);
+			expect(
+				host.collab.getAwarenessStates().has(guest.collab.localClientId),
+			).toBe(true);
+		});
+
 		it("should share the cursor position with other peers", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
 			const guest = createPeer(relay, roomKey, { isOwner: false });
@@ -418,6 +496,16 @@ type Peer = {
 /** Everything createPeer handed out, so afterEach can shut it all down. */
 const livePeers: Peer[] = [];
 
+/**
+ * Encryption does not run on timers, so fake ones cannot advance it. Waiting
+ * on other crypto work lets what was queued before it finish.
+ */
+async function finishPendingCrypto(): Promise<void> {
+	for (let i = 0; i < 20; i++) {
+		await crypto.subtle.digest("SHA-256", new Uint8Array(1));
+	}
+}
+
 function createPeer(
 	relay: InMemoryRelay,
 	roomKey: CryptoKey,
@@ -426,7 +514,13 @@ function createPeer(
 ): Peer {
 	const collab = new E2EECollaboration(
 		ydoc,
-		{ roomId: "test-room", wsUrl: "unused", roomKey, ...overrides },
+		{
+			roomId: "test-room",
+			wsUrl: "unused",
+			roomKey,
+			awarenessSendIntervalMs: 300,
+			...overrides,
+		},
 		() => relay.createSocket(),
 	);
 

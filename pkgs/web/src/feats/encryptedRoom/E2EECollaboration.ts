@@ -47,6 +47,12 @@ export type E2EECollaborationConfig = CollaborationConfig & {
 	 * Requests for the document go unanswered until `beginServing` is called.
 	 */
 	deferServing?: boolean;
+	/**
+	 * The shortest time between two sends of this peer's awareness. A pointer
+	 * reports far more positions than a peer can make use of, and every message
+	 * wakes the relay.
+	 */
+	awarenessSendIntervalMs: number;
 };
 
 /**
@@ -108,6 +114,10 @@ export class E2EECollaboration extends CollaborationBase {
 	private serving: boolean;
 	/** Serializes decryption so messages are acted on in arrival order. */
 	private receiveChain: Promise<void> = Promise.resolve();
+	/** Clients whose awareness changed while the send interval was running. */
+	private readonly awarenessSendIntervalMs: number;
+	private readonly pendingAwareness = new Set<number>();
+	private awarenessTimer: ReturnType<typeof setTimeout> | null = null;
 
 	public constructor(
 		ydoc: Y.Doc,
@@ -128,6 +138,7 @@ export class E2EECollaboration extends CollaborationBase {
 		this.awaitingHost = config.awaitingHost ?? false;
 		this.onHostSwitching = config.onHostSwitching;
 		this.serving = !config.deferServing;
+		this.awarenessSendIntervalMs = config.awarenessSendIntervalMs;
 
 		const color =
 			config.user?.color ??
@@ -236,6 +247,7 @@ export class E2EECollaboration extends CollaborationBase {
 
 		this.destroyed = true;
 		this.clearSyncTimeout();
+		if (this.awarenessTimer !== null) clearTimeout(this.awarenessTimer);
 		this.offAll();
 		this.ydoc.off("update", this.handleLocalUpdate);
 		this.awareness.off("update", this.handleLocalAwarenessUpdate);
@@ -274,13 +286,47 @@ export class E2EECollaboration extends CollaborationBase {
 		changes: { added: number[]; updated: number[]; removed: number[] },
 		origin: unknown,
 	): void => {
-		if (origin === this.remoteOrigin) return;
-		this.broadcastAwareness([
+		if (origin === this.remoteOrigin) {
+			// A peer that just arrived knows nobody, and this peer says nothing
+			// of itself while it believes it is alone, so it introduces itself.
+			if (changes.added.length > 0) {
+				this.broadcastAwareness([this.awareness.clientID]);
+			}
+			return;
+		}
+
+		// Nobody is there to read it, and each message wakes the relay.
+		if (!this.hasPeers()) return;
+
+		this.queueAwareness([
 			...changes.added,
 			...changes.updated,
 			...changes.removed,
 		]);
 	};
+
+	/**
+	 * Sends at once when nothing was sent within the interval. Otherwise the
+	 * changes wait and go out together, as they stand when the interval ends.
+	 */
+	private queueAwareness(clients: number[]): void {
+		for (const clientId of clients) this.pendingAwareness.add(clientId);
+		if (this.awarenessTimer !== null) return;
+
+		this.broadcastAwareness([...this.pendingAwareness]);
+		this.pendingAwareness.clear();
+		this.awarenessTimer = setTimeout(() => {
+			this.awarenessTimer = null;
+			if (this.pendingAwareness.size > 0) this.queueAwareness([]);
+		}, this.awarenessSendIntervalMs);
+	}
+
+	private hasPeers(): boolean {
+		return this.awareness
+			.getStates()
+			.keys()
+			.some((clientId) => clientId !== this.awareness.clientID);
+	}
 
 	private broadcastAwareness(clients: number[]): void {
 		if (clients.length === 0) return;

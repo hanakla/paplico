@@ -12,7 +12,11 @@ import { proxy, useSnapshot } from "valtio";
 import type * as Y from "yjs";
 import { ConfirmDialog } from "@/components/AlertDialog";
 import { toastManager } from "@/components/Toast";
-import { PARTYKIT_HOST, webOrigin } from "@/configs";
+import {
+	AWARENESS_SEND_INTERVAL_MS,
+	PARTYKIT_HOST,
+	webOrigin,
+} from "@/configs";
 import { confirmCloseDocument } from "@/dialogs/CloseDocumentDialog";
 import { DisconnectedDialog } from "@/dialogs/DisconnectedDialog";
 import {
@@ -351,6 +355,7 @@ export function useCollab(paplicoRef: React.RefObject<Paplico | null>) {
 			quiet?: boolean;
 		} = {}): EncryptedRoomSessionOptions => ({
 			relayHost: PARTYKIT_HOST,
+			awarenessSendIntervalMs: AWARENESS_SEND_INTERVAL_MS,
 			getUser: () => ({ name: appConfig.collaborationUserName || undefined }),
 			onAttach: (transport, { awaitingHost }) => {
 				setupCollaborationListeners(transport, true, { quiet });
@@ -629,6 +634,7 @@ function createCollaboration(
 			? new PartyKitCollaboration(ydoc, {
 					...config,
 					relayHost: PARTYKIT_HOST,
+					cursorSendIntervalMs: AWARENESS_SEND_INTERVAL_MS,
 				})
 			: new Collaboration(ydoc, config);
 }

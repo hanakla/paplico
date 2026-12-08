@@ -160,6 +160,7 @@ function options(
 ): EncryptedRoomSessionOptions {
 	return {
 		relayHost: "relay.test",
+		awarenessSendIntervalMs: 300,
 		getUser: () => ({ name: "Tester" }),
 		onAttach: () => {},
 		...overrides,

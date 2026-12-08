@@ -21,6 +21,8 @@ import {
 } from "./ICollaboration";
 import { relayProtocolForPage } from "./relaySocket";
 
+const ANNOUNCE_PRESENCE_MESSAGE = "announce-presence";
+
 export class PartyKitCollaboration extends CollaborationBase {
 	private provider: YProvider;
 	public readonly awareness: YProvider["awareness"];
@@ -28,9 +30,23 @@ export class PartyKitCollaboration extends CollaborationBase {
 	public readonly isReadonly: boolean;
 
 	private userId: string;
+	private readonly cursorSendIntervalMs: number;
+	private pendingCursor: { x: number; y: number } | null = null;
+	private cursorTimer: ReturnType<typeof setTimeout> | null = null;
 
-	public constructor(ydoc: Y.Doc, config: CollaborationConfig) {
+	public constructor(
+		ydoc: Y.Doc,
+		config: CollaborationConfig & {
+			/**
+			 * The shortest time between two sends of this peer's cursor. A pointer
+			 * reports far more positions than a peer can make use of, and the
+			 * provider sends every write to awareness as its own message.
+			 */
+			cursorSendIntervalMs: number;
+		},
+	) {
 		super();
+		this.cursorSendIntervalMs = config.cursorSendIntervalMs;
 
 		if (!config.relayHost) {
 			throw new Error("PartyKitCollaboration requires a relay host");
@@ -85,6 +101,13 @@ export class PartyKitCollaboration extends CollaborationBase {
 			console.error("PartyKit connection error:", error);
 		});
 
+		// A server room that slept has forgotten every participant, and asks
+		// each of them to say again who it is.
+		this.provider.on("custom-message", (message: string) => {
+			if (message !== ANNOUNCE_PRESENCE_MESSAGE) return;
+			this.awareness.setLocalState(this.awareness.getLocalState());
+		});
+
 		// Listen for custom binary messages from server
 		this.provider.ws?.addEventListener("message", (event) => {
 			this.handleCustomMessage(event.data);
@@ -101,6 +124,20 @@ export class PartyKitCollaboration extends CollaborationBase {
 		console.log(
 			`PartyKit provider initialized for room: ${config.roomId} on ${config.relayHost}`,
 		);
+	}
+
+	/**
+	 * Sends the newest cursor position, then holds the ones that follow until
+	 * the interval has passed.
+	 */
+	private sendPendingCursor(): void {
+		if (!this.pendingCursor) return;
+		this.awareness.setLocalStateField("cursor", this.pendingCursor);
+		this.pendingCursor = null;
+		this.cursorTimer = setTimeout(() => {
+			this.cursorTimer = null;
+			this.sendPendingCursor();
+		}, this.cursorSendIntervalMs);
 	}
 
 	private handleCustomMessage(data: unknown): void {
@@ -128,10 +165,12 @@ export class PartyKitCollaboration extends CollaborationBase {
 	}
 
 	public updateCursor(x: number, y: number): void {
-		this.awareness.setLocalStateField("cursor", { x, y });
+		this.pendingCursor = { x, y };
+		if (this.cursorTimer === null) this.sendPendingCursor();
 	}
 
 	public clearCursor(): void {
+		this.pendingCursor = null;
 		this.awareness.setLocalStateField("cursor", null);
 	}
 
@@ -173,6 +212,7 @@ export class PartyKitCollaboration extends CollaborationBase {
 
 	public destroy(): void {
 		this.offAll();
+		if (this.cursorTimer !== null) clearTimeout(this.cursorTimer);
 		this.provider.disconnect();
 		this.provider.destroy();
 	}

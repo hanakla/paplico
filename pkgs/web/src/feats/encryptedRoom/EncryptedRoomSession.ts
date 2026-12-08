@@ -22,6 +22,7 @@ import {
 
 export type EncryptedRoomSessionOptions = {
 	relayHost: string;
+	awarenessSendIntervalMs: number;
 	/** Read at every attach, so a name changed during the stay is picked up. */
 	getUser: () => CollaborationConfig["user"];
 	/**
@@ -162,6 +163,7 @@ export class EncryptedRoomSession {
 					roomId: this.roomId,
 					roomKey: this.roomKey,
 					relayHost: this.options.relayHost,
+					awarenessSendIntervalMs: this.options.awarenessSendIntervalMs,
 					user: this.options.getUser(),
 					onHostSwitching: this.isHost ? undefined : this.rejoinSwitchedRoom,
 				}),
