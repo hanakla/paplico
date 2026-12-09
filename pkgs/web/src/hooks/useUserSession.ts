@@ -242,7 +242,7 @@ function decodeJwtUser(token: string): UserSession["user"] {
 			id: payload.sub,
 			fullName: meta?.full_name ?? null,
 			username: meta?.preferred_username ?? meta?.user_name ?? payload.sub,
-			imageUrl: `/api/user/${payload.sub}/avatar`,
+			imageUrl: `${webOrigin()}/api/user/${payload.sub}/avatar`,
 			primaryEmail: payload.email ?? null,
 		};
 	} catch {
