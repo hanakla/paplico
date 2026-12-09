@@ -1,9 +1,6 @@
 import type { FontFile } from "@paplico/core/typography";
-import {
-	type FontDataChannel,
-	receiveFontFile,
-	sendFontFile,
-} from "./fontChannel";
+import { receiveFontFile, sendFontFile } from "./fontChannel";
+import { createChannelPair } from "./testPeers";
 
 describe("fontChannel", () => {
 	it("should hand a font over in pieces and rebuild it on the other side", async () => {
@@ -73,69 +70,3 @@ describe("fontChannel", () => {
 		await expect(received).rejects.toThrow(/no header/);
 	});
 });
-
-type FakeChannel = FontDataChannel & { sent: unknown[] };
-
-/** Two ends of an in-memory channel that deliver in order, like an ordered data channel. */
-function createChannelPair(): [FakeChannel, FakeChannel] {
-	const left = createEnd();
-	const right = createEnd();
-	left.connect(right);
-	right.connect(left);
-	return [left.channel, right.channel];
-}
-
-function createEnd() {
-	const target = new EventTarget();
-	let peer: ReturnType<typeof createEnd> | null = null;
-	let readyState: RTCDataChannelState = "open";
-
-	const channel: FakeChannel = {
-		sent: [],
-		get readyState() {
-			return readyState;
-		},
-		bufferedAmount: 0,
-		bufferedAmountLowThreshold: 0,
-		binaryType: "arraybuffer",
-		send(data: string | ArrayBufferView | ArrayBuffer | Blob) {
-			channel.sent.push(data);
-			const payload =
-				typeof data === "string"
-					? data
-					: ArrayBuffer.isView(data)
-						? data.buffer.slice(
-								data.byteOffset,
-								data.byteOffset + data.byteLength,
-							)
-						: data;
-			queueMicrotask(() => peer?.deliver(payload));
-		},
-		close() {
-			if (readyState === "closed") return;
-			queueMicrotask(() => {
-				end.shut();
-				peer?.shut();
-			});
-		},
-		addEventListener: target.addEventListener.bind(target),
-		removeEventListener: target.removeEventListener.bind(target),
-	} as FakeChannel;
-
-	const end = {
-		channel,
-		connect(other: ReturnType<typeof createEnd>) {
-			peer = other;
-		},
-		deliver(data: unknown) {
-			if (readyState !== "open") return;
-			target.dispatchEvent(new MessageEvent("message", { data }));
-		},
-		shut() {
-			if (readyState === "closed") return;
-			readyState = "closed";
-			target.dispatchEvent(new Event("close"));
-		},
-	};
-	return end;
-}
