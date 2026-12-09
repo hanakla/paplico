@@ -203,6 +203,45 @@ describe("PaplicoUI pointer leave", () => {
 
 		expect(harness.tool.onPointerLeave).toHaveBeenCalledOnce();
 	});
+
+	it("should keep a touch drag going when the idle mouse cursor leaves the canvas", () => {
+		const harness = createHarness("select", 50);
+
+		dispatchPointer(harness.canvas, "pointerdown", {
+			pointerId: 2,
+			pointerType: "touch",
+			clientX: 100,
+			clientY: 100,
+		});
+		dispatchPointer(harness.canvas, "pointermove", {
+			pointerId: 2,
+			pointerType: "touch",
+			clientX: 200,
+			clientY: 100,
+		});
+		dispatchPointer(harness.canvas, "pointerleave", {
+			pointerId: 1,
+			clientX: 300,
+			clientY: 300,
+		});
+
+		expect(harness.tool.onPointerUp).not.toHaveBeenCalled();
+	});
+
+	it("should end the drag when the pressing pointer leaves the canvas", () => {
+		const harness = createHarness("select", 50);
+
+		dispatchPointer(harness.canvas, "pointerdown", {
+			clientX: 100,
+			clientY: 100,
+		});
+		dispatchPointer(harness.canvas, "pointerleave", {
+			clientX: 0,
+			clientY: 100,
+		});
+
+		expect(harness.tool.onPointerUp).toHaveBeenCalledOnce();
+	});
 });
 
 describe("PaplicoUI tool cursor", () => {

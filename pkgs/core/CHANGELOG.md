@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tools**
+  - Fix a touch or pen drag ending before release when an element of the page appears under the idle mouse cursor.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added

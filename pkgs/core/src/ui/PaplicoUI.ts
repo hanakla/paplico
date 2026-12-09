@@ -1019,7 +1019,12 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		// If pointerleave fires during tooling, it means pointer capture is not
 		// active (capture keeps the pointer logically inside the element).
 		// End the stroke via onPointerUp as a fallback so the tool doesn't get stuck.
-		if (this.gesture.type === "tooling") {
+		// Another pointer leaves on its own: an idle mouse cursor does when an
+		// element appears under it, while a finger or pen is still pressing.
+		if (
+			this.gesture.type === "tooling" &&
+			this.gesture.pointerId === e.pointerId
+		) {
 			this.callbacks.setDrawing(false);
 			this.gesture = { type: "idle" };
 
