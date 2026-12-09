@@ -13,8 +13,8 @@ export function AuthStatus({
 }) {
 	return (
 		<div
-			className="flex max-w-sm flex-col items-center gap-2 text-center"
-			role={kind === "error" ? "alert" : "status"}
+			className="flex max-w-sm flex-col items-center gap-2 text-center text-balance"
+			role="status"
 		>
 			{kind === "progress" && <Spinner $size="md" />}
 			{kind === "success" && <CircleCheck className="size-6 text-success" />}

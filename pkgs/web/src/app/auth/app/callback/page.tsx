@@ -56,7 +56,6 @@ function TokenRelay() {
 		const callbackPort = sessionStorage.getItem("paplico_callback_port");
 		const savedState = sessionStorage.getItem("paplico_auth_state");
 
-		setStatus("relayed");
 		relayTokenToTauriApp(
 			token,
 			refreshToken,
@@ -64,6 +63,7 @@ function TokenRelay() {
 			callbackName,
 			callbackPort,
 		);
+		setStatus("relayed");
 	}, []);
 
 	if (status === "failed") {
