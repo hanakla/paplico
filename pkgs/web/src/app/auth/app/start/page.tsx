@@ -10,12 +10,15 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef } from "react";
+import { useTranslation } from "@/locales";
+import { AuthStatus } from "../AuthStatus";
 
 export const dynamic = "force-dynamic";
 
 function TauriStartInner() {
 	const searchParams = useSearchParams();
 	const initiatedRef = useRef(false);
+	const t = useTranslation();
 
 	const strategy = searchParams.get("strategy");
 	const callbackName =
@@ -45,15 +48,21 @@ function TauriStartInner() {
 	}, [strategy, callbackName, callbackPort, state]);
 
 	if (!strategy) {
-		return <p>Missing strategy parameter</p>;
+		return (
+			<AuthStatus
+				kind="error"
+				title={t("auth.desktopFailed")}
+				detail={t("auth.desktopRetry")}
+			/>
+		);
 	}
 
-	return <p>Redirecting to authentication provider…</p>;
+	return <AuthStatus kind="progress" title={t("auth.desktopRedirecting")} />;
 }
 
 export default function TauriStartPage() {
 	return (
-		<Suspense fallback={<p>Loading…</p>}>
+		<Suspense fallback={null}>
 			<TauriStartInner />
 		</Suspense>
 	);

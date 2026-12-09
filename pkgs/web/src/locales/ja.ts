@@ -1378,6 +1378,12 @@ export const ja = {
 		signInToConnect: "接続して参加",
 		signOut: "サインアウト",
 		continueWith: "{{provider}}でサインイン",
+		desktopRedirecting: "サインインページへ移動しています…",
+		desktopCompleting: "サインインを仕上げています…",
+		desktopSignedIn: "サインインが完了しました",
+		desktopReturning: "Paplicoに戻ります。このタブは閉じて構いません。",
+		desktopFailed: "サインインできませんでした",
+		desktopRetry: "Paplicoに戻って、もう一度お試しください。",
 	},
 	roomHistoryDialog: {
 		title: "ルーム履歴",

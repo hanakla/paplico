@@ -15,6 +15,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { relayTokenToTauriApp } from "@/feats/auth/tokenRelay";
+import { useTranslation } from "@/locales";
+import { AuthStatus } from "../AuthStatus";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +27,10 @@ function parseHashParams(hash: string): URLSearchParams {
 
 function TokenRelay() {
 	const relayedRef = useRef(false);
-	const [status, setStatus] = useState("Completing authentication…");
+	const [status, setStatus] = useState<"completing" | "relayed" | "failed">(
+		"completing",
+	);
+	const t = useTranslation();
 
 	useEffect(() => {
 		if (relayedRef.current) return;
@@ -35,7 +40,7 @@ function TokenRelay() {
 		const state = params.get("state");
 
 		if (!token) {
-			setStatus("No token received — authentication may have failed.");
+			setStatus("failed");
 			return;
 		}
 
@@ -46,7 +51,7 @@ function TokenRelay() {
 		const callbackPort = sessionStorage.getItem("paplico_callback_port");
 		const savedState = sessionStorage.getItem("paplico_auth_state");
 
-		setStatus("Authentication complete. Returning to Paplico…");
+		setStatus("relayed");
 		relayTokenToTauriApp(
 			token,
 			state ?? savedState ?? "",
@@ -55,7 +60,27 @@ function TokenRelay() {
 		);
 	}, []);
 
-	return <p>{status}</p>;
+	if (status === "failed") {
+		return (
+			<AuthStatus
+				kind="error"
+				title={t("auth.desktopFailed")}
+				detail={t("auth.desktopRetry")}
+			/>
+		);
+	}
+
+	if (status === "relayed") {
+		return (
+			<AuthStatus
+				kind="success"
+				title={t("auth.desktopSignedIn")}
+				detail={t("auth.desktopReturning")}
+			/>
+		);
+	}
+
+	return <AuthStatus kind="progress" title={t("auth.desktopCompleting")} />;
 }
 
 export default function TauriCallbackPage() {

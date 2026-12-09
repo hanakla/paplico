@@ -1376,6 +1376,12 @@ export const en = {
 		signInToConnect: "Connect to join",
 		signOut: "Sign Out",
 		continueWith: "Continue with {{provider}}",
+		desktopRedirecting: "Taking you to the sign-in page…",
+		desktopCompleting: "Finishing sign-in…",
+		desktopSignedIn: "You're signed in",
+		desktopReturning: "Returning to Paplico. You can close this tab.",
+		desktopFailed: "Couldn't sign you in",
+		desktopRetry: "Go back to Paplico and try again.",
 	},
 	roomHistoryDialog: {
 		title: "Room History",
