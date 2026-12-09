@@ -4,12 +4,14 @@
  * Routes /parties/main/:room to the document server, /parties/relay/:room to
  * the end-to-end encrypted relay and /parties/lobby/:user to the lobby of one
  * account's devices. The document server and the lobby authenticate at the
- * edge; the relay is gated by the room key its clients hold.
+ * edge; the relay is gated by the room key its clients hold. /turn-credentials
+ * hands a signed-in device the TURN servers to reach its other devices with.
  */
 
 import { routePartykitRequest } from "partyserver";
 import { DocumentServer } from "./document";
 import { LobbyServer } from "./lobby";
+import { handleTurnCredentialsRequest } from "./turnCredentials";
 
 export { DocumentServer } from "./document";
 export { LobbyServer } from "./lobby";
@@ -17,6 +19,10 @@ export { RelayServer } from "./relay";
 
 export default {
 	async fetch(request, env) {
+		if (new URL(request.url).pathname === "/turn-credentials") {
+			return handleTurnCredentialsRequest(request, env);
+		}
+
 		return (
 			(await routePartykitRequest(request, env, {
 				onBeforeConnect: (req, lobby) => {

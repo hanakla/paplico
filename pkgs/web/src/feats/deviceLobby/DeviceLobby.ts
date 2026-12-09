@@ -37,6 +37,8 @@ type HostedSessions = Partial<Record<SessionKind, SessionSecret>>;
 
 type DeviceLobbyEventMap = {
 	devices: LobbyDevice[];
+	/** A connection setup step another device sent, opaque to the lobby. */
+	rtcSignal: { from: string; payload: string };
 };
 
 /** How long a request waits for the hosting device to answer. */
@@ -118,6 +120,14 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 		});
 	}
 
+	/**
+	 * Sends a connection setup step to one device, or to every device when
+	 * `to` is left out.
+	 */
+	public sendRtcSignal(payload: string, to?: string): void {
+		this.send({ type: "rtcSignal", from: this.socket.id, to, payload });
+	}
+
 	public destroy(): void {
 		if (this.destroyed) return;
 
@@ -164,6 +174,11 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 		}
 		if (message.type === "sessions") {
 			this.receiveSessions(message);
+			return;
+		}
+		if (message.type === "rtcSignal") {
+			if (message.to !== undefined && message.to !== this.socket.id) return;
+			this.emit("rtcSignal", { from: message.from, payload: message.payload });
 			return;
 		}
 

@@ -16,14 +16,17 @@ interface VerifiedUser {
 let supabaseJwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 
 /**
- * Reads the session token off the `token` query parameter. Returns the user it
- * names, or the response that turns the connection away.
+ * Reads the session token off the `Authorization` header, or the `token` query
+ * parameter for a socket, which cannot set headers. Returns the user it names,
+ * or the response that turns the request away.
  */
 export async function authenticateRequest(
 	request: Request,
 	env: Env,
 ): Promise<VerifiedUser | Response> {
-	const token = new URL(request.url).searchParams.get("token");
+	const token =
+		request.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1] ??
+		new URL(request.url).searchParams.get("token");
 
 	if (!token) {
 		return new Response("Authentication required", { status: 401 });

@@ -188,6 +188,39 @@ describe("DeviceLobby", () => {
 		stranger.close();
 	});
 
+	it("should hand a signal sent to nobody in particular to every other device", async () => {
+		const tablet = createLobby("Tablet");
+		const laptopSignals = collectSignals(createLobby("Laptop"));
+		const phoneSignals = collectSignals(createLobby("Phone"));
+		const tabletSignals = collectSignals(tablet);
+		await relay.settle();
+
+		tablet.sendRtcSignal("offer");
+		await relay.settle();
+
+		expect(laptopSignals.map((signal) => signal.payload)).toEqual(["offer"]);
+		expect(phoneSignals.map((signal) => signal.payload)).toEqual(["offer"]);
+		expect(tabletSignals).toEqual([]);
+	});
+
+	it("should hand a signal sent to one device to that device alone", async () => {
+		const tablet = createLobby("Tablet");
+		const laptop = createLobby("Laptop");
+		const phoneSignals = collectSignals(createLobby("Phone"));
+		const laptopSignals = collectSignals(laptop);
+		const tabletId = await idOf(tablet, laptop);
+		const tabletSignals = collectSignals(tablet);
+
+		laptop.sendRtcSignal("answer", tabletId);
+		await relay.settle();
+
+		expect(tabletSignals).toEqual([
+			{ from: expect.any(String), payload: "answer" },
+		]);
+		expect(phoneSignals).toEqual([]);
+		expect(laptopSignals).toEqual([]);
+	});
+
 	function createLobby(deviceName: string, requestTimeoutMs?: number) {
 		const lobby = new DeviceLobby({
 			userId: "user-a",
@@ -218,6 +251,16 @@ function collectDevices(lobby: DeviceLobby): LobbyDevice[][] {
 	const seen: LobbyDevice[][] = [];
 	lobby.on("devices", (devices) => {
 		seen.push(devices);
+	});
+	return seen;
+}
+
+function collectSignals(
+	lobby: DeviceLobby,
+): { from: string; payload: string }[] {
+	const seen: { from: string; payload: string }[] = [];
+	lobby.on("rtcSignal", (signal) => {
+		seen.push(signal);
 	});
 	return seen;
 }

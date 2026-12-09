@@ -40,6 +40,17 @@ const lobbyMessageSchema = z.discriminatedUnion("type", [
 		publicKey: z.string(),
 		wrapped: z.string(),
 	}),
+	/**
+	 * A step of setting up a direct connection between two devices. A device
+	 * that does not know who it is for leaves `to` out, and only the one that
+	 * can read `payload` acts on it.
+	 */
+	z.object({
+		type: z.literal("rtcSignal"),
+		from: z.string(),
+		to: z.string().optional(),
+		payload: z.string(),
+	}),
 ]);
 
 export function encodeLobbyMessage(

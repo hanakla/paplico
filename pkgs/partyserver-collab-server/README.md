@@ -8,6 +8,7 @@ Yjs document synchronization and Supabase JWT authentication at the edge.
 | `/parties/main/:room`  | `DocumentServer` | Yjs sync, room metadata, document snapshots |
 | `/parties/relay/:room` | `RelayServer`    | Stateless relay for E2EE sessions           |
 | `/parties/lobby/:user` | `LobbyServer`    | Relay between one account's devices         |
+| `/turn-credentials`    | —                | TURN servers for a signed-in device         |
 
 ## Deployment
 
@@ -30,6 +31,10 @@ Add the following secrets to both the `prod` and the `dev` environment of the Gi
 - `ROOM_SIGNING_SECRET` — must match the web app's, which signs the room tokens
 
 The workflow uploads `ROOM_SIGNING_SECRET` as a Worker secret on every deploy. It also sets `SUPABASE_URL` from the repository secret in the table above, so the server verifies session tokens against that project's JWKS. The server refuses every connection while either is missing.
+
+A device hands fonts to the account's other devices over WebRTC, and a TURN server relays that connection when the two networks cannot reach each other. To offer one, create a TURN key in the Cloudflare dashboard under Realtime > TURN Server. Write its key ID and secret to `TF_VAR_turn_key_id` and `TF_VAR_turn_key_api_token` in `infra/.env.dev` and `infra/.env.prod`, then apply each workspace. Terraform stores them as the Worker secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`.
+
+Without them, `/turn-credentials` answers 404 and the devices try STUN alone.
 
 Supabase must sign session tokens with an asymmetric key, such as ES256. A shared-secret HS256 key is not published in the JWKS.
 

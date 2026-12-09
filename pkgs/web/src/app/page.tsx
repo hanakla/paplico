@@ -87,6 +87,7 @@ import { useDocumentSave } from "@/hooks/useDocumentSave";
 import { useLayoutMode } from "@/hooks/useLayoutMode";
 import { useLinkedFileWatcher } from "@/hooks/useLinkedFileWatcher";
 import { useMenuActions } from "@/hooks/useMenuActions";
+import { useRoomFontSharing } from "@/hooks/useRoomFontSharing";
 import { useUnsavedCloseGuard } from "@/hooks/useUnsavedCloseGuard";
 import { useUserSession } from "@/hooks/useUserSession";
 import { createAutomationFileSystem } from "@/infra/automationFileSystem";
@@ -229,7 +230,8 @@ export default function Page() {
 	const collab = useCollab(paplicoRef, {
 		onHostSaveRequested: handleHostSaveRequested,
 	});
-	useDeviceLobbyHost(collab.inviteUrl);
+	const lobby = useDeviceLobbyHost(collab.inviteUrl);
+	useRoomFontSharing(paplico, lobby, collab);
 
 	// A signed-in device always hosts an encrypted room for the open document,
 	// which is what the account's other devices find in the lobby. Signing out

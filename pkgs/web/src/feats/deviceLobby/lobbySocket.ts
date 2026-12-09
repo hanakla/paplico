@@ -30,14 +30,7 @@ export function createLobbySocket(
 		party: "lobby",
 		room: userId,
 		query: async () => ({ token: (await getToken()) ?? undefined }),
-		// The token rides in the address, so it only travels without TLS to
-		// this very machine, and only when the page itself has none: a plain
-		// ws:// from an https:// page is blocked as mixed content.
-		protocol:
-			LOCALHOST_PATTERN.test(lobbyHost) &&
-			globalThis.location?.protocol !== "https:"
-				? "ws"
-				: "wss",
+		protocol: isPlainTextAllowed(lobbyHost) ? "ws" : "wss",
 	});
 	socket.binaryType = "arraybuffer";
 
@@ -66,6 +59,24 @@ export function createLobbySocket(
 			socket.addEventListener("close", () => handler("disconnected"));
 		},
 	};
+}
+
+/** The HTTP origin of the server the lobby runs on, for its plain requests. */
+export function lobbyServerOrigin(host: string): string {
+	const lobbyHost = resolveLobbyHost(host);
+	return `${isPlainTextAllowed(lobbyHost) ? "http" : "https"}://${lobbyHost}`;
+}
+
+/**
+ * The session token travels with every request to the lobby's server, so it
+ * only goes without TLS to this very machine, and only when the page itself
+ * has none: a plain request from an https:// page is blocked as mixed content.
+ */
+function isPlainTextAllowed(lobbyHost: string): boolean {
+	return (
+		LOCALHOST_PATTERN.test(lobbyHost) &&
+		globalThis.location?.protocol !== "https:"
+	);
 }
 
 /**

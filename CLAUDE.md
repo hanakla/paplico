@@ -560,6 +560,7 @@ pkgs/web/
     │   ├── documentImport/ # Opening files written by other applications as documents
     │   ├── documentSerialize/ # Writing the document as papf on a worker
     │   ├── encryptedRoom/ # End-to-end encrypted rooms: a device's stay in one (EncryptedRoomSession), the transport (E2EECollaboration) and the room key helpers
+    │   ├── roomFonts/     # Handing a room's local fonts from the host to the account's other devices over WebRTC, set up through the device lobby (E2EEFontLoader, RoomFontHost, RoomFontGuest)
     │   └── scripting/     # Syrup host integration: API declarations + runtime bindings (api.ts), Paplico bridge (dom.ts), runtime factory, worker entry
     ├── hooks/             # Domain-logic hooks ONLY (useUserSession, useFontPreview, etc.). Generic UI utility hooks go in utils/hooks.ts
     ├── infra/             # App-level platform-dependent infrastructure: native fs/dialog/path access, IndexedDB (documents, brush presets), Supabase, OS-installed resource enumeration (e.g. system ICC profiles). Tauri-vs-browser impls split via `.tauri.ts`/`.web.ts` suffixes or dynamic import. Engine business logic (color, renderer, tools, …) must NOT enumerate/read files itself — it receives bytes from here

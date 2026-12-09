@@ -5,6 +5,8 @@ declare namespace Cloudflare {
 		Lobby: DurableObjectNamespace<import("./lobby").LobbyServer>;
 		SUPABASE_URL?: string;
 		ROOM_SIGNING_SECRET?: string;
+		TURN_KEY_ID?: string;
+		TURN_KEY_API_TOKEN?: string;
 	}
 }
 

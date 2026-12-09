@@ -32,10 +32,13 @@ const lobbyState = proxy({
 let activeLobby: DeviceLobby | null = null;
 
 /**
- * Keeps this device in the account's lobby while signed in.
+ * Keeps this device in the account's lobby while signed in, and returns the
+ * lobby, which is null while signed out.
  * `roomInviteUrl` is the invite of the encrypted session this device hosts.
  */
-export function useDeviceLobbyHost(roomInviteUrl: string | null): void {
+export function useDeviceLobbyHost(
+	roomInviteUrl: string | null,
+): DeviceLobby | null {
 	const session = useUserSession();
 	const { adhocUrl } = useSnapshot(companionHostState);
 
@@ -75,6 +78,8 @@ export function useDeviceLobbyHost(roomInviteUrl: string | null): void {
 			companion: sessionSecret(adhocUrl, "companion") ?? undefined,
 		});
 	}, [lobby, roomInviteUrl, adhocUrl]);
+
+	return lobby;
 }
 
 /** The sessions of the given kinds that other devices of the account host. */
