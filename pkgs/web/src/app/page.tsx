@@ -19,7 +19,13 @@ import {
 import type { Artboard } from "@paplico/core/schema";
 import { TextToolController } from "@paplico/core/tools";
 import dynamic from "next/dynamic";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useSnapshot } from "valtio";
 import type { TauriFileDropDetail } from "@/app/TauriInit";
 import { ToastContainer } from "@/app/ToastContainer";
@@ -63,10 +69,13 @@ import {
 	resolveTouchDrawOffsetScale,
 	SIDE_PANEL_MAX_HEIGHT,
 	SIDE_PANEL_MIN_HEIGHT,
+	SIDE_PANELS_MAX_WIDTH,
+	SIDE_PANELS_MIN_WIDTH,
 	type SidePanelId,
 	setLastDocumentId,
 	setShortcutOverrides,
 	setSidePanelHeight,
+	setSidePanelsWidth,
 	useAppConfig,
 } from "@/hooks/useAppConfig";
 import { useAutoSave } from "@/hooks/useAutoSave";
@@ -1248,6 +1257,9 @@ export default function Page() {
 													right: `calc(3rem + var(--panel-gap) + ${adjacentPanelWidth}px + var(--notch-right))`,
 												}
 										: undefined;
+									const panelWidthStyle = {
+										"--side-panels-width": `${appSnap.sidePanelsWidth}px`,
+									} as CSSProperties;
 									const colCls = twm(
 										"absolute top-(--panel-gap) bottom-[max(0.75rem,var(--spacing-safe-bottom))] flex flex-col gap-3 pointer-events-none",
 									);
@@ -1256,49 +1268,64 @@ export default function Page() {
 										<div
 											ref={sidePanelsObstacleRef}
 											className={twm(colCls, panelSideCls)}
-											style={panelSideStyle}
+											style={{ ...panelSideStyle, ...panelWidthStyle }}
 										>
-											<div className="contents pointer-events-auto">
-												<EditingScopeBreadcrumb />
-											</div>
-											{/* Only the panels scroll. The breadcrumb and the shift
+											<Resizable
+												// The handle sits on the edge that faces the canvas.
+												dir={
+													(isTogether ? isToolbarLeft : !isToolbarLeft)
+														? "right"
+														: "left"
+												}
+												defaultSize={appSnap.sidePanelsWidth}
+												minSize={SIDE_PANELS_MIN_WIDTH}
+												maxSize={SIDE_PANELS_MAX_WIDTH}
+												onSizeChange={setSidePanelsWidth}
+												showHandle={false}
+												className="flex min-h-0 flex-1 flex-col gap-3"
+											>
+												<div className="contents pointer-events-auto">
+													<EditingScopeBreadcrumb />
+												</div>
+												{/* Only the panels scroll. The breadcrumb and the shift
 											    button deliberately reach outside the column's width,
 											    which a scroll container would clip. Padding leaves
 											    room for panel shadows and resize handles. */}
-											<ScrollArea.Root className="-mx-4 -mt-(--panel-gap) min-h-0 flex-1">
-												<ScrollArea.Viewport contentClassName="flex flex-col gap-3 px-4 pt-(--panel-gap) pb-4">
-													<ResizableSidePanel
-														id="actions"
-														height={appSnap.sidePanelHeights.actions ?? null}
-													>
-														<ActionsPanel />
-													</ResizableSidePanel>
-													<ResizableSidePanel
-														id="layers"
-														height={appSnap.sidePanelHeights.layers ?? null}
-														// Default limit: the layer list has to leave room
-														// for the panels under it.
-														className="max-h-[30dvh]"
-													>
-														<LayerPanel />
-													</ResizableSidePanel>
-													<ResizableSidePanel
-														id="filters"
-														height={appSnap.sidePanelHeights.filters ?? null}
-													>
-														<FilterPanel />
-													</ResizableSidePanel>
-													<ResizableSidePanel
-														id="assets"
-														height={appSnap.sidePanelHeights.assets ?? null}
-														// Default limit: a long file list scrolls inside
-														// the panel instead of stretching the column.
-														className="max-h-[30dvh]"
-													>
-														<AssetPanel />
-													</ResizableSidePanel>
-												</ScrollArea.Viewport>
-											</ScrollArea.Root>
+												<ScrollArea.Root className="-mx-4 -mt-(--panel-gap) min-h-0 flex-1">
+													<ScrollArea.Viewport contentClassName="flex flex-col gap-3 px-4 pt-(--panel-gap) pb-4">
+														<ResizableSidePanel
+															id="actions"
+															height={appSnap.sidePanelHeights.actions ?? null}
+														>
+															<ActionsPanel />
+														</ResizableSidePanel>
+														<ResizableSidePanel
+															id="layers"
+															height={appSnap.sidePanelHeights.layers ?? null}
+															// Default limit: the layer list has to leave room
+															// for the panels under it.
+															className="max-h-[30dvh]"
+														>
+															<LayerPanel />
+														</ResizableSidePanel>
+														<ResizableSidePanel
+															id="filters"
+															height={appSnap.sidePanelHeights.filters ?? null}
+														>
+															<FilterPanel />
+														</ResizableSidePanel>
+														<ResizableSidePanel
+															id="assets"
+															height={appSnap.sidePanelHeights.assets ?? null}
+															// Default limit: a long file list scrolls inside
+															// the panel instead of stretching the column.
+															className="max-h-[30dvh]"
+														>
+															<AssetPanel />
+														</ResizableSidePanel>
+													</ScrollArea.Viewport>
+												</ScrollArea.Root>
+											</Resizable>
 											{isTogether && (
 												<ShiftButtonOverlay
 													className={twm(
@@ -1445,7 +1472,12 @@ function ResizableSidePanel({
 			minSize={SIDE_PANEL_MIN_HEIGHT}
 			maxSize={SIDE_PANEL_MAX_HEIGHT}
 			onSizeChange={(size) => setSidePanelHeight(id, size)}
-			className={twm("flex shrink-0 flex-col pointer-events-auto", className)}
+			// Panels size themselves for the default column, so the slot
+			// sets its panel to the width the column was dragged to.
+			className={twm(
+				"flex shrink-0 flex-col pointer-events-auto [&>div:first-child]:w-(--side-panels-width)!",
+				className,
+			)}
 		>
 			{children}
 		</Resizable>

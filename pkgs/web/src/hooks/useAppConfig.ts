@@ -39,6 +39,8 @@ const SIDE_PANEL_IDS: SidePanelId[] = [
 /** Range a side panel height limit can be dragged within, in px */
 export const SIDE_PANEL_MIN_HEIGHT = 80;
 export const SIDE_PANEL_MAX_HEIGHT = 1600;
+export const SIDE_PANELS_MIN_WIDTH = 208;
+export const SIDE_PANELS_MAX_WIDTH = 480;
 
 interface AppConfig {
 	theme: Theme;
@@ -62,6 +64,8 @@ interface AppConfig {
 	 *  less than its limit keeps the height its content asks for, and a panel
 	 *  with no entry is left entirely to its content. */
 	sidePanelHeights: Partial<Record<SidePanelId, number>>;
+	/** Width of the desktop side panel column, in px */
+	sidePanelsWidth: number;
 	/** Add-filter menu display: category submenus or a flat list */
 	filterMenuView: FilterMenuView;
 	/** Whether to auto-select the stroke after drawing */
@@ -160,6 +164,7 @@ export const appConfig = proxy<AppConfig>({
 	panelLayout: "together",
 	layerPanelMode: "simple",
 	sidePanelHeights: {},
+	sidePanelsWidth: SIDE_PANELS_MIN_WIDTH,
 	filterMenuView: "category",
 	selectStrokeAfterDraw: false,
 	pressureCurvePoints: [...DEFAULT_PRESSURE_CURVE],
@@ -184,6 +189,7 @@ subscribe(appConfig, () => {
 		panelLayout: appConfig.panelLayout,
 		layerPanelMode: appConfig.layerPanelMode,
 		sidePanelHeights: { ...appConfig.sidePanelHeights },
+		sidePanelsWidth: appConfig.sidePanelsWidth,
 		filterMenuView: appConfig.filterMenuView,
 		selectStrokeAfterDraw: appConfig.selectStrokeAfterDraw,
 		pressureCurvePoints: appConfig.pressureCurvePoints.map((p) => ({ ...p })),
@@ -230,6 +236,10 @@ export function setSidePanelHeight(id: SidePanelId, height: number): void {
 	};
 }
 
+export function setSidePanelsWidth(width: number): void {
+	appConfig.sidePanelsWidth = clampSidePanelsWidth(width);
+}
+
 export function setFilterMenuView(view: FilterMenuView): void {
 	appConfig.filterMenuView = view;
 }
@@ -268,6 +278,13 @@ export function setMaxZoomScale(scale: number): void {
 	appConfig.maxZoomScale = Math.max(
 		PAPLICO_MIN_CONFIGURABLE_MAX_ZOOM_SCALE,
 		Math.min(PAPLICO_MAX_ZOOM_SCALE, scale),
+	);
+}
+
+function clampSidePanelsWidth(width: number): number {
+	return Math.max(
+		SIDE_PANELS_MIN_WIDTH,
+		Math.min(SIDE_PANELS_MAX_WIDTH, width),
 	);
 }
 
@@ -321,6 +338,8 @@ export async function initAppConfig(): Promise<void> {
 		appConfig.sidePanelHeights = sanitizeSidePanelHeights(
 			stored.sidePanelHeights,
 		);
+	if (stored.sidePanelsWidth !== undefined)
+		appConfig.sidePanelsWidth = clampSidePanelsWidth(stored.sidePanelsWidth);
 	if (stored.filterMenuView !== undefined)
 		appConfig.filterMenuView = stored.filterMenuView as FilterMenuView;
 	if (stored.selectStrokeAfterDraw !== undefined)

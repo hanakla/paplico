@@ -23,6 +23,7 @@ import {
 	collectLayerDescendantIds,
 	createDefaultLayer,
 	createDefaultLayerFolder,
+	findLayerParentId,
 	type LayerListView,
 	type LayerNodePlacement,
 	type LayerTreeView,
@@ -166,7 +167,57 @@ export function LayerPanel() {
 	// contents, and scrolling on those would yank the panel back to the
 	// selection even though it didn't change.
 	const firstSelectedId = snap.selectedElementIds[0] as string | undefined;
+
+	// Rows the panel opened by itself to show the selected element. They close
+	// again when the selection moves on; a row the user toggles leaves the set,
+	// so the user's own choice stays.
+	const autoOpenedRowIds = useRef({
+		layerIds: new Set<string>(),
+		folderIds: new Set<string>(),
+		containerIds: new Set<string>(),
+	});
+
+	const openRowsLeadingToSelection = useEventCallback(() => {
+		const path = firstSelectedId
+			? findRowsLeadingToElement(
+					{
+						roots: drawableLayers,
+						layerTree: snap.document.layerTree,
+						objects: snappedObjects,
+					},
+					firstSelectedId,
+				)
+			: null;
+		const layerIds = new Set(path ? [path.layerId] : []);
+		const folderIds = new Set(path?.folderIds);
+		const containerIds = new Set(path?.containerIds);
+		const previous = autoOpenedRowIds.current;
+
+		autoOpenedRowIds.current = {
+			layerIds: layerIds
+				.difference(expandedLayerIds)
+				.union(previous.layerIds.intersection(layerIds)),
+			folderIds: folderIds
+				.intersection(collapsedFolderIds)
+				.union(previous.folderIds.intersection(folderIds)),
+			containerIds: containerIds
+				.difference(expandedGroups)
+				.union(previous.containerIds.intersection(containerIds)),
+		};
+		setExpandedLayerIds((current) =>
+			current.difference(previous.layerIds).union(layerIds),
+		);
+		setCollapsedFolderIds((current) =>
+			current.union(previous.folderIds).difference(folderIds),
+		);
+		setExpandedGroups((current) =>
+			current.difference(previous.containerIds).union(containerIds),
+		);
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: openRowsLeadingToSelection is stable (useEventCallback)
 	useEffect(() => {
+		openRowsLeadingToSelection();
 		if (!firstSelectedId || !scrollContainerRef.current) return;
 
 		const container = scrollContainerRef.current;
@@ -174,7 +225,7 @@ export function LayerPanel() {
 			const target = container.querySelector(
 				`[data-element-id="${globalThis.CSS.escape(firstSelectedId)}"]`,
 			);
-			target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+			target?.scrollIntoView({ block: "nearest" });
 		});
 		return () => cancelAnimationFrame(raf);
 	}, [firstSelectedId]);
@@ -182,6 +233,7 @@ export function LayerPanel() {
 	const layerBlendModeItems = useBlendModeItems();
 
 	const toggleGroup = useEventCallback((groupId: string) => {
+		autoOpenedRowIds.current.containerIds.delete(groupId);
 		setExpandedGroups((prev) => {
 			const next = new Set(prev);
 			if (next.has(groupId)) {
@@ -222,12 +274,14 @@ export function LayerPanel() {
 	);
 
 	const toggleFolderExpansion = useEventCallback((folderId: string) => {
+		autoOpenedRowIds.current.folderIds.delete(folderId);
 		setCollapsedFolderIds((prev) =>
 			prev.symmetricDifference(new Set([folderId])),
 		);
 	});
 
 	const toggleLayerExpansion = useEventCallback((layerId: string) => {
+		autoOpenedRowIds.current.layerIds.delete(layerId);
 		setExpandedLayerIds((prev) => {
 			const next = new Set(prev);
 			if (next.has(layerId)) {
@@ -1177,6 +1231,49 @@ export function filterLayerList(
 	return { shownIds, openRootIds, openElementIds };
 }
 
+/**
+ * The rows to open so the element's own row is drawn: the layer holding it,
+ * the folders around that layer, and the containers between the layer and
+ * the element. null when no layer holds the element.
+ */
+export function findRowsLeadingToElement(
+	list: {
+		roots: readonly {
+			readonly id: string;
+			readonly elementIds: readonly string[];
+		}[];
+		layerTree: LayerTreeView;
+		objects: Readonly<Record<string, AnyArtObject>>;
+	},
+	elementId: string,
+): { layerId: string; folderIds: string[]; containerIds: string[] } | null {
+	const findContainersAbove = (ids: readonly string[]): string[] | null => {
+		for (const id of ids) {
+			if (id === elementId) return [];
+			const element = list.objects[id];
+			const below = element && findContainersAbove(getListedChildIds(element));
+			if (below) return [id, ...below];
+		}
+		return null;
+	};
+
+	for (const root of list.roots) {
+		const containerIds = findContainersAbove(root.elementIds);
+		if (!containerIds) continue;
+
+		const folderIds: string[] = [];
+		for (
+			let folderId = findLayerParentId(list.layerTree, root.id);
+			folderId != null;
+			folderId = findLayerParentId(list.layerTree, folderId)
+		) {
+			folderIds.push(folderId);
+		}
+		return { layerId: root.id, folderIds, containerIds };
+	}
+	return null;
+}
+
 type ConfirmDeleteButtonProps = {
 	label: string;
 	onConfirm: () => void;
@@ -1454,7 +1551,7 @@ const ElementRowContent = memo(function ElementRowContent({
 					{isExpandable ? (
 						<button
 							type="button"
-							className="flex w-4 shrink-0 justify-center py-0.5 hover:bg-muted rounded"
+							className="flex w-4 shrink-0 justify-center py-0.5"
 							onClick={(e) => {
 								e.stopPropagation();
 								onToggleGroup(element.id);
@@ -1687,7 +1784,8 @@ const DroppableLayerHeader = memo(function DroppableLayerHeader({
 					aria-label={t("companion.toggleLayerElements")}
 					aria-expanded={isExpanded}
 					onClick={onToggleExpansion}
-					className="w-4 shrink-0"
+					// The row paints the highlight and sets the text color.
+					className="w-4 shrink-0 text-inherit hover:bg-transparent"
 				>
 					{isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
 				</IconButton>

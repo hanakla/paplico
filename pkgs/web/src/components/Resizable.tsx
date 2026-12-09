@@ -31,6 +31,7 @@ export function Resizable({
 	minSize = 80,
 	maxSize = 600,
 	limit = "size",
+	showHandle = true,
 	className,
 	onSizeChange,
 	children,
@@ -43,6 +44,8 @@ export function Resizable({
 	/** "size" pins the box to the dragged value; "max" caps it there, so content
 	 *  smaller than the value keeps the size it asks for */
 	limit?: "size" | "max";
+	/** false leaves only the edge strip to drag, with no pill drawn on it */
+	showHandle?: boolean;
 	className?: string;
 	onSizeChange?: (size: number) => void;
 	children: ReactNode;
@@ -122,18 +125,20 @@ export function Resizable({
 			{children}
 
 			<div
-				className={`absolute touch-none ${EDGE_CLASSES[dir]} hover:bg-accent/30 active:bg-accent/50 transition-colors`}
+				className={`absolute touch-none pointer-events-auto ${EDGE_CLASSES[dir]} hover:bg-accent/30 active:bg-accent/50 transition-colors`}
 				onPointerDown={handlePointerDown}
 				onPointerMove={handlePointerMove}
 				onPointerUp={handlePointerUp}
 			/>
 
-			<div
-				className={`absolute touch-none ${HANDLE_CLASSES[dir]} bg-muted-foreground/40 hover:bg-accent/60 active:bg-accent transition-colors`}
-				onPointerDown={handlePointerDown}
-				onPointerMove={handlePointerMove}
-				onPointerUp={handlePointerUp}
-			/>
+			{showHandle && (
+				<div
+					className={`absolute touch-none pointer-events-auto ${HANDLE_CLASSES[dir]} bg-muted-foreground/40 hover:bg-accent/60 active:bg-accent transition-colors`}
+					onPointerDown={handlePointerDown}
+					onPointerMove={handlePointerMove}
+					onPointerUp={handlePointerUp}
+				/>
+			)}
 		</div>
 	);
 }

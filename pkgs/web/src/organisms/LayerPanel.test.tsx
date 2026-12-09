@@ -24,6 +24,7 @@ import { setLayerPanelMode } from "@/hooks/useAppConfig";
 import {
 	type DragEndAction,
 	filterLayerList,
+	findRowsLeadingToElement,
 	LayerPanel,
 	type LayerPanelFilter,
 	resolveDragEndAction,
@@ -957,6 +958,39 @@ describe("filterLayerList", () => {
 		const { shownIds } = filterLayerList(document, LOCKED, false);
 
 		expect([...shownIds]).toEqual(["layer-2"]);
+	});
+});
+
+describe("findRowsLeadingToElement", () => {
+	const layerTree = [
+		{ id: "folder", children: [{ id: "sub", children: [{ id: "layer-1" }] }] },
+		{ id: "layer-2" },
+	];
+
+	it("should return the layer, its folders and every container above a nested element", () => {
+		const document = { ...createFilterDocument({}), layerTree };
+
+		expect(findRowsLeadingToElement(document, "path-p3")).toEqual({
+			layerId: "layer-1",
+			folderIds: ["sub", "folder"],
+			containerIds: ["group-g", "group-h"],
+		});
+	});
+
+	it("should return no folders and no containers for a top-level element of a root layer", () => {
+		const document = { ...createFilterDocument({}), layerTree };
+
+		expect(findRowsLeadingToElement(document, "circle-c")).toEqual({
+			layerId: "layer-2",
+			folderIds: [],
+			containerIds: [],
+		});
+	});
+
+	it("should return null when no layer holds the element", () => {
+		const document = { ...createFilterDocument({}), layerTree };
+
+		expect(findRowsLeadingToElement(document, "missing")).toBeNull();
 	});
 });
 

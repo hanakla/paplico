@@ -27,6 +27,7 @@ export {
 	collectLayerDescendantIds,
 	collectLayersInDrawOrder,
 	findLayer,
+	findLayerParentId,
 	type LayerListView,
 	type LayerNodePlacement,
 	type LayerTreeView,
