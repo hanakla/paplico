@@ -6,6 +6,8 @@
 
 - **Tools**
   - Fix a touch or pen drag ending before release when an element of the page appears under the idle mouse cursor.
+- **Document**
+  - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
 
 ## [0.18.0] - 2026-12-10
 

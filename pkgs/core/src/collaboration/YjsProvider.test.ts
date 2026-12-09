@@ -1565,7 +1565,49 @@ describe("YjsProvider", () => {
 			provider.undo();
 
 			expect(onUndoRedoObjectsChanged.mock.calls[0][0]).toEqual(
-				new Set([innerId, outerId, "path-1", "path-2"]),
+				new Set([innerId, "path-1", "path-2"]),
+			);
+		});
+
+		it("should not report a group when an undo only takes a child out of it", () => {
+			const onUndoRedoObjectsChanged = vi.fn();
+			const provider = new YjsProvider({
+				callbacks: { ...callbacks, onUndoRedoObjectsChanged },
+			});
+			addLayerWithPaths(provider, ["path-1", "path-2"]);
+			const groupId = provider.groupElements("layer-1", ["path-1", "path-2"]);
+			provider.stopUndoCapture();
+			// A stroke drawn while the group is being edited lands in the group.
+			provider.transact(() => {
+				addLayerPath(provider, "stroke");
+				provider.addElementToGroup("layer-1", groupId as string, "stroke");
+			});
+
+			provider.undo();
+
+			expect(onUndoRedoObjectsChanged.mock.calls[0][0]).toEqual(
+				new Set(["stroke"]),
+			);
+		});
+
+		it("should report a group whose own property an undo changes along with its children", () => {
+			const onUndoRedoObjectsChanged = vi.fn();
+			const provider = new YjsProvider({
+				callbacks: { ...callbacks, onUndoRedoObjectsChanged },
+			});
+			addLayerWithPaths(provider, ["path-1", "path-2"]);
+			const groupId = provider.groupElements("layer-1", ["path-1", "path-2"]);
+			provider.stopUndoCapture();
+			provider.transact(() => {
+				addLayerPath(provider, "stroke");
+				provider.addElementToGroup("layer-1", groupId as string, "stroke");
+				provider.updateElement("layer-1", groupId as string, { opacity: 0.5 });
+			});
+
+			provider.undo();
+
+			expect(onUndoRedoObjectsChanged.mock.calls[0][0]).toEqual(
+				new Set([groupId, "stroke"]),
 			);
 		});
 
@@ -3632,16 +3674,18 @@ function addLayerWithPaths(provider: YjsProvider, ids: string[]): void {
 		opacity: 1,
 		elementIds: [],
 	});
-	for (const id of ids) {
-		provider.addElement("layer-1", {
-			id,
-			type: "path",
-			segments: [],
-			opacity: 1,
-			blendMode: "normal",
-			transform: createIdentityTransform(),
-		});
-	}
+	for (const id of ids) addLayerPath(provider, id);
+}
+
+function addLayerPath(provider: YjsProvider, id: string): void {
+	provider.addElement("layer-1", {
+		id,
+		type: "path",
+		segments: [],
+		opacity: 1,
+		blendMode: "normal",
+		transform: createIdentityTransform(),
+	});
 }
 
 /**

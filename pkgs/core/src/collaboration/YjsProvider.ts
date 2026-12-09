@@ -29,6 +29,7 @@ import {
 	type AnyArtObject,
 	type AppearancePreset,
 	type Artboard,
+	type ArtObject,
 	type BlendObject,
 	type BrushPreset,
 	type ColorProfileSettings,
@@ -226,6 +227,22 @@ interface UndoStackMeta {
 /** Single stack-item meta key under which the UndoStackMeta object is stored. */
 const UNDO_META_KEY = "undoStackMeta";
 
+/** Y.Map keys of an object that getContainerChildIds reads its children from. */
+const CONTAINER_CHILD_LIST_KEYS: ReadonlySet<string> = new Set([
+	"childIds",
+	"sources",
+	"objectIds",
+	"spineSourceId",
+	"sourceIds",
+] satisfies Exclude<
+	| keyof Group
+	| keyof MeshArtObject
+	| keyof CompoundPath
+	| keyof BlendObject
+	| keyof RepeatObject,
+	keyof ArtObject
+>[]);
+
 interface YjsProviderOptions {
 	callbacks: YjsProviderCallbacks;
 }
@@ -344,7 +361,6 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		// Delta detection: track nested updates within yObjects
 		this.yObjects.observeDeep((events) => {
 			forEachObjectChange(events, (objectId, action) => {
-				this.undoRedoChangedIds?.add(objectId);
 				if (action === "add") {
 					this.trackObjectAdded(objectId);
 				} else if (action === "update") {
@@ -354,13 +370,8 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				}
 			});
 			if (!this.undoRedoChangedIds) return;
-			for (const event of events) {
-				if (event.path.length !== 1) continue;
-				for (const id of enteredContainerChildIds(
-					event as Y.YMapEvent<unknown>,
-				)) {
-					this.undoRedoChangedIds.add(id);
-				}
+			for (const id of collectHistoryChangedIds(events)) {
+				this.undoRedoChangedIds.add(id);
 			}
 		});
 
@@ -3333,25 +3344,88 @@ function forEachObjectChange(
 }
 
 /**
- * Ids a change to one object's Y.Map added to that object's container child
- * list. Must run inside the observer, where Yjs still hands out old values.
+ * Ids of the objects an undo or redo step changed, for the selection that
+ * follows it. A container whose change is only its child list is left out:
+ * the children that entered it are reported in its place, and a child that
+ * left it is either deleted or reported where it went.
  */
-function enteredContainerChildIds(mapEvent: Y.YMapEvent<unknown>): string[] {
+function collectHistoryChangedIds(
+	events: Y.YEvent<Y.AbstractType<unknown>>[],
+): Set<string> {
+	const changedIds = new Set<string>();
+	for (const event of events) {
+		if (event.path.length !== 1) continue;
+		const mapEvent = event as Y.YMapEvent<unknown>;
+		const childIds = readContainerChildIdsAround(mapEvent);
+		if (!childIds) continue;
+		const previousIds = new Set(childIds.before);
+		for (const id of childIds.after) {
+			if (!previousIds.has(id)) changedIds.add(id);
+		}
+	}
+	forEachObjectChange(events, (objectId) => changedIds.add(objectId));
+	for (const event of events) {
+		if (event.path.length !== 1) continue;
+		const objectId = event.path[0];
+		if (typeof objectId !== "string") continue;
+		if (changesOnlyChildList(events, objectId)) changedIds.delete(objectId);
+	}
+	return changedIds;
+}
+
+/**
+ * Whether every change the events make to the object rewrites which children
+ * its container holds, or their order, and nothing else.
+ */
+function changesOnlyChildList(
+	events: Y.YEvent<Y.AbstractType<unknown>>[],
+	objectId: string,
+): boolean {
+	return events.every((event) => {
+		if (event.path.length === 0) {
+			return !(event as Y.YMapEvent<unknown>).changes.keys.has(objectId);
+		}
+		if (event.path[0] !== objectId) return true;
+		if (event.path.length !== 1) return false;
+
+		const mapEvent = event as Y.YMapEvent<unknown>;
+		const childIds = readContainerChildIdsAround(mapEvent);
+		if (!childIds) return false;
+		return (
+			[...mapEvent.changes.keys.keys()].every((key) =>
+				CONTAINER_CHILD_LIST_KEYS.has(key),
+			) &&
+			(childIds.before.length !== childIds.after.length ||
+				childIds.before.some((id, index) => id !== childIds.after[index]))
+		);
+	});
+}
+
+/**
+ * The container child list of one object before and after a change to its
+ * Y.Map, or null when the object holds no children. Must run inside the
+ * observer, where Yjs still hands out old values.
+ */
+function readContainerChildIdsAround(
+	mapEvent: Y.YMapEvent<unknown>,
+): { before: string[]; after: string[] } | null {
 	const yMap = mapEvent.target;
-	const childIds = getContainerChildIds(yMapToObject(yMap));
-	if (!childIds) return [];
+	const after = getContainerChildIds(yMapToObject(yMap));
+	if (!after) return null;
 
 	// yMapToObject reads only get/has, so a view that answers with the
 	// pre-change values decodes the object as it was before this change.
 	const { keys } = mapEvent.changes;
-	const before = {
+	const previous = {
 		get: (key: string) =>
 			keys.has(key) ? keys.get(key)?.oldValue : yMap.get(key),
 		has: (key: string) =>
 			keys.has(key) ? keys.get(key)?.action !== "add" : yMap.has(key),
 	} as unknown as Y.Map<unknown>;
-	const previousIds = new Set(getContainerChildIds(yMapToObject(before)));
-	return childIds.filter((id) => !previousIds.has(id));
+	return {
+		before: getContainerChildIds(yMapToObject(previous)) ?? [],
+		after,
+	};
 }
 
 /** Writes one embedded file into the shared `files` map. */
