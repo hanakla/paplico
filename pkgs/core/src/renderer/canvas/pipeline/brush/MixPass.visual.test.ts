@@ -205,8 +205,8 @@ async function runMixChunks(
 	new Uint32Array(pathMetaData.buffer).set([0, 0, 0, 0], 4);
 	const pathMetas = makeStorageBuffer(device, pathMetaData);
 	const transformData = new Float32Array(16);
-	transformData[4] = 1; // m00
-	transformData[7] = 1; // m11
+	transformData[2] = 1; // m00
+	transformData[5] = 1; // m11
 	const transforms = makeStorageBuffer(device, transformData);
 	const colorStops = makeStorageBuffer(device, new Float32Array(6));
 
