@@ -93,11 +93,13 @@ speedFine = min(velFast / speedRef, 1)
 speedGross = min(velSlow / speedRef, 1)
 ```
 
-`inputDynamics.speedRef` が設定されていればその値を使う。未設定なら、ブラシのbase sizeから自動値を求める。
+`inputDynamics.speedRef` が設定されていればその値を使う。`PenTool` はdabブラシでストロークを開始するとき、`inputDynamics.speedRef` が未設定なら画面上の基準速度 `DEFAULT_SPEED_REF`（`4.0` CSS px/ms）を描画時の `viewport.zoom` でworld速度へ換算して書き込む。
 
 ```text
-speedRef = clamp(sizeBase * 0.06, 0.5, 2.0)
+speedRef = 4.0 / drawZoom
 ```
+
+`DabEvaluator` 単体で `inputDynamics.speedRef` が未設定のまま呼ばれた場合は `DEFAULT_SPEED_REF`（`4.0` world unit/ms）を使う。
 
 速度が `speedRef` 以上になると `speedFine` と `speedGross` は1へ飽和する。`inputDynamics.speedFineTau` と `inputDynamics.speedGrossTau` はそれぞれの時定数を上書きする。brush v2へのmigrationは、これら3つの値のうち正数だけを設定として残す。`evaluateDabs` は値を検査しない。
 
@@ -122,10 +124,10 @@ segment長が0.001 world unit未満な場合は静止segmentとして扱う。fa
 
 `speedFine`、`speedGross`、`accel` は0から1のbrush inputである。`DabEvaluator` は各Dabをemitする直前に、現在の速度入力でsize、flow、spacingなどのpropertyを評価する。
 
-`bakeBrushProperties` はストロークごとにcurveをlookup tableへ変換する。`evalBrushProperty` は同じpropertyに接続されたcurve出力を合計する。size、flow、spacingはscale domainである。
+`bakeBrushProperties` はストロークごとにcurveをlookup tableへ変換し、同じ入力（`BrushInputId`）を持つcurve同士は入力ごとに合算する。size、flow、spacingなどのscale domainでは、入力ごとの倍率を掛け合わせる（offset domainでは全curve出力を合算する）。
 
 ```text
-factor = clamp(1 + curveOutputSum, 0, 8)
+factor = clamp(∏_{input} max(1 + curveOutputSumByInput, 0), 0, 8)
 value = clamp(base * factor, propertyMin, propertyMax)
 ```
 

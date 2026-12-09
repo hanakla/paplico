@@ -110,7 +110,8 @@ export interface DabBuffer {
 	totalLength: number;
 }
 
-/** Speed EMA defaults. */
+/** Speed EMA defaults (DEFAULT_SPEED_REF in CSS px/ms at zoom 1). */
+export const DEFAULT_SPEED_REF = 4.0;
 export const DEFAULT_SPEED_FINE_TAU_MS = 25;
 export const DEFAULT_SPEED_GROSS_TAU_MS = 110;
 /**
@@ -224,9 +225,7 @@ export function evaluateDabs(
 		};
 	}
 
-	const speedRef =
-		settings.inputDynamics?.speedRef ??
-		Math.min(Math.max(sizeBase * 0.06, 0.5), 2.0);
+	const speedRef = settings.inputDynamics?.speedRef ?? DEFAULT_SPEED_REF;
 	const fineTau =
 		settings.inputDynamics?.speedFineTau ?? DEFAULT_SPEED_FINE_TAU_MS;
 	const grossTau =

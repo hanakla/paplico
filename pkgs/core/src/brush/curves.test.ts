@@ -1,3 +1,4 @@
+import type { BrushSettings } from "../schema";
 import {
 	buildCurveLut,
 	CURVE_LUT_BINS,
@@ -5,6 +6,11 @@ import {
 	evaluatePiecewiseLinear,
 	sampleCurveLut,
 } from "./curves";
+import {
+	bakeBrushProperties,
+	createBrushInputs,
+	evalBrushProperty,
+} from "./evaluateProperties";
 
 describe("evaluatePiecewiseLinear", () => {
 	it("should interpolate linearly between points", () => {
@@ -144,7 +150,7 @@ describe("evaluateBrushProperty", () => {
 		expect(evaluateBrushProperty("size", config, { pressure: 0.5 })).toBe(0);
 	});
 
-	it("should sum contributions from multiple curves", () => {
+	it("should multiply scale factors across distinct inputs", () => {
 		const config = {
 			base: 10,
 			curves: [
@@ -166,7 +172,101 @@ describe("evaluateBrushProperty", () => {
 		};
 		expect(
 			evaluateBrushProperty("size", config, { pressure: 0.5, speedFine: 0.5 }),
-		).toBeCloseTo(20, 10);
+		).toBeCloseTo(22.5, 10);
+
+		const baked = bakeBrushProperties({
+			version: 2,
+			engine: "dab",
+			strokeOpacity: 1,
+			paintMode: "buildup",
+			properties: { size: config },
+			randomSeed: 0,
+		} satisfies BrushSettings);
+		const inputs = createBrushInputs();
+		inputs.pressure = 0.5;
+		inputs.speedFine = 0.5;
+		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(22.5, 5);
+	});
+
+	it("should preserve low-pressure gradation under full speed thinning", () => {
+		const config = {
+			base: 10,
+			curves: [
+				{
+					input: "pressure" as const,
+					points: [
+						[0, -0.85],
+						[1, 0],
+					] as [number, number][],
+				},
+				{
+					input: "speedFine" as const,
+					points: [
+						[0, 0],
+						[1, -0.5],
+					] as [number, number][],
+				},
+			],
+		};
+		expect(
+			evaluateBrushProperty("size", config, { pressure: 0.2, speedFine: 1 }),
+		).toBeCloseTo(10 * (1 - 0.85 * 0.8) * 0.5, 10);
+
+		const baked = bakeBrushProperties({
+			version: 2,
+			engine: "dab",
+			strokeOpacity: 1,
+			paintMode: "buildup",
+			properties: { size: config },
+			randomSeed: 0,
+		} satisfies BrushSettings);
+		const inputs = createBrushInputs();
+		inputs.pressure = 0.2;
+		inputs.speedFine = 1;
+		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(
+			10 * (1 - 0.85 * 0.8) * 0.5,
+			3,
+		);
+	});
+
+	it("should sum multiple scale curves that share the same input", () => {
+		const config = {
+			base: 10,
+			curves: [
+				{
+					input: "speedFine" as const,
+					points: [
+						[0, 0],
+						[1, -0.5],
+					] as [number, number][],
+				},
+				{
+					input: "speedFine" as const,
+					points: [
+						[0, 0.2],
+						[1, 0],
+					] as [number, number][],
+				},
+			],
+		};
+		expect(
+			evaluateBrushProperty("size", config, { speedFine: 0.5 }),
+		).toBeCloseTo(10 * (1 - 0.25 + 0.1), 10);
+
+		const baked = bakeBrushProperties({
+			version: 2,
+			engine: "dab",
+			strokeOpacity: 1,
+			paintMode: "buildup",
+			properties: { size: config },
+			randomSeed: 0,
+		} satisfies BrushSettings);
+		const inputs = createBrushInputs();
+		inputs.speedFine = 0.5;
+		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(
+			10 * (1 - 0.25 + 0.1),
+			2,
+		);
 	});
 
 	it("should fall back to the registry base when config is missing", () => {

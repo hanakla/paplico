@@ -705,12 +705,12 @@ describe("evaluateDabs", () => {
 					flow: { base: 1 },
 				},
 			});
-		// 1px per 10ms while the stylus lingers, then 20px per 10ms.
+		// 1px per 10ms while the stylus lingers, then 45px per 10ms (>= DEFAULT_SPEED_REF).
 		const lingerThenRun = (lingerMs: number): CubicBezierSegment[] => {
 			const segments: CubicBezierSegment[] = [];
 			let x = 0;
 			for (let t = 0; t < lingerMs + 400; t += 10) {
-				const step = t < lingerMs ? 1 : 20;
+				const step = t < lingerMs ? 1 : 45;
 				segments.push(
 					lineSegment({
 						start: segments.length === 0 ? { x: 0, y: 0 } : undefined,

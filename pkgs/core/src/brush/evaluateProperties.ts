@@ -29,21 +29,28 @@ export function bakeBrushProperties(
 	for (const [id, config] of Object.entries(settings.properties)) {
 		const spec = BRUSH_PROPERTY_REGISTRY[id as BrushPropertyId];
 		if (!spec || !config) continue;
+		const curvesByInput = new Map<BrushInputId, Float32Array>();
+		for (const curve of config.curves ?? []) {
+			const lut = buildCurveLut(curve.points);
+			const existing = curvesByInput.get(curve.input);
+			if (existing) {
+				for (let i = 0; i < existing.length; i++) existing[i] += lut[i];
+			} else {
+				curvesByInput.set(curve.input, lut);
+			}
+		}
 		out[id as BrushPropertyId] = {
 			spec,
 			base: config.base,
-			curves: (config.curves ?? []).map((curve) => ({
-				input: curve.input,
-				lut: buildCurveLut(curve.points),
-			})),
+			curves: Array.from(curvesByInput, ([input, lut]) => ({ input, lut })),
 		};
 	}
 	return out;
 }
 
 /**
- * The property's value for the given inputs: curve contributions sum, then
- * apply as a factor (scale domain) or an offset, clamped to the spec range.
+ * The property's value for the given inputs: in scale domain, per-input curve
+ * sums multiply as factors; in offset domain, all curves sum as an offset.
  * Unconfigured properties fall back to the registry's base.
  */
 export function evalBrushProperty(
@@ -54,15 +61,26 @@ export function evalBrushProperty(
 	const entry = baked[id];
 	const spec = entry?.spec ?? BRUSH_PROPERTY_REGISTRY[id];
 	const base = entry?.base ?? spec.base;
+	if (spec.domain === "scale") {
+		let factor = 1;
+		if (entry) {
+			for (const curve of entry.curves) {
+				factor *= Math.max(
+					1 + sampleCurveLut(curve.lut, inputs[curve.input]),
+					0,
+				);
+			}
+		}
+		return Math.min(
+			Math.max(base * Math.min(factor, MAX_SCALE_FACTOR), spec.min),
+			spec.max,
+		);
+	}
 	let sum = 0;
 	if (entry) {
 		for (const curve of entry.curves) {
 			sum += sampleCurveLut(curve.lut, inputs[curve.input]);
 		}
-	}
-	if (spec.domain === "scale") {
-		const factor = Math.min(Math.max(1 + sum, 0), MAX_SCALE_FACTOR);
-		return Math.min(Math.max(base * factor, spec.min), spec.max);
 	}
 	return Math.min(Math.max(base + sum, spec.min), spec.max);
 }

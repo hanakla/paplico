@@ -2052,8 +2052,8 @@ export interface BackdropBlurConfig {
 /**
  * Non-modulated settings that feed input computation itself. These must not
  * be curve targets (a speed curve wired into speedRef would recurse).
- * Undefined fields mean "auto/engine default"; speedRef auto derives from
- * brushSize via the current clamp(size*0.06, 0.5, 2.0) formula.
+ * Undefined fields mean "auto/engine default"; speedRef defaults to
+ * DEFAULT_SPEED_REF (4.0 CSS px/ms, converted by PenTool via 4.0 / zoom).
  */
 export interface InputDynamicsConfig {
 	speedRef?: number;

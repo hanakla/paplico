@@ -335,7 +335,7 @@ describe("bakeStrokeWidthProfile", () => {
 		let t = 0;
 		for (let x = 0; x <= 150; x += 2) {
 			points.push({ x, y: 0, pressure: 0.5, deltaTime: t });
-			t += 2; // fast half
+			t += 0.4; // fast half (5 px/ms >= DEFAULT_SPEED_REF)
 		}
 		for (let x = 152; x <= 300; x += 2) {
 			points.push({ x, y: 0, pressure: 0.5, deltaTime: t });

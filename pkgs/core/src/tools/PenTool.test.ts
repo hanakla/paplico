@@ -1061,5 +1061,67 @@ describe("PenTool incremental live stroke (BrushStrokeSession)", () => {
 				vi.useRealTimers();
 			}
 		});
+
+		it("should keep speed-driven width ratios invariant across zoom for identical screen motion", () => {
+			const makeSpeedBrush = (): StrokeAppearance => {
+				const base = pressureBrushAppearance();
+				(
+					base.paramData.params.brushSettings as {
+						properties: { size: { curves: unknown[] } };
+					}
+				).properties.size.curves = [
+					{
+						input: "speedFine",
+						points: [
+							[0, 0],
+							[1, -0.5],
+						],
+					},
+				];
+				return base;
+			};
+
+			const drawAtZoom = (zoom: number): Path => {
+				bakedPaths = [];
+				const tool = toolWith(makeSpeedBrush());
+				const viewport = { ...testViewport, zoom };
+				tool.onPointerDown(
+					ev(200, 300, { pressure: 0.8, timeStamp: 0 }),
+					viewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				for (let i = 1; i <= 20; i++) {
+					tool.onPointerMove(
+						ev(200 + i * 20, 300, { pressure: 0.8, timeStamp: i * 10 }),
+						viewport,
+						testCanvasWidth,
+						testCanvasHeight,
+					);
+				}
+				tool.onPointerUp(
+					ev(600, 300, { pressure: 0.8, timeStamp: 210 }),
+					viewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				return bakedPaths[0];
+			};
+
+			const zoomedOut = drawAtZoom(0.25);
+			const zoomedIn = drawAtZoom(4);
+			if (!zoomedOut.strokeWidths || !zoomedIn.strokeWidths) {
+				throw new Error("Missing baked strokeWidths");
+			}
+
+			for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+				expect(
+					interpolateStrokeWidths(zoomedOut.strokeWidths, t).side1,
+				).toBeCloseTo(
+					interpolateStrokeWidths(zoomedIn.strokeWidths, t).side1,
+					2,
+				);
+			}
+		});
 	});
 });

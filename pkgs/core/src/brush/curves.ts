@@ -70,15 +70,27 @@ export function evaluateBrushProperty(
 ): number {
 	const spec = BRUSH_PROPERTY_REGISTRY[id];
 	const base = config?.base ?? spec.base;
-
-	let sum = 0;
-	for (const curve of config?.curves ?? []) {
-		sum += evaluatePiecewiseLinear(curve.points, inputs[curve.input] ?? 0);
-	}
+	const curves = config?.curves ?? [];
 
 	if (spec.domain === "scale") {
-		const factor = Math.min(Math.max(1 + sum, 0), MAX_SCALE_FACTOR);
-		return clamp(base * factor, spec.min, spec.max);
+		const sumsByInput = new Map<BrushInputId, number>();
+		for (const curve of curves) {
+			const val = evaluatePiecewiseLinear(
+				curve.points,
+				inputs[curve.input] ?? 0,
+			);
+			sumsByInput.set(curve.input, (sumsByInput.get(curve.input) ?? 0) + val);
+		}
+		let factor = 1;
+		for (const sum of sumsByInput.values()) {
+			factor *= Math.max(1 + sum, 0);
+		}
+		return clamp(base * Math.min(factor, MAX_SCALE_FACTOR), spec.min, spec.max);
+	}
+
+	let sum = 0;
+	for (const curve of curves) {
+		sum += evaluatePiecewiseLinear(curve.points, inputs[curve.input] ?? 0);
 	}
 	return clamp(base + sum, spec.min, spec.max);
 }

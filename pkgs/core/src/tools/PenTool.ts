@@ -1,6 +1,7 @@
 import { withStoredBrushSize } from "../brush/access";
 import { BrushStrokeSession } from "../brush/BrushStrokeSession";
 import { createIdentityTransform } from "../document/factory";
+import { DEFAULT_SPEED_REF } from "../renderer/canvas/pipeline/brush/DabEvaluator";
 import { StrokeWidthProfileBuilder } from "../renderer/canvas/pipeline/brush/strokeHalfWidth";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import type { UIPrimitive } from "../renderer/ui/primitives";
@@ -192,7 +193,7 @@ export class PenTool implements Tool {
 			deltaTime: 0,
 		});
 
-		const stroke = this.resolveStroke();
+		const stroke = this.resolveStroke(viewport.zoom);
 		const fill = this.context.getActiveFillAppearance();
 		const filters: Filter[] = [];
 		if (stroke) filters.push(stroke);
@@ -573,19 +574,30 @@ export class PenTool implements Tool {
 		this.updatePreview();
 	}
 
-	private resolveStroke(): StrokeAppearance | null {
+	private resolveStroke(zoom: number): StrokeAppearance | null {
 		const active = this.context.getActiveStrokeAppearance();
 		if (!active) return null;
 
-		if (this.strokeWidth != null) {
-			const bs = active.paramData.params.brushSettings;
-			return cloneAppearance(active, {
-				brushSettings: bs
-					? withStoredBrushSize(bs, this.strokeWidth)
-					: undefined,
-			});
+		let bs = active.paramData.params.brushSettings;
+		if (bs && this.strokeWidth != null) {
+			bs = withStoredBrushSize(bs, this.strokeWidth);
 		}
-		return cloneAppearance(active);
+		if (
+			bs?.engine === "dab" &&
+			bs.inputDynamics?.speedRef == null &&
+			zoom > 0
+		) {
+			bs = {
+				...bs,
+				inputDynamics: {
+					...bs.inputDynamics,
+					speedRef: DEFAULT_SPEED_REF / zoom,
+				},
+			};
+		}
+		return bs !== active.paramData.params.brushSettings
+			? cloneAppearance(active, { brushSettings: bs })
+			: cloneAppearance(active);
 	}
 
 	private cancelDrag(): void {

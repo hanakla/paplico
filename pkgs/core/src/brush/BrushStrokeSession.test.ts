@@ -165,6 +165,46 @@ describe("BrushStrokeSession", () => {
 
 			expect(session.commit().map((p) => p.pressure)).toEqual([0.95, 0.5]);
 		});
+
+		it("should preserve an active press-in followed by a fast release inside the window", () => {
+			const session = makeSession();
+			session.append(point(0, 0, 0, 0.25));
+			session.append(point(8, 0, 20, 0.7));
+			session.append(point(24, 0, 55, 0.15));
+			session.append(point(36, 0, 70, 0.03));
+			session.append(point(42, 0, 75, 0));
+
+			expect(pressures(session)).toEqual([0.25, 0.7, 0.15, 0.03, 0]);
+		});
+
+		it("should not crush a short firm flick from its multi-sample release ramp", () => {
+			const session = makeSession();
+			session.append(point(0, 0, 0, 0.55));
+			session.append(point(6, 0, 12, 0.55));
+			session.append(point(14, 0, 24, 0.53));
+			session.append(point(26, 0, 36, 0.24));
+			session.append(point(38, 0, 44, 0.04));
+
+			// Before and after the final zero reading, the settled plateau (0.55)
+			// explains the entry, so the release ramp (0.24 -> 0.04) is not used
+			// to flatten the stroke.
+			expect(pressures(session)).toEqual([0.55, 0.55, 0.53, 0.24, 0.04]);
+
+			session.append(point(44, 0, 48, 0));
+			expect(pressures(session)).toEqual([0.55, 0.55, 0.53, 0.24, 0.04, 0]);
+		});
+
+		it("should correct a contact spike toward the pre-release plateau rather than the lift-off tail", () => {
+			const session = makeSession();
+			session.append(point(0, 0, 0, 0.95));
+			session.append(point(6, 0, 8, 0.4));
+			session.append(point(16, 0, 24, 0.4));
+			session.append(point(28, 0, 36, 0.15));
+			session.append(point(38, 0, 44, 0.03));
+			session.append(point(44, 0, 48, 0));
+
+			expect(pressures(session)).toEqual([0.45, 0.4, 0.4, 0.15, 0.03, 0]);
+		});
 	});
 
 	describe("airbrush hold points", () => {

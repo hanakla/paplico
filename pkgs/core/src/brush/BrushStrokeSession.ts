@@ -17,6 +17,10 @@ const IMPACT_MIN_EXCESS = 0.01;
 const IMPACT_MIN_EXCESS_RATIO = 0.25;
 /** Cap on how much a held sample's pressure can be lowered. */
 const IMPACT_MAX_DROP = 0.5;
+/** Samples within this tail before lift-off may belong to the release ramp. */
+const RELEASE_TAIL_MS = 50;
+/** Minimum downward slope (pressure/ms) that marks an active lift-off plunge. */
+const RELEASE_MIN_SLOPE = 0.008;
 
 /**
  * Owns the input record and its incremental preview fit. Contact samples
@@ -78,12 +82,7 @@ export class BrushStrokeSession {
 			Math.hypot(point.x - first.x, point.y - first.y) >=
 			this.impactWindowWorld;
 		if (settled || this.leftTapRadius) {
-			// A zero reading is the tip leaving the surface just before
-			// pointerup, not a settled contact pressure to correct toward.
-			const reference = this.held.findLast(
-				(sample) => sample.pressure !== 0,
-			)?.pressure;
-			suppressImpactSpike(corrected, reference);
+			suppressImpactSpike(corrected);
 		}
 		this.points.splice(0, this.points.length, ...corrected);
 		this.fitter = new IncrementalStrokeFitter(this.options);
@@ -137,26 +136,130 @@ export class BrushStrokeSession {
  * it. Pressure that the reference explains is kept, so a stroke that starts
  * hard and stays hard is untouched.
  */
-function suppressImpactSpike(
-	held: BezierPoint[],
-	reference: number | undefined,
-): void {
-	if (reference === undefined) return;
-	let peak = 0;
+function excessThreshold(reference: number): number {
+	return Math.max(IMPACT_MIN_EXCESS, reference * IMPACT_MIN_EXCESS_RATIO);
+}
+
+function suppressImpactSpike(held: BezierPoint[]): void {
 	for (const point of held) {
 		if (point.pressure === undefined) return;
-		peak = Math.max(peak, point.pressure);
 	}
-	if (
-		peak - reference <=
-		Math.max(IMPACT_MIN_EXCESS, reference * IMPACT_MIN_EXCESS_RATIO)
-	)
-		return;
-	for (const point of held) {
-		const pressure = point.pressure ?? reference;
-		point.pressure = Math.min(
+	if (held.length < 2) return;
+
+	// An impact spike decays from initial contact; once pressure rises
+	// meaningfully above the preceding valley, the hand is actively pressing
+	// and later samples are no longer part of any pen-down spike.
+	let valley = held[0].pressure ?? 0;
+	let riseIndex = held.length;
+	for (let i = 1; i < held.length; i++) {
+		const p = held[i].pressure ?? 0;
+		if (p === 0) continue;
+		if (p - valley > excessThreshold(valley)) {
+			riseIndex = i;
+			break;
+		}
+		if (p < valley) valley = p;
+	}
+
+	const reference = resolveImpactReference(held, riseIndex, valley);
+	if (reference === undefined) return;
+
+	let peak = 0;
+	for (let i = 0; i < riseIndex; i++) {
+		peak = Math.max(peak, held[i].pressure ?? 0);
+	}
+	if (peak - reference <= excessThreshold(reference)) return;
+
+	for (let i = 0; i < riseIndex; i++) {
+		const pressure = held[i].pressure ?? reference;
+		held[i].pressure = Math.min(
 			pressure,
 			Math.max(reference, pressure - IMPACT_MAX_DROP),
 		);
 	}
+}
+
+function resolveImpactReference(
+	held: BezierPoint[],
+	riseIndex: number,
+	valley: number,
+): number | undefined {
+	if (riseIndex < held.length) {
+		let maxAfterRise = valley;
+		for (let i = riseIndex; i < held.length; i++) {
+			maxAfterRise = Math.max(maxAfterRise, held[i].pressure ?? 0);
+		}
+		return maxAfterRise;
+	}
+
+	let lastNonZero = -1;
+	for (let i = held.length - 1; i >= 0; i--) {
+		if ((held[i].pressure ?? 0) > 0) {
+			lastNonZero = i;
+			break;
+		}
+	}
+	if (lastNonZero < 0) return undefined;
+	if (lastNonZero === 0) return held[0].pressure;
+
+	// When the tip lifts off inside the window, a real stylus emits a falling
+	// ramp of non-zero samples before hitting zero. Peel that release tail
+	// back to the pre-lift plateau unless the first step itself was steeper
+	// (an L-shaped contact spike followed immediately by lift-off).
+	const hasZeroTail = lastNonZero < held.length - 1;
+	if (hasZeroTail) {
+		const endTime = held[lastNonZero + 1].deltaTime ?? 0;
+		let refIdx = lastNonZero;
+		while (refIdx > 0) {
+			const curr = held[refIdx];
+			const prev = held[refIdx - 1];
+			const currP = curr.pressure ?? 0;
+			const prevP = prev.pressure ?? 0;
+			const currT = curr.deltaTime ?? 0;
+			if (endTime - currT > RELEASE_TAIL_MS) break;
+			if (prevP - currP <= excessThreshold(currP)) break;
+			if (refIdx === 1) {
+				const dt01 = currT - (prev.deltaTime ?? 0);
+				const dt1End = endTime - currT;
+				if (
+					dt01 > 0 &&
+					dt1End > 0 &&
+					(prevP - currP) / dt01 >= currP / dt1End
+				) {
+					break;
+				}
+			}
+			refIdx--;
+		}
+		return held[refIdx].pressure;
+	}
+
+	// Before zero arrives (mid-release preview or pointerup right after the
+	// last low-pressure move), a settled step followed by an accelerating
+	// downward plunge marks the start of lift-off rather than settling.
+	const endSample = held[lastNonZero];
+	const endTime = endSample.deltaTime ?? 0;
+	const endP = endSample.pressure ?? 0;
+	for (let j = 1; j < lastNonZero; j++) {
+		const curr = held[j];
+		const prev = held[j - 1];
+		const currT = curr.deltaTime ?? 0;
+		const tailDt = endTime - currT;
+		if (tailDt <= 0 || tailDt > RELEASE_TAIL_MS) continue;
+		const prevDt = currT - (prev.deltaTime ?? 0);
+		if (prevDt <= 0) continue;
+		const currP = curr.pressure ?? 0;
+		const prevStepDrop = (prev.pressure ?? 0) - currP;
+		if (prevStepDrop > excessThreshold(currP)) continue;
+		const tailDrop = currP - endP;
+		const prevRate = Math.max(prevStepDrop, 0) / prevDt;
+		if (
+			tailDrop > excessThreshold(endP) &&
+			tailDrop / tailDt > Math.max(prevRate * 2, RELEASE_MIN_SLOPE)
+		) {
+			return currP;
+		}
+	}
+
+	return endSample.pressure;
 }
