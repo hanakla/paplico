@@ -9,6 +9,7 @@ import {
 	geometryFilters,
 	withInheritedPreFilters,
 } from "../../../document/elementGeometry/preFilters";
+import { collectShownLayers } from "../../../document/layerTree";
 import {
 	type AnyArtObject,
 	type BlendMode,
@@ -273,8 +274,7 @@ function buildLayerElementsCache(
 	transientElements?: ReadonlyMap<string, TransientElementEntry>,
 ): Map<string, AnyArtObject[]> {
 	const cache = new Map<string, AnyArtObject[]>();
-	for (const layer of document.layers) {
-		if (!layer.visible) continue;
+	for (const layer of collectShownLayers(document)) {
 		const els: AnyArtObject[] = [];
 		for (const id of layer.elementIds) {
 			const el = elementsMap.get(id);
@@ -302,13 +302,12 @@ function checkCompositingNeeded(
 	needsCompositing: boolean;
 	anyLayerNeedsCompositing: boolean;
 } {
-	let anyLayerNeedsCompositing = document.layers.some(
-		(layer) => layer.visible && (layer.blendMode ?? "normal") !== "normal",
+	let anyLayerNeedsCompositing = collectShownLayers(document).some(
+		(layer) => (layer.blendMode ?? "normal") !== "normal",
 	);
 
 	let anyElementNeedsCompositing = false;
-	for (const layer of document.layers) {
-		if (!layer.visible) continue;
+	for (const layer of collectShownLayers(document)) {
 		const stack: AnyArtObject[] = [...(layerElementsCache.get(layer.id) ?? [])];
 		while (stack.length > 0) {
 			const element = stack.pop();
@@ -861,8 +860,7 @@ export function buildFramePlanStructure(
 	const candidates: PlanCandidate[] = [];
 	const preFilterAnswers = new Map<AnyArtObject, boolean>();
 	const layerRows: LayerRow[] = [];
-	for (const layer of document.layers) {
-		if (!layer.visible) continue;
+	for (const layer of collectShownLayers(document)) {
 		const layerElements = layerElementsCache.get(layer.id) ?? [];
 		collectPlanCandidates(layerElements, {
 			elementsMap,

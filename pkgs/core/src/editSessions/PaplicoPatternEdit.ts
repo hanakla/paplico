@@ -28,6 +28,11 @@ import {
 	stopUndoCapture,
 } from "../collaboration/undoGroup";
 import type { YjsProvider } from "../collaboration/YjsProvider";
+import {
+	collectLayersInDrawOrder,
+	findLayer,
+	listLayers,
+} from "../document/layerTree";
 import type { RendererState } from "../renderer/types";
 import { buildPatternEditOverlay } from "../renderer/ui/builders/patternEdit";
 import { OVERLAY_KEYS, type OverlayKey } from "../renderer/ui/overlayKeys";
@@ -249,6 +254,7 @@ export class PaplicoPatternEdit {
 		const transientLayerId = generateUid("layer");
 		const ownerClientId = String(this.yjsProvider.ydoc.clientID);
 		const transientLayer: Layer = {
+			type: "layer",
 			id: transientLayerId,
 			name: `Pattern Edit: ${entry.name ?? entry.id}`,
 			elementIds: rootWorkingElementIds,
@@ -442,7 +448,7 @@ export class PaplicoPatternEdit {
 		activeClientIds: ReadonlySet<string>,
 	): number {
 		const stale: string[] = [];
-		for (const layer of this.store.document.layers) {
+		for (const layer of listLayers(this.store.document.layerNodes)) {
 			if (layer.transientKind !== TRANSIENT_LAYER_KIND.PATTERN_EDIT) continue;
 			if (layer.ownerClientId && activeClientIds.has(layer.ownerClientId))
 				continue;
@@ -513,14 +519,12 @@ export class PaplicoPatternEdit {
 	private restoreCurrentLayerId(): void {
 		const previous = this.previousCurrentLayerId;
 		this.previousCurrentLayerId = null;
-		if (
-			previous &&
-			this.store.document.layers.some((layer) => layer.id === previous)
-		) {
+		if (previous && this.store.document.layerNodes[previous]) {
 			this.store.currentLayerId = previous;
 			return;
 		}
-		this.store.currentLayerId = this.store.document.layers[0]?.id ?? null;
+		this.store.currentLayerId =
+			collectLayersInDrawOrder(this.store.document).at(0)?.id ?? null;
 	}
 
 	private clearSelectionState(): void {
@@ -540,9 +544,7 @@ export class PaplicoPatternEdit {
 	private getLiveRootElementIds(): string[] {
 		const s = this.session;
 		if (!s) return [];
-		const layer = this.store.document.layers.find(
-			(l) => l.id === s.transientLayerId,
-		);
+		const layer = findLayer(this.store.document.layerNodes, s.transientLayerId);
 		if (!layer) return [];
 		return layer.elementIds.filter(
 			(id) => this.store.document.objects[id] != null,

@@ -1158,6 +1158,8 @@ export const ja = {
 	layerPanel: {
 		layers: "レイヤー",
 		addLayer: "レイヤーを足す",
+		addFolder: "フォルダを足す",
+		folder: "フォルダ",
 		hasMask: "マスクあり",
 		opacity: "不透明度",
 		simpleMode: "簡易モード",

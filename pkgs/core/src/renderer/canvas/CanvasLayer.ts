@@ -33,6 +33,7 @@ import {
 	createDefaultBrushSettings,
 	createIdentityTransform,
 } from "../../document/factory";
+import { findLayer } from "../../document/layerTree";
 import {
 	type AnyArtObject,
 	type Artboard,
@@ -894,7 +895,8 @@ export class CanvasLayer {
 	 */
 	private framePlanStructureCache: {
 		objects: Document["objects"];
-		layers: Document["layers"];
+		layerNodes: Document["layerNodes"];
+		layerTree: Document["layerTree"];
 		artboards: Document["artboards"];
 		appearancePresets: Document["appearancePresets"];
 		transients: ReadonlyMap<string, TransientElementEntry> | undefined;
@@ -2846,7 +2848,8 @@ export class CanvasLayer {
 			cachedPlan != null &&
 			!elementOverrides?.size &&
 			cachedPlan.objects === document.objects &&
-			cachedPlan.layers === document.layers &&
+			cachedPlan.layerNodes === document.layerNodes &&
+			cachedPlan.layerTree === document.layerTree &&
 			cachedPlan.artboards === document.artboards &&
 			cachedPlan.appearancePresets === document.appearancePresets;
 		// A tool preview that only adds paths above their layers leaves the
@@ -2889,7 +2892,8 @@ export class CanvasLayer {
 				void this.prefetchTextOutlines(map);
 				this.framePlanStructureCache = {
 					objects: document.objects,
-					layers: document.layers,
+					layerNodes: document.layerNodes,
+					layerTree: document.layerTree,
 					artboards: document.artboards,
 					appearancePresets: document.appearancePresets,
 					transients,
@@ -3149,8 +3153,9 @@ export class CanvasLayer {
 		// copy holds the scope's own content under the redraw, and a glass solid
 		// in the scope refracts it.
 		const editingScopeId = this.renderState.editingScopeStack.at(-1)?.id;
-		const scopedLayer = this.activeDocument?.layers.find(
-			(layer) => layer.id === editingScopeId,
+		const scopedLayer = findLayer(
+			this.activeDocument?.layerNodes ?? {},
+			editingScopeId,
 		);
 		const isolationRedrawnIds =
 			editingScopeId == null ||
@@ -4835,8 +4840,9 @@ export class CanvasLayer {
 			const isolatedElement = this.renderState.isolatedElementId
 				? ctx.elementsMap.get(this.renderState.isolatedElementId)
 				: undefined;
-			const scopedLayer = this.activeDocument?.layers.find(
-				(layer) => layer.id === editingScopeId,
+			const scopedLayer = findLayer(
+				this.activeDocument?.layerNodes ?? {},
+				editingScopeId,
 			);
 			const isPatternEditScopedLayer =
 				scopedLayer?.transientKind === TRANSIENT_LAYER_KIND.PATTERN_EDIT;

@@ -5,6 +5,7 @@ import {
 	createDefaultLayer,
 } from "../../../document/factory";
 import { type Filter, generateUid } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../../testUtils/svgFixtures";
 import {
 	createTestRenderer,
@@ -65,7 +66,7 @@ function createSquareDoc(id: string, filters: Filter[]) {
 	]);
 	doc.objects[square.id] = square;
 	layer.elementIds.push(square.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-clip", "Clip", 0, 0, 320, 240));
 	return doc;
 }

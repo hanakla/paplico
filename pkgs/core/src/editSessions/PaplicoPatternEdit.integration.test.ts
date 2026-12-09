@@ -8,6 +8,7 @@ import type { EditingScope } from "../document/editingScope";
 import { createIdentityTransform } from "../document/factory";
 import type { RendererState } from "../renderer/types";
 import type { DefEntry, Path } from "../schema";
+import { expectLayer } from "../testUtils/mockElements";
 import { PATTERN_EDIT_ORIGIN, PaplicoPatternEdit } from "./PaplicoPatternEdit";
 
 /**
@@ -92,9 +93,7 @@ describe("PaplicoPatternEdit (integration, real YjsProvider)", () => {
 
 		expect(patternEdit.commit()).toBe(true);
 		sync();
-		expect(store.document.layers.some((l) => l.id === transientLayerId)).toBe(
-			false,
-		);
+		expect(Boolean(store.document.layerNodes[transientLayerId])).toBe(false);
 		expect(provider.canUndo()).toBe(true);
 
 		provider.undo();
@@ -106,9 +105,7 @@ describe("PaplicoPatternEdit (integration, real YjsProvider)", () => {
 		);
 		// ...and the transient layer's teardown (tagged PATTERN_EDIT_ORIGIN,
 		// outside the main undo stack) is not reverted by this undo.
-		expect(store.document.layers.some((l) => l.id === transientLayerId)).toBe(
-			false,
-		);
+		expect(Boolean(store.document.layerNodes[transientLayerId])).toBe(false);
 	});
 
 	it("cancel() removes the transient layer and its objects without touching the main undo history", () => {
@@ -125,9 +122,7 @@ describe("PaplicoPatternEdit (integration, real YjsProvider)", () => {
 		expect(patternEdit.cancel()).toBe(true);
 		sync();
 
-		expect(store.document.layers.some((l) => l.id === transientLayerId)).toBe(
-			false,
-		);
+		expect(Boolean(store.document.layerNodes[transientLayerId])).toBe(false);
 		for (const id of workingIds) {
 			expect(store.document.objects[id]).toBeUndefined();
 		}
@@ -158,7 +153,7 @@ describe("PaplicoPatternEdit (integration, real YjsProvider)", () => {
 		);
 		sync();
 		expect(
-			store.document.layers.find((l) => l.id === session.transientLayerId)
+			expectLayer(store.document.layerNodes[session.transientLayerId])
 				?.elementIds,
 		).toContain(newStroke.id);
 

@@ -81,8 +81,10 @@ function makeDoc(elements: (TextElement | Group | Path)[]): Document {
 	return {
 		id: "doc",
 		objects: Object.fromEntries(elements.map((el) => [el.id, el])),
-		layers: [
-			{
+		layerTree: [{ id: "layer" }],
+		layerNodes: {
+			layer: {
+				type: "layer",
 				id: "layer",
 				name: "layer",
 				visible: true,
@@ -91,7 +93,7 @@ function makeDoc(elements: (TextElement | Group | Path)[]): Document {
 				blendMode: "normal",
 				elementIds: elements.map((el) => el.id),
 			},
-		],
+		},
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [],

@@ -11,6 +11,7 @@ import {
 	IDENTITY_TRANSFORM,
 	type ImageObject,
 	type Layer,
+	type LayerFolder,
 	type Lineart3DParams,
 	type MeshArtObject,
 	type RepeatObject,
@@ -150,6 +151,7 @@ export function createMeshWarpObjectFromGeometry(
 
 export function createDefaultLayer(id: string, name: string): Layer {
 	return {
+		type: "layer",
 		id,
 		name,
 		visible: true,
@@ -159,11 +161,19 @@ export function createDefaultLayer(id: string, name: string): Layer {
 	};
 }
 
+export function createDefaultLayerFolder(
+	id: string,
+	name: string,
+): LayerFolder {
+	return { type: "folder", id, name, visible: true, locked: false };
+}
+
 export function createDefaultDocument(id: string): Document {
 	return {
 		id,
 		objects: {},
-		layers: [createDefaultLayer("layer-0", "Layer 1")],
+		layerNodes: { "layer-0": createDefaultLayer("layer-0", "Layer 1") },
+		layerTree: [{ id: "layer-0" }],
 		viewport: createDefaultViewport(),
 		files: [],
 		artboards: [],

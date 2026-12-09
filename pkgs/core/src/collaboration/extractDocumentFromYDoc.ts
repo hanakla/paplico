@@ -1,6 +1,7 @@
 import type * as Y from "yjs";
 import type { ProofProfileRef, RenderingIntent } from "../color/types";
 import { createIdentityTransform } from "../document/factory";
+import { resolveLayerTree } from "../document/layerTree";
 import { DEFAULT_LENGTH_UNIT, isLengthUnit } from "../document/units";
 import {
 	LEGACY_SCENE3D_TYPE,
@@ -30,7 +31,8 @@ import {
 	type Group,
 	type ImageObject,
 	isTransientLayerKind,
-	type Layer,
+	type LayerNode,
+	type LayerTreeNode,
 	type MeshArtObject,
 	normalizeAppearanceFields,
 	type ObjectMask,
@@ -241,7 +243,6 @@ export function extractDocumentFromYDoc(
 	} = {},
 ): Document {
 	const yObjects = ydoc.getMap<Y.Map<unknown>>("objects");
-	const yLayers = ydoc.getArray<Y.Map<unknown>>("layers");
 	const yMeta = ydoc.getMap("meta");
 	const yArtboards = ydoc.getArray<Artboard>("artboards");
 	const yFiles = ydoc.getMap<SerializedEmbeddedFile>("files");
@@ -260,13 +261,7 @@ export function extractDocumentFromYDoc(
 		}
 	}
 
-	// layers: Y.Array<Y.Map> → Layer[]
-	const layers: Layer[] = [];
-	for (let i = 0; i < yLayers.length; i++) {
-		const yLayer = yLayers.get(i);
-		if (!yLayer) continue;
-		layers.push(yMapToLayer(yLayer));
-	}
+	const { layerNodes, layerTree } = extractLayersFromYDoc(ydoc);
 
 	// artboards
 	const artboards: Artboard[] = yArtboards.toArray();
@@ -379,7 +374,8 @@ export function extractDocumentFromYDoc(
 			schemaVersion: rawSchemaVersion,
 		}),
 		objects,
-		layers,
+		layerNodes,
+		layerTree,
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files,
 		artboards,
@@ -395,19 +391,41 @@ export function extractDocumentFromYDoc(
 }
 
 /**
- * Extract only the layers array from Y.Doc.
- * Used for layer-only sync (reorder, visibility toggle, etc.)
- * to avoid re-extracting all objects.
+ * Extract only the layers, the folders and their tree from Y.Doc. Used for
+ * layer-only sync (reorder, visibility toggle, etc.) to avoid re-extracting
+ * all objects.
  */
-export function extractLayersFromYDoc(ydoc: Y.Doc): Layer[] {
-	const yLayers = ydoc.getArray<Y.Map<unknown>>("layers");
-	const layers: Layer[] = [];
-	for (let i = 0; i < yLayers.length; i++) {
-		const yLayer = yLayers.get(i);
-		if (!yLayer) continue;
-		layers.push(yMapToLayer(yLayer));
+export function extractLayersFromYDoc(
+	ydoc: Y.Doc,
+): Pick<Document, "layerNodes" | "layerTree"> {
+	const layerNodes: Document["layerNodes"] = {};
+	for (const yLayer of ydoc.getArray<Y.Map<unknown>>("layers")) {
+		const node = yMapToLayerNode(yLayer);
+		// Two clients that add the same layer leave it in the list twice; the
+		// first copy is the one deduplicateLayers keeps.
+		layerNodes[node.id] ??= node;
 	}
-	return layers;
+	return {
+		layerNodes,
+		layerTree: resolveLayerTree(
+			layerNodes,
+			ydoc
+				.getArray<Y.Map<unknown>>("layerTree")
+				.toArray()
+				.map(yMapToLayerTreeNode),
+		),
+	};
+}
+
+/** Deserialize a stored tree entry. Anything but an array under "children" reads as no children. */
+function yMapToLayerTreeNode(yNode: Y.Map<unknown>): LayerTreeNode {
+	const id = yNode.get("id") as string;
+	const yChildren = yNode.get("children") as
+		| Y.Array<Y.Map<unknown>>
+		| undefined;
+	return typeof yChildren?.toArray === "function"
+		? { id, children: yChildren.toArray().map(yMapToLayerTreeNode) }
+		: { id };
 }
 
 /**
@@ -453,19 +471,26 @@ function isValidProofIntent(value: unknown): value is RenderingIntent {
 }
 
 /**
- * Deserialize a Yjs layer entry into a Layer, including the optional
- * transient-layer fields (pattern-edit working layers).
+ * Deserialize a Yjs layer entry into a layer or a folder. An entry stored
+ * before folders has no type and is read as a layer; the room migration
+ * stamps the type on it.
  */
-function yMapToLayer(yLayer: Y.Map<unknown>): Layer {
+function yMapToLayerNode(yLayer: Y.Map<unknown>): LayerNode {
+	const common = {
+		id: yLayer.get("id") as string,
+		name: yLayer.get("name") as string,
+		visible: yLayer.get("visible") as boolean,
+		locked: yLayer.get("locked") as boolean,
+	};
+	if (yLayer.get("type") === "folder") return { type: "folder", ...common };
+
 	const yElementIds = yLayer.get("elementIds") as Y.Array<string>;
 	const elementIds: string[] = yElementIds ? yElementIds.toArray() : [];
 	const transientKind = yLayer.get("transientKind");
 	const ownerClientId = yLayer.get("ownerClientId");
 	return {
-		id: yLayer.get("id") as string,
-		name: yLayer.get("name") as string,
-		visible: yLayer.get("visible") as boolean,
-		locked: yLayer.get("locked") as boolean,
+		type: "layer",
+		...common,
 		opacity: yLayer.get("opacity") as number,
 		blendMode: (yLayer.get("blendMode") as BlendMode) ?? "normal",
 		elementIds,

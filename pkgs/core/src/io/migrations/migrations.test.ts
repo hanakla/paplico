@@ -57,6 +57,7 @@ import { migGuideOnAnyElement } from "./20261112_mig_guide_on_any_element";
 import { migDropFontStyle } from "./20261115_mig_drop_font_style";
 import { migScene3DRename } from "./20261122_mig_scene3d_rename";
 import { migPathDistanceRange } from "./20261125_mig_path_distance_range";
+import { migLayerTree } from "./20261210_mig_layer_tree";
 import {
 	applyMigration,
 	applyMigrations,
@@ -72,7 +73,8 @@ function makeDoc(
 	return {
 		id: "test",
 		objects,
-		layers: [],
+		layerNodes: {},
+		layerTree: [],
 		viewport: defaultViewport,
 		files: [],
 		artboards: [],
@@ -2545,6 +2547,54 @@ describe("migPathDistanceRange (20261125)", () => {
 
 		expect(path.distanceStart).toBeUndefined();
 		expect(path.distanceEnd).toBeUndefined();
+	});
+});
+
+describe("migLayerTree (20261210)", () => {
+	const legacyLayer = (id: string, extra: Record<string, unknown> = {}) => ({
+		id,
+		name: id,
+		visible: true,
+		locked: false,
+		opacity: 1,
+		elementIds: [],
+		...extra,
+	});
+	const migrated = (layers: Record<string, unknown>[]) => {
+		const doc = {
+			...makeDoc({}, 20261125),
+			layerNodes: layers,
+			layerTree: undefined,
+		} as unknown as Document;
+		applyMigration(doc, migLayerTree);
+		return doc;
+	};
+
+	it("should mark every layer stored before folders as a layer", () => {
+		const doc = migrated([legacyLayer("layer-1")]);
+
+		expect(doc.layerNodes).toEqual({
+			"layer-1": { ...legacyLayer("layer-1"), type: "layer" },
+		});
+	});
+
+	it("should write the order of the stored layers as the tree", () => {
+		const doc = migrated([legacyLayer("bottom"), legacyLayer("top")]);
+
+		expect(doc.layerTree).toEqual([{ id: "bottom" }, { id: "top" }]);
+	});
+
+	it("should leave layers already keyed by id as they are", () => {
+		const doc = makeDoc({}, 20261125);
+		doc.layerNodes = {
+			kept: { ...legacyLayer("kept"), type: "layer" },
+		};
+		doc.layerTree = [{ id: "kept" }];
+
+		applyMigration(doc, migLayerTree);
+
+		expect(Object.keys(doc.layerNodes)).toEqual(["kept"]);
+		expect(doc.layerTree).toEqual([{ id: "kept" }]);
 	});
 });
 

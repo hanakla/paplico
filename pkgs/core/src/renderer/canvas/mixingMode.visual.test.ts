@@ -13,7 +13,7 @@ import type {
 	StrokeGradient,
 	Viewport,
 } from "../../schema";
-import { mockGroup } from "../../testUtils/mockElements";
+import { addLayerOnTop, mockGroup } from "../../testUtils/mockElements";
 import { closedRectSegments } from "../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,
@@ -485,7 +485,7 @@ function chainedDoc(): Document {
 	doc.objects[patch.id] = patch;
 	doc.objects[strokeB.id] = strokeB;
 	doc.objects[strokeC.id] = strokeC;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(createArtboard("mixing-chain-ab", "Main", 0, 0, 800, 600));
 	return doc;
 }
@@ -787,7 +787,7 @@ function mixingDoc(
 		doc.objects[group.id] = group;
 		layer.elementIds.push(group.id);
 	}
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(createArtboard("mixing-ab", "Main", 0, 0, 800, 600));
 	return doc;
 }

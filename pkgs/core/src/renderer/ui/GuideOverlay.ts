@@ -1,4 +1,5 @@
 import { guideLocalOutlines } from "../../document/elementGeometry/guideOutlines";
+import { collectShownLayers } from "../../document/layerTree";
 import type { ObjectsChangeDelta } from "../../document/objectsChangeDelta";
 import {
 	type Document,
@@ -115,8 +116,7 @@ export class GuideOverlay {
 				visit(childId, placed, guide);
 			}
 		};
-		for (const layer of document.layers) {
-			if (!layer.visible) continue;
+		for (const layer of collectShownLayers(document)) {
 			for (const id of layer.elementIds) visit(id, null, false);
 		}
 		if (outlines.length === 0) return null;

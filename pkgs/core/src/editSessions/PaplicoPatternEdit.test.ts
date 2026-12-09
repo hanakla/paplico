@@ -6,6 +6,12 @@ import type { RendererState } from "../renderer/types";
 import type { RectPrimitive, UIOverlay } from "../renderer/ui/primitives";
 import type { AnyArtObject, DefEntry, Layer, Path } from "../schema";
 import { TRANSIENT_LAYER_KIND } from "../schema";
+import {
+	addLayerOnTop,
+	expectLayer,
+	flatLayerList,
+	removeTopLevelLayerNode,
+} from "../testUtils/mockElements";
 import { PATTERN_EDIT_ORIGIN, PaplicoPatternEdit } from "./PaplicoPatternEdit";
 
 describe("PaplicoPatternEdit", () => {
@@ -337,6 +343,7 @@ describe("PaplicoPatternEdit", () => {
 
 	it("garbageCollectStaleLayers removes pattern-edit layers from inactive clients", () => {
 		const stale: Layer = {
+			type: "layer",
 			id: "stale-1",
 			name: "stale",
 			visible: true,
@@ -347,6 +354,7 @@ describe("PaplicoPatternEdit", () => {
 			ownerClientId: "999",
 		};
 		const active: Layer = {
+			type: "layer",
 			id: "active-1",
 			name: "active",
 			visible: true,
@@ -378,7 +386,7 @@ interface SetupOptions {
  * `store.document` (mirroring what a real Yjs sync round-trip would produce).
  * This is required for commit()/cancel()/getSessionRootBounds() to see the
  * transient layer via `getLiveRootElementIds` — a bare `vi.fn()` with no
- * implementation would leave `store.document.layers` without the transient
+ * implementation would leave `store.document.layerNodes` without the transient
  * layer the code under test looks up.
  */
 function setup(options: SetupOptions = {}) {
@@ -387,8 +395,9 @@ function setup(options: SetupOptions = {}) {
 		editingScopeStack: [] as EditingScope[],
 		document: {
 			id: "doc",
-			layers: [
+			...flatLayerList([
 				{
+					type: "layer",
 					id: "layer-1",
 					name: "Layer 1",
 					visible: true,
@@ -397,7 +406,7 @@ function setup(options: SetupOptions = {}) {
 					elementIds: [],
 				},
 				...(options.extraLayers ?? []),
-			],
+			]),
 			objects: { ...(options.objects ?? {}) },
 			defs: structuredClone(options.defs ?? {}),
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
@@ -423,27 +432,27 @@ function setup(options: SetupOptions = {}) {
 		store.document.objects[obj.id] = obj;
 	});
 	const addLayer = vi.fn((layer: Layer) => {
-		store.document.layers.push(layer);
+		addLayerOnTop(store.document, layer);
 	});
 	const deleteElements = vi.fn((elementsByLayer: Record<string, string[]>) => {
 		for (const [layerId, ids] of Object.entries(elementsByLayer)) {
 			for (const id of ids) delete store.document.objects[id];
-			const layer = store.document.layers.find((entry) => entry.id === layerId);
+			const layer = store.document.layerNodes[layerId];
 			if (!layer) continue;
-			layer.elementIds = layer.elementIds.filter((id) => !ids.includes(id));
+			expectLayer(layer).elementIds = expectLayer(layer).elementIds.filter(
+				(id) => !ids.includes(id),
+			);
 		}
 	});
 	const deleteLayer = vi.fn(
 		(layerId: string, opts?: { deleteObjects?: boolean }) => {
-			const idx = store.document.layers.findIndex(
-				(layer) => layer.id === layerId,
-			);
-			if (idx < 0) return;
-			const layer = store.document.layers[idx];
+			const layer = store.document.layerNodes[layerId];
+			if (!layer) return;
 			if (opts?.deleteObjects !== false) {
-				for (const id of layer.elementIds) delete store.document.objects[id];
+				for (const id of expectLayer(layer).elementIds)
+					delete store.document.objects[id];
 			}
-			store.document.layers.splice(idx, 1);
+			removeTopLevelLayerNode(store.document, layerId);
 		},
 	);
 	const updateElement = vi.fn(

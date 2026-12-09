@@ -7,6 +7,9 @@ import { SpatialIndex } from "../document/SpatialIndex";
 import type { AnyArtObject, BlendObject, Layer } from "../schema";
 import { loadTestDocument } from "../testUtils/loadTestDocument";
 import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
 	mockCompoundPath,
 	mockGroup,
 	mockLayer,
@@ -247,9 +250,9 @@ describe("DocumentChangeSubscriber", () => {
 			isArtboardToolActive: runtime.isArtboardToolActive,
 		});
 
-		const layer = store.document.layers[0];
-		const updatedId = layer.elementIds[0];
-		const deletedId = layer.elementIds[1];
+		const layer = layerNodeAt(store.document, 0);
+		const updatedId = expectLayer(layer).elementIds[0];
+		const deletedId = expectLayer(layer).elementIds[1];
 		const baseObject = store.document.objects[updatedId];
 		const updatedObject = { ...baseObject, opacity: 0.42 } as AnyArtObject;
 
@@ -268,7 +271,11 @@ describe("DocumentChangeSubscriber", () => {
 		for (const id of delta.deleted) delete nextObjects[id];
 		store.document.objects = nextObjects;
 
-		coordinator.syncObjectsDelta(delta, store.document.layers, deletedSnapshot);
+		coordinator.syncObjectsDelta(
+			delta,
+			store.document.layerNodes,
+			deletedSnapshot,
+		);
 
 		expect(runtime.spatialIndex.insertElement).not.toHaveBeenCalled();
 		expect(
@@ -280,7 +287,7 @@ describe("DocumentChangeSubscriber", () => {
 			false,
 		);
 		expect(runtime.spatialIndex.removeElement).toHaveBeenCalledTimes(
-			store.document.layers.length,
+			Object.keys(store.document.layerNodes).length,
 		);
 		expect(runtime.spatialIndex.rebuildParentGroupMap).not.toHaveBeenCalled();
 		expect(runtime.refreshSelectToolUI).toHaveBeenCalledTimes(1);
@@ -305,13 +312,13 @@ describe("DocumentChangeSubscriber", () => {
 			isArtboardToolActive: runtime.isArtboardToolActive,
 		});
 
-		const layer = store.document.layers[0];
+		const layer = layerNodeAt(store.document, 0);
 		const groupObject: AnyArtObject = {
 			type: "group",
 			id: "delta-group",
 			opacity: 1,
 			blendMode: "normal",
-			childIds: [layer.elementIds[0]],
+			childIds: [expectLayer(layer).elementIds[0]],
 			transform: createIdentityTransform(),
 		};
 
@@ -326,7 +333,7 @@ describe("DocumentChangeSubscriber", () => {
 			[groupObject.id]: groupObject,
 		};
 
-		coordinator.syncObjectsDelta(delta, store.document.layers, {});
+		coordinator.syncObjectsDelta(delta, store.document.layerNodes, {});
 
 		expect(runtime.spatialIndex.refreshContainerMappings).toHaveBeenCalledTimes(
 			1,
@@ -347,8 +354,8 @@ describe("DocumentChangeSubscriber", () => {
 			isArtboardToolActive: runtime.isArtboardToolActive,
 		});
 
-		const layer = store.document.layers[0];
-		const childId = layer.elementIds[0];
+		const layer = layerNodeAt(store.document, 0);
+		const childId = expectLayer(layer).elementIds[0];
 		const groupId = "deleted-group";
 		const groupObject: AnyArtObject = {
 			type: "group",
@@ -359,7 +366,7 @@ describe("DocumentChangeSubscriber", () => {
 			transform: createIdentityTransform(),
 		};
 		store.document.objects[groupId] = groupObject;
-		layer.elementIds = [groupId];
+		expectLayer(layer).elementIds = [groupId];
 
 		const delta = {
 			added: new Map<string, AnyArtObject>(),
@@ -375,7 +382,11 @@ describe("DocumentChangeSubscriber", () => {
 		delete nextObjects[groupId];
 		store.document.objects = nextObjects;
 
-		coordinator.syncObjectsDelta(delta, store.document.layers, deletedSnapshot);
+		coordinator.syncObjectsDelta(
+			delta,
+			store.document.layerNodes,
+			deletedSnapshot,
+		);
 
 		expect(runtime.spatialIndex.clearContainerMappings).toHaveBeenCalledTimes(
 			1,
@@ -746,7 +757,7 @@ function createYjsSyncedIndex() {
 	const store = createStore();
 	store.document = {
 		...testDoc,
-		layers: [],
+		...flatLayerList([]),
 		objects: ref<Record<string, AnyArtObject>>({}),
 	};
 	const spatialIndex = new SpatialIndex(store as unknown as RendererState);
@@ -760,9 +771,9 @@ function createYjsSyncedIndex() {
 	const provider = new YjsProvider({
 		callbacks: {
 			onDocumentUpdate: () => {},
-			onLayersUpdate: (layers) => {
-				const previousLayers = store.document.layers;
-				store.document.layers = layers;
+			onLayersUpdate: (layerList) => {
+				const previousLayers = store.document.layerNodes;
+				Object.assign(store.document, layerList);
 				subscriber.syncLayersOnly(previousLayers);
 			},
 			onObjectsChange: (delta) => {
@@ -775,6 +786,7 @@ function createYjsSyncedIndex() {
 
 	for (const id of ["layer-1", "layer-2"]) {
 		provider.addLayer({
+			type: "layer",
 			id,
 			name: id,
 			visible: true,
@@ -824,7 +836,11 @@ function createNestedIndex(objectList: AnyArtObject[], layers: Layer[]) {
 		},
 	);
 	const store = createStore();
-	store.document = { ...testDoc, layers, objects: ref(objects) };
+	store.document = {
+		...testDoc,
+		...flatLayerList(layers),
+		objects: ref(objects),
+	};
 	const spatialIndex = new SpatialIndex(store as unknown as RendererState);
 	spatialIndex.rebuildAllIndices();
 	const updateElement = vi.spyOn(spatialIndex, "updateElement");
@@ -843,8 +859,8 @@ function createNestedIndex(objectList: AnyArtObject[], layers: Layer[]) {
 	}) => {
 		updateElement.mockClear();
 		if (change.layers) {
-			const previousLayers = store.document.layers;
-			store.document.layers = change.layers;
+			const previousLayers = store.document.layerNodes;
+			Object.assign(store.document, flatLayerList(change.layers));
 			subscriber.syncLayersOnly(previousLayers);
 		}
 		const toEntries = (list: AnyArtObject[] = []) =>
@@ -897,6 +913,10 @@ function applyObjectsChange(
 	for (const id of delta.deleted) delete objects[id];
 	spatialIndex.applyObjectsDelta(delta);
 	const readsBefore = readCount();
-	subscriber.syncObjectsDelta(delta, store.document.layers, deletedSnapshot);
+	subscriber.syncObjectsDelta(
+		delta,
+		store.document.layerNodes,
+		deletedSnapshot,
+	);
 	return readCount() - readsBefore;
 }

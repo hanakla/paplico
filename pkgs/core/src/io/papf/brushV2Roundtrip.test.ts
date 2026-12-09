@@ -1,4 +1,5 @@
 import type { BrushSettings, Document, Viewport } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { migBrushV2 } from "../migrations/20260803_mig_brush_v2";
 import { applyMigration } from "../migrations/index";
 import { openPapf } from "./reader";
@@ -66,7 +67,7 @@ function makeV1BrushDoc(): Document {
 				],
 			},
 		} as unknown as Document["objects"],
-		layers: [],
+		...flatLayerList([]),
 		viewport: defaultViewport,
 		files: [],
 		artboards: [],

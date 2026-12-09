@@ -6,6 +6,7 @@ import {
 	createStrokeBrushSettings,
 } from "../../document/factory";
 import type { Document, Path } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -125,7 +126,7 @@ async function inkOf(
 function documentWith(element: Path): Document {
 	const document = createDefaultDocument("stroke-growth");
 	document.objects[element.id] = element;
-	document.layers[0].elementIds.push(element.id);
+	expectLayer(layerNodeAt(document, 0)).elementIds.push(element.id);
 	document.artboards.push(createArtboard("ab", "Main", 0, 0, 800, 600));
 	return document;
 }

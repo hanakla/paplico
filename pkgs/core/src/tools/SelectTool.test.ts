@@ -25,7 +25,7 @@ import {
 	type TextElement,
 	type Vec3,
 } from "../schema";
-import { mockGroup, mockPath } from "../testUtils/mockElements";
+import { flatLayerList, mockGroup, mockPath } from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -153,6 +153,7 @@ function setupSelectedElementDrag(
 ) {
 	const elementId = "path-1";
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -195,6 +196,7 @@ describe("SelectTool resize flipping", () => {
 	it("mirrors the element when a handle is dragged past the opposite edge", () => {
 		const elementId = "path-1";
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -305,6 +307,7 @@ describe("SelectTool tilted frame", () => {
 	it("resizes a lone turned element along its own axes without snapping", () => {
 		const elementId = "path-1";
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -383,6 +386,7 @@ describe("SelectTool tilted frame", () => {
 		const groupId = "group-1";
 		const childId = "path-1";
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -1171,6 +1175,7 @@ describe("SelectTool rotation integration", () => {
 	it("rotation drag: pathSegments preview matches getWorldSegments after commit", () => {
 		const elementId = "path-1";
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -1292,6 +1297,7 @@ describe("SelectTool rotation integration", () => {
 	it("shows the corner rotation arc only while hovering a corner rotation zone", () => {
 		const elementId = "path-1";
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -1426,6 +1432,7 @@ describe("SelectTool selection outline", () => {
 			content,
 		};
 		const layer: Layer = {
+			type: "layer",
 			id: "layer-1",
 			name: "Layer 1",
 			visible: true,
@@ -1498,6 +1505,7 @@ describe("SelectTool selection outline", () => {
 
 describe("SelectTool onDoubleClick (editing scope)", () => {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -1682,6 +1690,7 @@ describe("SelectTool onDoubleClick (editing scope)", () => {
 
 describe("SelectTool hover outline", () => {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -1773,6 +1782,7 @@ describe("SelectTool hover outline", () => {
 
 describe("SelectTool long press candidates", () => {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -1965,6 +1975,7 @@ describe("SelectTool long press candidates", () => {
 
 describe("SelectTool key object selection", () => {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -2600,6 +2611,7 @@ function setupRegionScene(
 	covered = ["b", "c"],
 ) {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -2671,6 +2683,7 @@ function setupGuideScene(
 	children: AnyArtObject[] = [],
 ) {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -2685,7 +2698,7 @@ function setupGuideScene(
 	const index = new SpatialIndex({
 		document: {
 			id: "doc",
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects,
 			viewport: testViewport,
 			files: [],

@@ -10,6 +10,7 @@ import type {
 	StrokeAppearance,
 	Viewport,
 } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import {
 	captureTexturePixels,
@@ -159,7 +160,7 @@ function strokeDocument(
 	const doc = createDefaultDocument("doc-brush-def");
 	doc.objects[half.id] = half;
 	doc.objects[stroke.id] = stroke;
-	doc.layers[0].elementIds = [stroke.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [stroke.id];
 	doc.defs = {
 		[DEF_ID]: {
 			id: DEF_ID,

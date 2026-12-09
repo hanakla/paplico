@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../../document/factory";
 import type { AnyArtObject, Artboard, Document, Layer } from "../../schema";
+import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+} from "../../testUtils/mockElements";
 import { PSDExporter } from "./PSDExporter";
 import type { ExportRenderer } from "./types";
 
@@ -25,8 +30,9 @@ describe("PSDExporter", () => {
 			},
 		} as Record<string, AnyArtObject>,
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		layers: [
+		...flatLayerList([
 			{
+				type: "layer",
 				id: "layer1",
 				name: "Layer 1",
 				elementIds: ["path1"],
@@ -36,6 +42,7 @@ describe("PSDExporter", () => {
 				locked: false,
 			},
 			{
+				type: "layer",
 				id: "layer2",
 				name: "Layer 2 (Hidden)",
 				elementIds: [],
@@ -44,7 +51,7 @@ describe("PSDExporter", () => {
 				visible: false,
 				locked: false,
 			},
-		] as Layer[],
+		] as Layer[]),
 		files: [],
 		artboards: [
 			{
@@ -105,6 +112,7 @@ describe("PSDExporter", () => {
 	describe("renderLayerToImageData", () => {
 		it("should return null for invisible layers", async () => {
 			const invisibleLayer: Layer = {
+				type: "layer",
 				id: "layer3",
 				name: "Invisible",
 				elementIds: ["path1"],
@@ -127,6 +135,7 @@ describe("PSDExporter", () => {
 
 		it("should return null for empty layers", async () => {
 			const emptyLayer: Layer = {
+				type: "layer",
 				id: "layer4",
 				name: "Empty",
 				elementIds: [],
@@ -148,7 +157,7 @@ describe("PSDExporter", () => {
 		});
 
 		it("should call renderer.renderElementsToImageData for visible layers", async () => {
-			const layer = mockGetDocument().layers[0];
+			const layer = layerNodeAt(mockGetDocument(), 0);
 			const artboard = mockGetDocument().artboards[0];
 
 			await (exporter as any).renderLayerToImageData(
@@ -160,7 +169,7 @@ describe("PSDExporter", () => {
 			);
 
 			expect(mockRenderer.renderElementsToImageData).toHaveBeenCalledWith(
-				layer.elementIds,
+				expectLayer(layer).elementIds,
 				expect.any(Object),
 				{
 					centerX: artboard.x,

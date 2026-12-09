@@ -69,7 +69,7 @@ ydoc "update" イベント
   └─ syncYjsToValtio()  ← needsLayerSync かつ object の変更あり
        ├─ extractLayersFromYDoc(ydoc)
        │    └─ onLayersUpdate(layers)  ← Paplico.ts
-       │         ├─ store.document.layers を差し替え
+       │         ├─ store.document.layerNodes と layerTree を差し替え
        │         └─ renderChangeSubscriber.syncLayersOnly(previousLayers)
        │              ├─ spatialIndex.syncLayerIndices(layerIds)
        │              ├─ レイヤー直下から外れた要素を、元のレイヤーの Quadtree から外す

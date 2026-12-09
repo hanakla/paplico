@@ -13,7 +13,7 @@ import type {
 	Path,
 	Viewport,
 } from "../../schema";
-import { mockGroup } from "../../testUtils/mockElements";
+import { addLayerOnTop, mockGroup } from "../../testUtils/mockElements";
 import { closedRectSegments } from "../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,
@@ -298,7 +298,7 @@ function seamDoc(
 		layer.elementIds.push(right.id);
 		doc.objects[right.id] = right;
 	}
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	if (brushSettings) {
 		doc.objects[stroke.id] = stroke;
 		let strokeRootId = stroke.id;
@@ -312,7 +312,7 @@ function seamDoc(
 		if (strokeOnOwnLayer) {
 			const above = createDefaultLayer("blur-stroke-layer", "Blur");
 			above.elementIds.push(strokeRootId);
-			doc.layers.push(above);
+			addLayerOnTop(doc, above);
 		} else {
 			layer.elementIds.push(strokeRootId);
 		}

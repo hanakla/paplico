@@ -1,6 +1,10 @@
 "use client";
 
-import { type AnyArtObject, TRANSIENT_LAYER_KIND } from "@paplico/core/schema";
+import {
+	type AnyArtObject,
+	isLayer,
+	TRANSIENT_LAYER_KIND,
+} from "@paplico/core/schema";
 import { ChevronRight } from "lucide-react";
 import { useSnapshot } from "valtio";
 import { usePaplico } from "@/contexts/PaplicoContext";
@@ -43,16 +47,15 @@ export function EditingScopeBreadcrumb() {
 		const el = snap.document.objects[scopeId] as AnyArtObject | undefined;
 		if (el) return el.name || getElementTypeLabel(el, t);
 
-		const layer = snap.document.layers.find(
-			(l: { id: string }) => l.id === scopeId,
-		);
-		if (layer?.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT) {
+		const layer = snap.document.layerNodes[scopeId];
+		if (!layer || !isLayer(layer)) return layer?.name ?? "";
+		if (layer.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT) {
 			return t("maskEdit.layerName");
 		}
-		if (layer?.transientKind === TRANSIENT_LAYER_KIND.PATTERN_EDIT) {
+		if (layer.transientKind === TRANSIENT_LAYER_KIND.PATTERN_EDIT) {
 			return t("toolbar.patternName");
 		}
-		return layer?.name ?? "";
+		return layer.name;
 	});
 
 	const items = (

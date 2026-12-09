@@ -526,6 +526,7 @@ function createFixture() {
 		isReadonly: () => false,
 	});
 	const layer: Layer = {
+		type: "layer",
 		id: "layer",
 		name: "layer",
 		visible: true,

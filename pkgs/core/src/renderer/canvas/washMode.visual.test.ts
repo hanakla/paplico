@@ -7,6 +7,11 @@ import {
 } from "../../document/factory";
 import type { BrushSettings, Document, Path } from "../../schema";
 import {
+	addLayerOnTop,
+	expectLayer,
+	layerNodeAt,
+} from "../../testUtils/mockElements";
+import {
 	captureTexturePixels,
 	createTestRenderer,
 	renderWithViewport,
@@ -174,7 +179,7 @@ function crossDoc(
 	const layer = createDefaultLayer("wash-mode-layer", "Strokes");
 	layer.elementIds.push(path.id);
 	doc.objects[path.id] = path;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(createArtboard("wash-mode-ab", "Main", 0, 0, 800, 600));
 	return doc;
 }
@@ -260,7 +265,7 @@ describe("Wash inside containers (strokeOpacity applies once)", () => {
 			visible: true,
 		} as unknown as Document["objects"][string];
 		doc.objects[group.id] = group;
-		doc.layers[doc.layers.length - 1].elementIds = [group.id];
+		expectLayer(layerNodeAt(doc, -1)).elementIds = [group.id];
 
 		await renderWithViewport(renderer, canvas, doc, viewport);
 		await renderWithViewport(renderer, canvas, doc, viewport);

@@ -9,6 +9,7 @@ import {
 	buildStrokeOutline,
 	type StrokeOutlineResult,
 } from "../../document/elementGeometry/strokeOutline";
+import { collectShownLayers, listLayers } from "../../document/layerTree";
 import { resolveTextElementDrawPaths } from "../../renderer/canvas/elements/TextElementRenderer";
 import {
 	type AnyArtObject,
@@ -131,8 +132,8 @@ export class SVGExporter implements IExporter {
 			});
 		}
 
-		for (const layer of doc.layers) {
-			if (!layer.visible || layer.transientKind) continue;
+		for (const layer of collectShownLayers(doc)) {
+			if (layer.transientKind) continue;
 			const nodes = await serializePlanItems(layer.elementIds, ctx);
 			if (nodes.length === 0) continue;
 
@@ -326,7 +327,7 @@ async function outlineStrokes(
 	const knockoutParentIds = new Map<string, string>();
 	const visited = new Set<string>();
 	const pending = [
-		...doc.layers.flatMap((layer) => layer.elementIds),
+		...listLayers(doc.layerNodes).flatMap((layer) => layer.elementIds),
 		...Object.values(doc.defs ?? {}).flatMap((def) => def.rootElementIds),
 	];
 	for (let id = pending.pop(); id !== undefined; id = pending.pop()) {

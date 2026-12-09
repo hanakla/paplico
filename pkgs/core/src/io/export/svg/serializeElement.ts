@@ -936,8 +936,10 @@ async function rasterizeOverrideElement(
 		...ctx.document,
 		id: `${ctx.document.id}::${syntheticId}`,
 		objects: { ...ctx.document.objects, [syntheticId]: placed },
-		layers: [
-			{
+		layerTree: [{ id: `${syntheticId}-layer` }],
+		layerNodes: {
+			[`${syntheticId}-layer`]: {
+				type: "layer",
 				id: `${syntheticId}-layer`,
 				name: "Knockout",
 				visible: true,
@@ -945,7 +947,7 @@ async function rasterizeOverrideElement(
 				opacity: 1,
 				elementIds: [syntheticId],
 			},
-		],
+		},
 	};
 	const chunk = await ctx.renderRasterOverride(
 		overrideDoc,

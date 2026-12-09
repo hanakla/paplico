@@ -1,0 +1,34 @@
+import type { BlendMode, Document, Layer } from "../../schema";
+import type { Migration } from "./index";
+
+/** A layer as documents stored it in their list of layers. */
+type LegacyLayer = {
+	id: string;
+	name: string;
+	visible: boolean;
+	locked: boolean;
+	opacity: number;
+	blendMode?: BlendMode;
+	elementIds: string[];
+};
+
+/**
+ * Key the layers by id as `layerNodes`, and write the order of the stored
+ * list, which was the draw order, as `layerTree`. Every layer gets
+ * `type: "layer"`, which tells it apart from a folder.
+ */
+export const migLayerTree: Migration = {
+	version: 20261210,
+	migrate(doc: Document): void {
+		if (!Array.isArray(doc.layerNodes)) return;
+		const layers: LegacyLayer[] = doc.layerNodes;
+
+		doc.layerTree = layers.map(({ id }) => ({ id }));
+		doc.layerNodes = Object.fromEntries(
+			layers.map((layer): [string, Layer] => [
+				layer.id,
+				{ ...layer, type: "layer" },
+			]),
+		);
+	},
+};

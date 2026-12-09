@@ -17,6 +17,7 @@ import type {
 	StrokeWidthPoint,
 } from "../../schema";
 import { loadTestDocument } from "../../testUtils/loadTestDocument";
+import { addLayerOnTop, expectLayer } from "../../testUtils/mockElements";
 import { createMockToolContext } from "../../testUtils/mockToolContext";
 import {
 	ev,
@@ -653,7 +654,7 @@ describe("WebGPU Visual Regression - Viewport Rotation Brush Stroke", () => {
 		const layer = createDefaultLayer("layer-strokes", "Strokes");
 		layer.elementIds.push(capturedPath!.id);
 		doc.objects[capturedPath!.id] = capturedPath!;
-		doc.layers.push(layer);
+		addLayerOnTop(doc, layer);
 		doc.artboards.push(
 			createArtboard(
 				"ab-brush",
@@ -927,9 +928,11 @@ describe("WebGPU Visual Regression - Mutation Detection", () => {
 		textureBefore.destroy();
 
 		// Step 2: Mutate document objects
-		const shapesLayer = doc.layers.find((l) => l.name === "Shapes")!;
-		const firstElId = shapesLayer.elementIds[0];
-		const secondElId = shapesLayer.elementIds[1];
+		const shapesLayer = Object.values(doc.layerNodes).find(
+			(l) => l.name === "Shapes",
+		)!;
+		const firstElId = expectLayer(shapesLayer).elementIds[0];
+		const secondElId = expectLayer(shapesLayer).elementIds[1];
 		const firstEl = doc.objects[firstElId];
 		const secondEl = doc.objects[secondElId];
 
@@ -983,7 +986,7 @@ async function renderSignedWidthBrush(
 	const layer = createDefaultLayer(`layer-${id}`, "Signed width");
 	layer.elementIds.push(path.id);
 	doc.objects[path.id] = path;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	const artboard = createArtboard(
 		`artboard-${id}`,
 		"Signed width",

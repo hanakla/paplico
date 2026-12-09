@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultDocument } from "../../document/factory";
 import type { AnyArtObject, Group } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import { createTestRenderer } from "../../testUtils/visualRegression";
 
@@ -38,7 +39,7 @@ describe("renderElementsToImageData for a child of a clip group", () => {
 			for (const el of [clip, sibling, target, group] as AnyArtObject[]) {
 				doc.objects[el.id] = el;
 			}
-			doc.layers[0].elementIds = [group.id];
+			expectLayer(layerNodeAt(doc, 0)).elementIds = [group.id];
 
 			const imageData = await renderer.renderElementsToImageData(
 				[target.id],

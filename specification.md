@@ -171,7 +171,8 @@ worldToNDC(worldX, worldY, viewport, canvasW, canvasH) ->
 interface Document {
 	id: string;
 	objects: Record<string, AnyArtObject>; // 全 ArtObject を ID キーで持つ正規化ストア
-	layers: Layer[];
+	layerNodes: Record<string, LayerNode>; // レイヤーとフォルダの実体。id で引く
+	layerTree: LayerTreeNode[];  // 描画順とフォルダの入れ子。{ id, children? } を下から順に並べる
 	viewport: Viewport;          // プライマリキャンバスの保存値
 	files: EmbeddedFile[];       // 埋め込みファイル。画像とブラシテクスチャ
 	artboards: Artboard[];
@@ -1133,11 +1134,12 @@ paplico://join?room=<roomId>#k=<encodedKey>
 
 ### Yjs データモデル：正規化モデル
 
-Y.Doc のトップレベルは9本ある。
+Y.Doc のトップレベルは10本ある。
 
 ```
 Y.Doc
-├─ "layers"       (Y.Array<Y.Map>)  レイヤー。elementIds は Y.Array<string> の ID 順序リスト
+├─ "layers"       (Y.Array<Y.Map>)  レイヤーとフォルダの実体。並び順に意味はない。elementIds は Y.Array<string> の ID 順序リスト
+├─ "layerTree"    (Y.Array<Y.Map>)  描画順とフォルダの入れ子。各 Y.Map は id と、フォルダなら children の Y.Array を持つ
 ├─ "objects"      (Y.Map<Y.Map>)    全 ArtObject のフラットマップ。id から要素の Y.Map を引く
 ├─ "meta"         (Y.Map)           ドキュメント ID、スキーマバージョン、HDR、カラープロファイル、ラスタライズ DPI、長さ単位
 ├─ "artboards"    (Y.Array)

@@ -12,6 +12,7 @@ import type {
 	TextElement,
 	TextStyle,
 } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { SVGExporter } from "./SVGExporter";
 import { renderRasterChunk } from "./svg/rasterChunk";
 import type { ExportContext, ExportRenderer } from "./types";
@@ -71,15 +72,18 @@ const makeDocument = (
 	({
 		id: "doc1",
 		objects: Object.fromEntries(objects.map((o) => [o.id, o])),
-		layers: layers.map((layer, i) => ({
-			id: `layer-${i}`,
-			name: `Layer ${i}`,
-			visible: true,
-			locked: false,
-			opacity: 1,
-			elementIds: [],
-			...layer,
-		})),
+		...flatLayerList(
+			layers.map((layer, i) => ({
+				type: "layer",
+				id: `layer-${i}`,
+				name: `Layer ${i}`,
+				visible: true,
+				locked: false,
+				opacity: 1,
+				elementIds: [],
+				...layer,
+			})),
+		),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [

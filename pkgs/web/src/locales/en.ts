@@ -1157,6 +1157,8 @@ export const en = {
 	layerPanel: {
 		layers: "Layers",
 		addLayer: "Add layer",
+		addFolder: "Add folder",
+		folder: "Folder",
 		hasMask: "Has a mask",
 		opacity: "Opacity",
 		simpleMode: "Simple mode",

@@ -7,6 +7,7 @@ import {
 	createStrokeBrushSettings,
 } from "../../document/factory";
 import type { Document, LineCap, Path } from "../../schema";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import { lineSeg } from "../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,
@@ -109,7 +110,7 @@ function dottedDoc(lineCap: LineCap): Document {
 	const layer = createDefaultLayer("dotted-stroke-layer", "Strokes");
 	layer.elementIds.push(path.id);
 	doc.objects[path.id] = path;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(
 		createArtboard("dotted-stroke-ab", "Main", 0, 0, 800, 600),
 	);

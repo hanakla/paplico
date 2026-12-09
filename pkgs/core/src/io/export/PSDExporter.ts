@@ -4,6 +4,7 @@ import {
 	type Psd,
 	writePsd,
 } from "ag-psd";
+import { collectShownLayers } from "../../document/layerTree";
 import {
 	type Artboard,
 	type BlendMode,
@@ -63,10 +64,8 @@ export class PSDExporter implements IExporter {
 		// Render each visible layer to PSD layer
 		const psdLayers: PSDLayer[] = [];
 
-		for (const layer of doc.layers) {
-			if (!layer.visible || layer.elementIds.length === 0) {
-				continue;
-			}
+		for (const layer of collectShownLayers(doc)) {
+			if (layer.elementIds.length === 0) continue;
 
 			const imageData = await this.renderLayerToImageData(
 				ctx.renderer,

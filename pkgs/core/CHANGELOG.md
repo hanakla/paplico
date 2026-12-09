@@ -6,6 +6,10 @@
 
 - **Document**
   - `cursorSendIntervalMs` in the config of `PartyServerCollaboration`: the shortest time between two sends of the local cursor.
+  - Layer folders, which can be nested and hide or lock everything inside them.
+    - `createDefaultLayerFolder` makes one, `commands.addLayer` adds it, and `commands.moveLayerNode` moves a layer or folder into, out of or within a folder.
+    - `collectLayersInDrawOrder` from `@paplico/core/document` lists the layers bottom first.
+    - Earlier versions cannot open a document saved by this one.
 - **Tools**
   - `paplico.tools.setSelectCurrentLayerOnly` makes the select tool pick elements only on the current layer.
 
@@ -13,12 +17,25 @@
 
 - **Breaking API changes**
   - `PartyKitCollaboration` is renamed `PartyServerCollaboration`.
+  - `Document.layers` is replaced by `Document.layerNodes` and `Document.layerTree`.
+    - `layerNodes` holds every `Layer` and `LayerFolder` keyed by id, told apart by a required `type`. Use `isLayer` before reading a layer's elements.
+    - `layerTree` holds the draw order and the folder nesting as `{ id, children? }` nodes, bottom first.
+  - `commands.reorderLayers` is replaced by `commands.moveLayerNode`.
+  - `YjsProvider.reorderLayers` is replaced by `YjsProvider.moveLayerNode`.
 - **Tools**
   - A Shift marquee or lasso in the select tool deselects the covered elements that were already selected instead of keeping them.
 
+### Removed
+
+- **Package**
+  - The `doubleClick` event of `paplico.ui`. Use a tool's `onDoubleClick` instead.
+
 ### Fixed
 
+- **Elements**
+  - Fix a click on the stroke of a clip group's clip path selecting nothing where the stroke lies outside the clip.
 - **Tools**
+  - Fix the eyedropper not picking the stroke of a clip group's clip path.
   - Fix the stroke width tool showing a width point away from where the stroke swells on a curve.
 - **Renderer**
   - Fix a geometric stroke's width profile and erasure repeating in each subpath and each dash instead of stretching once over the whole path.

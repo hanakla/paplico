@@ -12,6 +12,7 @@ import {
 	type Path,
 	type Viewport,
 } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import type { TimelapseData } from "../../timelapse/types";
 import { gcDocument } from "./gc";
 
@@ -25,7 +26,7 @@ function makeMinimalDoc(overrides: Partial<Document> = {}): Document {
 	return {
 		id: "test-doc-id",
 		objects: {},
-		layers: [],
+		...flatLayerList([]),
 		viewport: defaultViewport,
 		files: [],
 		artboards: [],
@@ -37,6 +38,7 @@ function makeMinimalDoc(overrides: Partial<Document> = {}): Document {
 
 function makeLayer(id: string, elementIds: string[]): Layer {
 	return {
+		type: "layer",
 		id,
 		name: id,
 		elementIds,
@@ -133,7 +135,7 @@ describe("gcDocument", () => {
 		const orphan = makePath("orphan");
 		const doc = makeMinimalDoc({
 			objects: objectsMap(reachable, orphan),
-			layers: [makeLayer("layer-1", ["reachable"])],
+			...flatLayerList([makeLayer("layer-1", ["reachable"])]),
 		});
 
 		const result = gcDocument(doc);
@@ -148,7 +150,7 @@ describe("gcDocument", () => {
 		const image = makeImage("img-1", "used");
 		const doc = makeMinimalDoc({
 			objects: objectsMap(image),
-			layers: [makeLayer("layer-1", ["img-1"])],
+			...flatLayerList([makeLayer("layer-1", ["img-1"])]),
 			files: [usedFile, orphanFile],
 		});
 
@@ -194,7 +196,7 @@ describe("gcDocument", () => {
 		});
 		const doc = makeMinimalDoc({
 			objects: objectsMap(owner, maskContent),
-			layers: [makeLayer("layer-1", ["owner"])],
+			...flatLayerList([makeLayer("layer-1", ["owner"])]),
 		});
 
 		const result = gcDocument(doc);
@@ -231,7 +233,7 @@ describe("gcDocument", () => {
 		const image = makeImage("img-1", "file-1");
 		const doc = makeMinimalDoc({
 			objects: objectsMap(path1, group, image),
-			layers: [makeLayer("layer-1", ["group-1", "img-1"])],
+			...flatLayerList([makeLayer("layer-1", ["group-1", "img-1"])]),
 			files: [file],
 		});
 
@@ -263,7 +265,7 @@ describe("gcDocument", () => {
 		const store = proxy({
 			document: makeMinimalDoc({
 				objects: objectsMap(reachable, orphan),
-				layers: [makeLayer("layer-1", ["reachable"])],
+				...flatLayerList([makeLayer("layer-1", ["reachable"])]),
 			}),
 		});
 

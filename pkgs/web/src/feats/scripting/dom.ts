@@ -1,4 +1,5 @@
 import type { PaplicoCommands, PaplicoSelection } from "@paplico/core";
+import { collectLayersInDrawOrder, findLayer } from "@paplico/core/document";
 import type {
 	AnyArtObject,
 	Artboard,
@@ -8,6 +9,7 @@ import type {
 	HdrSettings,
 	Layer,
 } from "@paplico/core/schema";
+import { isLayer } from "@paplico/core/schema";
 import { calculateElementBounds } from "@paplico/core/utils";
 import { deepClone } from "@/utils/lang";
 import type {
@@ -229,7 +231,7 @@ export class PaplicoAutomationDom implements PaplicoScriptingBridge {
 				),
 			findLayer: (uid) => dom.getLayer(uid),
 			layers: () =>
-				dom.target.uiState.document.layers.map((layer) =>
+				collectLayersInDrawOrder(dom.target.uiState.document).map((layer) =>
 					dom.requireLayer(layer.id),
 				),
 			findArtboard: (uid) => dom.getArtboard(uid),
@@ -252,8 +254,7 @@ export class PaplicoAutomationDom implements PaplicoScriptingBridge {
 	}
 
 	private getLayer(uid: string): ScriptLayer | null {
-		if (!this.target.uiState.document.layers.some((layer) => layer.id === uid))
-			return null;
+		if (!findLayer(this.target.uiState.document.layerNodes, uid)) return null;
 		return this.requireLayer(uid);
 	}
 
@@ -384,7 +385,7 @@ export class PaplicoAutomationDom implements PaplicoScriptingBridge {
 				: kind === "element"
 					? document.objects[id]
 					: kind === "layer"
-						? document.layers.find((layer) => layer.id === id)
+						? findLayer(document.layerNodes, id)
 						: document.artboards.find((artboard) => artboard.id === id);
 		if (!entity) return undefined;
 		return entity as unknown as Record<string, unknown>;
@@ -490,8 +491,10 @@ function findContainingLayerId(
 	};
 
 	return (
-		document.layers.find((layer) =>
-			layer.elementIds.some((id) => contains(id, new Set())),
+		Object.values(document.layerNodes).find(
+			(layer) =>
+				isLayer(layer) &&
+				layer.elementIds.some((id) => contains(id, new Set())),
 		)?.id ?? null
 	);
 }

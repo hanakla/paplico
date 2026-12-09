@@ -6,6 +6,7 @@ import {
 	createDefaultTransform,
 } from "../../../document/factory";
 import type { FillAppearance, Path, PathSegment } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -95,7 +96,7 @@ function createDocument() {
 	};
 	document.objects[path.id] = path;
 	layer.elementIds.push(path.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

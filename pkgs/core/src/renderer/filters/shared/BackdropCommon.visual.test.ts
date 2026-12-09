@@ -15,6 +15,11 @@ import {
 	type PathSegment,
 } from "../../../schema";
 import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+} from "../../../testUtils/mockElements";
+import {
 	captureTexturePixels,
 	createTestRenderer,
 	expectVisualMatch,
@@ -502,7 +507,7 @@ describe("Blur on a shape moved by a geometry filter", () => {
 			createMovedBackdropBlurDoc({ viaGroup, applyToBackdrop }),
 		);
 		const bare = createBackdropBlurDoc();
-		bare.layers[0].elementIds.pop();
+		expectLayer(layerNodeAt(bare, 0)).elementIds.pop();
 		const backdropOnly = await capture(bare);
 
 		// The pane at world [-110,110]x[-70,70] is moved 200 right → texels
@@ -704,7 +709,7 @@ describe("Backdrop export background equivalence", () => {
 			doc.objects[element.id] = element;
 			layer.elementIds.push(element.id);
 		}
-		doc.layers = [layer];
+		Object.assign(doc, flatLayerList([layer]));
 		const artboard = createArtboard(
 			"artboard-export",
 			"Export",
@@ -791,7 +796,7 @@ function createBackdropBlurDoc({ applyToBackdrop = true } = {}) {
 		doc.objects[el.id] = el;
 		layer.elementIds.push(el.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -930,7 +935,7 @@ function createBackdropVhsDoc() {
 		doc.objects[element.id] = element;
 		layer.elementIds.push(element.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -1028,8 +1033,8 @@ function createMovedBackdropBlurDoc({
 	applyToBackdrop: boolean;
 }) {
 	const doc = createBackdropBlurDoc({ applyToBackdrop });
-	const [layer] = doc.layers;
-	const pane = doc.objects[layer.elementIds.at(-1)!] as Path;
+	const layer = layerNodeAt(doc, 0);
+	const pane = doc.objects[expectLayer(layer).elementIds.at(-1)!] as Path;
 	const move: TransformFilter = {
 		uid: generateUid("filter"),
 		processor: "transform",
@@ -1070,7 +1075,10 @@ function createMovedBackdropBlurDoc({
 		transform: createDefaultTransform(),
 	};
 	doc.objects[group.id] = group;
-	layer.elementIds = [...layer.elementIds.slice(0, -1), group.id];
+	expectLayer(layer).elementIds = [
+		...expectLayer(layer).elementIds.slice(0, -1),
+		group.id,
+	];
 	return doc;
 }
 
@@ -1088,8 +1096,8 @@ function createGroupedBackdropDoc({
 	isolation?: "opacity" | "clip" | "mask" | "filter";
 }) {
 	const doc = createBackdropBlurDoc();
-	const [layer] = doc.layers;
-	const paneId = layer.elementIds.at(-1)!;
+	const layer = layerNodeAt(doc, 0);
+	const paneId = expectLayer(layer).elementIds.at(-1)!;
 	const below = createFilledPath(rectSegments(-80, 0, 30, 200), {
 		r: 0.95,
 		g: 0.85,
@@ -1112,9 +1120,9 @@ function createGroupedBackdropDoc({
 		doc.objects[element.id] = element;
 	}
 	const children = [...(withChildBelow ? [below.id] : []), paneId, above.id];
-	const background = layer.elementIds.slice(0, -1);
+	const background = expectLayer(layer).elementIds.slice(0, -1);
 	if (!grouped) {
-		layer.elementIds = [...background, ...children, after.id];
+		expectLayer(layer).elementIds = [...background, ...children, after.id];
 		return doc;
 	}
 
@@ -1147,7 +1155,7 @@ function createGroupedBackdropDoc({
 		doc.objects[cover.id] = cover;
 	}
 	doc.objects[group.id] = group;
-	layer.elementIds = [...background, group.id, after.id];
+	expectLayer(layer).elementIds = [...background, group.id, after.id];
 	return doc;
 }
 
@@ -1207,7 +1215,7 @@ function withLeftEdgeBar(doc: ReturnType<typeof createDefaultDocument>) {
 	});
 	doc.objects[bar.id] = bar;
 	// Index 1 keeps the bar above the background and below the pane.
-	doc.layers[0].elementIds.splice(1, 0, bar.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds.splice(1, 0, bar.id);
 	return doc;
 }
 
@@ -1264,7 +1272,7 @@ function createBackdropEffectDoc(
 		doc.objects[element.id] = element;
 		layer.elementIds.push(element.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 

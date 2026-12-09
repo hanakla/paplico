@@ -19,7 +19,16 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { PaplicoSelection } from "@paplico/core";
-import { createDefaultLayer } from "@paplico/core/document";
+import {
+	collectLayerDescendantIds,
+	createDefaultLayer,
+	createDefaultLayerFolder,
+	type LayerListView,
+	type LayerNodePlacement,
+	type LayerTreeView,
+	listLayerTreeChildren,
+	placementBesideLayerNode,
+} from "@paplico/core/document";
 import {
 	type AnyArtObject,
 	type BlendMode,
@@ -28,28 +37,45 @@ import {
 	isBlend,
 	isCompoundPath,
 	isGroup,
+	isLayer,
+	isLayerFolder,
 	isMesh,
+	type LayerNode,
 	TRANSIENT_LAYER_KIND,
 } from "@paplico/core/schema";
 import { calculateElementBounds } from "@paplico/core/utils";
 import {
 	ArrowLeft,
+	Blend,
+	Box,
 	Check,
 	ChevronDown,
 	ChevronRight,
+	Combine,
+	Crop,
 	Eclipse,
 	Ellipsis,
 	Eye,
 	EyeOff,
+	Folder,
+	FolderPlus,
 	FunnelX,
+	Grid3x3,
+	Group as GroupIcon,
+	Image as ImageIcon,
+	Layers,
 	List,
 	ListTree,
 	Lock,
 	LockOpen,
+	type LucideIcon,
+	PenTool,
 	Plus,
+	Repeat2,
 	Spline,
 	Squircle,
 	Trash2,
+	Type,
 	X,
 } from "lucide-react";
 import {
@@ -61,7 +87,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useSnapshot } from "valtio";
+import { type Snapshot, useSnapshot } from "valtio";
 import { FakeInput } from "@/components/FakeInput";
 import { IconButton } from "@/components/IconButton";
 import { Menu } from "@/components/Menu";
@@ -92,13 +118,15 @@ export function LayerPanel() {
 		useLayerPanelDragDrop({
 			commands,
 			document: {
-				layers: snap.document.layers,
+				layerNodes: snap.document.layerNodes,
+				layerTree: snap.document.layerTree,
 				objects: snap.document.objects as Record<string, AnyArtObject>,
 			},
 		});
 
 	const {
 		handleAddLayer,
+		handleAddFolder,
 		handleSelectLayer,
 		handleSelectElement,
 		handleRenameLayer,
@@ -109,7 +137,7 @@ export function LayerPanel() {
 		commands,
 		selection: paplico.selection,
 		document: {
-			layers: snap.document.layers,
+			layerNodes: snap.document.layerNodes,
 			objects: snap.document.objects as Record<string, AnyArtObject>,
 		},
 		selectedElementIds: snap.selectedElementIds,
@@ -121,8 +149,15 @@ export function LayerPanel() {
 		() => new Set(snap.currentLayerId ? [snap.currentLayerId] : []),
 	);
 	const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+	const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
+		() => new Set(),
+	);
 
 	const snappedObjects = snap.document.objects as Record<string, AnyArtObject>;
+	const drawableLayers = useMemo(
+		() => Object.values(snap.document.layerNodes).filter(isLayer),
+		[snap.document.layerNodes],
+	);
 
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -186,6 +221,12 @@ export function LayerPanel() {
 			commands.renameLayer(layerId, name ?? ""),
 	);
 
+	const toggleFolderExpansion = useEventCallback((folderId: string) => {
+		setCollapsedFolderIds((prev) =>
+			prev.symmetricDifference(new Set([folderId])),
+		);
+	});
+
 	const toggleLayerExpansion = useEventCallback((layerId: string) => {
 		setExpandedLayerIds((prev) => {
 			const next = new Set(prev);
@@ -224,7 +265,10 @@ export function LayerPanel() {
 											elementIds: getListedChildIds(scopeElement),
 										},
 									]
-								: snap.document.layers,
+								: drawableLayers,
+							layerList: scopeElement
+								? undefined
+								: (snap.document as LayerListView),
 							objects: snappedObjects,
 						},
 						filter,
@@ -234,7 +278,8 @@ export function LayerPanel() {
 		[
 			isFiltering,
 			scopeElement,
-			snap.document.layers,
+			drawableLayers,
+			snap.document,
 			snappedObjects,
 			filter,
 			showsElementRows,
@@ -247,6 +292,7 @@ export function LayerPanel() {
 		// opens it already.
 		if (!scopeElement) {
 			setExpandedLayerIds((prev) => prev.union(filtered.openRootIds));
+			setCollapsedFolderIds((prev) => prev.difference(filtered.openRootIds));
 		}
 		setExpandedGroups((prev) => prev.union(filtered.openElementIds));
 	});
@@ -271,23 +317,51 @@ export function LayerPanel() {
 		</Tooltip>
 	);
 
-	const displayedLayers = useMemo(
-		() =>
-			[...snap.document.layers]
-				.reverse()
-				.filter(
-					(layer) =>
-						(!maskEditOwnerId ||
-							layer.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT) &&
-						(!filtered || filtered.shownIds.has(layer.id)),
-				),
-		[snap.document.layers, maskEditOwnerId, filtered],
-	);
+	// Rows grouped under the folder they sit in, topmost first. The tree lists
+	// its entries bottom first, so each level is read backwards.
+	const listedChildren = useMemo(() => {
+		const isListed = (node: (typeof snap.document.layerNodes)[string]) =>
+			(!maskEditOwnerId ||
+				(isLayer(node) &&
+					node.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT)) &&
+			(!filtered || filtered.shownIds.has(node.id));
+		const listed = new Map<
+			string | undefined,
+			(typeof snap.document.layerNodes)[string][]
+		>();
+		const listLevel = (
+			parentId: string | undefined,
+			level: LayerTreeView,
+		): void => {
+			listed.set(
+				parentId,
+				level
+					.toReversed()
+					.flatMap(({ id }) => snap.document.layerNodes[id] ?? [])
+					.filter(isListed),
+			);
+			for (const { id, children } of level) {
+				if (children) listLevel(id, children);
+			}
+		};
+		listLevel(undefined, snap.document.layerTree);
+		return listed;
+	}, [
+		snap.document.layerNodes,
+		snap.document.layerTree,
+		maskEditOwnerId,
+		filtered,
+	]);
 
-	const layerSortIds = useMemo(
-		() => displayedLayers.map((layer) => `layer-sort-${layer.id}`),
-		[displayedLayers],
-	);
+	const canDeleteLayerNode = (nodeId: string) => {
+		const removedIds = collectLayerDescendantIds(
+			snap.document.layerTree,
+			nodeId,
+		);
+		return drawableLayers.some(
+			(layer) => layer.id !== nodeId && !removedIds.has(layer.id),
+		);
+	};
 
 	const handleExitEditingScope = useEventCallback(() => {
 		paplico.selection.exitEditingScopeOneLevel();
@@ -302,6 +376,131 @@ export function LayerPanel() {
 			prev.has(editingScopeId) ? prev : new Set(prev).add(editingScopeId),
 		);
 	}, [editingScopeId]);
+
+	const renderLayerSection = (
+		layer: (typeof snap.document.layerNodes)[string] & {
+			type: "layer";
+		},
+	) => {
+		// In normalized model, elementIds contains top-level element IDs
+		const topLevelElements = layer.elementIds
+			.map((id) => snappedObjects[id])
+			.filter((el): el is AnyArtObject => el != null);
+		const reversedTopLevel = topLevelElements
+			.filter((el) => !filtered || filtered.shownIds.has(el.id))
+			.reverse();
+
+		return (
+			<SortableLayerSection
+				key={layer.id}
+				layerId={layer.id}
+				layerName={
+					layer.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT
+						? t("maskEdit.layerName")
+						: layer.name
+				}
+				isActive={snap.currentLayerId === layer.id}
+				isVisible={layer.visible}
+				isLocked={layer.locked}
+				isExpanded={expandedLayerIds.has(layer.id)}
+				onToggleExpansion={toggleLayerExpansion}
+				onSelect={handleSelectLayer}
+				onDelete={handleDeleteLayer}
+				onToggleVisibility={handleToggleLayerVisibility}
+				onToggleLock={handleToggleLayerLock}
+				onRename={handleRenameLayerById}
+				canDelete={canDeleteLayerNode(layer.id)}
+				dropIndicator={dropIndicator}
+				isReadonly={isReadonly}
+				hideExpansionToggle={isSimpleMode && !isMaskSession}
+			>
+				{/* A mask session overrides both the panel mode and the
+										    expansion state: it narrows the panel to this one layer
+										    precisely so its contents can be worked on, and simple mode
+										    draws no element rows at all, so obeying either would leave
+										    a header with nothing under it. */}
+				{showsElementRows &&
+					(expandedLayerIds.has(layer.id) || isMaskSession) &&
+					reversedTopLevel.length > 0 && (
+						<div className="ml-3 space-y-0.5">
+							<SortableContext
+								items={reversedTopLevel.map((el) => el.id)}
+								strategy={verticalListSortingStrategy}
+							>
+								{reversedTopLevel.map((element) => {
+									const originalIndex = topLevelElements.findIndex(
+										(el) => el.id === element.id,
+									);
+									return (
+										<SortableElementItem
+											key={element.id}
+											elementId={element.id}
+											index={originalIndex}
+											layerId={layer.id}
+											onSelectFromList={handleSelectElement}
+											onToggleVisibility={handleToggleElementVisibility}
+											onToggleLock={handleToggleElementLock}
+											depth={0}
+											expandedGroups={expandedGroups}
+											onToggleGroup={toggleGroup}
+											dropIndicator={dropIndicator}
+											onRenameElement={handleRenameElement}
+										/>
+									);
+								})}
+							</SortableContext>
+						</div>
+					)}
+			</SortableLayerSection>
+		);
+	};
+
+	const renderFolderSection = (
+		folder: (typeof snap.document.layerNodes)[string] & { type: "folder" },
+	) => {
+		const isExpanded = !collapsedFolderIds.has(folder.id);
+		return (
+			<SortableLayerSection
+				key={folder.id}
+				layerId={folder.id}
+				layerName={folder.name}
+				isFolder
+				isActive={false}
+				isVisible={folder.visible}
+				isLocked={folder.locked}
+				isExpanded={isExpanded}
+				onToggleExpansion={toggleFolderExpansion}
+				onDelete={handleDeleteLayer}
+				onToggleVisibility={handleToggleLayerVisibility}
+				onToggleLock={handleToggleLayerLock}
+				onRename={handleRenameLayerById}
+				canDelete={canDeleteLayerNode(folder.id)}
+				dropIndicator={dropIndicator}
+				isReadonly={isReadonly}
+			>
+				{isExpanded && (
+					<div className="ml-3 space-y-0.5">{renderLayerNodes(folder.id)}</div>
+				)}
+			</SortableLayerSection>
+		);
+	};
+
+	const renderLayerNodes = (parentId: string | undefined): ReactNode => {
+		const nodes = listedChildren.get(parentId) ?? [];
+		return (
+			<SortableContext
+				key={`layers-${parentId ?? "root"}`}
+				items={nodes.map((node) => `layer-sort-${node.id}`)}
+				strategy={verticalListSortingStrategy}
+			>
+				{nodes.map((node) =>
+					node.type === "layer"
+						? renderLayerSection(node)
+						: renderFolderSection(node),
+				)}
+			</SortableContext>
+		);
+	};
 
 	return (
 		<DndContext
@@ -357,14 +556,24 @@ export function LayerPanel() {
 							</div>
 							<div className="flex items-center gap-0.5">
 								{!isReadonly && (
-									<IconButton
-										$size="xs"
-										$variant="ghost"
-										aria-label={t("layerPanel.addLayer")}
-										onClick={handleAddLayer}
-									>
-										<Plus size={14} />
-									</IconButton>
+									<>
+										<IconButton
+											$size="xs"
+											$variant="ghost"
+											aria-label={t("layerPanel.addFolder")}
+											onClick={handleAddFolder}
+										>
+											<FolderPlus size={14} />
+										</IconButton>
+										<IconButton
+											$size="xs"
+											$variant="ghost"
+											aria-label={t("layerPanel.addLayer")}
+											onClick={handleAddLayer}
+										>
+											<Plus size={14} />
+										</IconButton>
+									</>
 								)}
 								<LayerFilterMenu filter={filter} onChange={setFilter} />
 							</div>
@@ -398,87 +607,7 @@ export function LayerPanel() {
 							shownChildIds={filtered?.shownIds}
 						/>
 					) : (
-						<SortableContext
-							key="layers"
-							items={layerSortIds}
-							strategy={verticalListSortingStrategy}
-						>
-							{displayedLayers.map((layer) => {
-								// In normalized model, elementIds contains top-level element IDs
-								const topLevelElements = layer.elementIds
-									.map((id) => snappedObjects[id])
-									.filter((el): el is AnyArtObject => el != null);
-								const reversedTopLevel = topLevelElements
-									.filter((el) => !filtered || filtered.shownIds.has(el.id))
-									.reverse();
-
-								return (
-									<SortableLayerSection
-										key={layer.id}
-										layerId={layer.id}
-										layerName={
-											layer.transientKind === TRANSIENT_LAYER_KIND.MASK_EDIT
-												? t("maskEdit.layerName")
-												: layer.name
-										}
-										isActive={snap.currentLayerId === layer.id}
-										isVisible={layer.visible}
-										isLocked={layer.locked}
-										isExpanded={expandedLayerIds.has(layer.id)}
-										onToggleExpansion={toggleLayerExpansion}
-										onSelect={handleSelectLayer}
-										onDelete={handleDeleteLayer}
-										onToggleVisibility={handleToggleLayerVisibility}
-										onToggleLock={handleToggleLayerLock}
-										onRename={handleRenameLayerById}
-										canDelete={snap.document.layers.length > 1}
-										dropIndicator={dropIndicator}
-										isReadonly={isReadonly}
-										hideExpansionToggle={isSimpleMode && !isMaskSession}
-									>
-										{/* A mask session overrides both the panel mode and the
-										    expansion state: it narrows the panel to this one layer
-										    precisely so its contents can be worked on, and simple mode
-										    draws no element rows at all, so obeying either would leave
-										    a header with nothing under it. */}
-										{showsElementRows &&
-											(expandedLayerIds.has(layer.id) || isMaskSession) &&
-											reversedTopLevel.length > 0 && (
-												<div className="ml-6 space-y-0.5">
-													<SortableContext
-														items={reversedTopLevel.map((el) => el.id)}
-														strategy={verticalListSortingStrategy}
-													>
-														{reversedTopLevel.map((element) => {
-															const originalIndex = topLevelElements.findIndex(
-																(el) => el.id === element.id,
-															);
-															return (
-																<SortableElementItem
-																	key={element.id}
-																	elementId={element.id}
-																	index={originalIndex}
-																	layerId={layer.id}
-																	onSelectFromList={handleSelectElement}
-																	onToggleVisibility={
-																		handleToggleElementVisibility
-																	}
-																	onToggleLock={handleToggleElementLock}
-																	depth={0}
-																	expandedGroups={expandedGroups}
-																	onToggleGroup={toggleGroup}
-																	dropIndicator={dropIndicator}
-																	onRenameElement={handleRenameElement}
-																/>
-															);
-														})}
-													</SortableContext>
-												</div>
-											)}
-									</SortableLayerSection>
-								);
-							})}
-						</SortableContext>
+						renderLayerNodes(undefined)
 					)}
 				</div>
 
@@ -556,11 +685,27 @@ interface SortableElementItemProps {
 
 type DropIndicator = {
 	overId: string;
-	position: "before" | "after";
+	position: DropPosition;
 } | null;
 
+/** Where a dragged row lands against the row it is over: above it, below it, or into it when that row is a folder. */
+type DropPosition = "before" | "after" | "inside";
+
+/** The layers and folders as the panel's drag logic reads them. */
+type PanelLayerList = Readonly<
+	Record<
+		string,
+		| {
+				readonly type: "layer";
+				readonly id: string;
+				readonly elementIds: readonly string[];
+		  }
+		| { readonly type: "folder"; readonly id: string }
+	>
+>;
+
 export type DragEndAction =
-	| { type: "reorderLayers"; oldIndex: number; newIndex: number }
+	| { type: "moveLayerNode"; nodeId: string; placement: LayerNodePlacement }
 	| {
 			type: "reorderElements";
 			layerId: string;
@@ -626,10 +771,8 @@ type SortData = LayerSortData | ElementSortData;
 export function resolveDragEndAction(
 	event: DragEndEvent,
 	document: {
-		layers: readonly {
-			readonly id: string;
-			readonly elementIds: readonly string[];
-		}[];
+		layerNodes: PanelLayerList;
+		layerTree: LayerTreeView;
 		objects: Readonly<Record<string, AnyArtObject>>;
 	},
 ): DragEndAction | null {
@@ -640,23 +783,68 @@ export function resolveDragEndAction(
 	const overData = over.data.current as SortData | undefined;
 	if (!activeData) return null;
 
-	// Layer reorder
+	// Layer or folder move
 	if (activeData.type === "layer") {
-		const sourceLayerId = activeData.layerId;
-		const targetLayerId =
+		const nodeId = activeData.layerId;
+		const targetId =
 			overData?.type === "layer" || overData?.type === "element"
 				? overData.layerId
 				: null;
-		if (!targetLayerId || sourceLayerId === targetLayerId) return null;
+		if (!targetId || nodeId === targetId) return null;
 
-		const oldIndex = document.layers.findIndex((l) => l.id === sourceLayerId);
-		const newIndex = document.layers.findIndex((l) => l.id === targetLayerId);
+		const position =
+			overData?.type === "layer"
+				? resolveDropPosition(
+						event,
+						isPanelFolder(document.layerNodes, targetId),
+					)
+				: null;
+		if (position === "inside") {
+			const index = listLayerTreeChildren(document.layerTree, targetId).filter(
+				({ id }) => id !== nodeId,
+			).length;
+			return {
+				type: "moveLayerNode",
+				nodeId,
+				placement: { parentId: targetId, index },
+			};
+		}
+
+		// Without a measured position the move follows the list order, so a
+		// row dragged down the list lands under its target and one dragged up
+		// lands over it.
+		const drawOrder = listLayerTreeIds(document.layerTree);
+		const oldIndex = drawOrder.indexOf(nodeId);
+		const newIndex = drawOrder.indexOf(targetId);
 		if (oldIndex === -1 || newIndex === -1) return null;
-
-		return { type: "reorderLayers", oldIndex, newIndex };
+		const side =
+			position == null
+				? oldIndex < newIndex
+					? "above"
+					: "below"
+				: position === "before"
+					? "above"
+					: "below";
+		return {
+			type: "moveLayerNode",
+			nodeId,
+			placement: placementBesideLayerNode(
+				document.layerTree,
+				nodeId,
+				targetId,
+				side,
+			),
+		};
 	}
 
 	if (activeData.type !== "element") return null;
+	// A folder holds no elements of its own.
+	if (
+		overData?.type === "layer" &&
+		isPanelFolder(document.layerNodes, overData.layerId)
+	) {
+		return null;
+	}
 
 	const sourceLayerId = activeData.layerId;
 	const elementIndex = activeData.index;
@@ -700,7 +888,7 @@ export function resolveDragEndAction(
 			}
 			// Out to a top-level element → extract at that position.
 			if (!overData.parentContainerId) {
-				const layer = document.layers.find((l) => l.id === overData.layerId);
+				const layer = findPanelLayer(document.layerNodes, overData.layerId);
 				if (!layer) return null;
 				const overIdx = layer.elementIds.indexOf(String(over.id));
 				return {
@@ -801,7 +989,7 @@ export function resolveDragEndAction(
 		if (activeContainerId && !overContainerId) {
 			const container = document.objects[activeContainerId];
 			if (container && isCompoundPath(container)) {
-				const layer = document.layers.find((l) => l.id === targetLayerId);
+				const layer = findPanelLayer(document.layerNodes, targetLayerId);
 				if (!layer) return null;
 
 				const overIdx = layer.elementIds.indexOf(String(over.id));
@@ -814,7 +1002,7 @@ export function resolveDragEndAction(
 				};
 			}
 			if (container && (isGroup(container) || isMesh(container))) {
-				const layer = document.layers.find((l) => l.id === targetLayerId);
+				const layer = findPanelLayer(document.layerNodes, targetLayerId);
 				if (!layer) return null;
 
 				const overIdx = layer.elementIds.indexOf(String(over.id));
@@ -831,7 +1019,7 @@ export function resolveDragEndAction(
 
 		// Same layer → reorder elements
 		if (sourceLayerId === targetLayerId) {
-			const layer = document.layers.find((l) => l.id === sourceLayerId);
+			const layer = findPanelLayer(document.layerNodes, sourceLayerId);
 			if (!layer) return null;
 
 			const oldIndex = layer.elementIds.indexOf(String(active.id));
@@ -848,7 +1036,7 @@ export function resolveDragEndAction(
 		}
 
 		// Cross-layer move
-		const targetLayer = document.layers.find((l) => l.id === targetLayerId);
+		const targetLayer = findPanelLayer(document.layerNodes, targetLayerId);
 		if (!targetLayer) return null;
 
 		const targetIndex = targetLayer.elementIds.indexOf(String(over.id));
@@ -866,6 +1054,43 @@ export function resolveDragEndAction(
 	return null;
 }
 
+/**
+ * Where the dragged row lands against the row it is over, from where its
+ * center sits on that row: the middle half of a folder row drops into the
+ * folder. Null when the rows have not been measured.
+ */
+function resolveDropPosition(
+	event: Pick<DragEndEvent, "active" | "over">,
+	allowInside: boolean,
+): DropPosition | null {
+	const activeRect = event.active.rect.current.translated;
+	const overRect = event.over?.rect;
+	if (!activeRect || !overRect) return null;
+
+	const activeCenterY = activeRect.top + activeRect.height / 2;
+	const offset = (activeCenterY - overRect.top) / overRect.height;
+	if (allowInside && offset > 0.25 && offset < 0.75) return "inside";
+	return offset < 0.5 ? "before" : "after";
+}
+
+function isPanelFolder(layers: PanelLayerList, id: string): boolean {
+	const node = layers[id];
+	return node !== undefined && isLayerFolder(node);
+}
+
+function findPanelLayer(layers: PanelLayerList, id: string) {
+	const node = layers[id];
+	return node && isLayer(node) ? node : undefined;
+}
+
+/** Every id in the tree bottom first, the reverse of the panel's rows: each folder after what it holds. */
+function listLayerTreeIds(tree: LayerTreeView): string[] {
+	return tree.flatMap(({ id, children }) => [
+		...(children ? listLayerTreeIds(children) : []),
+		id,
+	]);
+}
+
 /** Flags the panel narrows its list to; entries matching any enabled flag stay listed. */
 export type LayerPanelFilter = { locked: boolean; hidden: boolean };
 
@@ -878,7 +1103,9 @@ const EMPTY_LAYER_FILTER: LayerPanelFilter = { locked: false, hidden: false };
  * dropped: a container that leads to a match keeps all its children, so
  * every level on the way down shows its siblings. `includeElements: false`
  * matches the roots by their own flags only, for the mode that draws no
- * element rows.
+ * element rows. `layerList`, the document's layers and folders, adds its
+ * folders: a folder stays listed when it matches itself or holds a listed
+ * row, and a folder holding a listed row is opened like a root.
  */
 export function filterLayerList(
 	list: {
@@ -888,6 +1115,7 @@ export function filterLayerList(
 			readonly visible?: boolean;
 			readonly elementIds: readonly string[];
 		}[];
+		layerList?: LayerListView;
 		objects: Readonly<Record<string, AnyArtObject>>;
 	},
 	filter: LayerPanelFilter,
@@ -928,6 +1156,22 @@ export function filterLayerList(
 		for (const id of shownElementIds) shownIds.add(id);
 		if (shownElementIds.length > 0) openRootIds.add(root.id);
 		if (shownElementIds.length > 0 || matches(root)) shownIds.add(root.id);
+	}
+
+	const layerTree = list.layerList?.layerTree ?? [];
+	const folders = Object.values(list.layerList?.layerNodes ?? {}).filter(
+		isLayerFolder,
+	);
+	for (const folder of folders) {
+		if (matches(folder)) shownIds.add(folder.id);
+	}
+	for (const folder of folders) {
+		const holdsShown = collectLayerDescendantIds(layerTree, folder.id)
+			.values()
+			.some((id) => shownIds.has(id));
+		if (!holdsShown) continue;
+		shownIds.add(folder.id);
+		openRootIds.add(folder.id);
 	}
 
 	return { shownIds, openRootIds, openElementIds };
@@ -1110,7 +1354,7 @@ const SortableElementItem = memo(function SortableElementItem({
 			<div
 				ref={setNodeRef}
 				data-element-id={element.id}
-				style={{ ...style, paddingLeft: `${depth * 12 + 8}px` }}
+				style={{ ...style, paddingLeft: `${depth * 12}px` }}
 				{...attributes}
 				{...listeners}
 				className={`w-full text-left rounded py-1 pr-2 text-xs transition-colors ${
@@ -1118,7 +1362,7 @@ const SortableElementItem = memo(function SortableElementItem({
 				} ${
 					isSelected
 						? "bg-accent/30 text-accent-foreground"
-						: "bg-muted/30 text-muted-foreground hover:bg-accent/20"
+						: "text-muted-foreground hover:bg-accent/20"
 				}`}
 				onClick={(e) => onSelectFromList(element, layerId, e.nativeEvent)}
 				onPointerEnter={handlePointerEnter}
@@ -1201,15 +1445,16 @@ const ElementRowContent = memo(function ElementRowContent({
 
 	const isExpandable = isExpandableRow(element);
 	const isExpanded = isExpandable && expandedGroups.has(element.id);
+	const TypeIcon = getElementTypeIcon(element);
 
 	return (
 		<div className="flex items-center gap-1">
 			<div className="flex-1 truncate">
 				<div className="flex items-center gap-1">
-					{isExpandable && (
+					{isExpandable ? (
 						<button
 							type="button"
-							className="p-0.5 -ml-1 hover:bg-muted rounded"
+							className="flex w-4 shrink-0 justify-center py-0.5 hover:bg-muted rounded"
 							onClick={(e) => {
 								e.stopPropagation();
 								onToggleGroup(element.id);
@@ -1221,6 +1466,9 @@ const ElementRowContent = memo(function ElementRowContent({
 								<ChevronRight size={10} />
 							)}
 						</button>
+					) : (
+						// Keeps the type icons of sibling rows in one column.
+						<span className="w-4 shrink-0" />
 					)}
 
 					{isClipPath && <Eclipse size={10} />}
@@ -1231,6 +1479,7 @@ const ElementRowContent = memo(function ElementRowContent({
 						</Tooltip>
 					)}
 
+					<TypeIcon size={12} className="shrink-0" />
 					<FakeInput
 						value={element.name}
 						placeholder={getElementTypeLabel(element, t)}
@@ -1382,11 +1631,12 @@ const ElementChildRows = memo(function ElementChildRows({
 
 interface DroppableLayerHeaderProps {
 	layerName: string;
+	isFolder?: boolean;
 	isActive: boolean;
 	isVisible: boolean;
 	isExpanded: boolean;
 	onToggleExpansion: () => void;
-	onSelect: () => void;
+	onSelect?: () => void;
 	onDelete: () => void;
 	onToggleVisibility: () => void;
 	onToggleLock: () => void;
@@ -1401,6 +1651,7 @@ interface DroppableLayerHeaderProps {
 
 const DroppableLayerHeader = memo(function DroppableLayerHeader({
 	layerName,
+	isFolder,
 	isActive,
 	isVisible,
 	isExpanded,
@@ -1420,7 +1671,15 @@ const DroppableLayerHeader = memo(function DroppableLayerHeader({
 	const t = useTranslation();
 
 	return (
-		<div className="flex items-center">
+		<div
+			className={twm(
+				"flex items-center rounded transition-colors text-accent-foreground",
+				isActive
+					? "bg-accent-strong"
+					: "text-muted-foreground hover:bg-accent/20",
+				isOver ? "ring-1 ring-accent" : "",
+			)}
+		>
 			{!hideExpansionToggle && (
 				<IconButton
 					$size="xs"
@@ -1438,15 +1697,14 @@ const DroppableLayerHeader = memo(function DroppableLayerHeader({
 			<div
 				onClick={onSelect}
 				onDoubleClick={onToggleExpansion}
-				className={twm(
-					"min-w-0 flex-1 py-1 pr-1 rounded text-left text-xs transition-colors cursor-pointer text-accent-foreground",
-					isActive
-						? "bg-accent-strong"
-						: "text-muted-foreground hover:bg-accent/20",
-					isOver ? "ring-1 ring-accent" : "",
-				)}
+				className="min-w-0 flex-1 py-1 pr-1 text-left text-xs cursor-pointer"
 			>
-				<div className="flex items-center gap-1">
+				<div className="flex items-center gap-1 pl-1">
+					{isFolder ? (
+						<Folder size={12} className="shrink-0" />
+					) : (
+						<Layers size={12} className="shrink-0" />
+					)}
 					<FakeInput
 						value={layerName}
 						onChange={(n) => onRename(n)}
@@ -1527,7 +1785,7 @@ interface SortableLayerSectionProps
 	children?: ReactNode;
 	dropIndicator: DropIndicator;
 	onToggleExpansion: (layerId: string) => void;
-	onSelect: (layerId: string) => void;
+	onSelect?: (layerId: string) => void;
 	onDelete: (layerId: string) => void;
 	onToggleVisibility: (layerId: string) => void;
 	onToggleLock: (layerId: string) => void;
@@ -1577,7 +1835,7 @@ const SortableLayerSection = memo(function SortableLayerSection({
 	const handleToggleExpansion = useEventCallback(() =>
 		onToggleExpansion(layerId),
 	);
-	const handleSelect = useEventCallback(() => onSelect(layerId));
+	const handleSelect = useEventCallback(() => onSelect?.(layerId));
 	const handleDelete = useEventCallback(() => onDelete(layerId));
 	const handleToggleVisibility = useEventCallback(() =>
 		onToggleVisibility(layerId),
@@ -1704,7 +1962,7 @@ const LayerFilterMenu = memo(function LayerFilterMenu({
 
 function useLayerPanelDragDrop(deps: {
 	commands: {
-		reorderLayers: (oldIndex: number, newIndex: number) => void;
+		moveLayerNode: (nodeId: string, placement: LayerNodePlacement) => void;
 		reorderElements: (
 			layerId: string,
 			oldIndex: number,
@@ -1751,10 +2009,8 @@ function useLayerPanelDragDrop(deps: {
 		) => void;
 	};
 	document: {
-		layers: readonly {
-			readonly id: string;
-			readonly elementIds: readonly string[];
-		}[];
+		layerNodes: PanelLayerList;
+		layerTree: LayerTreeView;
 		objects: Readonly<Record<string, AnyArtObject>>;
 	};
 }) {
@@ -1767,19 +2023,14 @@ function useLayerPanelDragDrop(deps: {
 			return;
 		}
 
-		const activeRect = active.rect.current.translated;
-		const overRect = over.rect;
-		if (!activeRect || !overRect) {
-			setDropIndicator(null);
-			return;
-		}
-
-		const activeCenterY = activeRect.top + activeRect.height / 2;
-		const overCenterY = overRect.top + overRect.height / 2;
-		setDropIndicator({
-			overId: String(over.id),
-			position: activeCenterY < overCenterY ? "before" : "after",
-		});
+		const overData = over.data.current as SortData | undefined;
+		const position = resolveDropPosition(
+			event,
+			active.data.current?.type === "layer" &&
+				overData?.type === "layer" &&
+				isPanelFolder(deps.document.layerNodes, overData.layerId),
+		);
+		setDropIndicator(position ? { overId: String(over.id), position } : null);
 	});
 
 	const handleDragEnd = useEventCallback((event: DragEndEvent) => {
@@ -1790,8 +2041,8 @@ function useLayerPanelDragDrop(deps: {
 
 		const { commands } = deps;
 		switch (action.type) {
-			case "reorderLayers":
-				commands.reorderLayers(action.oldIndex, action.newIndex);
+			case "moveLayerNode":
+				commands.moveLayerNode(action.nodeId, action.placement);
 				break;
 			case "reorderElements":
 				commands.reorderElements(
@@ -1863,7 +2114,7 @@ function useLayerPanelDragDrop(deps: {
 
 function useLayerPanelOperations(deps: {
 	commands: {
-		addLayer: (layer: ReturnType<typeof createDefaultLayer>) => void;
+		addLayer: (layer: LayerNode) => void;
 		renameLayer: (layerId: string, name: string) => void;
 		updateLayerBlendMode: (layerId: string, blendMode: BlendMode) => void;
 		updateLayerOpacity: (layerId: string, opacity: number) => void;
@@ -1873,22 +2124,18 @@ function useLayerPanelOperations(deps: {
 		"setCurrentLayer" | "selectElement" | "toggleElement" | "selectMultiple"
 	>;
 	document: {
-		layers: readonly {
-			readonly id: string;
-			readonly name: string;
-			readonly elementIds: readonly string[];
-			readonly blendMode?: BlendMode;
-			readonly opacity: number;
-		}[];
+		layerNodes: Readonly<Record<string, Snapshot<LayerNode>>>;
 		objects: Readonly<Record<string, AnyArtObject>>;
 	};
 	selectedElementIds: readonly string[];
 	currentLayerId: string | null;
 	t: (key: string) => string;
 }) {
-	const selectedLayer = deps.currentLayerId
-		? deps.document.layers.find((layer) => layer.id === deps.currentLayerId)
-		: null;
+	const selectedNode = deps.currentLayerId
+		? deps.document.layerNodes[deps.currentLayerId]
+		: undefined;
+	const selectedLayer =
+		selectedNode && isLayer(selectedNode) ? selectedNode : undefined;
 
 	const blendTarget = selectedLayer
 		? {
@@ -1901,12 +2148,26 @@ function useLayerPanelOperations(deps: {
 		: null;
 
 	const handleAddLayer = useEventCallback(() => {
-		const layerCount = deps.document.layers.length;
+		const layerCount = Object.values(deps.document.layerNodes).filter(
+			isLayer,
+		).length;
 		const newLayerId = `layer-${Date.now()}`;
 		const newLayerName = `Layer ${layerCount + 1}`;
 		const newLayer = createDefaultLayer(newLayerId, newLayerName);
 		deps.commands.addLayer(newLayer);
 		deps.selection.setCurrentLayer(newLayerId);
+	});
+
+	const handleAddFolder = useEventCallback(() => {
+		const folderCount = Object.values(deps.document.layerNodes).filter(
+			isLayerFolder,
+		).length;
+		deps.commands.addLayer(
+			createDefaultLayerFolder(
+				`folder-${Date.now()}`,
+				`${deps.t("layerPanel.folder")} ${folderCount + 1}`,
+			),
+		);
 	});
 
 	const handleSelectLayer = useEventCallback((layerId: string) => {
@@ -1922,8 +2183,8 @@ function useLayerPanelOperations(deps: {
 				const bounds = calculateElementBounds(element);
 				deps.selection.toggleElement(element.id, bounds);
 			} else if (isShift && deps.selectedElementIds.length > 0) {
-				const layer = deps.document.layers.find((l) => l.id === layerId);
-				if (!layer) return;
+				const layer = deps.document.layerNodes[layerId];
+				if (!layer || !isLayer(layer)) return;
 				// Reverse to match display order (last = top)
 				const displayIds = [...layer.elementIds].reverse();
 				const lastSelectedId = deps.selectedElementIds.at(-1);
@@ -1960,6 +2221,7 @@ function useLayerPanelOperations(deps: {
 
 	return {
 		handleAddLayer,
+		handleAddFolder,
 		handleSelectLayer,
 		handleSelectElement,
 		handleRenameLayer,
@@ -2005,6 +2267,30 @@ function isExpandableRow(element: AnyArtObject): boolean {
 /** Child ids the panel lists under the element's row, empty for a row that does not expand. */
 function getListedChildIds(element: AnyArtObject): readonly string[] {
 	return isExpandableRow(element) ? (getContainerChildIds(element) ?? []) : [];
+}
+
+/** The icon that stands for the element's kind on its row, told apart the same way as getElementTypeLabel. */
+function getElementTypeIcon(element: AnyArtObject): LucideIcon {
+	switch (element.type) {
+		case "path":
+			return PenTool;
+		case "image":
+			return ImageIcon;
+		case "group":
+			return element.clipPathId ? Crop : GroupIcon;
+		case "text":
+			return Type;
+		case "compound-path":
+			return Combine;
+		case "blend":
+			return Blend;
+		case "mesh":
+			return Grid3x3;
+		case "scene3d":
+			return Box;
+		case "repeat":
+			return Repeat2;
+	}
 }
 
 export function getElementTypeLabel(

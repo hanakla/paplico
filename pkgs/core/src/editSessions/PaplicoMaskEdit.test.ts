@@ -11,6 +11,13 @@ import type {
 	Path,
 } from "../schema";
 import { TRANSIENT_LAYER_KIND } from "../schema";
+import {
+	addLayerOnTop,
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+	removeTopLevelLayerNode,
+} from "../testUtils/mockElements";
 import { PaplicoMaskEdit } from "./PaplicoMaskEdit";
 
 describe("PaplicoMaskEdit", () => {
@@ -32,9 +39,11 @@ describe("PaplicoMaskEdit", () => {
 
 		expect(maskEdit.enter("owner")).toBe(true);
 
-		const layer = store.document.layers.at(-1)!;
-		expect(layer.transientKind).toBe(TRANSIENT_LAYER_KIND.MASK_EDIT);
-		expect(layer.elementIds).toEqual(["m1"]);
+		const layer = layerNodeAt(store.document, -1);
+		expect(expectLayer(layer).transientKind).toBe(
+			TRANSIENT_LAYER_KIND.MASK_EDIT,
+		);
+		expect(expectLayer(layer).elementIds).toEqual(["m1"]);
 		expect(store.editingScopeStack).toEqual([{ kind: "layer", id: layer.id }]);
 		expect(store.currentLayerId).toBe(layer.id);
 		expect(store.maskEditSession).toEqual({ ownerId: "owner" });
@@ -200,12 +209,14 @@ describe("PaplicoMaskEdit", () => {
 
 	it("should tear the working layer down and restore the editing scope", () => {
 		const { maskEdit, store } = setupWithMask({ elementIds: ["m1"] });
-		const layerCountBefore = store.document.layers.length;
+		const layerCountBefore = Object.keys(store.document.layerNodes).length;
 		maskEdit.enter("owner");
 
 		maskEdit.leave();
 
-		expect(store.document.layers).toHaveLength(layerCountBefore);
+		expect(Object.keys(store.document.layerNodes)).toHaveLength(
+			layerCountBefore,
+		);
 		expect(store.editingScopeStack).toEqual([]);
 		expect(store.currentLayerId).toBe("layer-1");
 		expect(store.maskEditSession).toBeNull();
@@ -252,7 +263,8 @@ describe("PaplicoMaskEdit", () => {
 
 	it("should collect mask-edit layers left behind by other clients", () => {
 		const { maskEdit, store } = setupWithMask({ elementIds: ["m1"] });
-		store.document.layers.push({
+		addLayerOnTop(store.document, {
+			type: "layer",
 			id: "stale",
 			name: "Mask: gone",
 			visible: true,
@@ -264,12 +276,13 @@ describe("PaplicoMaskEdit", () => {
 		});
 
 		expect(maskEdit.garbageCollectStaleLayers(new Set(["42"]))).toBe(1);
-		expect(store.document.layers.some((l) => l.id === "stale")).toBe(false);
+		expect(Boolean(store.document.layerNodes["stale"])).toBe(false);
 	});
 
 	it("should leave mask-edit layers of live clients alone", () => {
 		const { maskEdit, store } = setupWithMask({ elementIds: ["m1"] });
-		store.document.layers.push({
+		addLayerOnTop(store.document, {
+			type: "layer",
 			id: "live",
 			name: "Mask: peer",
 			visible: true,
@@ -313,9 +326,9 @@ function drawInto(
 	transform: ElementTransform = IDENTITY,
 ): void {
 	const transientLayerId = maskEdit.getSession()!.transientLayerId;
-	const layer = store.document.layers.find((l) => l.id === transientLayerId)!;
+	const layer = store.document.layerNodes[transientLayerId]!;
 	store.document.objects[id] = { ...createPath(id), transform };
-	layer.elementIds.push(id);
+	expectLayer(layer).elementIds.push(id);
 }
 
 /** Owner offset by (40,25) and scaled 2x, with one mask shape stored at (10,0). */
@@ -360,8 +373,9 @@ function setup(
 		selectionBounds: null,
 		document: {
 			id: "doc",
-			layers: [
+			...flatLayerList([
 				{
+					type: "layer",
 					id: "layer-1",
 					name: "Layer 1",
 					visible: true,
@@ -369,7 +383,7 @@ function setup(
 					opacity: 1,
 					elementIds: ["owner"],
 				},
-			],
+			]),
 			objects: { ...(options.objects ?? {}) },
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 			files: [],
@@ -382,17 +396,17 @@ function setup(
 	} as unknown as RendererState;
 
 	const addLayer = vi.fn((layer: Layer) => {
-		store.document.layers.push(layer);
+		addLayerOnTop(store.document, layer);
 	});
 	const deleteLayer = vi.fn(
 		(layerId: string, opts?: { deleteObjects?: boolean }) => {
-			const idx = store.document.layers.findIndex((l) => l.id === layerId);
-			if (idx < 0) return;
-			const layer = store.document.layers[idx];
+			const layer = store.document.layerNodes[layerId];
+			if (!layer) return;
 			if (opts?.deleteObjects !== false) {
-				for (const id of layer.elementIds) delete store.document.objects[id];
+				for (const id of expectLayer(layer).elementIds)
+					delete store.document.objects[id];
 			}
-			store.document.layers.splice(idx, 1);
+			removeTopLevelLayerNode(store.document, layerId);
 		},
 	);
 	const updateElement = vi.fn(

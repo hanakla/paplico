@@ -4,6 +4,11 @@ import type { Paplico } from "@paplico/core";
 import { readStoredBrushSize } from "@paplico/core/brush";
 import { buildCompanionUrl } from "@paplico/core/collaboration";
 import {
+	collectLayersInDrawOrder,
+	type LayerListView,
+	placementBesideLayerNode,
+} from "@paplico/core/document";
+import {
 	DEFAULT_COMPOSITION_MODE,
 	type FillColor,
 	isAppearancePresetRef,
@@ -303,8 +308,9 @@ function useHostState(
 		const selectedIds = new Set(selectedElementIds);
 
 		return (
-			uiSnap.document.layers
-				// Working surfaces of an editing session are not the user's layers.
+			// Working surfaces of an editing session are not the user's layers,
+			// and the remote lists layers without the folders they sit in.
+			collectLayersInDrawOrder(uiSnap.document as LayerListView)
 				.filter((layer) => layer.transientKind == null)
 				.map((layer) => ({
 					id: layer.id,
@@ -332,7 +338,7 @@ function useHostState(
 					}),
 				}))
 		);
-	}, [uiSnap.document.layers, objects, selectedElementIds]);
+	}, [uiSnap.document, objects, selectedElementIds]);
 
 	const presets = useMemo(
 		() => [
@@ -545,15 +551,26 @@ function useCommandApplier(
 			}
 
 			case "moveLayer": {
-				// The remote was shown the layers without the session's transient ones.
-				const { layers } = uiState.document;
-				const move = mapShownMove(
-					layers,
-					layers.filter((layer) => layer.transientKind == null),
-					(layer) => layer.id === command.layerId,
-					command.toIndex,
+				// The remote was shown the layers without the session's transient
+				// ones and without folders, so the layer lands beside the one it was
+				// dropped on, inside that layer's folder.
+				const shown = collectLayersInDrawOrder(uiState.document).filter(
+					(layer) => layer.transientKind == null,
 				);
-				if (move) commands.reorderLayers(move.fromIndex, move.toIndex);
+				const fromIndex = shown.findIndex(
+					(layer) => layer.id === command.layerId,
+				);
+				const target = shown[command.toIndex];
+				if (fromIndex < 0 || !target || target.id === command.layerId) break;
+				commands.moveLayerNode(
+					command.layerId,
+					placementBesideLayerNode(
+						uiState.document.layerTree,
+						command.layerId,
+						target.id,
+						fromIndex < command.toIndex ? "above" : "below",
+					),
+				);
 				break;
 			}
 

@@ -20,6 +20,12 @@ import type {
 	Viewport,
 } from "../../schema";
 import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+	listTopLevelLayerNodes,
+} from "../../testUtils/mockElements";
+import {
 	captureTexturePixels,
 	createTestRenderer,
 } from "../../testUtils/visualRegression";
@@ -366,7 +372,7 @@ describe("clip path stroke", () => {
 		};
 		doc.objects[outerClip.id] = outerClip;
 		doc.objects[outerGroup.id] = outerGroup;
-		doc.layers[0].elementIds = [outerGroup.id];
+		expectLayer(layerNodeAt(doc, 0)).elementIds = [outerGroup.id];
 
 		const pixels = await renderPresented(doc);
 
@@ -669,10 +675,14 @@ function removeElement(doc: Document, id: string): Document {
 	return {
 		...doc,
 		objects,
-		layers: doc.layers.map((layer) => ({
-			...layer,
-			elementIds: layer.elementIds.filter((elementId) => elementId !== id),
-		})),
+		...flatLayerList(
+			listTopLevelLayerNodes(doc).map((layer) => ({
+				...layer,
+				elementIds: expectLayer(layer).elementIds.filter(
+					(elementId) => elementId !== id,
+				),
+			})),
+		),
 	};
 }
 
@@ -734,7 +744,7 @@ function createClipDocument(clipHalfExtent: number): Document {
 	document.objects[clipPath.id] = clipPath;
 	document.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -777,7 +787,7 @@ function createStrokedClipDocument(childCount: number): Document {
 		document.objects[object.id] = object;
 	}
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -813,7 +823,7 @@ function createLargeClipDocument(halfExtent: number): Document {
 		document.objects[object.id] = object;
 	}
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -849,7 +859,7 @@ function createObjectMaskDocument(blurMaskContent: boolean): Document {
 		document.objects[owner.id] = owner;
 		layer.elementIds.push(owner.id);
 	}
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -899,7 +909,7 @@ function createGlassMaskDocument(withMask: boolean): Document {
 		document.objects[element.id] = element;
 	}
 	layer.elementIds.push(backdrop.id, owner.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -928,7 +938,7 @@ function createDocument(editedOffsetX: number): Document {
 	document.objects[staticRect.id] = staticRect;
 	document.objects[editedRect.id] = editedRect;
 	layer.elementIds.push(staticRect.id, editedRect.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -977,7 +987,7 @@ function createGlassGroupDocument(withFront: boolean): Document {
 		document.objects[element.id] = element;
 	}
 	layer.elementIds.push(backdrop.id, group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -1006,7 +1016,7 @@ function createGuideGroupDocument(): Document {
 	document.objects[square.id] = square;
 	document.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

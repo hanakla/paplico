@@ -1,5 +1,6 @@
 import { readStoredBrushSize } from "../brush/access";
 import { localAppearances } from "../document/appearancePresets";
+import { isLayerNodeLocked, listLayers } from "../document/layerTree";
 import {
 	type DabBuffer,
 	evaluateDabs,
@@ -249,14 +250,20 @@ export class EraserTool implements Tool {
 		}
 	}
 
-	/** Layers to erase across: all unlocked layers when piercing, else the current one.
+	/** Layers to erase across: all unlocked layers when piercing, else the current one unless it is locked.
 	 *  Piercing would reach outside the editing scope, so it is ignored while one is active. */
 	private resolveTargetLayers(): Layer[] {
-		if (this.options.pierceAllLayers && !this.context.getEditingScopeId()) {
-			return this.context.getLayers();
-		}
+		const layerList = this.context.getLayerList();
 		const current = this.context.getCurrentLayer();
-		return current ? [current] : [];
+		const candidates =
+			this.options.pierceAllLayers && !this.context.getEditingScopeId()
+				? listLayers(layerList.layerNodes)
+				: current
+					? [current]
+					: [];
+		return candidates.filter(
+			(layer) => !isLayerNodeLocked(layerList, layer.id),
+		);
 	}
 
 	public onPointerDown(
@@ -373,9 +380,7 @@ export class EraserTool implements Tool {
 		}> = [];
 
 		const targets = layers.flatMap((layer) =>
-			layer.locked
-				? []
-				: this.getTargetElementIds(layer).map((id) => ({ id, layer })),
+			this.getTargetElementIds(layer).map((id) => ({ id, layer })),
 		);
 
 		for (const { id: elementId, layer } of targets) {

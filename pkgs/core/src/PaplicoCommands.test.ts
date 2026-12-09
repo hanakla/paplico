@@ -9,6 +9,7 @@ import { localAppearances } from "./document/appearancePresets";
 import type { EditingScope } from "./document/editingScope";
 import {
 	createDefaultBrushSettings,
+	createDefaultLayerFolder,
 	createIdentityTransform,
 } from "./document/factory";
 import { SpatialIndex } from "./document/SpatialIndex";
@@ -41,6 +42,12 @@ import type {
 	Vec2,
 } from "./schema";
 import { BUILTIN_PAPER_IDS, getTransform, toRGBColor } from "./schema";
+import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+	listTopLevelLayerNodes,
+} from "./testUtils/mockElements";
 import {
 	createMockFontManager,
 	createTestTextElement,
@@ -79,7 +86,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [front.id, back.id],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { [back.id]: back, [front.id]: front },
 				},
 			} as unknown as RendererState;
@@ -157,7 +164,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [path.id],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { [path.id]: path },
 				},
 			} as unknown as RendererState;
@@ -212,7 +219,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [path.id],
 				editingScopeStack: [{ kind: "element", id: clipGroup.id }],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: {
 						[path.id]: path,
 						[parentGroup.id]: parentGroup,
@@ -263,7 +270,7 @@ describe("PaplicoCommands", () => {
 			editingScopeStack: [],
 
 			document: {
-				layers: [layer],
+				...flatLayerList([layer]),
 				objects: {
 					[sourcePath.id]: sourcePath,
 				},
@@ -370,7 +377,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [path.id],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { [path.id]: path },
 				},
 			} as unknown as RendererState,
@@ -423,7 +430,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [path.id],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { [path.id]: path },
 				},
 			} as unknown as RendererState,
@@ -534,7 +541,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [path.id],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { [path.id]: path },
 				},
 			} as unknown as RendererState,
@@ -580,7 +587,7 @@ describe("PaplicoCommands", () => {
 				currentLayerId: layer.id,
 				selectedElementIds: [],
 				editingScopeStack: [],
-				document: { layers: [layer], objects },
+				document: { ...flatLayerList([layer]), objects },
 			} as unknown as RendererState;
 			const commands = new PaplicoCommands({
 				store,
@@ -694,8 +701,90 @@ describe("PaplicoCommands", () => {
 			commands.deleteLayer("layer");
 			sync();
 
-			expect(store.document.layers).toEqual([]);
+			expect(store.document.layerNodes).toEqual({});
 			expect(store.document.objects).toEqual({});
+		});
+
+		it("should delete everything inside a folder and bring it back in one undo", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			provider.addLayer(createDefaultLayerFolder("folder", "Folder"));
+			provider.addLayer(createDefaultLayerFolder("sub", "Sub"), {
+				parentId: "folder",
+				index: 0,
+			});
+			provider.addLayer(createLayer("inner", []), {
+				parentId: "sub",
+				index: 0,
+			});
+			provider.addElement("inner", createPath("p"));
+			provider.undoManager.clear();
+			sync();
+			store.currentLayerId = "inner";
+
+			commands.deleteLayer("folder");
+			sync();
+
+			expect(Object.keys(store.document.layerNodes)).toEqual(["layer"]);
+			expect(store.document.layerTree).toEqual([{ id: "layer" }]);
+			expect(store.document.objects).toEqual({});
+			expect(store.currentLayerId).toBe("layer");
+
+			provider.undo();
+			sync();
+
+			expect(Object.keys(store.document.layerNodes).sort()).toEqual([
+				"folder",
+				"inner",
+				"layer",
+				"sub",
+			]);
+			expect(store.document.layerTree).toEqual([
+				{ id: "layer" },
+				{
+					id: "folder",
+					children: [{ id: "sub", children: [{ id: "inner" }] }],
+				},
+			]);
+			expect(store.document.objects.p).toBeDefined();
+		});
+	});
+
+	describe("moveLayerNode", () => {
+		it("should leave the layers as they are when a folder is dropped into a folder inside it", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			provider.addLayer(createDefaultLayerFolder("folder", "Folder"));
+			provider.addLayer(createDefaultLayerFolder("sub", "Sub"), {
+				parentId: "folder",
+				index: 0,
+			});
+			sync();
+			const before = store.document.layerTree;
+
+			commands.moveLayerNode("folder", { parentId: "sub", index: 0 });
+			sync();
+
+			expect(store.document.layerTree).toEqual(before);
+		});
+	});
+
+	describe("layers inside a locked folder", () => {
+		it("should not add a path to a layer whose folder is locked", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			provider.addLayer({
+				...createDefaultLayerFolder("folder", "Folder"),
+				locked: true,
+			});
+			sync();
+			commands.moveLayerNode("layer", { parentId: "folder", index: 0 });
+			sync();
+			expect(store.document.layerTree).toEqual([
+				{ id: "folder", children: [{ id: "layer" }] },
+			]);
+
+			commands.addPath(createPath("p"));
+			sync();
+
+			expect(store.document.objects.p).toBeUndefined();
 		});
 	});
 
@@ -719,7 +808,9 @@ describe("PaplicoCommands", () => {
 				["p2", "subtract"],
 				["b", "union"],
 			]);
-			expect(store.document.layers[0].elementIds).toEqual([compoundId]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				compoundId,
+			]);
 		});
 
 		it("should insert paths into a mesh's children", () => {
@@ -735,7 +826,9 @@ describe("PaplicoCommands", () => {
 
 			const mesh = store.document.objects[meshId] as MeshArtObject;
 			expect(mesh.childIds).toEqual(["a", "p1", "p2", "b"]);
-			expect(store.document.layers[0].elementIds).toEqual([meshId]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				meshId,
+			]);
 		});
 	});
 
@@ -759,7 +852,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["child-1"],
 				editingScopeStack: [{ kind: "element", id: "group-1" }],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "group-1": group, "child-1": first, "child-2": second },
 				},
 			} as unknown as RendererState;
@@ -946,7 +1039,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["existing"],
 				editingScopeStack: [{ kind: "element", id: "group-1" }],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "group-1": group, below, existing, "path-1": sourcePath },
 				},
 			} as unknown as RendererState;
@@ -1075,7 +1168,7 @@ describe("PaplicoCommands", () => {
 					currentLayerId: "layer-1",
 					selectedElementIds: [],
 					editingScopeStack: [],
-					document: { layers: [layer], objects: {} },
+					document: { ...flatLayerList([layer]), objects: {} },
 				} as unknown as RendererState,
 				yjsProvider: {
 					addElement: vi.fn(),
@@ -1144,7 +1237,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["blend-1"],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "blend-1": blend, s0, s1 },
 				},
 			} as unknown as RendererState;
@@ -1229,7 +1322,9 @@ describe("PaplicoCommands", () => {
 			sync();
 
 			const group = store.document.objects[groupId] as Group;
-			expect(store.document.layers[0].elementIds).toEqual([groupId]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				groupId,
+			]);
 			expect(group.childIds).toContain(copyId);
 			expect(getTransform(store.document.objects[copyId]!).x).toBeCloseTo(0);
 		});
@@ -1311,7 +1406,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["c", "a", "b"],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { a, b, c },
 				},
 			} as unknown as RendererState;
@@ -1353,7 +1448,7 @@ describe("PaplicoCommands", () => {
 			const compoundId = commands.createCompoundPathFromSelection("union");
 			sync();
 
-			expect(store.document.layers[0].elementIds).toEqual([
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
 				"below",
 				compoundId,
 				"above",
@@ -1396,7 +1491,9 @@ describe("PaplicoCommands", () => {
 			sync();
 
 			const group = store.document.objects[groupId] as Group;
-			expect(store.document.layers[0].elementIds).toEqual([groupId]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				groupId,
+			]);
 			expect(group.childIds).toEqual([compoundId, "other"]);
 			expect(group.clipPathId).toBe(compoundId);
 		});
@@ -1437,7 +1534,7 @@ describe("PaplicoCommands", () => {
 				currentLayerId: "layer-1",
 				selectedElementIds: ["b-1"],
 				editingScopeStack: [],
-				document: { layers: [layer], objects },
+				document: { ...flatLayerList([layer]), objects },
 			} as unknown as RendererState;
 			const commands = new PaplicoCommands({
 				store,
@@ -1660,7 +1757,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["group-1"],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "group-1": group, "child-1": child },
 				},
 			} as unknown as RendererState;
@@ -1731,7 +1828,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["outer-1"],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: {
 						"outer-1": outer,
 						"inner-1": inner,
@@ -1802,7 +1899,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["mesh-1"],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "mesh-1": mesh, "child-1": child },
 				},
 			} as unknown as RendererState;
@@ -1881,7 +1978,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: ["child-1"],
 				editingScopeStack: [{ kind: "element", id: "group-1" }],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "group-1": group, "child-1": child },
 				},
 			} as unknown as RendererState;
@@ -1961,7 +2058,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [],
 				editingScopeStack: [],
 				// Document does NOT contain the blend or its sources.
-				document: { layers: [layer], objects: {} },
+				document: { ...flatLayerList([layer]), objects: {} },
 			} as unknown as RendererState;
 			const commands = new PaplicoCommands({
 				store,
@@ -2028,7 +2125,7 @@ describe("PaplicoCommands", () => {
 					{ kind: "element", id: "child-1" },
 				],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "group-1": group, "child-1": child },
 				},
 			} as unknown as RendererState;
@@ -2085,7 +2182,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [],
 				editingScopeStack: [{ kind: "element", id: "scoped-path" }],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: { "scoped-path": scoped },
 				},
 			} as unknown as RendererState;
@@ -2144,7 +2241,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [],
 				editingScopeStack: [],
 				document: {
-					layers: [createLayer("layer-1", ["child-1"])],
+					...flatLayerList([createLayer("layer-1", ["child-1"])]),
 					objects: { "child-1": createPath("child-1") },
 				},
 			} as unknown as RendererState;
@@ -2230,7 +2327,7 @@ describe("PaplicoCommands", () => {
 					currentLayerId: "layer-1",
 					selectedElementIds: [],
 					editingScopeStack: [],
-					document: { layers: [], objects: {} },
+					document: { ...flatLayerList([]), objects: {} },
 				} as unknown as RendererState,
 				yjsProvider: {
 					reorderElements,
@@ -2258,7 +2355,7 @@ describe("PaplicoCommands", () => {
 					currentLayerId: "layer-1",
 					selectedElementIds: [],
 					editingScopeStack: [],
-					document: { layers: [], objects: {} },
+					document: { ...flatLayerList([]), objects: {} },
 				} as unknown as RendererState,
 				yjsProvider: {
 					reorderElements,
@@ -2555,10 +2652,12 @@ describe("PaplicoCommands", () => {
 			commands.duplicateArtboard("ab-1", { x: 0, y: -300 });
 			sync();
 
-			const [layer, layer2] = store.document.layers;
-			expect(layer.elementIds).toHaveLength(2);
-			expect(layer2.elementIds).toHaveLength(2);
-			const copy = store.document.objects[layer2.elementIds[1]] as Path;
+			const [layer, layer2] = listTopLevelLayerNodes(store.document);
+			expect(expectLayer(layer).elementIds).toHaveLength(2);
+			expect(expectLayer(layer2).elementIds).toHaveLength(2);
+			const copy = store.document.objects[
+				expectLayer(layer2).elementIds[1]
+			] as Path;
 			expect(copy.segments[0].start).toEqual({ x: 0, y: -300 });
 			expect(store.selectedElementIds).toEqual([]);
 		});
@@ -2580,8 +2679,8 @@ describe("PaplicoCommands", () => {
 			commands.duplicateArtboard("ab-1", { x: 0, y: -300 });
 			sync();
 
-			const copyStartXs = store.document.layers[1].elementIds
-				.slice(2)
+			const copyStartXs = expectLayer(layerNodeAt(store.document, 1))
+				.elementIds.slice(2)
 				.map((id) => (store.document.objects[id] as Path).segments[0].start!.x);
 			expect(copyStartXs).toEqual([0, 50]);
 		});
@@ -2595,10 +2694,11 @@ describe("PaplicoCommands", () => {
 			sync();
 
 			expect(store.document.artboards.map((a) => a.id)).toEqual(["ab-1"]);
-			expect(store.document.layers.map((l) => l.elementIds)).toEqual([
-				["p1"],
-				["p2"],
-			]);
+			expect(
+				listTopLevelLayerNodes(store.document).map(
+					(l) => expectLayer(l).elementIds,
+				),
+			).toEqual([["p1"], ["p2"]]);
 		});
 	});
 
@@ -2984,7 +3084,7 @@ describe("PaplicoCommands", () => {
 				selectedElementIds: [],
 				editingScopeStack: [],
 				document: {
-					layers: [layer],
+					...flatLayerList([layer]),
 					objects: {},
 					scenes3d: {
 						"scene-1": {
@@ -3334,7 +3434,10 @@ describe("PaplicoCommands", () => {
 			commands.ungroupElements(groupId);
 			sync();
 
-			expect(store.document.layers[0].elementIds).toEqual(["a", "b"]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				"a",
+				"b",
+			]);
 			expectSameOutlines(
 				["a", "b"].map((id) => drawnOutline(store, id)),
 				before,
@@ -3413,7 +3516,10 @@ describe("PaplicoCommands", () => {
 			commands.extractChildFromGroup(innerId, "a", "layer");
 			sync();
 
-			expect(store.document.layers[0].elementIds).toEqual([outerId, "a"]);
+			expect(expectLayer(layerNodeAt(store.document, 0)).elementIds).toEqual([
+				outerId,
+				"a",
+			]);
 			expectSameOutlines([drawnOutline(store, "a")], [before]);
 		});
 
@@ -3671,7 +3777,7 @@ describe("PaplicoCommands", () => {
 					editingScopeStack: [],
 					animationMode: false,
 					document: {
-						layers: [layer],
+						...flatLayerList([layer]),
 						objects: { owner, m1: maskShape },
 					},
 				} as unknown as RendererState,
@@ -3816,7 +3922,7 @@ describe("PaplicoCommands", () => {
 					selectedElementIds: [mesh.id],
 					editingScopeStack: [],
 					document: {
-						layers: [],
+						...flatLayerList([]),
 						objects: { [mesh.id]: mesh, [child.id]: child },
 					},
 				} as unknown as RendererState,
@@ -4044,7 +4150,7 @@ function createSelectedPathCommands(filters: Filter[]) {
 			currentLayerId: layer.id,
 			selectedElementIds: [path.id],
 			editingScopeStack: [],
-			document: { layers: [layer], objects: { [path.id]: path } },
+			document: { ...flatLayerList([layer]), objects: { [path.id]: path } },
 		} as unknown as RendererState,
 		yjsProvider: {
 			updateElement,
@@ -4124,7 +4230,7 @@ describe("cut/copy of axis-bound texts", () => {
 			currentLayerId: layer.id,
 			selectedElementIds: [...selectedIds],
 			editingScopeStack: [],
-			document: { layers: [layer], objects },
+			document: { ...flatLayerList([layer]), objects },
 		} as unknown as RendererState;
 
 		const commands = new PaplicoCommands({
@@ -4251,7 +4357,7 @@ describe("flow-aware cut of chain members", () => {
 			currentLayerId: layer.id,
 			selectedElementIds: [...selectedIds],
 			editingScopeStack: [],
-			document: { layers: [layer], objects },
+			document: { ...flatLayerList([layer]), objects },
 		} as unknown as RendererState;
 
 		const commands = new PaplicoCommands({
@@ -4338,7 +4444,7 @@ describe("undo/redo routing", () => {
 		const providerRedo = vi.fn();
 		const commands = new PaplicoCommands({
 			store: {
-				document: { layers: [], objects: {} },
+				document: { ...flatLayerList([]), objects: {} },
 			} as unknown as RendererState,
 			yjsProvider: {
 				undo: providerUndo,
@@ -4442,7 +4548,7 @@ describe("undo groups", () => {
 		const provider = { beginUndoGroup: vi.fn(), endUndoGroup: vi.fn() };
 		const commands = new PaplicoCommands({
 			store: {
-				document: { layers: [], objects: {} },
+				document: { ...flatLayerList([]), objects: {} },
 			} as unknown as RendererState,
 			yjsProvider: provider as unknown as YjsProvider,
 			spatial: {} as unknown as SpatialIndex,
@@ -5610,7 +5716,7 @@ function createRotateCommands(
 		editingScopeStack: [],
 		animationMode: false,
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects: { ...objects },
 		},
 	} as unknown as RendererState;
@@ -5717,6 +5823,7 @@ function createTestArtboard(id: string, x: number, y: number): Artboard {
 
 function createLayer(id: string, elementIds: string[]): Layer {
 	return {
+		type: "layer",
 		id,
 		name: id,
 		visible: true,
@@ -5844,7 +5951,7 @@ function createCommands(
 		editingScopeStack: [],
 		animationMode: false,
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects,
 		},
 	} as unknown as RendererState;
@@ -5901,7 +6008,7 @@ function createGroupPasteCommands({
 		selectedElementIds,
 		editingScopeStack,
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects: { "group-1": group, below, above },
 		},
 	} as unknown as RendererState;
@@ -5944,7 +6051,7 @@ function createFilterCommands(
 			editingScopeStack: [],
 			animationMode: false,
 			document: {
-				layers: [layer],
+				...flatLayerList([layer]),
 				objects: { [path.id]: path },
 			},
 		} as unknown as RendererState,
@@ -5987,7 +6094,7 @@ function createPresetCommands(
 		editingScopeStack: [],
 		animationMode: false,
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects: Object.fromEntries(paths.map((p) => [p.id, p])),
 			appearancePresets,
 		},
@@ -6056,7 +6163,7 @@ function createMaskCommands(
 			selectedElementIds: [owner.id],
 			editingScopeStack: [],
 			animationMode: false,
-			document: { layers: [layer], objects },
+			document: { ...flatLayerList([layer]), objects },
 		} as unknown as RendererState,
 		yjsProvider: {
 			updateElement,

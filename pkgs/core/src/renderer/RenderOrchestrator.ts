@@ -3,6 +3,7 @@ import type { SoftProofLutResult } from "../color/types";
 import { localAppearances } from "../document/appearancePresets";
 import { classifyFilterHandler } from "../document/elementGeometry/filterCapabilities";
 import { planBoundsOf } from "../document/elementGeometry/filteredBounds";
+import { collectLayersInDrawOrder } from "../document/layerTree";
 import {
 	type DestroyedTextureRelease,
 	releaseDestroyedTexturesPromptly,
@@ -1510,7 +1511,9 @@ export class RenderOrchestrator {
 		width: number;
 		height: number;
 	} | null {
-		const topLevelIds = document.layers.flatMap((l) => l.elementIds);
+		const topLevelIds = collectLayersInDrawOrder(document).flatMap(
+			(l) => l.elementIds,
+		);
 		const content = this.computeElementsExportBounds(topLevelIds, document);
 
 		let minX = content ? content.centerX - content.width / 2 : Infinity;

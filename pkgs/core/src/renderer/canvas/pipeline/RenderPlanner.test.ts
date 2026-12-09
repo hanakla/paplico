@@ -14,6 +14,7 @@ import {
 	type Path,
 } from "../../../schema";
 import {
+	flatLayerList,
 	mockDocument,
 	mockGroup,
 	mockLayer,
@@ -1007,8 +1008,9 @@ function makeDocumentOf(elements: Path[]): Document {
 	return {
 		id: "doc-1",
 		objects: Object.fromEntries(elements.map((e) => [e.id, e])),
-		layers: [
+		...flatLayerList([
 			{
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1016,7 +1018,7 @@ function makeDocumentOf(elements: Path[]): Document {
 				opacity: 1,
 				elementIds: elements.map((e) => e.id),
 			},
-		],
+		]),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [],

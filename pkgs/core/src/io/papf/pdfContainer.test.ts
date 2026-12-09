@@ -3,6 +3,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { describe, expect, it } from "vitest";
 import { isPaplicoError } from "../../errors";
 import type { Document } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { openPapfContainer, wrapPapfInPdf } from "./pdfContainer";
 import { serializeDocument } from "./writer";
 
@@ -106,7 +107,7 @@ function makeDoc(): Document {
 	return {
 		id: "pdf-container-doc",
 		objects: {},
-		layers: [],
+		...flatLayerList([]),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [

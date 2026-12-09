@@ -12,6 +12,7 @@ import type {
 	PathSegment,
 	RawRGBA,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -240,7 +241,7 @@ function createBackgroundedGlassDocument(background: RawRGBA) {
 		document.objects[element.id] = element;
 		layer.elementIds.push(element.id);
 	}
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -264,7 +265,7 @@ function createGroupDocument() {
 	document.objects[child.id] = child;
 	document.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -277,7 +278,7 @@ function createDocument(
 	const path = createPath(refraction, position);
 	document.objects[path.id] = path;
 	layer.elementIds.push(path.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

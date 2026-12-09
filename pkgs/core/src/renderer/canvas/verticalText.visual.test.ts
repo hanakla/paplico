@@ -7,6 +7,7 @@ import {
 } from "../../document/factory";
 import type { Document, TextElement, TextRun, TextStyle } from "../../schema";
 import { NOTO_SANS_JP_POST_SCRIPT_NAME } from "../../testUtils/fontSetup";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import {
 	createTestRenderer,
 	expectVisualMatch,
@@ -74,7 +75,7 @@ function verticalTextDoc(columns: TextRun[][]): Document {
 		layer.elementIds.push(element.id);
 		doc.objects[element.id] = element;
 	}
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(
 		createArtboard("vertical-text-ab", "Main", 0, 0, 320, 240),
 	);

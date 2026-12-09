@@ -70,7 +70,7 @@ export function createMockToolContext(
 			fn(proxy);
 		}),
 		getCurrentLayer: vi.fn(() => null),
-		getLayers: vi.fn(() => []),
+		getLayerList: vi.fn(() => ({ layerNodes: {}, layerTree: [] })),
 		getObjects: vi.fn(() => ({})),
 
 		elementSelect: vi.fn(),

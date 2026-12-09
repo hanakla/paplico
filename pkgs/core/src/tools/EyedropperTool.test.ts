@@ -3,6 +3,7 @@ import { createIdentityTransform } from "../document/factory";
 import { SpatialIndex } from "../document/SpatialIndex";
 import type { RendererState } from "../renderer/types";
 import type { AnyArtObject, Filter, Layer } from "../schema";
+import { flatLayerList } from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -370,6 +371,7 @@ function clipGroupObjects(): Record<string, AnyArtObject> {
 
 function createClipGroupIndex(): SpatialIndex {
 	const layer: Layer = {
+		type: "layer",
 		id: "layer-1",
 		name: "layer-1",
 		visible: true,
@@ -381,7 +383,7 @@ function createClipGroupIndex(): SpatialIndex {
 	const index = new SpatialIndex({
 		editingScopeStack: [],
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects: clipGroupObjects(),
 			artboards: [],
 		},

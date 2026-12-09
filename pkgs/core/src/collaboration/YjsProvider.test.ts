@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import * as Y from "yjs";
 import {
 	createArtboard,
+	createDefaultLayer,
+	createDefaultLayerFolder,
 	createIdentityTransform,
 	createMeshWarpObjectFromGeometry,
 	createScene3DElement,
@@ -15,11 +17,20 @@ import {
 	type BrushSettings,
 	type Document,
 	getTransform,
+	type Layer,
 	type Path,
 	type Scene3DDef,
 } from "../schema";
+import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+} from "../testUtils/mockElements";
 import { rectPath } from "../testUtils/svgFixtures";
-import { extractDocumentFromYDoc } from "./extractDocumentFromYDoc";
+import {
+	extractDocumentFromYDoc,
+	extractLayersFromYDoc,
+} from "./extractDocumentFromYDoc";
 import { YjsProvider, type YjsProviderCallbacks } from "./YjsProvider";
 
 describe("YjsProvider", () => {
@@ -86,8 +97,9 @@ describe("YjsProvider", () => {
 						transform: createIdentityTransform(),
 					},
 				},
-				layers: [
+				...flatLayerList([
 					{
+						type: "layer",
 						id: `${id}-layer`,
 						name: "Layer 1",
 						visible: true,
@@ -96,7 +108,7 @@ describe("YjsProvider", () => {
 						blendMode: "normal" as const,
 						elementIds: [objectId],
 					},
-				],
+				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -104,6 +116,40 @@ describe("YjsProvider", () => {
 				units: "px",
 			};
 		}
+
+		it("should make a layer the current one when a folder is the bottom entry", () => {
+			const provider = new YjsProvider({ callbacks });
+			const document = makeDocument("doc", "path");
+
+			provider.replaceDocument({
+				...document,
+				layerNodes: {
+					folder: createDefaultLayerFolder("folder", "Folder"),
+					...document.layerNodes,
+				},
+				layerTree: [{ id: "folder", children: [] }, { id: "doc-layer" }],
+			});
+
+			expect(mockSetCurrentLayerId).toHaveBeenLastCalledWith("doc-layer");
+		});
+
+		it("should place a layer the incoming tree leaves out on top", () => {
+			const provider = new YjsProvider({ callbacks });
+			const document = makeDocument("doc", "path");
+
+			provider.replaceDocument({
+				...document,
+				layerNodes: {
+					...document.layerNodes,
+					lost: createDefaultLayer("lost", "Lost"),
+				},
+			});
+
+			expect(extractLayersFromYDoc(provider.ydoc).layerTree).toEqual([
+				{ id: "doc-layer" },
+				{ id: "lost" },
+			]);
+		});
 
 		it("should leave nothing of the previous document in the encoded state", () => {
 			const provider = new YjsProvider({ callbacks });
@@ -151,6 +197,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -177,6 +224,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -186,6 +234,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -213,6 +262,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -222,6 +272,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -246,6 +297,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -264,77 +316,62 @@ describe("YjsProvider", () => {
 		});
 	});
 
-	describe("reorderLayers", () => {
-		it("should reorder layers by index", () => {
+	describe("moveLayerNode", () => {
+		it("should move a layer in front of the others", () => {
 			const provider = new YjsProvider({ callbacks });
+			for (const id of ["layer-1", "layer-2", "layer-3"]) {
+				provider.addLayer(createDefaultLayer(id, id));
+			}
 
-			const layer1 = {
-				id: "layer-1",
-				name: "Layer 1",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [],
-			};
+			provider.moveLayerNode("layer-1", { parentId: undefined, index: 2 });
 
-			const layer2 = {
-				id: "layer-2",
-				name: "Layer 2",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [],
-			};
-
-			const layer3 = {
-				id: "layer-3",
-				name: "Layer 3",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [],
-			};
-
-			provider.addLayer(layer1);
-			provider.addLayer(layer2);
-			provider.addLayer(layer3);
-
-			provider.reorderLayers(2, 0);
-
-			const yLayers = provider.ydoc.getArray("layers");
-			expect((yLayers.get(0) as Y.Map<unknown>).get("id")).toBe("layer-3");
-			expect((yLayers.get(1) as Y.Map<unknown>).get("id")).toBe("layer-1");
-			expect((yLayers.get(2) as Y.Map<unknown>).get("id")).toBe("layer-2");
+			expect(extractLayersFromYDoc(provider.ydoc).layerTree).toEqual([
+				{ id: "layer-2" },
+				{ id: "layer-3" },
+				{ id: "layer-1" },
+			]);
 		});
 
-		it("should ignore invalid indexes", () => {
+		it("should put a layer into a folder and take it out again", () => {
 			const provider = new YjsProvider({ callbacks });
+			provider.addLayer(createDefaultLayer("layer-1", "Layer 1"));
+			provider.addLayer(createDefaultLayerFolder("folder-1", "Folder 1"));
 
-			const layer1 = {
-				id: "layer-1",
-				name: "Layer 1",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [],
-			};
+			provider.moveLayerNode("layer-1", { parentId: "folder-1", index: 0 });
+			expect(extractLayersFromYDoc(provider.ydoc).layerTree).toEqual([
+				{ id: "folder-1", children: [{ id: "layer-1" }] },
+			]);
 
-			const layer2 = {
-				id: "layer-2",
-				name: "Layer 2",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [],
-			};
+			provider.moveLayerNode("layer-1", { parentId: undefined, index: 0 });
+			expect(extractLayersFromYDoc(provider.ydoc).layerTree).toEqual([
+				{ id: "layer-1" },
+				{ id: "folder-1", children: [] },
+			]);
+		});
 
-			provider.addLayer(layer1);
-			provider.addLayer(layer2);
-			provider.reorderLayers(0, 10);
+		it("should keep an element another client adds to a layer the move passes over", () => {
+			const local = new YjsProvider({ callbacks });
+			for (const id of ["layer-1", "layer-2", "layer-3"]) {
+				local.addLayer(createDefaultLayer(id, id));
+			}
+			const remote = new Y.Doc();
+			Y.applyUpdate(remote, Y.encodeStateAsUpdate(local.ydoc));
 
-			const yLayers = provider.ydoc.getArray("layers");
-			expect((yLayers.get(0) as Y.Map<unknown>).get("id")).toBe("layer-1");
-			expect((yLayers.get(1) as Y.Map<unknown>).get("id")).toBe("layer-2");
+			local.moveLayerNode("layer-1", { parentId: undefined, index: 2 });
+			const remoteLayer2 = remote
+				.getArray<Y.Map<unknown>>("layers")
+				.toArray()
+				.find((yLayer) => yLayer.get("id") === "layer-2");
+			(remoteLayer2?.get("elementIds") as Y.Array<string>).push(["path-1"]);
+			Y.applyUpdate(local.ydoc, Y.encodeStateAsUpdate(remote));
+
+			const { layerNodes, layerTree } = extractLayersFromYDoc(local.ydoc);
+			expect(layerTree.map((node) => node.id)).toEqual([
+				"layer-2",
+				"layer-3",
+				"layer-1",
+			]);
+			expect(expectLayer(layerNodes["layer-2"]).elementIds).toEqual(["path-1"]);
 		});
 	});
 
@@ -343,6 +380,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -379,6 +417,7 @@ describe("YjsProvider", () => {
 		it("should insert an element at a specified layer index", () => {
 			const provider = new YjsProvider({ callbacks });
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -410,6 +449,7 @@ describe("YjsProvider", () => {
 		it("should insert an element at a specified group child index", () => {
 			const provider = new YjsProvider({ callbacks });
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -458,6 +498,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -507,6 +548,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -547,6 +589,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -600,6 +643,7 @@ describe("YjsProvider", () => {
 		});
 		const setup = (provider: YjsProvider) => {
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "L",
 				visible: true,
@@ -858,6 +902,7 @@ describe("YjsProvider", () => {
 		});
 		const setup = (provider: YjsProvider) => {
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "L",
 				visible: true,
@@ -1067,8 +1112,10 @@ describe("YjsProvider", () => {
 
 			const doc = extractDocumentFromYDoc(provider.ydoc);
 			expect(doc.objects["path-1"]).toBeUndefined();
-			expect(doc.layers[0].elementIds).toHaveLength(3);
-			expect(doc.layers[0].elementIds).not.toContain("path-1");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(3);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).not.toContain(
+				"path-1",
+			);
 			expect(
 				(doc.objects["group-1"] as { clipPathId: string }).clipPathId,
 			).toBe("clip-mask");
@@ -1081,9 +1128,14 @@ describe("YjsProvider", () => {
 			provider.replacePathWithPaths("path-2", runs);
 
 			const doc = extractDocumentFromYDoc(provider.ydoc);
-			expect(doc.layers[0].elementIds).toEqual(["path-1", "group-1"]);
-			expect(doc.layers[1].elementIds).toHaveLength(2);
-			expect(doc.layers[1].elementIds).not.toContain("path-2");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toEqual([
+				"path-1",
+				"group-1",
+			]);
+			expect(expectLayer(layerNodeAt(doc, 1)).elementIds).toHaveLength(2);
+			expect(expectLayer(layerNodeAt(doc, 1)).elementIds).not.toContain(
+				"path-2",
+			);
 			provider.destroy();
 		});
 
@@ -1132,8 +1184,9 @@ describe("YjsProvider", () => {
 					content: makePath("content"),
 					"path-2": makePath("path-2"),
 				},
-				layers: [
+				...flatLayerList([
 					{
+						type: "layer",
 						id: "layer-1",
 						name: "Layer 1",
 						visible: true,
@@ -1142,6 +1195,7 @@ describe("YjsProvider", () => {
 						elementIds: ["path-1", "group-1"],
 					},
 					{
+						type: "layer",
 						id: "layer-2",
 						name: "Layer 2",
 						visible: true,
@@ -1149,7 +1203,7 @@ describe("YjsProvider", () => {
 						opacity: 1,
 						elementIds: ["path-2"],
 					},
-				],
+				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -1166,6 +1220,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1175,6 +1230,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -1214,6 +1270,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1223,6 +1280,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -1315,6 +1373,7 @@ describe("YjsProvider", () => {
 			it("should restore the exact segments on undo and redo", () => {
 				const provider = new YjsProvider({ callbacks });
 				provider.addLayer({
+					type: "layer",
 					id: "layer-1",
 					name: "Layer 1",
 					visible: true,
@@ -1359,6 +1418,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1415,6 +1475,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1514,6 +1575,7 @@ describe("YjsProvider", () => {
 				callbacks: { ...callbacks, onUndoRedoObjectsChanged },
 			});
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1531,6 +1593,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1570,6 +1633,7 @@ describe("YjsProvider", () => {
 
 			// addLayer is layer-only → onLayersUpdate
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1581,10 +1645,11 @@ describe("YjsProvider", () => {
 			provider.addLayer(layer);
 
 			expect(mockOnLayersUpdate).toHaveBeenCalled();
-			const layers =
+			const layers = Object.values<Layer>(
 				mockOnLayersUpdate.mock.calls[
 					mockOnLayersUpdate.mock.calls.length - 1
-				][0];
+				][0].layerNodes,
+			);
 			expect(layers).toHaveLength(1);
 			expect(layers[0].id).toBe("layer-1");
 			expect(layers[0].name).toBe("Layer 1");
@@ -1599,6 +1664,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1647,12 +1713,13 @@ describe("YjsProvider", () => {
 			// Get the last call
 			const doc = synced.document;
 
-			expect(doc.layers[0].elementIds).toHaveLength(2);
-			expect(doc.layers[0].elementIds[0]).toBe("path-1");
-			expect(doc.layers[0].elementIds[1]).toBe("path-2");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(2);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds[0]).toBe("path-1");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds[1]).toBe("path-2");
 
 			// Check first element via doc.objects
-			const syncedElement1 = doc.objects[doc.layers[0].elementIds[0]];
+			const syncedElement1 =
+				doc.objects[expectLayer(layerNodeAt(doc, 0)).elementIds[0]];
 			expect(syncedElement1.id).toBe("path-1");
 			expect(syncedElement1.type).toBe("path");
 			expect((syncedElement1 as any).segments).toHaveLength(1);
@@ -1660,7 +1727,8 @@ describe("YjsProvider", () => {
 			expect((syncedElement1 as any).segments[0].end).toEqual({ x: 30, y: 30 });
 
 			// Check second element via doc.objects
-			const syncedElement2 = doc.objects[doc.layers[0].elementIds[1]];
+			const syncedElement2 =
+				doc.objects[expectLayer(layerNodeAt(doc, 0)).elementIds[1]];
 			expect(syncedElement2.id).toBe("path-2");
 		});
 
@@ -1669,6 +1737,7 @@ describe("YjsProvider", () => {
 			const mockOnLayersUpdate = callbacks.onLayersUpdate as Mock;
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Background",
 				visible: true,
@@ -1678,6 +1747,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Foreground",
 				visible: false,
@@ -1687,6 +1757,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer3 = {
+				type: "layer" as const,
 				id: "layer-3",
 				name: "Overlay",
 				visible: true,
@@ -1700,17 +1771,26 @@ describe("YjsProvider", () => {
 			provider.addLayer(layer3);
 
 			// addLayer is layer-only → onLayersUpdate
-			const layers = (
-				mockOnLayersUpdate.mock.calls[
-					mockOnLayersUpdate.mock.calls.length - 1
-				] as unknown[]
-			)[0] as {
-				id: string;
-				name: string;
-				visible: boolean;
-				locked: boolean;
-				opacity: number;
-			}[];
+			const layers = Object.values(
+				(
+					(
+						mockOnLayersUpdate.mock.calls[
+							mockOnLayersUpdate.mock.calls.length - 1
+						] as unknown[]
+					)[0] as {
+						layerNodes: Record<
+							string,
+							{
+								id: string;
+								name: string;
+								visible: boolean;
+								locked: boolean;
+								opacity: number;
+							}
+						>;
+					}
+				).layerNodes,
+			);
 
 			expect(layers).toHaveLength(3);
 			expect(layers[0].id).toBe("layer-1");
@@ -1733,6 +1813,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1753,6 +1834,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1774,6 +1856,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1783,6 +1866,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -1827,7 +1911,7 @@ describe("YjsProvider", () => {
 			const doc = lastCall[0];
 
 			expect(doc.id).toBe("empty-doc");
-			expect(doc.layers).toEqual([]);
+			expect(doc.layerNodes).toEqual({});
 			expect(doc.viewport).toEqual({ x: 0, y: 0, zoom: 1, rotation: 0 });
 		});
 
@@ -1836,6 +1920,7 @@ describe("YjsProvider", () => {
 			const mockOnLayersUpdate = callbacks.onLayersUpdate as Mock;
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1847,11 +1932,15 @@ describe("YjsProvider", () => {
 			provider.addLayer(layer);
 
 			// addLayer is layer-only → onLayersUpdate
-			const layers = (
-				mockOnLayersUpdate.mock.calls[
-					mockOnLayersUpdate.mock.calls.length - 1
-				] as unknown[]
-			)[0] as { id: string }[];
+			const layers = Object.values(
+				(
+					(
+						mockOnLayersUpdate.mock.calls[
+							mockOnLayersUpdate.mock.calls.length - 1
+						] as unknown[]
+					)[0] as { layerNodes: Record<string, { id: string }> }
+				).layerNodes,
+			);
 
 			expect(layers).toHaveLength(1);
 			expect(layers[0].id).toBe("layer-1");
@@ -1864,6 +1953,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1896,16 +1986,16 @@ describe("YjsProvider", () => {
 
 			// Get document state after first element
 			const doc1 = synced.document;
-			expect(doc1.layers[0].elementIds).toHaveLength(1);
-			expect(doc1.layers[0].elementIds[0]).toBe("path-1");
+			expect(expectLayer(layerNodeAt(doc1, 0)).elementIds).toHaveLength(1);
+			expect(expectLayer(layerNodeAt(doc1, 0)).elementIds[0]).toBe("path-1");
 
 			provider.addElement("layer-1", element2);
 
 			// Get document state after second element
 			const doc2 = synced.document;
-			expect(doc2.layers[0].elementIds).toHaveLength(2);
-			expect(doc2.layers[0].elementIds[0]).toBe("path-1");
-			expect(doc2.layers[0].elementIds[1]).toBe("path-2");
+			expect(expectLayer(layerNodeAt(doc2, 0)).elementIds).toHaveLength(2);
+			expect(expectLayer(layerNodeAt(doc2, 0)).elementIds[0]).toBe("path-1");
+			expect(expectLayer(layerNodeAt(doc2, 0)).elementIds[1]).toBe("path-2");
 		});
 
 		it("should preserve other elements when updating one element", () => {
@@ -1913,6 +2003,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -1962,19 +2053,19 @@ describe("YjsProvider", () => {
 			// Get document state after update
 			const doc = synced.document;
 
-			expect(doc.layers[0].elementIds).toHaveLength(3);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(3);
 
 			// First element should be unchanged
-			const el0 = doc.objects[doc.layers[0].elementIds[0]];
+			const el0 = doc.objects[expectLayer(layerNodeAt(doc, 0)).elementIds[0]];
 			expect(el0.id).toBe("path-1");
 
 			// Second element - "style" is not a recognized field in the normalized model,
 			// so updateElement would not have changed it. Verify element still exists.
-			const el1 = doc.objects[doc.layers[0].elementIds[1]];
+			const el1 = doc.objects[expectLayer(layerNodeAt(doc, 0)).elementIds[1]];
 			expect(el1.id).toBe("path-2");
 
 			// Third element should be unchanged
-			const el2 = doc.objects[doc.layers[0].elementIds[2]];
+			const el2 = doc.objects[expectLayer(layerNodeAt(doc, 0)).elementIds[2]];
 			expect(el2.id).toBe("path-3");
 		});
 
@@ -1983,6 +2074,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2030,13 +2122,13 @@ describe("YjsProvider", () => {
 			// Get document state after deletion
 			const doc = synced.document;
 
-			expect(doc.layers[0].elementIds).toHaveLength(2);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(2);
 
 			// First and third elements should remain
-			expect(doc.layers[0].elementIds[0]).toBe("path-1");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds[0]).toBe("path-1");
 			expect(doc.objects["path-1"].id).toBe("path-1");
 
-			expect(doc.layers[0].elementIds[1]).toBe("path-3");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds[1]).toBe("path-3");
 			expect(doc.objects["path-3"].id).toBe("path-3");
 
 			// Deleted element should not be in objects
@@ -2048,6 +2140,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer1 = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2057,6 +2150,7 @@ describe("YjsProvider", () => {
 			};
 
 			const layer2 = {
+				type: "layer" as const,
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -2092,17 +2186,17 @@ describe("YjsProvider", () => {
 			// Get document state
 			const doc = synced.document;
 
-			expect(doc.layers).toHaveLength(2);
+			expect(Object.keys(doc.layerNodes)).toHaveLength(2);
 
 			// Layer 1 should have element1
-			expect(doc.layers[0].id).toBe("layer-1");
-			expect(doc.layers[0].elementIds).toHaveLength(1);
-			expect(doc.layers[0].elementIds[0]).toBe("path-1");
+			expect(layerNodeAt(doc, 0).id).toBe("layer-1");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(1);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds[0]).toBe("path-1");
 
 			// Layer 2 should have element2
-			expect(doc.layers[1].id).toBe("layer-2");
-			expect(doc.layers[1].elementIds).toHaveLength(1);
-			expect(doc.layers[1].elementIds[0]).toBe("path-2");
+			expect(layerNodeAt(doc, 1).id).toBe("layer-2");
+			expect(expectLayer(layerNodeAt(doc, 1)).elementIds).toHaveLength(1);
+			expect(expectLayer(layerNodeAt(doc, 1)).elementIds[0]).toBe("path-2");
 		});
 
 		it("should handle rapid sequential updates correctly", () => {
@@ -2110,6 +2204,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2136,11 +2231,11 @@ describe("YjsProvider", () => {
 			const doc = synced.document;
 
 			// All 10 elements should be present
-			expect(doc.layers[0].elementIds).toHaveLength(10);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toHaveLength(10);
 
 			// Check each element
 			for (let i = 0; i < 10; i++) {
-				const elId = doc.layers[0].elementIds[i];
+				const elId = expectLayer(layerNodeAt(doc, 0)).elementIds[i];
 				expect(elId).toBe(`path-${i}`);
 				expect(doc.objects[elId].id).toBe(`path-${i}`);
 			}
@@ -2151,6 +2246,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks: synced.callbacks });
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2212,11 +2308,15 @@ describe("YjsProvider", () => {
 
 			// reorderElements is layer-only → final element order in onLayersUpdate
 			const mockOnLayersUpdate = callbacks.onLayersUpdate as Mock;
-			const layers = (
-				mockOnLayersUpdate.mock.calls[
-					mockOnLayersUpdate.mock.calls.length - 1
-				] as unknown[]
-			)[0] as { elementIds: string[] }[];
+			const layers = Object.values(
+				(
+					(
+						mockOnLayersUpdate.mock.calls[
+							mockOnLayersUpdate.mock.calls.length - 1
+						] as unknown[]
+					)[0] as { layerNodes: Record<string, { elementIds: string[] }> }
+				).layerNodes,
+			);
 
 			// Should have 3 elements: path-4, path-2 (updated), path-3
 			expect(layers[0].elementIds).toHaveLength(3);
@@ -2248,6 +2348,7 @@ describe("YjsProvider", () => {
 			});
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2532,6 +2633,7 @@ describe("YjsProvider", () => {
 			});
 
 			const layer = {
+				type: "layer" as const,
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -2630,7 +2732,7 @@ describe("YjsProvider", () => {
 			provider.replaceDocument({
 				id: "doc-linked",
 				objects: {},
-				layers: [],
+				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [linkedFile],
 				artboards: [],
@@ -2709,7 +2811,7 @@ describe("YjsProvider", () => {
 			provider.initializeDocument({
 				id: "doc-hdr",
 				objects: {},
-				layers: [],
+				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -2751,7 +2853,7 @@ describe("YjsProvider", () => {
 			provider.initializeDocument({
 				id: "doc-color-profile",
 				objects: {},
-				layers: [],
+				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -2964,6 +3066,7 @@ describe("YjsProvider", () => {
 		it("should undo a preset update together with element updates made in the same transaction", () => {
 			const provider = new YjsProvider({ callbacks });
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -3132,7 +3235,7 @@ describe("YjsProvider", () => {
 			provider.replaceDocument({
 				id: "doc-1",
 				objects: {},
-				layers: [],
+				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -3176,8 +3279,9 @@ describe("YjsProvider", () => {
 					"path-1": makePath("path-1"),
 					"path-2": makePath("path-2"),
 				},
-				layers: [
+				...flatLayerList([
 					{
+						type: "layer",
 						id: "layer-1",
 						name: "Layer 1",
 						visible: true,
@@ -3185,7 +3289,7 @@ describe("YjsProvider", () => {
 						opacity: 1,
 						elementIds: ["group-1", "group-1"],
 					},
-				],
+				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				files: [],
 				artboards: [],
@@ -3194,7 +3298,7 @@ describe("YjsProvider", () => {
 			});
 
 			const doc = extractDocumentFromYDoc(provider.ydoc);
-			expect(doc.layers[0].elementIds).toEqual(["group-1"]);
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toEqual(["group-1"]);
 			expect(
 				(doc.objects["group-1"] as { childIds: string[] }).childIds,
 			).toEqual(["path-1", "path-2"]);
@@ -3205,6 +3309,7 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 
 			provider.addLayer({
+				type: "layer",
 				id: "layer-1",
 				name: "Layer 1",
 				visible: true,
@@ -3287,6 +3392,16 @@ describe("YjsProvider", () => {
 			expect(getTransform(doc.objects[groupId])).toEqual(ROTATED);
 			expect(getTransform(doc.objects.a)).toEqual(createIdentityTransform());
 			expect(provider.canUndo()).toBe(false);
+		});
+
+		it("should store the layer type on layers saved before folders", async () => {
+			const { provider } = createLegacyRoom();
+			const yLayer = provider.ydoc.getArray<Y.Map<unknown>>("layers").get(0);
+			yLayer.delete("type");
+
+			await provider.migrateRoomSchema();
+
+			expect(yLayer.get("type")).toBe("layer");
 		});
 
 		it("should turn a path's stored ratio range into distances and drop the ratios", async () => {
@@ -3509,6 +3624,7 @@ describe("YjsProvider", () => {
 /** Add "layer-1" holding empty paths with the given ids. */
 function addLayerWithPaths(provider: YjsProvider, ids: string[]): void {
 	provider.addLayer({
+		type: "layer",
 		id: "layer-1",
 		name: "Layer 1",
 		visible: true,
@@ -3535,9 +3651,9 @@ function addLayerWithPaths(provider: YjsProvider, ids: string[]): void {
  */
 function foldSyncedDocument(base: YjsProviderCallbacks) {
 	const synced = {
-		document: { layers: [], objects: {} } as Pick<
+		document: { layerNodes: {}, layerTree: [], objects: {} } as Pick<
 			Document,
-			"layers" | "objects"
+			"layerNodes" | "layerTree" | "objects"
 		>,
 		callbacks: {
 			...base,
@@ -3545,9 +3661,9 @@ function foldSyncedDocument(base: YjsProviderCallbacks) {
 				base.onDocumentUpdate(document);
 				synced.document = document;
 			},
-			onLayersUpdate: (layers) => {
-				base.onLayersUpdate(layers);
-				synced.document = { ...synced.document, layers };
+			onLayersUpdate: (layerList) => {
+				base.onLayersUpdate(layerList);
+				synced.document = { ...synced.document, ...layerList };
 			},
 			onObjectsChange: (delta) => {
 				const objects = { ...synced.document.objects };
@@ -3564,6 +3680,7 @@ function foldSyncedDocument(base: YjsProviderCallbacks) {
 
 function layer(id: string) {
 	return {
+		type: "layer" as const,
 		id,
 		name: id,
 		visible: true,

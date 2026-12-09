@@ -6,7 +6,9 @@
  */
 
 import { encode } from "cbor-x";
+import { resolveLayerTree } from "../../document/layerTree";
 import type { Document, EmbeddedFile } from "../../schema";
+import { isLayer } from "../../schema";
 import type {
 	TimelapseData,
 	TimelapseEntry,
@@ -438,9 +440,19 @@ function buildMetaPayload(
 	// Exclude transient layers (e.g. pattern-edit working layers) from persisted
 	// output. They are session-local state owned by a single peer and must not
 	// be baked into the saved document.
-	const persistedLayers = doc.layers.filter(
-		(l) => l.transientKind === undefined,
+	const persistedLayerNodes = Object.fromEntries(
+		Object.entries(doc.layerNodes).filter(
+			([, l]) => !isLayer(l) || l.transientKind === undefined,
+		),
 	);
+	// A document read without migrating still holds its layers as a list, and
+	// is written back in the shape it was stored in.
+	const layerFields = Array.isArray(doc.layerNodes)
+		? { layerNodes: doc.layerNodes, layerTree: doc.layerTree }
+		: {
+				layerNodes: persistedLayerNodes,
+				layerTree: resolveLayerTree(persistedLayerNodes, doc.layerTree),
+			};
 	const meta: MetaPayload = {
 		metaSchemaMajor: META_SCHEMA_MAJOR,
 		metaSchemaMinor: META_SCHEMA_MINOR,
@@ -450,7 +462,7 @@ function buildMetaPayload(
 			// anything the app built or migrated is at this build's.
 			schemaVersion: doc.schemaVersion ?? LATEST_SCHEMA_VERSION,
 			objects: doc.objects,
-			layers: persistedLayers,
+			...layerFields,
 			viewport: doc.viewport,
 			artboards: doc.artboards,
 			brushPresets: doc.brushPresets,

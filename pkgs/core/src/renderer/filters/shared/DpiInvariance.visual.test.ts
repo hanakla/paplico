@@ -12,6 +12,7 @@ import type {
 	PathSegment,
 	RawRGBA,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -220,7 +221,7 @@ function createDocument(filter: Filter, rasterizationDpi: number): Document {
 	};
 	document.objects[path.id] = path;
 	layer.elementIds.push(path.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

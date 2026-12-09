@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDefaultDocument } from "../document/factory";
 import type { Document, TextElement } from "../schema";
 import { NOTO_SANS_JP_POST_SCRIPT_NAME } from "../testUtils/fontSetup";
+import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
 import { createTestTextElement } from "../testUtils/typographyFixtures";
 import { createTestRenderer } from "../testUtils/visualRegression";
 import { CanvasTarget } from "./CanvasTarget";
@@ -112,7 +113,7 @@ function createTextDocument(text: string): Document {
 		}
 	}
 	doc.objects[element.id] = element;
-	doc.layers[0].elementIds = [element.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [element.id];
 	doc.artboards = [
 		{ id: "artboard", name: "Artboard", x: 0, y: 0, width: 200, height: 100 },
 	];

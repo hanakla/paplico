@@ -1,4 +1,9 @@
 import type { EditingScope } from "./document/editingScope";
+import {
+	collectLayersInDrawOrder,
+	findLayer,
+	listLayers,
+} from "./document/layerTree";
 import type { SpatialIndex } from "./document/SpatialIndex";
 import type { RendererState } from "./renderer/types";
 import {
@@ -137,8 +142,9 @@ export class PaplicoSelection {
 		if (existing.length === 0) return;
 
 		this.followLayerOf(existing);
-		const layer = this.store.document.layers.find(
-			(l) => l.id === this.store.currentLayerId,
+		const layer = findLayer(
+			this.store.document.layerNodes,
+			this.store.currentLayerId,
 		);
 		if (!layer) return;
 
@@ -188,7 +194,7 @@ export class PaplicoSelection {
 		const changedAncestorIds = new Set([...ancestorsById.values()].flat());
 
 		const targetIds = [...ancestorsById.keys()].filter(
-			(id) => !changedAncestorIds.has(id) && this.layerIndexOf(id) >= 0,
+			(id) => !changedAncestorIds.has(id) && this.isHeldByLayer(id),
 		);
 
 		if (targetIds.length === 0) {
@@ -212,8 +218,9 @@ export class PaplicoSelection {
 			// Layer-id scope: pattern-edit pushes a transient layer id onto
 			// the stack so its elementIds become the editable set without a
 			// wrapping group container.
-			const scopedLayer = this.store.document.layers.find(
-				(l) => l.id === editingScopeId,
+			const scopedLayer = findLayer(
+				this.store.document.layerNodes,
+				editingScopeId,
 			);
 			if (scopedLayer) {
 				targetIds = scopedLayer.elementIds;
@@ -231,7 +238,9 @@ export class PaplicoSelection {
 			}
 		} else {
 			// Collect all elements from all layers
-			targetIds = this.store.document.layers.flatMap((l) => l.elementIds);
+			targetIds = collectLayersInDrawOrder(this.store.document).flatMap(
+				(l) => l.elementIds,
+			);
 		}
 
 		// Filter out locked/invisible elements
@@ -269,7 +278,7 @@ export class PaplicoSelection {
 		const layerId = this.store.currentLayerId;
 		if (!layerId) return;
 
-		const layer = this.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.store.document.layerNodes, layerId);
 		if (!layer) return;
 
 		const element = this.store.document.objects[elementId];
@@ -361,8 +370,9 @@ export class PaplicoSelection {
 
 		// Layer-id scope: every element directly held by the scoped layer is
 		// editable (pattern-edit transient layer case).
-		const scopedLayer = this.store.document.layers.find(
-			(l) => l.id === currentScopeId,
+		const scopedLayer = findLayer(
+			this.store.document.layerNodes,
+			currentScopeId,
 		);
 		if (scopedLayer) {
 			return scopedLayer.elementIds.includes(elementId);
@@ -371,7 +381,7 @@ export class PaplicoSelection {
 		const layerId = this.store.currentLayerId;
 		if (!layerId) return false;
 
-		const layer = this.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.store.document.layerNodes, layerId);
 		if (!layer) return false;
 
 		const scopeElement = this.store.document.objects[currentScopeId];
@@ -413,7 +423,7 @@ export class PaplicoSelection {
 	 * Set current layer
 	 */
 	public setCurrentLayer(layerId: string): void {
-		const layer = this.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.store.document.layerNodes, layerId);
 		if (layer) {
 			this.store.currentLayerId = layerId;
 		}
@@ -424,12 +434,13 @@ export class PaplicoSelection {
 	 * so the commands that act on the current layer reach the selection.
 	 */
 	public followLayerOf(elementIds: readonly string[]): void {
-		const layerIndex = Math.max(
-			-1,
-			...elementIds.map((id) => this.layerIndexOf(id)),
+		const rootIds = new Set(
+			elementIds.map((id) => this.getAncestorIds(id).at(-1) ?? id),
 		);
-		if (layerIndex < 0) return;
-		this.store.currentLayerId = this.store.document.layers[layerIndex].id;
+		const frontmost = collectLayersInDrawOrder(this.store.document).findLast(
+			(layer) => layer.elementIds.some((id) => rootIds.has(id)),
+		);
+		if (frontmost) this.store.currentLayerId = frontmost.id;
 	}
 
 	// --- Private Helpers ---
@@ -446,10 +457,10 @@ export class PaplicoSelection {
 		}
 	}
 
-	/** Index of the layer holding the element's top-level container, or -1. */
-	private layerIndexOf(elementId: string): number {
+	/** Whether a layer holds the element's top-level container. */
+	private isHeldByLayer(elementId: string): boolean {
 		const rootId = this.getAncestorIds(elementId).at(-1) ?? elementId;
-		return this.store.document.layers.findIndex((l) =>
+		return listLayers(this.store.document.layerNodes).some((l) =>
 			l.elementIds.includes(rootId),
 		);
 	}

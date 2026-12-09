@@ -2,6 +2,7 @@ import { createIdentityTransform } from "../document/factory";
 import type { SpatialIndex } from "../document/SpatialIndex";
 import { TextDependencyIndex } from "../document/TextDependencyIndex";
 import type { AnyArtObject, Document, Group } from "../schema";
+import { flatLayerList } from "../testUtils/mockElements";
 import { createTestTextElement } from "../testUtils/typographyFixtures";
 import type { WorldBBox } from "../utils/geometry/primitives/box";
 import { TextInteraction } from "./TextInteraction";
@@ -84,7 +85,9 @@ function createInteraction(
 	} = {},
 ) {
 	const document = {
-		layers: [{ id: "layer", elementIds: [elements[0].id] }],
+		...flatLayerList([
+			{ type: "layer", id: "layer", elementIds: [elements[0].id] },
+		]),
 		objects: Object.fromEntries(elements.map((e) => [e.id, e])),
 	} as unknown as Document;
 	const textDepIndex = new TextDependencyIndex();

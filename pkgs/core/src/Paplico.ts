@@ -27,6 +27,14 @@ import {
 	createEmbeddedFileFromBytes,
 	createIdentityTransform,
 } from "./document/factory";
+import {
+	collectEditableLayers,
+	collectLayersInDrawOrder,
+	findLayer,
+	isLayerNodeLocked,
+	type LayerListView,
+	listLayers,
+} from "./document/layerTree";
 import { SpatialIndex } from "./document/SpatialIndex";
 import { TextDependencyIndex } from "./document/TextDependencyIndex";
 import { PaplicoMaskEdit } from "./editSessions/PaplicoMaskEdit";
@@ -662,9 +670,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			if (selectedIds.length !== 1) return false;
 			const layerId = this.rendererStore.currentLayerId;
 			if (!layerId) return false;
-			const layer = this.rendererStore.document.layers.find(
-				(l) => l.id === layerId,
-			);
+			const layer = findLayer(this.rendererStore.document.layerNodes, layerId);
 			if (!layer) return false;
 			const element = this.rendererStore.document.objects[selectedIds[0]];
 			if (!element || element.type !== "group") return false;
@@ -1417,8 +1423,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		elementId: string,
 		patch: Partial<Scene3DElement>,
 	): void {
-		const layerId = this.rendererStore.document.layers.find((l) =>
-			l.elementIds.includes(elementId),
+		const layerId = listLayers(this.rendererStore.document.layerNodes).find(
+			(l) => l.elementIds.includes(elementId),
 		)?.id;
 		if (!layerId) return;
 		// Switching the edited element's referenced scene invalidates the node
@@ -2382,15 +2388,16 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.rendererStore.document.artboards = artboards;
 					this.renderChangeSubscriber.syncArtboardsOnly();
 				},
-				onLayersUpdate: (layers) => {
-					const previousLayers = this.rendererStore.document.layers;
-					this.rendererStore.document.layers = layers;
+				onLayersUpdate: ({ layerNodes, layerTree }) => {
+					const previousLayers = this.rendererStore.document.layerNodes;
+					this.rendererStore.document.layerNodes = layerNodes;
+					this.rendererStore.document.layerTree = layerTree;
 					this.renderChangeSubscriber.syncLayersOnly(previousLayers);
 					this.refreshGuideOverlay();
 				},
 				onObjectsChange: (delta) => {
 					const objects = this.rendererStore.document.objects;
-					const layers = this.rendererStore.document.layers;
+					const layers = this.rendererStore.document.layerNodes;
 
 					// Snapshot deleted objects before mutation (for hasGroupMutation)
 					const deletedSnapshot: Record<string, AnyArtObject> = {};
@@ -2688,7 +2695,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private syncInitialLayers(): void {
 		this.yjsProvider.initializeDocument(this.rendererStore.document);
 		console.log(
-			`📝 Yjs initialized with ${this.rendererStore.document.layers.length} layer(s)`,
+			`📝 Yjs initialized with ${Object.keys(this.rendererStore.document.layerNodes).length} layer(s)`,
 		);
 	}
 
@@ -2947,7 +2954,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.yjsProvider.clearUndoHistory();
 
 		this.rendererStore.currentLayerId =
-			doc.layers.length > 0 ? doc.layers[0].id : null;
+			collectLayersInDrawOrder(this.rendererStore.document).at(0)?.id ?? null;
 
 		this.createTool(this.toolSettings.currentTool);
 		this.startRendering();
@@ -3008,11 +3015,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			!(this.tool instanceof SelectTool) ||
 			!this.toolSettings.selectCurrentLayerOnly
 		) {
-			return filterPickableLayersTopmostFirst(document.layers, null);
+			return filterPickableLayersTopmostFirst(document, null);
 		}
 		// With no current layer, "current layer only" leaves nothing to pick.
 		if (currentLayerId == null) return [];
-		return filterPickableLayersTopmostFirst(document.layers, currentLayerId);
+		return filterPickableLayersTopmostFirst(document, currentLayerId);
 	}
 
 	private createToolContext(): ToolContext {
@@ -3062,7 +3069,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			transact: (fn) => this.commands.transact(fn),
 			getCurrentLayer: () => this.getCurrentLayer(),
-			getLayers: () => this.rendererStore.document.layers,
+			getLayerList: () => this.rendererStore.document,
 			getObjects: () => this.rendererStore.document.objects,
 
 			elementSelect: (id, bounds) => {
@@ -3180,10 +3187,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			isCurrentLayerLocked: () => {
 				const layerId = this.rendererStore.currentLayerId;
 				if (!layerId) return false;
-				const layer = this.rendererStore.document.layers.find(
-					(l) => l.id === layerId,
-				);
-				if (layer?.locked) return true;
+				if (isLayerNodeLocked(this.rendererStore.document, layerId))
+					return true;
 				const editingScopeId = this.rendererStore.editingScopeStack.at(-1)?.id;
 				if (editingScopeId && this.spatialIndex.isElementLocked(editingScopeId))
 					return true;
@@ -4403,8 +4408,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const currentLayerId = this.rendererStore.currentLayerId;
 		if (!currentLayerId) return null;
 		return (
-			this.rendererStore.document.layers.find((l) => l.id === currentLayerId) ||
-			null
+			findLayer(this.rendererStore.document.layerNodes, currentLayerId) ?? null
 		);
 	}
 
@@ -4660,11 +4664,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		// Clear undo history (previous document's history is irrelevant)
 		this.yjsProvider.clearUndoHistory();
 
-		// Set current layer to first layer
-		if (this.rendererStore.document.layers.length > 0) {
-			this.rendererStore.currentLayerId =
-				this.rendererStore.document.layers[0].id;
-		}
+		const bottomLayer = collectLayersInDrawOrder(
+			this.rendererStore.document,
+		).at(0);
+		if (bottomLayer) this.rendererStore.currentLayerId = bottomLayer.id;
 
 		// Recreate current tool (reset internal state)
 		this.createTool(this.toolSettings.currentTool);
@@ -4701,16 +4704,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
  * A non-null `onlyLayerId` keeps just that layer.
  */
 export function filterPickableLayersTopmostFirst(
-	layers: readonly Layer[],
+	layerList: LayerListView,
 	onlyLayerId: string | null,
 ): Layer[] {
-	return layers
-		.filter(
-			(layer) =>
-				layer.visible &&
-				!layer.locked &&
-				(onlyLayerId == null || layer.id === onlyLayerId),
-		)
+	return collectEditableLayers(layerList)
+		.filter((layer) => onlyLayerId == null || layer.id === onlyLayerId)
 		.toReversed();
 }
 /**

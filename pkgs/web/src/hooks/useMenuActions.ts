@@ -109,7 +109,7 @@ export function useMenuActions(
 		const layerId = p.uiState.currentLayerId;
 		if (!layerId) return;
 
-		const layer = p.uiState.document.layers.find((l) => l.id === layerId);
+		const layer = p.uiState.document.layerNodes[layerId];
 		if (!layer) return;
 
 		const element = p.uiState.document.objects[selectedIds[0]];

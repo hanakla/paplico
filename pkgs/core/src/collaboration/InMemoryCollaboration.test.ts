@@ -4,6 +4,7 @@ import {
 	InMemoryCollaboration,
 	InMemoryRoom,
 } from "../testUtils/InMemoryCollaboration";
+import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
 import { extractDocumentFromYDoc } from "./extractDocumentFromYDoc";
 import { YjsProvider, type YjsProviderCallbacks } from "./YjsProvider";
 
@@ -17,6 +18,7 @@ function createMockCallbacks(): YjsProviderCallbacks {
 }
 
 const testLayer = {
+	type: "layer" as const,
 	id: "layer-1",
 	name: "Layer 1",
 	visible: true,
@@ -80,8 +82,8 @@ describe("InMemoryCollaboration", () => {
 			collab2 = peer2.collab;
 
 			const doc2 = extractDocumentFromYDoc(provider2.ydoc);
-			expect(doc2.layers).toHaveLength(1);
-			expect(doc2.layers[0].id).toBe("layer-1");
+			expect(Object.keys(doc2.layerNodes)).toHaveLength(1);
+			expect(layerNodeAt(doc2, 0).id).toBe("layer-1");
 			expect(doc2.objects["path-1"]).toBeDefined();
 			expect(doc2.objects["path-1"].type).toBe("path");
 		});
@@ -138,7 +140,7 @@ describe("InMemoryCollaboration", () => {
 
 			const doc2 = extractDocumentFromYDoc(provider2.ydoc);
 			expect(doc2.objects["path-1"]).toBeUndefined();
-			expect(doc2.layers[0].elementIds).toHaveLength(0);
+			expect(expectLayer(layerNodeAt(doc2, 0)).elementIds).toHaveLength(0);
 		});
 
 		it("should propagate addLayer from one peer to another", () => {
@@ -151,6 +153,7 @@ describe("InMemoryCollaboration", () => {
 
 			provider1.addLayer(testLayer);
 			provider1.addLayer({
+				type: "layer",
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -160,9 +163,9 @@ describe("InMemoryCollaboration", () => {
 			});
 
 			const doc2 = extractDocumentFromYDoc(provider2.ydoc);
-			expect(doc2.layers).toHaveLength(2);
-			expect(doc2.layers[1].id).toBe("layer-2");
-			expect(doc2.layers[1].opacity).toBe(0.5);
+			expect(Object.keys(doc2.layerNodes)).toHaveLength(2);
+			expect(layerNodeAt(doc2, 1).id).toBe("layer-2");
+			expect(expectLayer(layerNodeAt(doc2, 1)).opacity).toBe(0.5);
 		});
 
 		it("should handle concurrent edits to different elements", () => {
@@ -361,7 +364,7 @@ describe("InMemoryCollaboration", () => {
 			provider1.updateElement("layer-1", "path-1", { opacity: 0.8 });
 
 			const doc2 = extractDocumentFromYDoc(provider2.ydoc);
-			expect(doc2.layers).toHaveLength(1);
+			expect(Object.keys(doc2.layerNodes)).toHaveLength(1);
 			expect(doc2.objects["path-1"]).toBeDefined();
 			expect(doc2.objects["path-1"].opacity).toBe(0.8);
 		});
@@ -374,6 +377,7 @@ describe("InMemoryCollaboration", () => {
 			// Peer 1 builds up document state
 			provider1.addLayer(testLayer);
 			provider1.addLayer({
+				type: "layer",
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -393,7 +397,7 @@ describe("InMemoryCollaboration", () => {
 			collab2 = peer2.collab;
 
 			const doc2 = extractDocumentFromYDoc(provider2.ydoc);
-			expect(doc2.layers).toHaveLength(2);
+			expect(Object.keys(doc2.layerNodes)).toHaveLength(2);
 			expect(doc2.objects["path-1"]).toBeDefined();
 			expect(doc2.objects["path-2"]).toBeDefined();
 
@@ -418,7 +422,7 @@ describe("InMemoryCollaboration", () => {
 			provider2.addElement("layer-1", testPath);
 
 			const doc3 = extractDocumentFromYDoc(peer3.provider.ydoc);
-			expect(doc3.layers).toHaveLength(1);
+			expect(Object.keys(doc3.layerNodes)).toHaveLength(1);
 			expect(doc3.objects["path-1"]).toBeDefined();
 
 			peer3.collab.destroy();
@@ -437,6 +441,7 @@ describe("InMemoryCollaboration", () => {
 			// Step 1: Peer1 creates two layers
 			p1.addLayer(testLayer);
 			p1.addLayer({
+				type: "layer",
 				id: "layer-2",
 				name: "Layer 2",
 				visible: true,
@@ -595,7 +600,7 @@ describe("InMemoryCollaboration", () => {
 
 			for (const doc of docs) {
 				// 2 layers
-				expect(doc.layers).toHaveLength(2);
+				expect(Object.keys(doc.layerNodes)).toHaveLength(2);
 
 				// stroke-1: updated by peer2
 				expect(doc.objects["stroke-1"]).toBeDefined();

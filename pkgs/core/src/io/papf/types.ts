@@ -14,7 +14,8 @@ import type {
 	ColorProfileSettings,
 	DefEntry,
 	HdrSettings,
-	Layer,
+	LayerNode,
+	LayerTreeNode,
 	Scene3DDef,
 	Viewport,
 } from "../../schema";
@@ -162,7 +163,12 @@ export type MetaPayload = {
 		 */
 		schemaVersion?: number;
 		objects: Record<string, AnyArtObject>;
-		layers: Layer[];
+		/** Absent in a file written before layerNodes; such a file holds `layers`. */
+		layerNodes?: Record<string, LayerNode> | LayerNode[];
+		/** Absent in a file written before layerTree; the migrations build it. */
+		layerTree?: LayerTreeNode[];
+		/** The layers in draw order, as a file written before layerNodes holds them. */
+		layers?: LayerNode[];
 		viewport: Viewport;
 		artboards: Artboard[];
 		brushPresets: BrushPreset[];

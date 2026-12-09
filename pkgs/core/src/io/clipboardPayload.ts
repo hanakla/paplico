@@ -64,7 +64,8 @@ export function decodeElementsPayload(
 	const doc: Document = {
 		id: "",
 		objects: Object.fromEntries(payload.objects.map((obj) => [obj.id, obj])),
-		layers: [],
+		layerNodes: {},
+		layerTree: [],
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [],

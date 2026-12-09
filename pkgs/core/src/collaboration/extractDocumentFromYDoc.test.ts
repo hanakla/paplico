@@ -10,6 +10,7 @@ import type {
 	TextElement,
 } from "../schema";
 import { TRANSIENT_LAYER_KIND } from "../schema";
+import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
 import {
 	extractDocumentFromYDoc,
 	yMapToObject,
@@ -75,14 +76,14 @@ describe("extractDocumentFromYDoc", () => {
 
 			const doc = extractDocumentFromYDoc(ydoc);
 
-			expect(doc.layers).toHaveLength(1);
-			expect(doc.layers[0].id).toBe("server-layer-1");
-			expect(doc.layers[0].name).toBe("Layer 1");
-			expect(doc.layers[0].visible).toBe(true);
-			expect(doc.layers[0].locked).toBe(false);
-			expect(doc.layers[0].opacity).toBe(1);
-			expect(doc.layers[0].blendMode).toBe("normal");
-			expect(doc.layers[0].elementIds).toEqual([]);
+			expect(Object.keys(doc.layerNodes)).toHaveLength(1);
+			expect(layerNodeAt(doc, 0).id).toBe("server-layer-1");
+			expect(layerNodeAt(doc, 0).name).toBe("Layer 1");
+			expect(layerNodeAt(doc, 0).visible).toBe(true);
+			expect(layerNodeAt(doc, 0).locked).toBe(false);
+			expect(expectLayer(layerNodeAt(doc, 0)).opacity).toBe(1);
+			expect(expectLayer(layerNodeAt(doc, 0)).blendMode).toBe("normal");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toEqual([]);
 
 			ydoc.destroy();
 		});
@@ -130,7 +131,7 @@ describe("extractDocumentFromYDoc", () => {
 			const doc = extractDocumentFromYDoc(provider.ydoc);
 
 			// elementIds にパスIDが含まれること
-			expect(doc.layers[0].elementIds).toContain("path-1");
+			expect(expectLayer(layerNodeAt(doc, 0)).elementIds).toContain("path-1");
 			expect(doc.objects["path-1"]).toBeDefined();
 			expect(doc.objects["path-1"].id).toBe("path-1");
 			expect(doc.objects["path-1"].transform).toEqual({
@@ -796,8 +797,9 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		expect(doc.id).toBe("doc-full");
 
 		// Layers
-		expect(doc.layers).toHaveLength(2);
-		expect(doc.layers[0]).toMatchObject({
+		expect(Object.keys(doc.layerNodes)).toHaveLength(2);
+		expect(layerNodeAt(doc, 0)).toMatchObject({
+			type: "layer",
 			id: "layer-1",
 			name: "Background",
 			visible: true,
@@ -806,7 +808,8 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 			blendMode: "normal",
 			elementIds: ["path-1", "img-1"],
 		});
-		expect(doc.layers[1]).toMatchObject({
+		expect(layerNodeAt(doc, 1)).toMatchObject({
+			type: "layer",
 			id: "layer-2",
 			name: "Foreground",
 			visible: false,
@@ -869,7 +872,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		const doc = extractDocumentFromYDoc(ydoc);
 
 		expect(doc.id).toBe("");
-		expect(doc.layers).toEqual([]);
+		expect(doc.layerNodes).toEqual({});
 		expect(doc.objects).toEqual({});
 		expect(doc.artboards).toEqual([]);
 		expect(doc.files).toEqual([]);
@@ -1129,6 +1132,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		});
 
 		provider.addLayer({
+			type: "layer",
 			id: "transient-1",
 			name: "pattern-edit-working",
 			visible: true,
@@ -1140,9 +1144,11 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		});
 
 		const doc = extractDocumentFromYDoc(provider.ydoc);
-		const layer = doc.layers.find((l) => l.id === "transient-1");
-		expect(layer?.transientKind).toBe(TRANSIENT_LAYER_KIND.PATTERN_EDIT);
-		expect(layer?.ownerClientId).toBe("client-123");
+		const layer = doc.layerNodes["transient-1"];
+		expect(expectLayer(layer).transientKind).toBe(
+			TRANSIENT_LAYER_KIND.PATTERN_EDIT,
+		);
+		expect(expectLayer(layer).ownerClientId).toBe("client-123");
 
 		provider.destroy();
 	});
@@ -1161,6 +1167,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		});
 
 		provider.addLayer({
+			type: "layer",
 			id: "transient-1",
 			name: "working",
 			visible: true,
@@ -1175,7 +1182,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		// it was lending the tools onto the canvas as ordinary objects. Every
 		// kind is covered, so adding one cannot reintroduce that.
 		const doc = extractDocumentFromYDoc(provider.ydoc);
-		expect(doc.layers.find((l) => l.id === "transient-1")?.transientKind).toBe(
+		expect(expectLayer(doc.layerNodes["transient-1"])?.transientKind).toBe(
 			kind,
 		);
 

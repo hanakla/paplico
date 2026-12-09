@@ -21,6 +21,7 @@ import {
 	type TextElement,
 	type TextStyle,
 } from "./schema";
+import { expectLayer, layerNodeAt } from "./testUtils/mockElements";
 import { rectPath } from "./testUtils/svgFixtures";
 import { calculateLocalElementBounds } from "./utils/geometry/elementBounds";
 import { applyTransformToPoint } from "./utils/geometry/space/coordinates";
@@ -425,6 +426,7 @@ function createFixture() {
 		isReadonly: () => false,
 	});
 	const layer: Layer = {
+		type: "layer",
 		id: "layer",
 		name: "layer",
 		visible: true,
@@ -452,7 +454,8 @@ function createFixture() {
 			store.selectedElementIds = ids;
 			store.keyObjectId = keyObjectId;
 		},
-		layerIds: (): string[] => store.document.layers[0].elementIds,
+		layerIds: (): string[] =>
+			expectLayer(layerNodeAt(store.document, 0)).elementIds,
 		mesh(id: string): MeshArtObject {
 			const el = objects()[id];
 			if (!el || !isMesh(el)) throw new Error(`mesh ${id} not found`);

@@ -7,6 +7,7 @@ import {
 	createStrokeBrushSettings,
 } from "../../document/factory";
 import type { Document, Path, StrokeColor } from "../../schema";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -183,7 +184,7 @@ function strokeDoc({
 	const layer = createDefaultLayer("stroke-opacity-layer", "Strokes");
 	layer.elementIds.push(path.id);
 	doc.objects[path.id] = path;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(
 		createArtboard("stroke-opacity-ab", "Main", 0, 0, 800, 600),
 	);

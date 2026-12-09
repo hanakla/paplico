@@ -12,6 +12,7 @@ import {
 	type Path,
 	type PathSegment,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import { getTestDevice } from "../../../testUtils/shaderTestHarness";
 import {
 	captureTexturePixels,
@@ -364,7 +365,7 @@ function createLargeBlurDocument(edgeMode: "clamp" | "wrap"): Document {
 	const rect = largeBlurredRect([unchangingTurbulence(edgeMode)]);
 	document.objects[rect.id] = rect;
 	layer.elementIds.push(rect.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 
@@ -386,7 +387,7 @@ function createBlurredChildGroupDocument(edgeMode: "clamp" | "wrap"): Document {
 	document.objects[rect.id] = rect;
 	document.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

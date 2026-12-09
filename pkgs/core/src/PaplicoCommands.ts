@@ -33,6 +33,16 @@ import {
 	createRepeatObject,
 	createScene3DElement,
 } from "./document/factory";
+import {
+	collectLayerDescendantIds,
+	collectLayersInDrawOrder,
+	findLayer,
+	isLayerNodeLocked,
+	type LayerNodePlacement,
+	type LayerNodesView,
+	listLayers,
+	moveLayerTreeNode,
+} from "./document/layerTree";
 import type { SpatialIndex } from "./document/SpatialIndex";
 import { isLengthUnit, type LengthUnit } from "./document/units";
 import { Clipboard } from "./infra/Clipboard";
@@ -97,6 +107,7 @@ import {
 	isFreeGradient,
 	isGroup,
 	isIdentityTransform,
+	isLayer,
 	isLinearGradient,
 	isMesh,
 	isMeshGradient,
@@ -105,6 +116,7 @@ import {
 	isRepeat,
 	isScene3D,
 	type Layer,
+	type LayerNode,
 	type MeshArtObject,
 	type MeshGradientVertex,
 	type ObjectMask,
@@ -329,7 +341,7 @@ export class PaplicoCommands {
 		const layerId = this.ctx.store.currentLayerId;
 		if (!layerId) return null;
 
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.ctx.store.document.layerNodes, layerId);
 		if (!layer) return null;
 
 		return this.ctx.store.document.objects[selectedId] ?? null;
@@ -353,8 +365,7 @@ export class PaplicoCommands {
 	private isLayerLocked(layerId?: string): boolean {
 		const lid = layerId ?? this.ctx.store.currentLayerId;
 		if (!lid) return false;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === lid);
-		return layer?.locked === true;
+		return isLayerNodeLocked(this.ctx.store.document, lid);
 	}
 
 	/** Returns true if the current editing context (layer + scope stack) is locked. */
@@ -566,7 +577,7 @@ export class PaplicoCommands {
 
 		// Find elements in layer.elementIds (top-level)
 		const byLayer: Record<string, string[]> = {};
-		for (const layer of this.ctx.store.document.layers) {
+		for (const layer of listLayers(this.ctx.store.document.layerNodes)) {
 			const matched = layer.elementIds.filter((id) => deleteSet.has(id));
 			if (matched.length > 0) byLayer[layer.id] = matched;
 		}
@@ -875,49 +886,59 @@ export class PaplicoCommands {
 
 	// --- Layer Operations ---
 
-	public addLayer(layer: Layer): void {
+	/** Add a layer or a folder at `placement`, or at the top of the top level. A new layer becomes the current one. */
+	public addLayer(layer: LayerNode, placement?: LayerNodePlacement): void {
 		if (this.cannotMutate()) return;
-		this.ctx.yjsProvider.addLayer(layer);
-		this.ctx.store.currentLayerId = layer.id;
+		this.ctx.yjsProvider.addLayer(layer, placement);
+		if (isLayer(layer)) this.ctx.store.currentLayerId = layer.id;
 	}
 
+	/** Delete a layer, or a folder together with everything inside it. */
 	public deleteLayer(layerId: string): void {
 		if (this.cannotMutate()) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const { layerNodes, layerTree } = this.ctx.store.document;
+		const removedIds = new Set([
+			layerId,
+			...collectLayerDescendantIds(layerTree, layerId),
+		]);
+		const removedLayers = listLayers(layerNodes).filter((l) =>
+			removedIds.has(l.id),
+		);
 		this.ctx.yjsProvider.transact(() => {
-			this.ctx.yjsProvider.deleteElements({
-				[layerId]: [...this.withOwnedElements(layer?.elementIds ?? [])],
-			});
-			this.ctx.yjsProvider.deleteLayer(layerId);
+			this.ctx.yjsProvider.deleteElements(
+				Object.fromEntries(
+					removedLayers.map((l) => [
+						l.id,
+						[...this.withOwnedElements(l.elementIds)],
+					]),
+				),
+			);
+			for (const id of removedIds) this.ctx.yjsProvider.deleteLayer(id);
 		});
 
-		if (this.ctx.store.currentLayerId === layerId) {
-			if (this.ctx.store.document.layers.length > 0) {
-				this.ctx.store.currentLayerId = this.ctx.store.document.layers[0].id;
-			} else {
-				this.ctx.store.currentLayerId = null;
-			}
+		const currentLayerId = this.ctx.store.currentLayerId;
+		if (currentLayerId != null && removedIds.has(currentLayerId)) {
+			this.ctx.store.currentLayerId =
+				collectLayersInDrawOrder(this.ctx.store.document).at(0)?.id ?? null;
 		}
 	}
 
-	public reorderLayers(oldIndex: number, newIndex: number): void {
+	/**
+	 * Move a layer, or a folder with everything inside it, to `placement`.
+	 * A move that would put a folder inside itself does nothing.
+	 */
+	public moveLayerNode(nodeId: string, placement: LayerNodePlacement): void {
 		if (this.cannotMutate()) return;
-		const layerCount = this.ctx.store.document.layers.length;
 		if (
-			oldIndex < 0 ||
-			newIndex < 0 ||
-			oldIndex >= layerCount ||
-			newIndex >= layerCount ||
-			oldIndex === newIndex
-		) {
+			!moveLayerTreeNode(this.ctx.store.document.layerTree, nodeId, placement)
+		)
 			return;
-		}
-		this.ctx.yjsProvider.reorderLayers(oldIndex, newIndex);
+		this.ctx.yjsProvider.moveLayerNode(nodeId, placement);
 	}
 
 	public toggleLayerVisibility(layerId: string): void {
 		if (this.cannotMutate()) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = this.ctx.store.document.layerNodes[layerId];
 		if (!layer) return;
 
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, {
@@ -927,7 +948,7 @@ export class PaplicoCommands {
 
 	public toggleLayerLock(layerId: string): void {
 		if (this.cannotMutate()) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = this.ctx.store.document.layerNodes[layerId];
 		if (!layer) return;
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, {
 			locked: !layer.locked,
@@ -936,7 +957,7 @@ export class PaplicoCommands {
 
 	public renameLayer(layerId: string, name: string): void {
 		if (this.cannotMutate()) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = this.ctx.store.document.layerNodes[layerId];
 		if (!layer) return;
 
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, { name });
@@ -944,9 +965,7 @@ export class PaplicoCommands {
 
 	public updateLayer(layerId: string, updates: Partial<Layer>): void {
 		if (this.cannotMutate()) return;
-		const layer = this.ctx.store.document.layers.find(
-			(item) => item.id === layerId,
-		);
+		const layer = findLayer(this.ctx.store.document.layerNodes, layerId);
 		if (!layer) return;
 
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, updates);
@@ -954,7 +973,7 @@ export class PaplicoCommands {
 
 	public updateLayerBlendMode(layerId: string, blendMode: BlendMode): void {
 		if (this.cannotMutate() || this.isLayerLocked(layerId)) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.ctx.store.document.layerNodes, layerId);
 		if (!layer) return;
 
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, {
@@ -964,7 +983,7 @@ export class PaplicoCommands {
 
 	public updateLayerOpacity(layerId: string, opacity: number): void {
 		if (this.cannotMutate() || this.isLayerLocked(layerId)) return;
-		const layer = this.ctx.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.ctx.store.document.layerNodes, layerId);
 		if (!layer) return;
 
 		this.ctx.yjsProvider.updateLayerAttributes(layerId, {
@@ -998,7 +1017,7 @@ export class PaplicoCommands {
 		if (elementIndex < 0 || targetIndex < 0) return;
 		if (targetIndex >= siblingIds.length) return;
 
-		if (document.layers.some((l) => l.id === containerId)) {
+		if (document.layerNodes[containerId]) {
 			this.reorderElements(containerId, elementIndex, targetIndex);
 			return;
 		}
@@ -1135,8 +1154,9 @@ export class PaplicoCommands {
 		targetIndex?: number,
 	): void {
 		if (this.cannotMutate()) return;
-		const sourceLayer = this.ctx.store.document.layers.find(
-			(l) => l.id === sourceLayerId,
+		const sourceLayer = findLayer(
+			this.ctx.store.document.layerNodes,
+			sourceLayerId,
 		);
 		if (!sourceLayer) return;
 		if (elementIndex < 0 || elementIndex >= sourceLayer.elementIds.length)
@@ -1210,12 +1230,13 @@ export class PaplicoCommands {
 			elementIndex: number;
 		}> = [];
 
+		const layersInDrawOrder = collectLayersInDrawOrder(this.ctx.store.document);
 		for (
 			let layerIndex = 0;
-			layerIndex < this.ctx.store.document.layers.length;
+			layerIndex < layersInDrawOrder.length;
 			layerIndex++
 		) {
-			const layer = this.ctx.store.document.layers[layerIndex];
+			const layer = layersInDrawOrder[layerIndex];
 			for (
 				let elementIndex = 0;
 				elementIndex < layer.elementIds.length;
@@ -2317,7 +2338,7 @@ export class PaplicoCommands {
 		// they were masking, keeping their own order among themselves.
 		const siblingIds = containerChildIds(document, containerId);
 		const insertAt = siblingIds.indexOf(elementId) + 1;
-		const layer = document.layers.find((l) => l.id === containerId);
+		const layer = findLayer(document.layerNodes, containerId);
 		const origin = this.getMutationOrigin();
 
 		this.transact(() => {
@@ -3797,10 +3818,12 @@ export class PaplicoCommands {
 			),
 		);
 		// Each layer's own order, so the copies stack like their sources.
-		const idsByLayer = this.ctx.store.document.layers.map((layer) => ({
-			layerId: layer.id,
-			elementIds: layer.elementIds.filter((id) => ridingIds.has(id)),
-		}));
+		const idsByLayer = listLayers(this.ctx.store.document.layerNodes).map(
+			(layer) => ({
+				layerId: layer.id,
+				elementIds: layer.elementIds.filter((id) => ridingIds.has(id)),
+			}),
+		);
 
 		this.ctx.yjsProvider.transact(() => {
 			this.ctx.yjsProvider.addArtboard(copy);
@@ -5858,7 +5881,10 @@ function roundNumericFields<T extends Record<string, unknown>>(obj: T): T {
 }
 
 function resolveBlendSourceContainer(
-	document: { layers: readonly Layer[]; objects: Record<string, AnyArtObject> },
+	document: {
+		layerNodes: LayerNodesView;
+		objects: Record<string, AnyArtObject>;
+	},
 	sourceIds: readonly string[],
 ): { ok: true; parentId: string } | { ok: false; reason: "different-parent" } {
 	let parentId: string | null = null;
@@ -5880,11 +5906,14 @@ function resolveBlendSourceContainer(
  * of `parentId`, so each is found in the container's id list.
  */
 function orderSourcesByContainer<T extends { id: string }>(
-	document: { layers: readonly Layer[]; objects: Record<string, AnyArtObject> },
+	document: {
+		layerNodes: LayerNodesView;
+		objects: Record<string, AnyArtObject>;
+	},
 	parentId: string,
 	sources: readonly T[],
 ): T[] {
-	const layer = document.layers.find((l) => l.id === parentId);
+	const layer = findLayer(document.layerNodes, parentId);
 	const orderedIds =
 		layer?.elementIds ?? getContainerChildIds(document.objects[parentId]) ?? [];
 	const rank = new Map(orderedIds.map((id, i) => [id, i]));
@@ -5899,10 +5928,15 @@ function orderSourcesByContainer<T extends { id: string }>(
  * the element is not a direct child of any layer or group.
  */
 function findDirectContainerId(
-	document: { layers: readonly Layer[]; objects: Record<string, AnyArtObject> },
+	document: {
+		layerNodes: LayerNodesView;
+		objects: Record<string, AnyArtObject>;
+	},
 	id: string,
 ): string | null {
-	const layer = document.layers.find((l) => l.elementIds.includes(id));
+	const layer = listLayers(document.layerNodes).find((l) =>
+		l.elementIds.includes(id),
+	);
 	if (layer) return layer.id;
 	for (const obj of Object.values(document.objects)) {
 		if (isGroup(obj) && obj.childIds.includes(id)) return obj.id;
@@ -6040,10 +6074,13 @@ function quadArea(quad: [Vec2, Vec2, Vec2, Vec2]): number {
  * a layer or a group. Index 0 renders first, so later entries sit on top.
  */
 function containerChildIds(
-	document: { layers: readonly Layer[]; objects: Record<string, AnyArtObject> },
+	document: {
+		layerNodes: LayerNodesView;
+		objects: Record<string, AnyArtObject>;
+	},
 	containerId: string,
 ): readonly string[] {
-	const layer = document.layers.find((l) => l.id === containerId);
+	const layer = findLayer(document.layerNodes, containerId);
 	if (layer) return layer.elementIds;
 	const container = document.objects[containerId];
 	return container && isGroup(container) ? container.childIds : [];

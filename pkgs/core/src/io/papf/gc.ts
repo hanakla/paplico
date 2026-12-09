@@ -15,6 +15,7 @@
  * Never reads or writes `doc.timelapse` — timelapse entries are raw Yjs CRDT
  * updates that don't reference `doc.objects`, so they pass through untouched.
  */
+import { listLayers } from "../../document/layerTree";
 import {
 	type AnyArtObject,
 	BUILTIN_TEXTURE_FILE_UIDS,
@@ -73,7 +74,7 @@ export function findUnusedFileUids(doc: Document): string[] {
  */
 function collectReachableObjectIds(doc: Document): Set<string> {
 	const roots: string[] = [
-		...doc.layers.flatMap((l) => l.elementIds),
+		...listLayers(doc.layerNodes).flatMap((l) => l.elementIds),
 		...Object.values(doc.defs ?? {}).flatMap((d) => d.rootElementIds),
 	];
 

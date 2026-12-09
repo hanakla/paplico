@@ -12,6 +12,7 @@ import {
 	type Path,
 	type PathSegment,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -157,7 +158,7 @@ function createPaperDoc(
 
 	doc.objects[rect.id] = rect;
 	layer.elementIds.push(rect.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-paper", "Paper", 0, 0, 400, 220));
 	return doc;
 }

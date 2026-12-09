@@ -6,6 +6,7 @@ import {
 	createDefaultTransform,
 } from "../../document/factory";
 import type { BrushSettings, Document, Path } from "../../schema";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -157,7 +158,7 @@ function strokeDoc(brushSettings: BrushSettings): Document {
 	const layer = createDefaultLayer("bristle-streaks-layer", "Strokes");
 	layer.elementIds.push(path.id);
 	doc.objects[path.id] = path;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(
 		createArtboard("bristle-streaks-ab", "Main", 0, 0, 800, 600),
 	);

@@ -12,6 +12,7 @@ import {
 	type Path,
 	type PathSegment,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -179,7 +180,7 @@ function createOutlineDoc() {
 		doc.objects[el.id] = el;
 		layer.elementIds.push(el.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-outline", "Outline", 0, 0, 400, 220));
 	return doc;
 }
@@ -225,7 +226,7 @@ function createHuskyDoc() {
 		doc.objects[el.id] = el;
 		layer.elementIds.push(el.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-husky", "Husky", 0, 0, 400, 220));
 	return doc;
 }
@@ -289,7 +290,7 @@ function createVhsDoc() {
 		doc.objects[el.id] = el;
 		layer.elementIds.push(el.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-vhs", "VHS", 0, 0, 400, 220));
 	return doc;
 }

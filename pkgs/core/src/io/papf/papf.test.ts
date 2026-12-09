@@ -1,5 +1,6 @@
 import { proxy, snapshot } from "valtio";
 import { describe, expect, it, vi } from "vitest";
+import { createDefaultLayer } from "../../document/factory";
 import {
 	isPaplicoError,
 	type PaplicoError,
@@ -14,6 +15,7 @@ import {
 	TRANSIENT_LAYER_KIND,
 	type Viewport,
 } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { expandTimelapseEntries } from "../../testUtils/timelapse";
 import type { TimelapseData } from "../../timelapse/types";
 import { LATEST_SCHEMA_VERSION } from "../migrations";
@@ -31,7 +33,7 @@ function makeMinimalDoc(overrides: Partial<Document> = {}): Document {
 	return {
 		id: "test-doc-id",
 		objects: {},
-		layers: [],
+		...flatLayerList([]),
 		viewport: defaultViewport,
 		files: [],
 		artboards: [],
@@ -97,7 +99,7 @@ describe("PAPF format", () => {
 			const restored = await papf.toDocument();
 
 			expect(restored.id).toBe("test-doc-id");
-			expect(restored.layers).toEqual([]);
+			expect(restored.layerNodes).toEqual({});
 			expect(restored.files).toEqual([]);
 			expect(restored.timelapse).toBeUndefined();
 		});
@@ -134,6 +136,23 @@ describe("PAPF format", () => {
 			expect((await openPapf(copy)).meta.document.schemaVersion).toBe(
 				storedVersion,
 			);
+		});
+
+		it("should build the layer tree of a document copied without migration from before the tree", async () => {
+			const layer = createDefaultLayer("layer-1", "Layer 1");
+			const stored = await serializeDocument({
+				...makeMinimalDoc({ schemaVersion: 20261125 }),
+				layerNodes: [layer],
+				layerTree: undefined,
+			} as unknown as Document);
+
+			const copy = await serializeDocument(
+				await (await openPapf(stored)).readUnmigratedDocument(),
+			);
+			const restored = await (await openPapf(copy)).toDocument();
+
+			expect(restored.layerNodes).toEqual({ "layer-1": layer });
+			expect(restored.layerTree).toEqual([{ id: "layer-1" }]);
 		});
 
 		it("should keep the app data a document was written with", async () => {
@@ -742,8 +761,9 @@ describe("PAPF format", () => {
 
 		it("excludes transient layers (transientKind set) from the persisted output", async () => {
 			const doc = makeMinimalDoc({
-				layers: [
+				...flatLayerList([
 					{
+						type: "layer",
 						id: "layer-real",
 						name: "Real",
 						visible: true,
@@ -752,6 +772,7 @@ describe("PAPF format", () => {
 						elementIds: [],
 					},
 					{
+						type: "layer",
 						id: "layer-transient",
 						name: "Pattern Edit",
 						visible: true,
@@ -761,13 +782,12 @@ describe("PAPF format", () => {
 						transientKind: TRANSIENT_LAYER_KIND.PATTERN_EDIT,
 						ownerClientId: "peer-9",
 					},
-				],
+				]),
 			});
 
 			const blob = await serializeDocument(doc);
 			const restored = await (await openPapf(blob)).toDocument();
-			expect(restored.layers).toHaveLength(1);
-			expect(restored.layers[0]!.id).toBe("layer-real");
+			expect(Object.keys(restored.layerNodes)).toEqual(["layer-real"]);
 		});
 	});
 
@@ -797,8 +817,9 @@ describe("PAPF format", () => {
 						transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
 					},
 				},
-				layers: [
+				...flatLayerList([
 					{
+						type: "layer",
 						id: "layer-1",
 						name: "Layer 1",
 						visible: true,
@@ -808,7 +829,7 @@ describe("PAPF format", () => {
 						// reachable only through owner.mask.
 						elementIds: ["owner"],
 					},
-				],
+				]),
 			});
 
 			const blob = await serializeDocument(doc);

@@ -2,6 +2,7 @@ import {
 	createDefaultDocument,
 	createIdentityTransform,
 } from "../document/factory";
+import { listLayers } from "../document/layerTree";
 import type {
 	BrushSettings,
 	Color,
@@ -54,7 +55,8 @@ export function createBrushStrokePreviewScene(
 		options.strokeColor ?? DEFAULT_STROKE_COLOR,
 	);
 	const document = createDefaultDocument(PREVIEW_DOCUMENT_ID);
-	document.layers[0].elementIds = [path.id];
+	const [layer] = listLayers(document.layerNodes);
+	layer.elementIds = [path.id];
 	document.objects[path.id] = path;
 
 	if (options.textureFile) {

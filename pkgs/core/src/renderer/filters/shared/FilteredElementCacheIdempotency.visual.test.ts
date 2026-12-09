@@ -14,6 +14,11 @@ import type {
 	Viewport,
 } from "../../../schema";
 import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+} from "../../../testUtils/mockElements";
+import {
 	captureTexturePixels,
 	createTestRenderer,
 } from "../../../testUtils/visualRegression";
@@ -248,7 +253,7 @@ function createGroupedBlurDocument(groupOffsetX: number): Document {
 		childIds: [BLURRED_ID],
 	};
 	document.objects[group.id] = group;
-	document.layers[0].elementIds = [group.id];
+	expectLayer(layerNodeAt(document, 0)).elementIds = [group.id];
 	return document;
 }
 
@@ -277,7 +282,7 @@ function createBlurDocument(): Document {
 
 	document.objects[blurred.id] = blurred;
 	layer.elementIds.push(blurred.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

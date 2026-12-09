@@ -5,6 +5,7 @@ import {
 	createDefaultTransform,
 } from "../document/factory";
 import type { Document } from "../schema";
+import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
 import { createTestRenderer } from "../testUtils/visualRegression";
 import { CanvasTarget } from "./CanvasTarget";
 import type { RenderOrchestrator } from "./RenderOrchestrator";
@@ -141,7 +142,7 @@ function createImageDocument(
 		transform: createDefaultTransform(),
 		filters: [],
 	};
-	doc.layers[0].elementIds = ["picture"];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = ["picture"];
 	doc.artboards = [
 		{ id: "artboard", name: "Artboard", x: 0, y: 0, width: 100, height: 100 },
 	];

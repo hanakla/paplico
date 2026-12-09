@@ -10,6 +10,7 @@ import type {
 	Path,
 	StrokeAppearance,
 } from "../schema";
+import { flatLayerList } from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -77,6 +78,7 @@ const testPath: Path = {
 };
 
 const testLayer: Layer = {
+	type: "layer",
 	id: "l1",
 	name: "Layer 1",
 	visible: true,
@@ -278,7 +280,7 @@ describe("EraserTool", () => {
 			};
 			const pierceCtx = createMockToolContext({
 				getCurrentLayer: vi.fn(() => testLayer),
-				getLayers: vi.fn(() => [testLayer, secondLayer]),
+				getLayerList: vi.fn(() => flatLayerList([testLayer, secondLayer])),
 				getObjects: vi.fn(() => ({
 					"path-1": testPath,
 					"path-2": secondPath,
@@ -830,6 +832,7 @@ describe("EraserTool", () => {
 		};
 
 		const translatedLayer: Layer = {
+			type: "layer",
 			id: "l1",
 			name: "Layer 1",
 			visible: true,

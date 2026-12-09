@@ -11,6 +11,7 @@ import type {
 	Group,
 	Path,
 } from "../../../schema";
+import { addLayerOnTop, flatLayerList } from "../../../testUtils/mockElements";
 import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,
@@ -95,7 +96,7 @@ function createDoc(scene: Scene | null, inGroup: boolean): Document {
 	const background = filledPath("bg-1", -400, -300, 400, 300, 1);
 	doc.objects[background.id] = background;
 	groundLayer.elementIds.push(background.id);
-	doc.layers = [groundLayer];
+	Object.assign(doc, flatLayerList([groundLayer]));
 	if (scene === null) return doc;
 
 	const glass = glassPath();
@@ -116,7 +117,7 @@ function createDoc(scene: Scene | null, inGroup: boolean): Document {
 	const glassLayer = createDefaultLayer("layer-2", "Glass");
 	glassLayer.visible = scene !== "hiddenLayer";
 	glassLayer.elementIds.push(top.id);
-	doc.layers.push(glassLayer);
+	addLayerOnTop(doc, glassLayer);
 	return doc;
 }
 

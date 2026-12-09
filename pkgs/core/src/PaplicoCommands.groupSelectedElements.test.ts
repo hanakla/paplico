@@ -5,6 +5,7 @@ import type { SpatialIndex } from "./document/SpatialIndex";
 import { PaplicoCommands } from "./PaplicoCommands";
 import type { RendererState } from "./renderer/types";
 import type { AnyArtObject, Layer } from "./schema";
+import { flatLayerList } from "./testUtils/mockElements";
 
 function createPath(id: string): AnyArtObject {
 	return {
@@ -19,6 +20,7 @@ function createPath(id: string): AnyArtObject {
 
 function createLayer(id: string, elementIds: string[]): Layer {
 	return {
+		type: "layer",
 		id,
 		name: id,
 		visible: true,
@@ -47,10 +49,10 @@ describe("PaplicoCommands.groupSelectedElements", () => {
 			selectedElementIds: [],
 			editingScopeStack: [],
 			document: {
-				layers: [
+				...flatLayerList([
 					createLayer("layer-0", ["a0", "a1", "parent-group"]),
 					createLayer("layer-1", ["b0", "b1"]),
-				],
+				]),
 				objects: {
 					a0: createPath("a0"),
 					a1: createPath("a1"),

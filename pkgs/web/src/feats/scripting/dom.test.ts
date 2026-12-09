@@ -179,7 +179,8 @@ describe("PaplicoAutomationDom", () => {
 		if (!layer || !artboard) throw new Error("Expected the fixture entities");
 		layer.name = "Renamed Layer";
 		artboard.name = "Renamed Artboard";
-		document.layers = [];
+		document.layerNodes = {};
+		document.layerTree = [];
 		document.artboards = [];
 
 		expect(() => dom.commit()).not.toThrow();
@@ -214,8 +215,10 @@ function makeDom() {
 				closed: true,
 			},
 		},
-		layers: [
-			{
+		layerTree: [{ id: "layer-1" }],
+		layerNodes: {
+			"layer-1": {
+				type: "layer",
 				id: "layer-1",
 				name: "Layer",
 				visible: true,
@@ -224,7 +227,7 @@ function makeDom() {
 				blendMode: "normal",
 				elementIds: ["rect-1"],
 			},
-		],
+		},
 		artboards: [
 			{
 				id: "artboard-1",

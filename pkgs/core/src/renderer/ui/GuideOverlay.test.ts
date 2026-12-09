@@ -13,6 +13,7 @@ import type {
 	PathSegment,
 	TextElement,
 } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { closedRectSegments, lineSeg } from "../../testUtils/segmentFactory";
 import { createTestTextElement } from "../../testUtils/typographyFixtures";
 import { GuideOverlay } from "./GuideOverlay";
@@ -56,7 +57,7 @@ describe("GuideOverlay", () => {
 			path("guide", { isGuide: true, visible: false }),
 		]);
 		const hiddenLayer = documentWith([path("guide", { isGuide: true })]);
-		hiddenLayer.layers[0].visible = false;
+		layerNodeAt(hiddenLayer, 0).visible = false;
 
 		expect(overlay.build(hidden)).toBeNull();
 		expect(overlay.build(hiddenLayer)).toBeNull();
@@ -162,7 +163,7 @@ describe("GuideOverlay", () => {
 
 			const guide = path("guide", { isGuide: true });
 			doc.objects.guide = guide;
-			doc.layers[0].elementIds.push("guide");
+			expectLayer(layerNodeAt(doc, 0)).elementIds.push("guide");
 			overlay.trackObjectsDelta(delta({ added: [guide] }));
 
 			expect(primitivesOf(overlay.build(doc))).toHaveLength(1);
@@ -187,7 +188,7 @@ describe("GuideOverlay", () => {
 			overlay.trackDocument(doc);
 
 			delete doc.objects.first;
-			doc.layers[0].elementIds = ["second"];
+			expectLayer(layerNodeAt(doc, 0)).elementIds = ["second"];
 			overlay.trackObjectsDelta(delta({ deleted: ["first"] }));
 
 			expect(primitivesOf(overlay.build(doc))).toHaveLength(1);
@@ -223,7 +224,9 @@ function documentWith(
 ): Document {
 	const doc = createDefaultDocument("doc");
 	for (const element of [...top, ...nested]) doc.objects[element.id] = element;
-	doc.layers[0].elementIds = top.map((element) => element.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = top.map(
+		(element) => element.id,
+	);
 	return doc;
 }
 

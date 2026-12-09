@@ -6,6 +6,7 @@ import type {
 	Scene3DServiceApi,
 } from "../../../scene3d/types";
 import type { Document, Scene3DDef, Scene3DElement } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import type { AssetState } from "../CanvasLayerTypes";
 import {
 	clampScene3DRasterScale,
@@ -489,7 +490,7 @@ function makeDocument(element: Scene3DElement): Document {
 	return {
 		id: "doc-1",
 		objects: { [element.id]: element },
-		layers: [],
+		...flatLayerList([]),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 		files: [],
 		artboards: [],

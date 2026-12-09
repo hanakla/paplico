@@ -17,6 +17,7 @@ import type {
 	Viewport,
 } from "../../schema";
 import { loadPapfDocument } from "../../testUtils/loadTestDocument";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { createTestRenderer } from "../../testUtils/visualRegression";
 import type { RenderOrchestrator } from "../RenderOrchestrator";
 import type { ChangedElements } from "../types";
@@ -64,7 +65,7 @@ describe("render perf baseline", () => {
 			const doc = await loadPapfDocument(resolve(FIXTURES_DIR, docFile));
 			logRss(docFile);
 			console.log(
-				`[perf] ${docFile}: ${Object.keys(doc.objects).length} objects, ${doc.layers.length} layers, viewport zoom=${doc.viewport.zoom}`,
+				`[perf] ${docFile}: ${Object.keys(doc.objects).length} objects, ${Object.keys(doc.layerNodes).length} layers, viewport zoom=${doc.viewport.zoom}`,
 			);
 			const { renderer } = await createTestRenderer();
 			const base: Viewport = { ...doc.viewport, rotation: 0 };
@@ -608,7 +609,7 @@ function createBlurDocument(radius: number): Document {
 	};
 	document.objects[blurred.id] = blurred;
 	layer.elementIds.push(blurred.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

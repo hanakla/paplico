@@ -199,6 +199,7 @@ describe("text variation editing", () => {
 		const peer = new Y.Doc();
 		try {
 			provider.addLayer({
+				type: "layer",
 				id: "layer",
 				name: "Layer",
 				visible: true,

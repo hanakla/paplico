@@ -535,7 +535,24 @@ export function isTransientLayerKind(
 	);
 }
 
+/**
+ * An entry of `Document.layerNodes`: a layer or a folder. Where it sits, and
+ * the order layers are drawn in, is told by `Document.layerTree`.
+ */
+export type LayerNode = Layer | LayerFolder;
+
+/**
+ * An entry of `Document.layerTree`. It names a layer or a folder of
+ * `Document.layerNodes` by id. A folder's entry lists what the folder holds
+ * in `children`, bottom first; a layer's entry has none.
+ */
+export interface LayerTreeNode {
+	id: string;
+	children?: LayerTreeNode[];
+}
+
 export interface Layer {
+	type: "layer";
 	id: string;
 	name: string;
 	visible: boolean;
@@ -555,6 +572,19 @@ export interface Layer {
 	 * layers left behind by crashed peers). Undefined for normal layers.
 	 */
 	ownerClientId?: string;
+}
+
+/**
+ * A folder of layers. It holds no elements of its own: `Document.layerTree`
+ * lists the layers and folders inside it. Hiding or locking a folder hides or
+ * locks everything inside it.
+ */
+export interface LayerFolder {
+	type: "folder";
+	id: string;
+	name: string;
+	visible: boolean;
+	locked: boolean;
 }
 
 /**
@@ -605,7 +635,14 @@ export interface Document {
 	id: string;
 	/** Normalized store of all ArtObjects keyed by ID */
 	objects: Record<string, AnyArtObject>;
-	layers: Layer[];
+	/** Every layer and folder, keyed by id. */
+	layerNodes: Record<string, LayerNode>;
+	/**
+	 * The folder structure and the draw order: entries are drawn bottom first,
+	 * a folder's children in its place. Every entry of layerNodes appears here
+	 * exactly once (see resolveLayerTree).
+	 */
+	layerTree: LayerTreeNode[];
 	/** Main viewport state (saved from primary canvas) */
 	viewport: Viewport;
 	files: EmbeddedFile[];
@@ -2097,6 +2134,20 @@ export function getArtboardBounds(artboard: Artboard): BoundingBox {
 }
 
 // --- Type Guards ---
+
+/** Generic so a readonly snapshot of a layer node narrows the same way. */
+export function isLayer<T extends Pick<LayerNode, "type">>(
+	node: T,
+): node is T & { type: "layer" } {
+	return node.type === "layer";
+}
+
+/** Generic so a readonly snapshot of a layer node narrows the same way. */
+export function isLayerFolder<T extends Pick<LayerNode, "type">>(
+	node: T,
+): node is T & { type: "folder" } {
+	return node.type === "folder";
+}
 
 export function isPath(element: AnyArtObject): element is Path {
 	return element.type === "path";

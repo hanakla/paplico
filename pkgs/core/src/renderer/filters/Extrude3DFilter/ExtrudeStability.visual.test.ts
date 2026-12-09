@@ -13,6 +13,7 @@ import type {
 	RawRGBA,
 	Viewport,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -189,7 +190,7 @@ function createDocument(refraction: number | undefined, withShadow: boolean) {
 	const path = createPath(refraction, withShadow);
 	document.objects[path.id] = path;
 	layer.elementIds.push(path.id);
-	document.layers = [layer];
+	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
 

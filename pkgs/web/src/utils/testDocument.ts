@@ -145,7 +145,8 @@ export function createTestDocument(): Document {
 	// =========================================================================
 	// Assemble
 	// =========================================================================
-	doc.layers = [stressLayer];
+	doc.layerNodes = { [stressLayer.id]: stressLayer };
+	doc.layerTree = [{ id: stressLayer.id }];
 	return doc;
 }
 

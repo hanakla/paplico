@@ -44,8 +44,8 @@ describe("attachCollaboration", () => {
 				"fromRemote",
 			);
 
-			const layerIds = extractDocumentFromYDoc(local.ydoc).layers.map(
-				(layer) => layer.id,
+			const layerIds = Object.keys(
+				extractDocumentFromYDoc(local.ydoc).layerNodes,
 			);
 			expect(layerIds).toEqual(["shared-layer"]);
 		});
@@ -74,8 +74,8 @@ describe("attachCollaboration", () => {
 				"keepForRemote",
 			);
 
-			const layerIds = extractDocumentFromYDoc(local.ydoc).layers.map(
-				(layer) => layer.id,
+			const layerIds = Object.keys(
+				extractDocumentFromYDoc(local.ydoc).layerNodes,
 			);
 			expect(layerIds).toContain("local-layer");
 			expect(layerIds).toContain("shared-layer");
@@ -91,8 +91,8 @@ describe("attachCollaboration", () => {
 			);
 			collab.emit("synced", true);
 
-			const layerIds = extractDocumentFromYDoc(local.ydoc).layers.map(
-				(layer) => layer.id,
+			const layerIds = Object.keys(
+				extractDocumentFromYDoc(local.ydoc).layerNodes,
 			);
 			expect(layerIds).toEqual(["shared-layer"]);
 		});
@@ -182,7 +182,7 @@ describe("attachCollaboration", () => {
 				expect(prepareMigrationContext).toHaveBeenCalledTimes(1),
 			);
 			const [doc] = prepareMigrationContext.mock.calls[0];
-			expect(doc.layers.map((layer) => layer.id)).toEqual(["shared-layer"]);
+			expect(Object.keys(doc.layerNodes)).toEqual(["shared-layer"]);
 		});
 
 		it("should not report a connection dropped while the room was measured", async () => {
@@ -268,6 +268,7 @@ function addTurnedGroup(
 
 function createLayer(id: string) {
 	return {
+		type: "layer" as const,
 		id,
 		name: id,
 		visible: true,

@@ -1,8 +1,23 @@
 import type { DragEndEvent } from "@dnd-kit/core";
 import { createRendererState, type Paplico } from "@paplico/core";
-import { createDefaultLayer } from "@paplico/core/document";
-import type { AnyArtObject, CompoundPath, Group } from "@paplico/core/schema";
-import { act, fireEvent, render } from "@testing-library/react";
+import {
+	createDefaultLayer,
+	createDefaultLayerFolder,
+} from "@paplico/core/document";
+import type {
+	AnyArtObject,
+	CompoundPath,
+	Document,
+	Group,
+	LayerTreeNode,
+} from "@paplico/core/schema";
+import { expectLayer, layerNodeAt } from "@paplico/core/testUtils";
+import {
+	act,
+	fireEvent,
+	type RenderResult,
+	render,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaplicoProvider } from "@/contexts/PaplicoContext";
 import { setLayerPanelMode } from "@/hooks/useAppConfig";
@@ -29,26 +44,21 @@ function createDragEndEvent(opts: {
 	activeData?: Record<string, unknown>;
 	overId?: string;
 	overData?: Record<string, unknown>;
+	activeRect?: { top: number; height: number };
+	overRect?: { top: number; height: number };
 }): DragEndEvent {
 	return {
 		active: {
 			id: opts.activeId,
 			data: { current: opts.activeData },
-			rect: { current: { initial: null, translated: null } },
+			rect: { current: { initial: null, translated: opts.activeRect ?? null } },
 		},
 		over:
 			opts.overId != null
 				? {
 						id: opts.overId,
 						data: { current: opts.overData },
-						rect: {
-							width: 0,
-							height: 0,
-							top: 0,
-							left: 0,
-							bottom: 0,
-							right: 0,
-						},
+						rect: opts.overRect ?? null,
 						disabled: false,
 					}
 				: null,
@@ -59,10 +69,27 @@ function createDragEndEvent(opts: {
 }
 
 function createDocument(
-	layers: { id: string; elementIds: string[] }[],
+	layers: { id: string; elementIds: string[]; parentId?: string }[],
 	objects: Record<string, AnyArtObject> = {},
+	folders: { id: string; parentId?: string }[] = [],
 ) {
-	return { layers, objects };
+	const entries = [
+		...layers.map((layer) => ({ type: "layer" as const, ...layer })),
+		...folders.map((folder) => ({ type: "folder" as const, ...folder })),
+	];
+	const buildTree = (parentId: string | undefined): LayerTreeNode[] =>
+		entries
+			.filter((entry) => entry.parentId === parentId)
+			.map((entry) =>
+				entry.type === "folder"
+					? { id: entry.id, children: buildTree(entry.id) }
+					: { id: entry.id },
+			);
+	return {
+		layerNodes: Object.fromEntries(entries.map((entry) => [entry.id, entry])),
+		layerTree: buildTree(undefined),
+		objects,
+	};
 }
 
 function createPath(id: string): AnyArtObject {
@@ -135,7 +162,7 @@ describe("resolveDragEndAction", () => {
 	});
 
 	describe("layer reorder", () => {
-		it("returns reorderLayers when dragging a layer to a different layer position", () => {
+		it("places a layer dragged up the list over its target", () => {
 			const event = createDragEndEvent({
 				activeId: "drag-layer-1",
 				activeData: { type: "layer", layerId: "layer-1" },
@@ -147,15 +174,97 @@ describe("resolveDragEndAction", () => {
 				{ id: "layer-2", elementIds: [] },
 			]);
 
-			const result = resolveDragEndAction(event, doc);
-			expect(result).not.toBeNull();
-			expect(result!.type).toBe("reorderLayers");
-			const action = result as Extract<
-				DragEndAction,
-				{ type: "reorderLayers" }
-			>;
-			expect(action.oldIndex).toBe(0);
-			expect(action.newIndex).toBe(1);
+			expect(resolveDragEndAction(event, doc)).toEqual({
+				type: "moveLayerNode",
+				nodeId: "layer-1",
+				placement: { parentId: undefined, index: 1 },
+			});
+		});
+
+		it("puts a layer into the folder whose row it is dropped on the middle of", () => {
+			const event = createDragEndEvent({
+				activeId: "drag-layer-1",
+				activeData: { type: "layer", layerId: "layer-1" },
+				overId: "drag-folder-1",
+				overData: { type: "layer", layerId: "folder-1" },
+				activeRect: { top: 105, height: 10 },
+				overRect: { top: 100, height: 20 },
+			});
+			const doc = createDocument(
+				[
+					{ id: "layer-1", elementIds: [] },
+					{ id: "layer-2", elementIds: [], parentId: "folder-1" },
+				],
+				{},
+				[{ id: "folder-1" }],
+			);
+
+			expect(resolveDragEndAction(event, doc)).toEqual({
+				type: "moveLayerNode",
+				nodeId: "layer-1",
+				placement: { parentId: "folder-1", index: 1 },
+			});
+		});
+
+		it("places a layer beside a folder when dropped on the folder row's edge", () => {
+			const event = createDragEndEvent({
+				activeId: "drag-layer-1",
+				activeData: { type: "layer", layerId: "layer-1" },
+				overId: "drag-folder-1",
+				overData: { type: "layer", layerId: "folder-1" },
+				activeRect: { top: 96, height: 10 },
+				overRect: { top: 100, height: 20 },
+			});
+			const doc = createDocument([{ id: "layer-1", elementIds: [] }], {}, [
+				{ id: "folder-1" },
+			]);
+
+			expect(resolveDragEndAction(event, doc)).toEqual({
+				type: "moveLayerNode",
+				nodeId: "layer-1",
+				placement: { parentId: undefined, index: 1 },
+			});
+		});
+
+		it("places a layer dropped on a row inside a folder into that folder", () => {
+			const event = createDragEndEvent({
+				activeId: "drag-layer-1",
+				activeData: { type: "layer", layerId: "layer-1" },
+				overId: "drag-layer-2",
+				overData: { type: "layer", layerId: "layer-2" },
+				activeRect: { top: 112, height: 10 },
+				overRect: { top: 100, height: 20 },
+			});
+			const doc = createDocument(
+				[
+					{ id: "layer-1", elementIds: [] },
+					{ id: "layer-2", elementIds: [], parentId: "folder-1" },
+				],
+				{},
+				[{ id: "folder-1" }],
+			);
+
+			expect(resolveDragEndAction(event, doc)).toEqual({
+				type: "moveLayerNode",
+				nodeId: "layer-1",
+				placement: { parentId: "folder-1", index: 0 },
+			});
+		});
+
+		it("returns null when an element is dropped on a folder row", () => {
+			const event = createDragEndEvent({
+				activeId: "elem-a",
+				activeData: { type: "element", layerId: "layer-1", index: 0 },
+				overId: "drag-folder-1",
+				overData: { type: "layer", layerId: "folder-1" },
+			});
+			const doc = createDocument(
+				[{ id: "layer-1", elementIds: ["elem-a"] }],
+				{},
+				[{ id: "folder-1" }],
+			);
+
+			expect(resolveDragEndAction(event, doc)).toBeNull();
 		});
 
 		it("returns null when source and target layer are the same", () => {
@@ -725,6 +834,55 @@ describe("filterLayerList", () => {
 		expect([...openElementIds].sort()).toEqual(["group-g", "group-h"]);
 	});
 
+	it("keeps and opens the folders holding a match", () => {
+		const document = {
+			...createFilterDocument({ "rect-b": { locked: true } }),
+			layerList: {
+				layerNodes: {
+					"layer-1": createDefaultLayer("layer-1", "layer-1"),
+					sub: createDefaultLayerFolder("sub", "sub"),
+					folder: createDefaultLayerFolder("folder", "folder"),
+					other: createDefaultLayerFolder("other", "other"),
+				},
+				layerTree: [
+					{
+						id: "folder",
+						children: [{ id: "sub", children: [{ id: "layer-1" }] }],
+					},
+					{ id: "other", children: [] },
+				],
+			},
+		};
+
+		const { shownIds, openRootIds } = filterLayerList(document, LOCKED, true);
+
+		expect([...shownIds].filter((id) => id !== "rect-b").sort()).toEqual([
+			"folder",
+			"layer-1",
+			"sub",
+		]);
+		expect([...openRootIds].sort()).toEqual(["folder", "layer-1", "sub"]);
+	});
+
+	it("keeps a locked folder that holds no match", () => {
+		const document = {
+			...createFilterDocument({}),
+			layerList: {
+				layerNodes: {
+					folder: {
+						...createDefaultLayerFolder("folder", "folder"),
+						locked: true,
+					},
+				},
+				layerTree: [{ id: "folder", children: [] }],
+			},
+		};
+
+		const { shownIds } = filterLayerList(document, LOCKED, true);
+
+		expect([...shownIds]).toEqual(["folder"]);
+	});
+
 	it("keeps entries matching either enabled flag", () => {
 		const document = createFilterDocument({
 			"rect-a": { visible: false },
@@ -826,10 +984,10 @@ describe("LayerPanel", () => {
 
 		await act(async () => {
 			const added = createNamedPath("path-new");
-			const layer = store.document.layers[0];
-			store.document.layers = [
-				{ ...layer, elementIds: [...layer.elementIds, added.id] },
-			];
+			const layer = expectLayer(layerNodeAt(store.document, 0));
+			store.document.layerNodes = {
+				[layer.id]: { ...layer, elementIds: [...layer.elementIds, added.id] },
+			};
 			commitObjectsDelta(store, [added]);
 		});
 
@@ -858,6 +1016,28 @@ describe("LayerPanel", () => {
 
 		expect(renderedElementRows().toSorted()).toEqual(["group-g", "path-new"]);
 	});
+
+	it("should not offer to delete a folder that holds every layer", () => {
+		const { result } = renderLayerPanel((document) => {
+			document.layerNodes.folder = createDefaultLayerFolder("folder", "Folder");
+			document.layerTree = [{ id: "folder", children: [{ id: "layer-1" }] }];
+		});
+
+		expect(topDeleteButton(result).disabled).toBe(true);
+	});
+
+	it("should offer to delete a folder while a layer stays outside it", () => {
+		const { result } = renderLayerPanel((document) => {
+			document.layerNodes.folder = createDefaultLayerFolder("folder", "Folder");
+			document.layerNodes["layer-2"] = createDefaultLayer("layer-2", "Layer 2");
+			document.layerTree = [
+				{ id: "layer-2" },
+				{ id: "folder", children: [{ id: "layer-1" }] },
+			];
+		});
+
+		expect(topDeleteButton(result).disabled).toBe(false);
+	});
 });
 
 const renderedRowNames = vi.hoisted((): (string | undefined)[] => []);
@@ -873,9 +1053,10 @@ vi.mock("@/components/FakeInput", () => ({
 const LAYER_NAME = "Layer 1";
 
 /**
- * layer-1: rect-a, group-g (path-p1), rect-b — rect-a selected
+ * layer-1: rect-a, group-g (path-p1), rect-b — rect-a selected.
+ * `arrange` changes the document before the panel is drawn.
  */
-function renderLayerPanel() {
+function renderLayerPanel(arrange?: (document: Document) => void) {
 	const store = createRendererState();
 	const elements = [
 		createNamedPath("rect-a"),
@@ -883,15 +1064,17 @@ function renderLayerPanel() {
 		createNamedPath("path-p1"),
 		createNamedPath("rect-b"),
 	] as AnyArtObject[];
-	store.document.layers = [
-		{
+	store.document.layerNodes = {
+		"layer-1": {
 			...createDefaultLayer("layer-1", LAYER_NAME),
 			elementIds: ["rect-a", "group-g", "rect-b"],
 		},
-	];
+	};
+	store.document.layerTree = [{ id: "layer-1" }];
 	store.document.objects = Object.fromEntries(elements.map((e) => [e.id, e]));
 	store.currentLayerId = "layer-1";
 	store.selectedElementIds = ["rect-a"];
+	arrange?.(store.document);
 	// Element rows are drawn only in the detailed mode.
 	setLayerPanelMode("detailed");
 
@@ -910,6 +1093,15 @@ function renderLayerPanel() {
 		</PaplicoProvider>,
 	);
 	return { store, result };
+}
+
+/** The delete button of the topmost row. */
+function topDeleteButton(result: RenderResult): HTMLButtonElement {
+	const button = result.container.querySelector<HTMLButtonElement>(
+		'button[aria-label="Delete"]',
+	);
+	if (!button) throw new Error("The panel drew no delete button");
+	return button;
 }
 
 /** Applies changed elements the way the engine's per-object sync does, including its selection prune. */

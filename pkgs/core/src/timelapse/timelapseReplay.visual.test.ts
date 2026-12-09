@@ -10,6 +10,11 @@ import {
 } from "../document/factory";
 import type { AnyArtObject, Artboard, Document, Path } from "../schema";
 import {
+	expectLayer,
+	layerNodeAt,
+	listTopLevelLayerNodes,
+} from "../testUtils/mockElements";
+import {
 	captureTexturePixels,
 	createTestRenderer,
 	renderArtboardForTest,
@@ -105,8 +110,14 @@ describe("Timelapse end to end", () => {
 		expect(Object.keys(replayed.objects).sort()).toEqual(
 			Object.keys(live.objects).sort(),
 		);
-		expect(replayed.layers.map((layer) => layer.elementIds)).toEqual(
-			live.layers.map((layer) => layer.elementIds),
+		expect(
+			listTopLevelLayerNodes(replayed).map(
+				(layer) => expectLayer(layer).elementIds,
+			),
+		).toEqual(
+			listTopLevelLayerNodes(live).map(
+				(layer) => expectLayer(layer).elementIds,
+			),
 		);
 
 		const { renderer } = await createTestRenderer();
@@ -231,8 +242,14 @@ describe("Timelapse end to end", () => {
 		expect(Object.keys(replayed.objects).sort()).toEqual(
 			Object.keys(live.objects).sort(),
 		);
-		expect(replayed.layers.map((layer) => layer.elementIds)).toEqual(
-			live.layers.map((layer) => layer.elementIds),
+		expect(
+			listTopLevelLayerNodes(replayed).map(
+				(layer) => expectLayer(layer).elementIds,
+			),
+		).toEqual(
+			listTopLevelLayerNodes(live).map(
+				(layer) => expectLayer(layer).elementIds,
+			),
 		);
 
 		const { renderer } = await createTestRenderer();
@@ -414,7 +431,7 @@ function expectSameImage(actual: Uint8Array, expected: Uint8Array): void {
 function documentWith(element: Path): Document {
 	const document = createDefaultDocument("segment-count-probe");
 	document.objects[element.id] = element;
-	document.layers[0].elementIds.push(element.id);
+	expectLayer(layerNodeAt(document, 0)).elementIds.push(element.id);
 	document.artboards.push(createArtboard("ab", "Main", 0, 0, 800, 600));
 	return document;
 }

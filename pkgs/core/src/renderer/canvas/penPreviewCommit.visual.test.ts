@@ -3,6 +3,7 @@ import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../document/constants";
 import { createDefaultDocument } from "../../document/factory";
 import type { Path, StrokeAppearance } from "../../schema";
 import recording from "../../testUtils/fixtures/slowContactStroke.json";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { createMockToolContext } from "../../testUtils/mockToolContext";
 import {
 	ev,
@@ -104,7 +105,7 @@ describe("Pen preview and committed ink", () => {
 			if (!device) throw new Error("Missing GPU device");
 			const doc = createDefaultDocument("pen-preview");
 			doc.objects = { [path.id]: path };
-			doc.layers[0].elementIds = [path.id];
+			expectLayer(layerNodeAt(doc, 0)).elementIds = [path.id];
 			const texture = await renderWithViewport(
 				renderer,
 				canvas,

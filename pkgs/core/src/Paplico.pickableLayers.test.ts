@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDefaultLayer } from "./document/factory";
 import { filterPickableLayersTopmostFirst } from "./Paplico";
 import type { Layer } from "./schema";
+import { flatLayerList } from "./testUtils/mockElements";
 
 describe("filterPickableLayersTopmostFirst", () => {
 	it("should return every visible, unlocked layer topmost first when no layer is singled out", () => {
@@ -12,7 +13,10 @@ describe("filterPickableLayersTopmostFirst", () => {
 			createLayer("top"),
 		];
 
-		const picked = filterPickableLayersTopmostFirst(layers, null);
+		const picked = filterPickableLayersTopmostFirst(
+			flatLayerList(layers),
+			null,
+		);
 
 		expect(picked.map((layer) => layer.id)).toEqual(["top", "bottom"]);
 	});
@@ -24,7 +28,10 @@ describe("filterPickableLayersTopmostFirst", () => {
 			createLayer("top"),
 		];
 
-		const picked = filterPickableLayersTopmostFirst(layers, "current");
+		const picked = filterPickableLayersTopmostFirst(
+			flatLayerList(layers),
+			"current",
+		);
 
 		expect(picked.map((layer) => layer.id)).toEqual(["current"]);
 	});
@@ -35,7 +42,10 @@ describe("filterPickableLayersTopmostFirst", () => {
 			createLayer("current", { locked: true }),
 		];
 
-		const picked = filterPickableLayersTopmostFirst(layers, "current");
+		const picked = filterPickableLayersTopmostFirst(
+			flatLayerList(layers),
+			"current",
+		);
 
 		expect(picked).toEqual([]);
 	});

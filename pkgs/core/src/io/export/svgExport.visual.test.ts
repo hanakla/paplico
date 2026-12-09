@@ -16,6 +16,7 @@ import {
 	type ImageObject,
 } from "../../schema";
 import { loadTestDocument } from "../../testUtils/loadTestDocument";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import { expectSvgMatchesGpu } from "../../testUtils/svgGpuParity";
 import { createTestRenderer } from "../../testUtils/visualRegression";
@@ -305,7 +306,7 @@ function buildSvgFilterExactDocument(): { doc: Document; artboard: Artboard } {
 	masked.mask = { elementIds: ["el-mask-shape"] };
 
 	for (const el of elements) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements
 		.map((el) => el.id)
 		.filter((id) => id !== "el-mask-shape");
 	return { doc, artboard };
@@ -375,7 +376,7 @@ function buildSvgFilterNoiseDocument(): { doc: Document; artboard: Artboard } {
 		]),
 	];
 	for (const el of elements) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements.map((el) => el.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements.map((el) => el.id);
 	return { doc, artboard };
 }
 
@@ -458,7 +459,7 @@ function buildAppearanceCopiesDocument(): {
 	];
 
 	for (const el of elements) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements.map((el) => el.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements.map((el) => el.id);
 
 	return { doc, artboard };
 }
@@ -488,7 +489,7 @@ function buildAlphaLockDocument(): { doc: Document; artboard: Artboard } {
 		]),
 	];
 	for (const el of elements) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements.map((el) => el.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements.map((el) => el.id);
 
 	return { doc, artboard };
 }
@@ -554,7 +555,11 @@ function buildSolid3DDocument(): { doc: Document; artboard: Artboard } {
 	for (const el of [extruded, rotated, image] as AnyArtObject[]) {
 		doc.objects[el.id] = el;
 	}
-	doc.layers[0].elementIds = [extruded.id, rotated.id, image.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [
+		extruded.id,
+		rotated.id,
+		image.id,
+	];
 
 	return { doc, artboard };
 }
@@ -594,7 +599,7 @@ function buildStrokeAlignDocument(): { doc: Document; artboard: Artboard } {
 	);
 
 	for (const el of elements as AnyArtObject[]) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements.map((el) => el.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements.map((el) => el.id);
 
 	return { doc, artboard };
 }
@@ -674,7 +679,7 @@ function buildVariableWidthStrokeDocument(): {
 
 	const elements = [profile, scaled, pressured];
 	for (const el of elements) doc.objects[el.id] = el;
-	doc.layers[0].elementIds = elements.map((el) => el.id);
+	expectLayer(layerNodeAt(doc, 0)).elementIds = elements.map((el) => el.id);
 
 	return { doc, artboard };
 }

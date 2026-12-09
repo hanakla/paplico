@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { createDefaultDocument } from "../../../document/factory";
 import { createDefaultContentAppearance, type Filter } from "../../../schema";
 import { NOTO_SANS_JP_POST_SCRIPT_NAME } from "../../../testUtils/fontSetup";
+import { expectLayer, layerNodeAt } from "../../../testUtils/mockElements";
 import { createTestTextElement } from "../../../testUtils/typographyFixtures";
 import { createTestRenderer } from "../../../testUtils/visualRegression";
 
@@ -57,7 +58,7 @@ it("draws a background around all characters from a fill's shape filter", async 
 	};
 	text.filters = [fill, createDefaultContentAppearance()];
 	doc.objects[text.id] = text;
-	doc.layers[0].elementIds = [text.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [text.id];
 	doc.artboards = [
 		{ id: "board", name: "Board", x: 0, y: 0, width: 240, height: 100 },
 	];

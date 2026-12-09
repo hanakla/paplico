@@ -20,6 +20,7 @@ import type {
 	TextStyle,
 } from "../schema";
 import { getArtboardBounds } from "../schema";
+import { flatLayerList } from "../testUtils/mockElements";
 import {
 	brandLocalBBox,
 	brandWorldBBox,
@@ -49,7 +50,7 @@ function makeStore(
 		editingScopeStack,
 		document: {
 			id: "doc",
-			layers,
+			...flatLayerList(layers),
 			objects,
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 			files: [],
@@ -61,6 +62,7 @@ function makeStore(
 
 function makeLayer(id: string, elementIds: string[]): Layer {
 	return {
+		type: "layer",
 		id,
 		name: id,
 		visible: true,

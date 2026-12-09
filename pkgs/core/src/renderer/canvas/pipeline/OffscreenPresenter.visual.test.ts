@@ -22,6 +22,7 @@ import {
 	type StrokeAppearance,
 	type Viewport,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -508,7 +509,7 @@ function createGroupDoc(
 	doc.objects[rect.id] = rect;
 	doc.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab", "AB", 0, 0, 400, 220));
 	return doc;
 }
@@ -621,7 +622,7 @@ async function renderAbuttingClipsAndMeasureSeam(zoom: number) {
 		}
 		layer.elementIds.push(group.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 
 	const viewport = { x: 0, y: 0, zoom, rotation: 0 };
 	const texture = await renderWithViewport(renderer, canvas, doc, viewport);
@@ -705,7 +706,7 @@ function createClippedBlurredChildDoc() {
 	doc.objects[clipPath.id] = clipPath;
 	doc.objects[group.id] = group;
 	layer.elementIds.push(group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -749,7 +750,7 @@ function createNestedFractionalClipDoc() {
 		contentId = group.id;
 	}
 	layer.elementIds.push(contentId);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -832,7 +833,7 @@ async function renderContainedStrokeBlendAndSample(
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(red.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 	const texture = await renderWithViewport(renderer, canvas, doc, viewport);
 	const device = renderer.getDevice();
@@ -949,7 +950,7 @@ async function renderMultiChildClipMultiplyAndSample(
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(outer.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 	const texture = await renderWithViewport(renderer, canvas, doc, viewport);
 	const device = renderer.getDevice();
@@ -1019,7 +1020,7 @@ async function renderOverlappingClippedChildrenAndSampleEdge(wrapped: boolean) {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(white.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 	const texture = await renderWithViewport(renderer, canvas, doc, viewport);
 	const device = renderer.getDevice();
@@ -1126,7 +1127,7 @@ function createNestedClipMultiplyDoc(
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(wrapper.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -1173,7 +1174,7 @@ function createNestedAtlasMaskedGroupDoc() {
 		contentId = group.id;
 	}
 	layer.elementIds.push(contentId);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab", "AB", 0, 0, 400, 220));
 	return doc;
 }
@@ -1289,7 +1290,7 @@ function createMarginMaskedOwnerDoc(glass: boolean) {
 	doc.objects[mask.id] = mask;
 	doc.objects[owner.id] = owner;
 	layer.elementIds.push(backdrop.id, owner.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 
@@ -1333,7 +1334,7 @@ function createTopLevelAtlasMaskedPathDoc(blendMode: Path["blendMode"]) {
 	doc.objects[mask.id] = mask;
 	doc.objects[child.id] = child;
 	layer.elementIds.push(child.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab", "AB", 0, 0, 400, 220));
 	return doc;
 }
@@ -1364,7 +1365,7 @@ function createRepeatMaskedOwnerDoc() {
 	doc.objects[repeat.id] = repeat;
 	doc.objects[owner.id] = owner;
 	layer.elementIds.push(owner.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab", "AB", 0, 0, 400, 220));
 	return doc;
 }
@@ -1579,7 +1580,7 @@ async function renderKnockoutOverlapAndSample() {
 	};
 	for (const el of [bottom, top, group]) doc.objects[el.id] = el;
 	layer.elementIds.push(group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	// Center (400, 300) is inside both rects; (330, 300) is bottom-only.
 	return { overlap: at(400, 300), bottomOnly: at(330, 300) };
@@ -1634,7 +1635,7 @@ async function renderKnockoutOffsetCutoutAndSample() {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(bgRed.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	// upperBlue covers world x -50..50 (screen 350..450); offset gap covers 450..470; siblingGreen covers to 530.
 	return { inner: at(400, 300), gap: at(460, 300), sibling: at(500, 300) };
@@ -1669,7 +1670,7 @@ async function renderKnockoutOffsetExtentAndMeasure() {
 	};
 	for (const el of [rect, group]) doc.objects[el.id] = el;
 	layer.elementIds.push(group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { pixels } = await renderDocPixels(doc);
 	return redBBox(pixels, 800, 600);
 }
@@ -1718,7 +1719,7 @@ async function renderKnockoutMultiplyBackdropAndSample() {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(bgRed.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	return { overlap: at(400, 300) };
 }
@@ -1763,7 +1764,7 @@ async function renderTopLevelKnockoutLayerAndSample() {
 	for (const el of [bgRed, siblingGreen, upperBlue]) doc.objects[el.id] = el;
 	lowerLayer.elementIds.push(bgRed.id);
 	upperLayer.elementIds.push(siblingGreen.id, upperBlue.id);
-	doc.layers = [lowerLayer, upperLayer];
+	Object.assign(doc, flatLayerList([lowerLayer, upperLayer]));
 	const { at } = await renderDocPixels(doc);
 	return { inner: at(400, 300), gap: at(460, 300) };
 }
@@ -1812,7 +1813,7 @@ async function renderNestedNormalGroupInKnockoutAndSample() {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(outerKnockout.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	return { overlap: at(400, 300) };
 }
@@ -1865,7 +1866,7 @@ async function renderKnockoutAppearanceBlendBackdropAndSample() {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(bgRed.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	return { overlap: at(400, 300) };
 }
@@ -1939,7 +1940,7 @@ async function renderKnockoutBlurredStrokeCutoutAndSample() {
 		doc.objects[el.id] = el;
 	}
 	layer.elementIds.push(bgRed.id, group.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	const { at } = await renderDocPixels(doc);
 	// upperBlue right edge is x=50 (screen 450); blurred stroke knocks out around 455; sibling extends to 550.
 	return { edge: at(456, 300), far: at(520, 300) };

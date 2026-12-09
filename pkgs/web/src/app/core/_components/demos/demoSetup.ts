@@ -1,6 +1,10 @@
 import type { Paplico } from "@paplico/core";
 import { createBuiltinBrushPresets } from "@paplico/core/brush";
-import type { BrushPreset, SolidColor } from "@paplico/core/schema";
+import {
+	type BrushPreset,
+	isLayer,
+	type SolidColor,
+} from "@paplico/core/schema";
 
 const BUILTIN_BRUSHES = createBuiltinBrushPresets();
 
@@ -56,6 +60,9 @@ export function builtinBrush(name: string): BrushPreset | undefined {
 /** Deletes everything on the current layer. */
 export function clearLayer(paplico: Paplico): void {
 	const { document, currentLayerId } = paplico.uiState;
-	const layer = document.layers.find((l) => l.id === currentLayerId);
-	if (layer) paplico.commands.deleteElements([...layer.elementIds]);
+	const layer = currentLayerId
+		? document.layerNodes[currentLayerId]
+		: undefined;
+	if (layer && isLayer(layer))
+		paplico.commands.deleteElements([...layer.elementIds]);
 }

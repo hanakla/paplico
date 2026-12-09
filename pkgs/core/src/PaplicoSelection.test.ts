@@ -6,6 +6,7 @@ import { PaplicoSelection } from "./PaplicoSelection";
 import { createRendererState } from "./renderer/rendererState";
 import type { RendererState } from "./renderer/types";
 import type { AnyArtObject } from "./schema";
+import { flatLayerList } from "./testUtils/mockElements";
 
 /**
  * A session lends the tools a working layer and pushes it onto the editing
@@ -216,17 +217,21 @@ describe("PaplicoSelection: selecting one element", () => {
 				transform: createIdentityTransform(),
 			},
 		} as Record<string, AnyArtObject>;
-		store.document.layers = [
-			{
-				id: "layer",
-				name: "layer",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				blendMode: "normal",
-				elementIds: ["group"],
-			},
-		];
+		Object.assign(
+			store.document,
+			flatLayerList([
+				{
+					type: "layer",
+					id: "layer",
+					name: "layer",
+					visible: true,
+					locked: false,
+					opacity: 1,
+					blendMode: "normal",
+					elementIds: ["group"],
+				},
+			]),
+		);
 		const spatial = new SpatialIndex(store);
 		spatial.rebuildAllIndices();
 		const selection = new PaplicoSelection(store, spatial);
@@ -300,7 +305,7 @@ function setup(stack: string[]) {
 		selectionBounds: null,
 		// clear() writes the selection overlay through this channel.
 		uiOverlayState: { overlays: {} },
-		document: { layers: [], objects: {} },
+		document: { ...flatLayerList([]), objects: {} },
 	} as unknown as RendererState;
 
 	const closeSession = vi.fn((scopeId: string) => {
@@ -337,6 +342,7 @@ function setupDocument() {
 			...extra,
 		}) as unknown as AnyArtObject;
 	const layer = (id: string, elementIds: string[]) => ({
+		type: "layer" as const,
 		id,
 		name: id,
 		visible: true,
@@ -354,10 +360,13 @@ function setupDocument() {
 		hidden: path("hidden", { visible: false }),
 		b1: path("b1"),
 	} as Record<string, AnyArtObject>;
-	store.document.layers = [
-		layer("layer-a", ["a1", "a2", "group", "locked", "hidden"]),
-		layer("layer-b", ["b1"]),
-	];
+	Object.assign(
+		store.document,
+		flatLayerList([
+			layer("layer-a", ["a1", "a2", "group", "locked", "hidden"]),
+			layer("layer-b", ["b1"]),
+		]),
+	);
 	store.currentLayerId = "layer-a";
 
 	const spatial = new SpatialIndex(store);

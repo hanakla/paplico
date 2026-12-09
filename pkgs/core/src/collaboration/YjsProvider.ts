@@ -1,6 +1,17 @@
 import * as Y from "yjs";
 import { UndoManager } from "yjs";
 import { createIdentityTransform } from "../document/factory";
+import {
+	collectLayersInDrawOrder,
+	findLayer,
+	findLayerTreeNode,
+	type LayerListView,
+	type LayerNodePlacement,
+	type LayerTreeNodeView,
+	listLayerTreeChildren,
+	moveLayerTreeNode,
+	resolveLayerTree,
+} from "../document/layerTree";
 import type { ObjectsChangeDelta } from "../document/objectsChangeDelta";
 import type { LengthUnit } from "../document/units";
 import {
@@ -30,7 +41,9 @@ import {
 	type Group,
 	getContainerChildIds,
 	isIdentityTransform,
+	isLayerFolder,
 	type Layer,
+	type LayerNode,
 	type MeshArtObject,
 	type Path,
 	type RepeatObject,
@@ -157,6 +170,8 @@ interface SerializedEmbeddedFile {
 
 type YLayerValue = string | number | boolean | Y.Array<string>;
 type YLayerMap = Y.Map<YLayerValue>;
+/** A stored entry of the "layerTree" array: an id, and for a folder a "children" array of the same entries. */
+type YLayerTreeNode = Y.Map<string | Y.Array<YLayerTreeNode>>;
 type YObjectValue = string | number | boolean | Uint8Array | null | undefined;
 type YObjectMap = Y.Map<YObjectValue>;
 type YDocumentMetaValue = string | number;
@@ -172,7 +187,9 @@ export interface YjsProviderCallbacks {
 	onDocumentUpdate: (document: Document) => void;
 	/** Delta callback for changed objects. Runs after onLayersUpdate when both changed. */
 	onObjectsChange?: (delta: ObjectsChangeDelta) => void;
-	onLayersUpdate: (layers: Layer[]) => void;
+	onLayersUpdate: (
+		layerList: Pick<Document, "layerNodes" | "layerTree">,
+	) => void;
 	onSyncApplied?: (meta: YjsSyncAppliedMeta) => void;
 	getCurrentLayerId: () => string | null;
 	setCurrentLayerId: (layerId: string) => void;
@@ -255,6 +272,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	public ydoc: Y.Doc;
 	// Bound by bindSharedTypes() (constructor + resetWithFreshDoc).
 	private yLayers!: Y.Array<YLayerMap>;
+	private yLayerTree!: Y.Array<YLayerTreeNode>;
 	private yObjects!: Y.Map<YObjectMap>;
 	private yMeta!: YDocumentMetaMap;
 	private yArtboards!: Y.Array<Artboard>;
@@ -361,6 +379,9 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				}
 			}
 		});
+		this.yLayerTree.observeDeep(() => {
+			this.needsLayerSync = true;
+		});
 		this.yArtboards.observe(() => {
 			this.needsArtboardSync = true;
 		});
@@ -421,6 +442,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			[
 				this.yObjects,
 				this.yLayers,
+				this.yLayerTree,
 				this.yArtboards,
 				this.yDefs,
 				this.yScenes3d,
@@ -487,6 +509,18 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 */
 	private setChildIds(yContainer: YObjectMap, childIds: string[]): void {
 		yContainer.set("childIds", JSON.stringify(uniqueIds(childIds)));
+	}
+
+	/**
+	 * Point the current layer at the first drawable layer when it names none,
+	 * so tools never draw into a folder or into a layer that is gone.
+	 */
+	private ensureCurrentLayer(layerList: LayerListView): void {
+		if (findLayer(layerList.layerNodes, this.callbacks.getCurrentLayerId())) {
+			return;
+		}
+		const first = collectLayersInDrawOrder(layerList).at(0);
+		if (first) this.callbacks.setCurrentLayerId(first.id);
 	}
 
 	/** Find a yLayer Y.Map by layer ID */
@@ -578,16 +612,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				});
 				this.callbacks.onDocumentUpdate(document);
 
-				// Set current layer to first layer if not set or invalid
-				const currentLayerId = this.callbacks.getCurrentLayerId();
-				if (
-					!currentLayerId ||
-					!document.layers.find((l) => l.id === currentLayerId)
-				) {
-					if (document.layers.length > 0) {
-						this.callbacks.setCurrentLayerId(document.layers[0].id);
-					}
-				}
+				this.ensureCurrentLayer(document);
 
 				this.callbacks.onSyncApplied?.({ syncKind: "full", undoRedo });
 				return;
@@ -596,16 +621,10 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			// Layers go first so the object delta resolves each element's layer
 			// against the post-transaction layer membership.
 			if (needsLayers) {
-				const layers = extractLayersFromYDoc(this.ydoc);
-				this.callbacks.onLayersUpdate(layers);
+				const layerList = extractLayersFromYDoc(this.ydoc);
+				this.callbacks.onLayersUpdate(layerList);
 
-				// Validate currentLayerId against updated layers
-				const currentLayerId = this.callbacks.getCurrentLayerId();
-				if (!currentLayerId || !layers.find((l) => l.id === currentLayerId)) {
-					if (layers.length > 0) {
-						this.callbacks.setCurrentLayerId(layers[0].id);
-					}
-				}
+				this.ensureCurrentLayer(layerList);
 			}
 
 			if (needsArtboards) {
@@ -811,7 +830,11 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 * Clears existing data, populates new data, and resets undo history.
 	 * Used by importDocument to keep Yjs in sync with Valtio.
 	 */
-	public replaceDocument(doc: Document): void {
+	public replaceDocument(incoming: Document): void {
+		const doc = {
+			...incoming,
+			layerTree: resolveLayerTree(incoming.layerNodes, incoming.layerTree),
+		};
 		// A fresh Y.Doc holds nothing but the incoming document. Deleting the
 		// old entries in place would keep their content alive: the UndoManager
 		// captures the deletes and pins the deleted items against GC, so every
@@ -839,13 +862,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		// Directly sync the document to Valtio (bypassing extractDocumentFromYDoc)
 		this.callbacks.onDocumentUpdate(doc);
 
-		// Set current layer
-		const currentLayerId = this.callbacks.getCurrentLayerId();
-		if (!currentLayerId || !doc.layers.find((l) => l.id === currentLayerId)) {
-			if (doc.layers.length > 0) {
-				this.callbacks.setCurrentLayerId(doc.layers[0].id);
-			}
-		}
+		this.ensureCurrentLayer(doc);
 
 		this.callbacks.onSyncApplied?.({ syncKind: "full", undoRedo: false });
 
@@ -861,37 +878,24 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		}
 	}
 
-	/**
-	 * Add a new layer
-	 */
-	public addLayer(layer: Layer): void {
+	/** Add a layer or a folder at `placement`, or at the top of the top level. */
+	public addLayer(layer: LayerNode, placement?: LayerNodePlacement): void {
 		this.ydoc.transact(() => {
-			const yLayer = new Y.Map<YLayerValue>();
-			yLayer.set("id", layer.id);
-			yLayer.set("name", layer.name);
-			yLayer.set("visible", layer.visible);
-			yLayer.set("locked", layer.locked);
-			yLayer.set("opacity", layer.opacity);
-			yLayer.set("blendMode", layer.blendMode ?? "normal");
-			if (layer.transientKind !== undefined) {
-				yLayer.set("transientKind", layer.transientKind);
-			}
-			if (layer.ownerClientId !== undefined) {
-				yLayer.set("ownerClientId", layer.ownerClientId);
-			}
-
-			const yElementIds = new Y.Array<string>();
-			for (const id of layer.elementIds) {
-				yElementIds.push([id]);
-			}
-			yLayer.set("elementIds", yElementIds);
-
-			this.yLayers.push([yLayer]);
+			this.yLayers.push([layerNodeToYMap(layer)]);
+			this.insertYLayerTreeNode(
+				layerTreeNodeToYMap(
+					isLayerFolder(layer)
+						? { id: layer.id, children: [] }
+						: { id: layer.id },
+				),
+				placement,
+			);
 		});
 	}
 
 	/**
-	 * Delete a layer by ID
+	 * Delete a layer or a folder by ID. What a folder holds leaves the tree
+	 * with it, and the caller deletes those entries too.
 	 */
 	public deleteLayer(
 		layerId: string,
@@ -900,6 +904,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	): void {
 		const shouldDeleteObjects = options?.deleteObjects !== false;
 		this.ydoc.transact(() => {
+			this.removeYLayerTreeNodes(layerId);
 			for (let i = 0; i < this.yLayers.length; i++) {
 				const yLayer = this.yLayers.get(i);
 				if (yLayer && yLayer.get("id") === layerId) {
@@ -922,27 +927,69 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	}
 
 	/**
-	 * Reorder layers by index.
+	 * Move the tree entry of the layer or folder `nodeId`, with everything
+	 * inside it, to `placement`. Only the tree is rewritten: the layers
+	 * themselves stay as they are, so an edit another client makes to one of
+	 * them at the same moment is kept.
 	 */
-	public reorderLayers(oldIndex: number, newIndex: number): void {
+	public moveLayerNode(nodeId: string, placement: LayerNodePlacement): void {
 		this.ydoc.transact(() => {
-			if (
-				oldIndex < 0 ||
-				newIndex < 0 ||
-				oldIndex >= this.yLayers.length ||
-				newIndex >= this.yLayers.length
-			) {
-				return;
-			}
-			if (oldIndex === newIndex) return;
-
-			const yLayer = this.yLayers.get(oldIndex);
-			if (!yLayer) return;
-			const clonedLayer = yLayer.clone();
-
-			this.yLayers.delete(oldIndex, 1);
-			this.yLayers.insert(newIndex, [clonedLayer]);
+			const { layerTree } = extractLayersFromYDoc(this.ydoc);
+			const moved = findLayerTreeNode(layerTree, nodeId);
+			if (!moved || !moveLayerTreeNode(layerTree, nodeId, placement)) return;
+			this.removeYLayerTreeNodes(nodeId);
+			this.insertYLayerTreeNode(layerTreeNodeToYMap(moved), placement);
 		});
+	}
+
+	/**
+	 * Put `yNode` among the stored entries of the folder `placement.parentId`
+	 * so that it reads at `placement.index` of the resolved tree. The stored
+	 * list can hold entries the resolved tree leaves out, so the place is
+	 * found by the entry that follows it there.
+	 */
+	private insertYLayerTreeNode(
+		yNode: YLayerTreeNode,
+		placement?: LayerNodePlacement,
+	): void {
+		const ySiblings =
+			placement?.parentId === undefined
+				? this.yLayerTree
+				: findYLayerTreeChildren(this.yLayerTree, placement.parentId);
+		if (!ySiblings) {
+			this.yLayerTree.push([yNode]);
+			return;
+		}
+		if (!placement) {
+			ySiblings.push([yNode]);
+			return;
+		}
+
+		const { layerTree } = extractLayersFromYDoc(this.ydoc);
+		const followingId = listLayerTreeChildren(layerTree, placement.parentId)
+			.filter((node) => node.id !== yNode.get("id"))
+			.at(Math.max(placement.index, 0))?.id;
+		const followingIndex = ySiblings
+			.toArray()
+			.findIndex((ySibling) => ySibling.get("id") === followingId);
+		if (followingIndex < 0) ySiblings.push([yNode]);
+		else ySiblings.insert(followingIndex, [yNode]);
+	}
+
+	/** Remove every stored tree entry that names `nodeId`, at any depth. */
+	private removeYLayerTreeNodes(nodeId: string): void {
+		const remove = (ySiblings: Y.Array<YLayerTreeNode>): void => {
+			for (let i = ySiblings.length - 1; i >= 0; i--) {
+				const yNode = ySiblings.get(i);
+				if (yNode.get("id") === nodeId) {
+					ySiblings.delete(i, 1);
+					continue;
+				}
+				const yChildren = yNode.get("children");
+				if (yChildren instanceof Y.Array) remove(yChildren);
+			}
+		};
+		remove(this.yLayerTree);
 	}
 
 	/**
@@ -950,7 +997,9 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 */
 	public updateLayerAttributes(
 		layerId: string,
-		updates: Partial<Omit<Layer, "id" | "elementIds">>,
+		updates: Partial<
+			Pick<Layer, "name" | "visible" | "locked" | "opacity" | "blendMode">
+		>,
 	): void {
 		this.ydoc.transact(() => {
 			const yLayer = this.findYLayer(layerId);
@@ -2165,7 +2214,13 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		trackedOrigins: ReadonlySet<unknown>,
 	): UndoManager {
 		return new UndoManager(
-			[this.yObjects, this.yLayers, this.yArtboards, this.yDefs],
+			[
+				this.yObjects,
+				this.yLayers,
+				this.yLayerTree,
+				this.yArtboards,
+				this.yDefs,
+			],
 			{
 				captureTimeout: UNDO_CAPTURE_TIMEOUT_MS,
 				trackedOrigins: new Set(trackedOrigins),
@@ -2381,6 +2436,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 */
 	private bindSharedTypes(): void {
 		this.yLayers = this.ydoc.getArray("layers");
+		this.yLayerTree = this.ydoc.getArray("layerTree");
 		this.yObjects = this.ydoc.getMap("objects");
 		this.yMeta = this.ydoc.getMap("meta");
 		this.yArtboards = this.ydoc.getArray("artboards");
@@ -2500,6 +2556,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			}
 			renameLegacyScene3DStorage(this.ydoc);
 			rewriteLegacyPathRanges(this.ydoc);
+			writeLegacyLayerTree(this.ydoc);
 			this.yMeta.set("schemaVersion", LATEST_SCHEMA_VERSION);
 		}, ROOM_SCHEMA_MIGRATION_ORIGIN);
 		return "migrated";
@@ -2791,28 +2848,14 @@ function populateYDocFromDocument(ydoc: Y.Doc, doc: Document): void {
 		);
 	}
 
-	const yLayers = ydoc.getArray<YLayerMap>("layers");
-	for (const layer of doc.layers) {
-		const yLayer = new Y.Map<YLayerValue>();
-		yLayer.set("id", layer.id);
-		yLayer.set("name", layer.name);
-		yLayer.set("visible", layer.visible);
-		yLayer.set("locked", layer.locked);
-		yLayer.set("opacity", layer.opacity);
-		yLayer.set("blendMode", layer.blendMode ?? "normal");
-		if (layer.transientKind !== undefined) {
-			yLayer.set("transientKind", layer.transientKind);
-		}
-		if (layer.ownerClientId !== undefined) {
-			yLayer.set("ownerClientId", layer.ownerClientId);
-		}
-
-		const yElementIds = new Y.Array<string>();
-		for (const id of uniqueIds(layer.elementIds)) yElementIds.push([id]);
-		yLayer.set("elementIds", yElementIds);
-
-		yLayers.push([yLayer]);
-	}
+	ydoc
+		.getArray<YLayerMap>("layers")
+		.push(Object.values(doc.layerNodes).map(layerNodeToYMap));
+	ydoc
+		.getArray<YLayerTreeNode>("layerTree")
+		.push(
+			resolveLayerTree(doc.layerNodes, doc.layerTree).map(layerTreeNodeToYMap),
+		);
 
 	const yArtboards = ydoc.getArray<Artboard>("artboards");
 	for (const artboard of doc.artboards) yArtboards.push([artboard]);
@@ -2873,6 +2916,70 @@ function scene3DDefToYMap(def: Scene3DDef): Y.Map<unknown> {
 	if (def.name !== undefined) yMap.set("name", def.name);
 	yMap.set("nodes", JSON.stringify(def.nodes));
 	return yMap;
+}
+
+/** The Yjs entry of a layer or a folder in the "layers" array. */
+function layerNodeToYMap(layer: LayerNode): YLayerMap {
+	const yLayer = new Y.Map<YLayerValue>();
+	yLayer.set("type", layer.type);
+	yLayer.set("id", layer.id);
+	yLayer.set("name", layer.name);
+	yLayer.set("visible", layer.visible);
+	yLayer.set("locked", layer.locked);
+	if (isLayerFolder(layer)) return yLayer;
+
+	yLayer.set("opacity", layer.opacity);
+	yLayer.set("blendMode", layer.blendMode ?? "normal");
+	if (layer.transientKind !== undefined) {
+		yLayer.set("transientKind", layer.transientKind);
+	}
+	if (layer.ownerClientId !== undefined) {
+		yLayer.set("ownerClientId", layer.ownerClientId);
+	}
+	yLayer.set("elementIds", Y.Array.from(uniqueIds(layer.elementIds)));
+	return yLayer;
+}
+
+/** The stored tree entry of `node`, with everything inside it. */
+function layerTreeNodeToYMap(node: LayerTreeNodeView): YLayerTreeNode {
+	const yNode: YLayerTreeNode = new Y.Map();
+	yNode.set("id", node.id);
+	if (node.children) {
+		yNode.set("children", Y.Array.from(node.children.map(layerTreeNodeToYMap)));
+	}
+	return yNode;
+}
+
+/** The stored "children" array of the folder `folderId`, at any depth. */
+function findYLayerTreeChildren(
+	ySiblings: Y.Array<YLayerTreeNode>,
+	folderId: string,
+): Y.Array<YLayerTreeNode> | undefined {
+	for (const yNode of ySiblings) {
+		const yChildren = yNode.get("children");
+		if (!(yChildren instanceof Y.Array)) continue;
+		if (yNode.get("id") === folderId) return yChildren;
+		const found = findYLayerTreeChildren(yChildren, folderId);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/**
+ * Give a room stored before folders what they need: `type: "layer"` on every
+ * layer, and a tree listing the layers in their stored order. The extraction
+ * already reads such a room this way, so comparing extracted documents finds
+ * nothing to rewrite here.
+ */
+function writeLegacyLayerTree(ydoc: Y.Doc): void {
+	for (const yLayer of ydoc.getArray<YLayerMap>("layers")) {
+		if (!yLayer.has("type")) yLayer.set("type", "layer");
+	}
+	const yLayerTree = ydoc.getArray<YLayerTreeNode>("layerTree");
+	if (yLayerTree.length > 0) return;
+	yLayerTree.push(
+		extractLayersFromYDoc(ydoc).layerTree.map(layerTreeNodeToYMap),
+	);
 }
 
 /**

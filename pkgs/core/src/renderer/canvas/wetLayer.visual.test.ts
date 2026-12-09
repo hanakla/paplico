@@ -6,6 +6,7 @@ import {
 	createDefaultTransform,
 } from "../../document/factory";
 import type { BrushSettings, Document, Filter, Path } from "../../schema";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -241,7 +242,7 @@ function wetDoc(brushSettings: BrushSettings): Document {
 	const layer = createDefaultLayer("wet-layer-layer", "Strokes");
 	layer.elementIds.push(stroke.id);
 	doc.objects[stroke.id] = stroke;
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(createArtboard("wet-ab", "Main", 0, 0, 800, 600));
 	return doc;
 }

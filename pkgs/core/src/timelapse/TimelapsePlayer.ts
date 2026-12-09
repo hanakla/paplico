@@ -340,9 +340,11 @@ export class TimelapsePlayer {
 			}
 		});
 
-		doc.getArray("layers").observeDeep(() => {
+		const markLayers = () => {
 			this.touched.layers = true;
-		});
+		};
+		doc.getArray("layers").observeDeep(markLayers);
+		doc.getArray("layerTree").observeDeep(markLayers);
 		doc.getArray("artboards").observe(markOther);
 		doc.getMap("meta").observe(markOther);
 		// Extracted into the Document but never patched incrementally.
@@ -695,7 +697,7 @@ export class TimelapsePlayer {
 
 		const document = this.currentDoc;
 		if (touched.layers) {
-			document.layers = extractLayersFromYDoc(this.replayDoc);
+			Object.assign(document, extractLayersFromYDoc(this.replayDoc));
 		}
 
 		const changedElements = emptyChanges();

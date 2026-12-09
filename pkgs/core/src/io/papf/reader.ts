@@ -548,7 +548,12 @@ export class PapfFile {
 			id: docMeta.id,
 			schemaVersion: docMeta.schemaVersion ?? 0,
 			objects: docMeta.objects,
-			layers: docMeta.layers,
+			// A file written before layerNodes hands over its list of layers; the
+			// migrations key it by id and build the tree from its order.
+			layerNodes: (docMeta.layerNodes ??
+				docMeta.layers ??
+				{}) as Document["layerNodes"],
+			layerTree: docMeta.layerTree as Document["layerTree"],
 			viewport: docMeta.viewport,
 			files,
 			artboards: docMeta.artboards,

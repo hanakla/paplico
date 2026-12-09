@@ -1,7 +1,11 @@
 "use client";
 
 import type { Paplico } from "@paplico/core";
-import type { AnyArtObject, FilterEntry } from "@paplico/core/schema";
+import {
+	type AnyArtObject,
+	type FilterEntry,
+	isLayer,
+} from "@paplico/core/schema";
 import { useEffect, useState } from "react";
 import { subscribe } from "valtio";
 import { createDefaultFilter } from "@/organisms/FilterPanel/createDefaultFilter";
@@ -95,8 +99,10 @@ export function FilterDemo() {
  */
 function applyEffects(paplico: Paplico, effects: typeof EFFECTS) {
 	const { document, currentLayerId } = paplico.uiState;
-	const layer = document.layers.find((l) => l.id === currentLayerId);
-	if (!layer) return;
+	const layer = currentLayerId
+		? document.layerNodes[currentLayerId]
+		: undefined;
+	if (!layer || !isLayer(layer)) return;
 
 	const key = effects.map((e) => e.processor).join();
 	const stale = layer.elementIds.filter(

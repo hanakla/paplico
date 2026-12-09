@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultDocument } from "../../document/factory";
 import type { Document, FillAppearance } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import { createTestRenderer } from "../../testUtils/visualRegression";
 import { CanvasTarget } from "../CanvasTarget";
@@ -68,7 +69,7 @@ function createPatternDocument(rgb: [number, number, number]): Document {
 	]);
 	doc.objects[tile.id] = tile;
 	doc.objects[filled.id] = filled;
-	doc.layers[0].elementIds = [filled.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [filled.id];
 	doc.defs = {
 		"def-tile": {
 			id: "def-tile",

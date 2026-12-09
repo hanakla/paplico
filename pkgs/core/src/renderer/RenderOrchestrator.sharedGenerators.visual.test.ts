@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultDocument } from "../document/factory";
 import type { Document, FreeGradient } from "../schema";
+import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../testUtils/svgFixtures";
 import { createTestRenderer } from "../testUtils/visualRegression";
 import { CanvasTarget } from "./CanvasTarget";
@@ -114,7 +115,7 @@ function createDocument(withGradient: boolean): Document {
 	if (withGradient) fill.paramData.params.fill = FREE_GRADIENT;
 	const square = rectPath("square", { x: 0, y: 0 }, 100, 100, [fill]);
 	doc.objects[square.id] = square;
-	doc.layers[0].elementIds = [square.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [square.id];
 	doc.artboards = [
 		{ id: "artboard", name: "Artboard", x: 0, y: 0, width: 100, height: 100 },
 	];

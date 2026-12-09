@@ -13,6 +13,7 @@ import {
 	generateUid,
 	type StrokeAppearance,
 } from "../../schema";
+import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import { expectSvgMatchesGpu } from "../../testUtils/svgGpuParity";
 import { createTestRenderer } from "../../testUtils/visualRegression";
@@ -293,7 +294,7 @@ function buildDocument(filters: Filter[]): {
 		...filters,
 	]);
 	doc.objects[element.id] = element;
-	doc.layers[0].elementIds = [element.id];
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [element.id];
 	return { doc, artboard };
 }
 

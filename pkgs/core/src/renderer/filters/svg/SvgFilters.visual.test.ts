@@ -14,6 +14,7 @@ import {
 	type PathSegment,
 	type StrokeAppearance,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	createTestRenderer,
 	expectVisualMatch,
@@ -221,7 +222,7 @@ function createSquareDoc(id: string, filters: Filter[]) {
 	const square = createStrokedSquare(140, filters);
 	doc.objects[square.id] = square;
 	layer.elementIds.push(square.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-svg", "SVG", 0, 0, 320, 240));
 	return doc;
 }

@@ -4,6 +4,7 @@ import {
 	convertImageToCmyk,
 } from "../../color/ColorEngine";
 import type { Artboard, Document } from "../../schema";
+import { flatLayerList } from "../../testUtils/mockElements";
 import { TIFFExporter } from "./TIFFExporter";
 import type { ExportContext, ExportRenderer } from "./types";
 
@@ -34,7 +35,7 @@ describe("TIFFExporter", () => {
 			id: "doc1",
 			objects: {},
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-			layers: [],
+			...flatLayerList([]),
 			files: [],
 			artboards: [
 				{

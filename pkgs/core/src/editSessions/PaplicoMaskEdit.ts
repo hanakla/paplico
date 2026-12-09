@@ -25,6 +25,11 @@
  */
 
 import type { YjsProvider } from "../collaboration/YjsProvider";
+import {
+	collectLayersInDrawOrder,
+	findLayer,
+	listLayers,
+} from "../document/layerTree";
 import type { RendererState } from "../renderer/types";
 import {
 	type ElementTransform,
@@ -111,6 +116,7 @@ export class PaplicoMaskEdit {
 
 		const transientLayerId = generateUid("layer");
 		const transientLayer: Layer = {
+			type: "layer",
 			id: transientLayerId,
 			// Named for what it is, not for what it belongs to: the panel shows
 			// this layer only while its own session is open, so the owner's name
@@ -228,7 +234,7 @@ export class PaplicoMaskEdit {
 		activeClientIds: ReadonlySet<string>,
 	): number {
 		const stale: string[] = [];
-		for (const layer of this.store.document.layers) {
+		for (const layer of listLayers(this.store.document.layerNodes)) {
 			if (layer.transientKind !== TRANSIENT_LAYER_KIND.MASK_EDIT) continue;
 			if (layer.ownerClientId && activeClientIds.has(layer.ownerClientId))
 				continue;
@@ -281,9 +287,7 @@ export class PaplicoMaskEdit {
 	private getLiveRootElementIds(): string[] {
 		const s = this.session;
 		if (!s) return [];
-		const layer = this.store.document.layers.find(
-			(l) => l.id === s.transientLayerId,
-		);
+		const layer = findLayer(this.store.document.layerNodes, s.transientLayerId);
 		if (!layer) return [];
 		return layer.elementIds.filter(
 			(id) => this.store.document.objects[id] != null,
@@ -293,14 +297,12 @@ export class PaplicoMaskEdit {
 	private restoreCurrentLayerId(): void {
 		const previous = this.previousCurrentLayerId;
 		this.previousCurrentLayerId = null;
-		if (
-			previous &&
-			this.store.document.layers.some((layer) => layer.id === previous)
-		) {
+		if (previous && this.store.document.layerNodes[previous]) {
 			this.store.currentLayerId = previous;
 			return;
 		}
-		this.store.currentLayerId = this.store.document.layers[0]?.id ?? null;
+		this.store.currentLayerId =
+			collectLayersInDrawOrder(this.store.document).at(0)?.id ?? null;
 	}
 
 	private clearSelectionState(): void {

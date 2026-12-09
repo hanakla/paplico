@@ -1,6 +1,7 @@
 import { subscribe } from "valtio";
 import { subscribeKey } from "valtio/utils";
 import type { YjsSyncAppliedMeta } from "../collaboration/YjsProvider";
+import { type LayerNodesView, listLayers } from "../document/layerTree";
 import type { ObjectsChangeDelta } from "../document/objectsChangeDelta";
 import type { SpatialIndex } from "../document/SpatialIndex";
 import {
@@ -8,7 +9,6 @@ import {
 	getArtboardBounds,
 	getContainerChildIds,
 	isContainer,
-	type Layer,
 } from "../schema";
 import type { DirtyReason } from "./RenderScheduler";
 import type { ChangedElements, RendererState } from "./types";
@@ -193,14 +193,14 @@ export class DocumentChangeSubscriber {
 	 * indices here. An id not in the objects yet is a new element that
 	 * syncObjectsDelta inserts.
 	 */
-	public syncLayersOnly(previousLayers: Layer[]): void {
+	public syncLayersOnly(previousLayers: LayerNodesView): void {
 		const hooks = this.requireRuntimeHooks();
 		const spatialIndex = hooks.getSpatialIndex();
-		const { layers, objects } = this.store.document;
-		spatialIndex.syncLayerIndices(new Set(layers.map((l) => l.id)));
+		const { layerNodes, objects } = this.store.document;
+		spatialIndex.syncLayerIndices(new Set(Object.keys(layerNodes)));
 
 		const previousOwners = buildTopLevelOwners(previousLayers);
-		const nextOwners = buildTopLevelOwners(layers);
+		const nextOwners = buildTopLevelOwners(layerNodes);
 		const movedIds = new Set<string>();
 		for (const [id, layerId] of previousOwners) {
 			if (nextOwners.get(id) === layerId) continue;
@@ -227,7 +227,7 @@ export class DocumentChangeSubscriber {
 
 	public syncObjectsDelta(
 		delta: ObjectsChangeDelta,
-		layers: Layer[],
+		layers: LayerNodesView,
 		deletedSnapshot: Record<string, AnyArtObject>,
 	): void {
 		const hooks = this.requireRuntimeHooks();
@@ -308,8 +308,8 @@ export class DocumentChangeSubscriber {
 				affectedTopLevelOwners.set(owner.topLevelId, owner.layerId);
 			}
 
-			for (const layer of layers) {
-				spatialIndex.removeElement(layer.id, id);
+			for (const layerId of Object.keys(layers)) {
+				spatialIndex.removeElement(layerId, id);
 			}
 		}
 
@@ -389,9 +389,9 @@ function collectMovedIds(
 	return movedIds;
 }
 
-function buildTopLevelOwners(layers: Layer[]): Map<string, string> {
+function buildTopLevelOwners(layerNodes: LayerNodesView): Map<string, string> {
 	const topLevelOwners = new Map<string, string>();
-	for (const layer of layers) {
+	for (const layer of listLayers(layerNodes)) {
 		for (const elementId of layer.elementIds) {
 			topLevelOwners.set(elementId, layer.id);
 		}

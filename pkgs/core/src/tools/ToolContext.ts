@@ -1,4 +1,5 @@
 import type { Font } from "@cantoo/fontkit";
+import type { LayerListView } from "../document/layerTree";
 import type { ElementHit, SnapResult } from "../document/SpatialIndex";
 import type { PaplicoCommands } from "../PaplicoCommands";
 import type { DirtyReason } from "../renderer/RenderScheduler";
@@ -79,7 +80,7 @@ export type ToolContextOptions = {
 	transact: (fn: (commands: PaplicoCommands) => void) => void;
 	getCurrentLayer: () => Layer | null;
 	/** All document layers in stacking order (used for cross-layer erase) */
-	getLayers: () => Layer[];
+	getLayerList: () => LayerListView;
 	getObjects: () => Record<string, AnyArtObject>;
 
 	elementSelect: (elementId: string, bounds: BoundingBox) => void;

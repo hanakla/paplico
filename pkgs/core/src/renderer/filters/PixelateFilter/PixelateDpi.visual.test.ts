@@ -13,6 +13,7 @@ import {
 	type Path,
 	type PathSegment,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -117,7 +118,7 @@ function createPixelateDoc() {
 		doc.objects[el.id] = el;
 		layer.elementIds.push(el.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-px", "Pixelate", 0, 0, 400, 220));
 	return doc;
 }

@@ -13,6 +13,7 @@ import type {
 	StrokeAppearance,
 } from "../../schema";
 import { BUILTIN_BRUSH_IDS } from "../../schema";
+import { addLayerOnTop } from "../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -142,7 +143,7 @@ function documentOf(paths: Path[]): Document {
 		doc.objects[path.id] = path;
 		layer.elementIds.push(path.id);
 	}
-	doc.layers.push(layer);
+	addLayerOnTop(doc, layer);
 	doc.artboards.push(
 		createArtboard("stroke-meta-pages-ab", "Main", 0, 0, 800, 600),
 	);

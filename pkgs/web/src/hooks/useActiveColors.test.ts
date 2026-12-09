@@ -557,7 +557,7 @@ function createMockStore(
 	overrides: {
 		selectedElementIds?: string[];
 		currentLayerId?: string | null;
-		layers?: Array<{ id: string }>;
+		layerNodes?: Array<{ id: string }>;
 		objects?: Record<string, AnyArtObject>;
 	} = {},
 ) {
@@ -565,7 +565,7 @@ function createMockStore(
 		selectedElementIds: overrides.selectedElementIds ?? [],
 		currentLayerId: overrides.currentLayerId ?? "layer-1",
 		document: {
-			layers: overrides.layers ?? [{ id: "layer-1" }],
+			layerNodes: overrides.layerNodes ?? [{ id: "layer-1" }],
 			objects: overrides.objects ?? {},
 		},
 	});

@@ -11,6 +11,7 @@ import {
 	type Path,
 	type PathSegment,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -137,7 +138,7 @@ function createNoiseDoc(colorMode: NoiseParams["colorMode"]) {
 
 	doc.objects[rect.id] = rect;
 	layer.elementIds.push(rect.id);
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	doc.artboards.push(createArtboard("ab-noise", "Noise", -80, 60, 160, 120));
 	return doc;
 }

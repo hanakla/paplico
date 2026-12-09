@@ -16,6 +16,7 @@ import type {
 	Solid3DBaseParams,
 	Viewport,
 } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
@@ -228,7 +229,7 @@ function createGlassDoc(
 		doc.objects[element.id] = element;
 		layer.elementIds.push(element.id);
 	}
-	doc.layers = [layer];
+	Object.assign(doc, flatLayerList([layer]));
 	return doc;
 }
 

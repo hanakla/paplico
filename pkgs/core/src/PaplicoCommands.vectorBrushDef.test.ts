@@ -118,6 +118,7 @@ function createPath(
 
 function createLayer(id: string, elementIds: string[]): Layer {
 	return {
+		type: "layer",
 		id,
 		name: id,
 		visible: true,

@@ -1,6 +1,12 @@
 import { readStoredBrushSize, readStoredBrushStroking } from "../brush/access";
 import { localAppearances } from "../document/appearancePresets";
 import {
+	isLayerNodeLocked,
+	type LayerListView,
+	type LayerNodesView,
+	listLayers,
+} from "../document/layerTree";
+import {
 	type AnyArtObject,
 	type BlendMode,
 	type FillAppearance,
@@ -172,7 +178,7 @@ export function filterOutContainerDescendants(
  * Check if an element is effectively locked by checking:
  * 1. The element's own `locked` property
  * 2. Any ancestor group's `locked` property (walking up parentGroupMap)
- * 3. The containing layer's `locked` property
+ * 3. The containing layer's `locked` property, or that of a folder it sits in
  *
  * This answers whether the element may be the target of an operation. Ask it
  * once, about the target; a write the operation makes to the target's content
@@ -181,7 +187,7 @@ export function filterOutContainerDescendants(
 export function isEffectivelyLocked(
 	elementId: string,
 	objects: Record<string, AnyArtObject>,
-	layers: Layer[],
+	layerList: LayerListView,
 	parentGroupMap: Map<string, string>,
 ): boolean {
 	const element = objects[elementId];
@@ -195,9 +201,13 @@ export function isEffectivelyLocked(
 		parentId = parentGroupMap.get(parentId);
 	}
 
-	// Check the containing layer
-	const layer = findLayerForElement(elementId, layers, parentGroupMap);
-	return layer?.locked === true;
+	// Check the containing layer and the folders it sits in
+	const layer = findLayerForElement(
+		elementId,
+		layerList.layerNodes,
+		parentGroupMap,
+	);
+	return layer != null && isLayerNodeLocked(layerList, layer.id);
 }
 
 /**
@@ -207,7 +217,7 @@ export function isEffectivelyLocked(
  */
 export function findLayerForElement(
 	elementId: string,
-	layers: Layer[],
+	layerNodes: LayerNodesView,
 	parentGroupMap: Map<string, string>,
 ): Layer | null {
 	let current = elementId;
@@ -219,5 +229,7 @@ export function findLayerForElement(
 	}
 
 	// current is now the top-level ancestor (or the element itself)
-	return layers.find((l) => l.elementIds.includes(current)) ?? null;
+	return (
+		listLayers(layerNodes).find((l) => l.elementIds.includes(current)) ?? null
+	);
 }

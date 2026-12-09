@@ -6,6 +6,7 @@ import type { SpatialIndex } from "./document/SpatialIndex";
 import { PaplicoCommands } from "./PaplicoCommands";
 import type { RendererState } from "./renderer/types";
 import type { AnyArtObject, Layer } from "./schema";
+import { flatLayerList } from "./testUtils/mockElements";
 import { isEffectivelyLocked } from "./utils/elementQuery";
 
 describe("Lock system integration", () => {
@@ -240,7 +241,12 @@ describe("Lock system integration", () => {
 		});
 
 		it("should toggle visibility of an element under a locked group and layer", () => {
-			const layer = makeLayer({ id: "l1", locked: true, elementIds: ["g1"] });
+			const layer = makeLayer({
+				type: "layer",
+				id: "l1",
+				locked: true,
+				elementIds: ["g1"],
+			});
 			const { commands, yjsProvider } = createCommands(
 				layer,
 				{ g1: makeGroup("g1", true), e1: makePath("e1") },
@@ -267,7 +273,12 @@ describe("Lock system integration", () => {
 		});
 
 		it("should toggle visibility of a locked layer", () => {
-			const layer = makeLayer({ id: "l1", locked: true, elementIds: [] });
+			const layer = makeLayer({
+				type: "layer",
+				id: "l1",
+				locked: true,
+				elementIds: [],
+			});
 			const { commands, yjsProvider } = createCommands(layer, {});
 
 			commands.toggleLayerVisibility("l1");
@@ -281,6 +292,7 @@ describe("Lock system integration", () => {
 	describe("toggleLayerLock", () => {
 		it("should toggle lock on a locked layer (unlock)", () => {
 			const layer = makeLayer({
+				type: "layer",
 				id: "l1",
 				locked: true,
 				elementIds: [],
@@ -359,6 +371,7 @@ describe("Lock system integration", () => {
 		it("should block updateElement when element's layer is locked", () => {
 			const path = makePath("e1");
 			const layer = makeLayer({
+				type: "layer",
 				id: "l1",
 				locked: true,
 				elementIds: ["e1"],
@@ -374,6 +387,7 @@ describe("Lock system integration", () => {
 		it("should block deleteElements when element's layer is locked", () => {
 			const path = makePath("e1");
 			const layer = makeLayer({
+				type: "layer",
 				id: "l1",
 				locked: true,
 				elementIds: ["e1"],
@@ -389,6 +403,7 @@ describe("Lock system integration", () => {
 		it("should allow toggleElementLock even when layer is locked", () => {
 			const path = makePath("e1");
 			const layer = makeLayer({
+				type: "layer",
 				id: "l1",
 				locked: true,
 				elementIds: ["e1"],
@@ -410,6 +425,7 @@ function makeLayer(
 	overrides: Partial<Layer> & Pick<Layer, "id" | "elementIds">,
 ): Layer {
 	return {
+		type: "layer",
 		name: overrides.id,
 		visible: true,
 		locked: false,
@@ -473,7 +489,7 @@ function createCommands(
 		editingScopeStack: options?.editingScopeStack ?? [],
 		animationMode: false,
 		document: {
-			layers: [layer],
+			...flatLayerList([layer]),
 			objects,
 		},
 	} as unknown as RendererState;
@@ -487,7 +503,7 @@ function createCommands(
 			isEffectivelyLocked(
 				elementId,
 				store.document.objects,
-				store.document.layers,
+				store.document,
 				parentGroupMap,
 			),
 		findGuideOwnerId: (elementId: string) => {

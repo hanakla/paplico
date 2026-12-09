@@ -1,3 +1,4 @@
+import { collectLayersInDrawOrder } from "../document/layerTree";
 import type { SpatialIndex } from "../document/SpatialIndex";
 import type { TextDependencyIndex } from "../document/TextDependencyIndex";
 import {
@@ -83,7 +84,7 @@ export class TextInteraction {
 
 	/** The topmost text under the world point, reaching into containers. */
 	public findTextAtPoint(worldX: number, worldY: number): TextElement | null {
-		for (const layer of this.options.getDocument().layers) {
+		for (const layer of collectLayersInDrawOrder(this.options.getDocument())) {
 			const el = this.options
 				.getSpatialIndex()
 				.findElementAtPoint(layer.id, worldX, worldY, 5);

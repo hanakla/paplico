@@ -14,6 +14,7 @@ export {
 	createDefaultColor,
 	createDefaultDocument,
 	createDefaultLayer,
+	createDefaultLayerFolder,
 	createDefaultTransform,
 	createDefaultViewport,
 	createEmbeddedFileFromBytes,
@@ -22,6 +23,16 @@ export {
 	createMeshWarpObject,
 	createStrokeBrushSettings,
 } from "./factory";
+export {
+	collectLayerDescendantIds,
+	collectLayersInDrawOrder,
+	findLayer,
+	type LayerListView,
+	type LayerNodePlacement,
+	type LayerTreeView,
+	listLayerTreeChildren,
+	placementBesideLayerNode,
+} from "./layerTree";
 export {
 	BASE_DPI,
 	DEFAULT_LENGTH_UNIT,

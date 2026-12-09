@@ -9,6 +9,7 @@ import {
 	type Path,
 } from "../schema";
 import { placeElement } from "../utils/geometry/space/coordinates";
+import { collectEditableLayers } from "./layerTree";
 
 type EditablePath = {
 	path: Path;
@@ -65,8 +66,7 @@ export function collectEditablePaths(
 	};
 
 	const seedScope = editingScopeId == null;
-	for (const layer of document.layers) {
-		if (!layer.visible || layer.locked) continue;
+	for (const layer of collectEditableLayers(document)) {
 		// Layer-scoped editing (e.g. pattern-edit drops a transient layer at
 		// the top of the document and pushes its id onto editingScopeStack)
 		// also enters the scope so every element inside that layer is

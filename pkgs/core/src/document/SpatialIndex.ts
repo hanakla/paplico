@@ -117,6 +117,7 @@ import {
 	subtreeHasPreFilter,
 	withInheritedPreFilters,
 } from "./elementGeometry/preFilters";
+import { collectLayersInDrawOrder, findLayer, listLayers } from "./layerTree";
 import type { ObjectsChangeDelta } from "./objectsChangeDelta";
 
 /** Map a point through the inverse of an affine, or null when non-invertible. */
@@ -751,7 +752,7 @@ export class SpatialIndex {
 
 		const activeIds = new Set<string>();
 
-		for (const layer of this.store.document.layers) {
+		for (const layer of listLayers(this.store.document.layerNodes)) {
 			this.rebuildLayerIndex(layer, activeIds);
 		}
 
@@ -794,7 +795,7 @@ export class SpatialIndex {
 		return isEffectivelyLocked(
 			elementId,
 			this.store.document.objects,
-			this.store.document.layers,
+			this.store.document,
 			this.parentGroupMap,
 		);
 	}
@@ -1061,7 +1062,7 @@ export class SpatialIndex {
 		const results: Array<{ layerId: string; elementId: string }> = [];
 		const elementsMap = this.getElementsMapCached();
 
-		for (const layer of this.store.document.layers) {
+		for (const layer of collectLayersInDrawOrder(this.store.document)) {
 			const quadtree = this.layerQuadtrees.get(layer.id);
 			if (!quadtree) continue;
 
@@ -1265,8 +1266,9 @@ export class SpatialIndex {
 		editingScopeId?: string,
 	): AnyArtObject[] {
 		if (editingScopeId) {
-			const scopedLayer = this.store.document.layers.find(
-				(layer) => layer.id === editingScopeId,
+			const scopedLayer = findLayer(
+				this.store.document.layerNodes,
+				editingScopeId,
 			);
 			if (scopedLayer) {
 				if (scopedLayer.id !== layerId) return [];
@@ -1291,7 +1293,7 @@ export class SpatialIndex {
 			// hits as the current layer, so only the scope's own layer may answer.
 			const scopeLayer = findLayerForElement(
 				editingScopeId,
-				this.store.document.layers,
+				this.store.document.layerNodes,
 				this.parentGroupMap,
 			);
 			if (scopeLayer?.id !== layerId) return [];
@@ -1428,7 +1430,7 @@ export class SpatialIndex {
 
 		// Return the frontmost element according to layer Z-order
 		// (layer.elementIds: index 0 = backmost, last = frontmost)
-		const layer = this.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.store.document.layerNodes, layerId);
 		if (layer) {
 			for (let i = layer.elementIds.length - 1; i >= 0; i--) {
 				const el = resolvedTargets.get(layer.elementIds[i]);
@@ -1638,7 +1640,7 @@ export class SpatialIndex {
 		tolerance: number,
 		rule: HitListingRule,
 	): ElementHit[] {
-		const layer = this.store.document.layers.find((l) => l.id === layerId);
+		const layer = findLayer(this.store.document.layerNodes, layerId);
 		if (!layer) return [];
 
 		const hits: ElementHit[] = [];

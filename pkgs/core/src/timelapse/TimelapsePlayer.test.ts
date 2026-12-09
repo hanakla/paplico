@@ -18,6 +18,11 @@ import {
 } from "../schema";
 import { legacyPlace } from "../testUtils/legacyPlacement";
 import {
+	expectLayer,
+	flatLayerList,
+	layerNodeAt,
+} from "../testUtils/mockElements";
+import {
 	applyTransformToPoint,
 	composeTransforms,
 } from "../utils/geometry/space/coordinates";
@@ -78,7 +83,7 @@ describe("TimelapsePlayer", () => {
 
 		const document = lastFrame(onFrame);
 		expect(Object.keys(document.objects)).toContain("a");
-		expect(document.layers[0]?.elementIds).toContain("a");
+		expect(expectLayer(layerNodeAt(document, 0)).elementIds).toContain("a");
 	});
 
 	it("should reach the same document as a plain replay after stepping through", async () => {
@@ -99,8 +104,8 @@ describe("TimelapsePlayer", () => {
 		expect(Object.keys(document.objects).sort()).toEqual(
 			Object.keys(finalDoc.objects).sort(),
 		);
-		expect(document.layers[0]?.elementIds).toEqual(
-			finalDoc.layers[0]?.elementIds,
+		expect(expectLayer(layerNodeAt(document, 0)).elementIds).toEqual(
+			expectLayer(layerNodeAt(finalDoc, 0)).elementIds,
 		);
 	});
 
@@ -678,8 +683,10 @@ function buildRecording(mutations: ((doc: Y.Doc) => void)[]): {
 				null,
 			]),
 		),
-		layers: [
+		...flatLayerList([
 			{
+				type: "layer",
+				id: "layer",
 				elementIds: (
 					doc
 						.getArray<Y.Map<unknown>>("layers")
@@ -687,7 +694,7 @@ function buildRecording(mutations: ((doc: Y.Doc) => void)[]): {
 						?.get("elementIds") as Y.Array<string>
 				).toArray(),
 			},
-		],
+		]),
 	} as unknown as Document;
 
 	return {

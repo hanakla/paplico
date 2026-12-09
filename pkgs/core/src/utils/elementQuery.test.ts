@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnyArtObject, Filter, Layer } from "../schema";
 import {
+	flatLayerList,
 	mockCompoundPath,
 	mockGroup,
 	mockPath,
@@ -20,9 +21,9 @@ describe("isEffectivelyLocked", () => {
 		const layers = [makeLayer({ id: "l1", elementIds: ["e1"] })];
 		const parentGroupMap = new Map<string, string>();
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			true,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(true);
 	});
 
 	it("should return true when parent group is locked", () => {
@@ -33,21 +34,28 @@ describe("isEffectivelyLocked", () => {
 		const layers = [makeLayer({ id: "l1", elementIds: ["g1"] })];
 		const parentGroupMap = new Map([["e1", "g1"]]);
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			true,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(true);
 	});
 
 	it("should return true when containing layer is locked", () => {
 		const objects: Record<string, AnyArtObject> = {
 			e1: makePath("e1"),
 		};
-		const layers = [makeLayer({ id: "l1", locked: true, elementIds: ["e1"] })];
+		const layers = [
+			makeLayer({
+				type: "layer",
+				id: "l1",
+				locked: true,
+				elementIds: ["e1"],
+			}),
+		];
 		const parentGroupMap = new Map<string, string>();
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			true,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(true);
 	});
 
 	it("should return true when grandparent group is locked", () => {
@@ -62,9 +70,9 @@ describe("isEffectivelyLocked", () => {
 			["g2", "g1"],
 		]);
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			true,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(true);
 	});
 
 	it("should return false when nothing is locked", () => {
@@ -75,9 +83,9 @@ describe("isEffectivelyLocked", () => {
 		const layers = [makeLayer({ id: "l1", elementIds: ["g1"] })];
 		const parentGroupMap = new Map([["e1", "g1"]]);
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			false,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(false);
 	});
 
 	it("should return true when CompoundPath parent is locked", () => {
@@ -88,9 +96,9 @@ describe("isEffectivelyLocked", () => {
 		const layers = [makeLayer({ id: "l1", elementIds: ["cp1"] })];
 		const parentGroupMap = new Map([["e1", "cp1"]]);
 
-		expect(isEffectivelyLocked("e1", objects, layers, parentGroupMap)).toBe(
-			true,
-		);
+		expect(
+			isEffectivelyLocked("e1", objects, flatLayerList(layers), parentGroupMap),
+		).toBe(true);
 	});
 
 	it("should return false for element not found in objects", () => {
@@ -99,7 +107,12 @@ describe("isEffectivelyLocked", () => {
 		const parentGroupMap = new Map<string, string>();
 
 		expect(
-			isEffectivelyLocked("unknown", objects, layers, parentGroupMap),
+			isEffectivelyLocked(
+				"unknown",
+				objects,
+				flatLayerList(layers),
+				parentGroupMap,
+			),
 		).toBe(false);
 	});
 });
@@ -138,8 +151,20 @@ describe("findLayerForElement", () => {
 		];
 		const parentGroupMap = new Map<string, string>();
 
-		expect(findLayerForElement("e2", layers, parentGroupMap)?.id).toBe("l1");
-		expect(findLayerForElement("e3", layers, parentGroupMap)?.id).toBe("l2");
+		expect(
+			findLayerForElement(
+				"e2",
+				flatLayerList(layers).layerNodes,
+				parentGroupMap,
+			)?.id,
+		).toBe("l1");
+		expect(
+			findLayerForElement(
+				"e3",
+				flatLayerList(layers).layerNodes,
+				parentGroupMap,
+			)?.id,
+		).toBe("l2");
 	});
 
 	it("should find layer for nested element via parentGroupMap", () => {
@@ -149,14 +174,26 @@ describe("findLayerForElement", () => {
 			["g2", "g1"],
 		]);
 
-		expect(findLayerForElement("e1", layers, parentGroupMap)?.id).toBe("l1");
+		expect(
+			findLayerForElement(
+				"e1",
+				flatLayerList(layers).layerNodes,
+				parentGroupMap,
+			)?.id,
+		).toBe("l1");
 	});
 
 	it("should return null for unknown element", () => {
 		const layers = [makeLayer({ id: "l1", elementIds: ["e1"] })];
 		const parentGroupMap = new Map<string, string>();
 
-		expect(findLayerForElement("unknown", layers, parentGroupMap)).toBeNull();
+		expect(
+			findLayerForElement(
+				"unknown",
+				flatLayerList(layers).layerNodes,
+				parentGroupMap,
+			),
+		).toBeNull();
 	});
 });
 
@@ -166,6 +203,7 @@ function makeLayer(
 	overrides: Partial<Layer> & Pick<Layer, "id" | "elementIds">,
 ): Layer {
 	return {
+		type: "layer",
 		name: overrides.id,
 		visible: true,
 		locked: false,

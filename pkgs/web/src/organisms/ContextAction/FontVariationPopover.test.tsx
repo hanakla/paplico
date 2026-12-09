@@ -51,6 +51,7 @@ describe("FontVariationPopover", () => {
 			},
 		});
 		provider.addLayer({
+			type: "layer",
 			id: "layer",
 			name: "Layer",
 			visible: true,
