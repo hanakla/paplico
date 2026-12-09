@@ -1,5 +1,5 @@
 /**
- * tokenRelay — Relay a Supabase access token from the system browser back to the Tauri app.
+ * tokenRelay — Relay a Supabase access token and refresh token from the system browser back to the Tauri app.
  *
  * Used by /auth/app/start and /auth/app/callback pages (running in the system browser)
  * to send the authenticated token back to the Tauri webview.
@@ -17,18 +17,23 @@
 type CallbackName = "localhost" | "deeplink";
 
 /**
- * Relay token back to the Tauri app.
+ * Relay the tokens back to the Tauri app.
  * @param token  Supabase access token
+ * @param refreshToken  Supabase refresh token
  * @param state  OAuth state nonce for CSRF verification
  * @param callbackName  Named callback destination ("localhost" or "deeplink")
  * @param callbackPort  Port for localhost callback (only used when callbackName is "localhost")
  */
 export function relayTokenToTauriApp(
 	token: string,
+	refreshToken: string | null,
 	state: string,
 	callbackName?: CallbackName | string | null,
 	callbackPort?: string | null,
 ): void {
+	const params = new URLSearchParams({ token, state });
+	if (refreshToken) params.set("refresh_token", refreshToken);
+
 	if (callbackName === "localhost") {
 		const port = Number(callbackPort);
 		if (!Number.isInteger(port) || port < 1 || port > 65_535) {
@@ -37,15 +42,14 @@ export function relayTokenToTauriApp(
 
 		const redirectUrl = new URL("http://localhost/");
 		redirectUrl.port = String(port);
-		redirectUrl.searchParams.set("token", token);
-		redirectUrl.searchParams.set("state", state);
+		redirectUrl.search = params.toString();
 		window.location.href = redirectUrl.toString();
 	} else {
 		// Default: deep link
 		// Use URL fragment instead of query params — fragments are not sent in
 		// HTTP referrer headers, server logs, or browser history entries.
 		const redirectUrl = new URL("paplico://auth/callback");
-		redirectUrl.hash = `token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`;
+		redirectUrl.hash = params.toString();
 		window.location.href = redirectUrl.toString();
 	}
 }

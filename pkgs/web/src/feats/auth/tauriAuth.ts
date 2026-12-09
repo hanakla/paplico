@@ -6,16 +6,16 @@
  * Flow:
  * 1. Open /auth/app/start?strategy=xxx&state=yyy in the default system browser
  * 2. /api/auth/oauth redirects the browser to the Supabase OAuth flow
- * 3. /auth/app/callback extracts the Supabase access token
- * 4. Token is relayed back to the Tauri webview via:
+ * 3. /auth/app/callback extracts the Supabase access token and refresh token
+ * 4. The tokens are relayed back to the Tauri webview via:
  *    - localhost callback (dev — tauri-plugin-oauth temporary server)
  *    - paplico://auth/callback deep link (prod — registered URL scheme)
- * 5. State is verified before the token is stored in localStorage
+ * 5. State is verified before the tokens are stored
  */
 
 import type { OAuthStrategy } from "./oauthProviders";
+import { storeAuthTokens } from "./sessionStore";
 
-const TOKEN_STORAGE_KEY = "paplico_auth_token";
 const AUTH_TIMEOUT_MS = 120_000;
 const isDev = process.env.NODE_ENV === "development";
 
@@ -50,6 +50,7 @@ export function handleAuthDeepLink(url: string): boolean {
 		? new URLSearchParams(parsed.hash.slice(1))
 		: null;
 	const token = hashParams?.get("token") ?? parsed.searchParams.get("token");
+	const refreshToken = hashParams?.get("refresh_token") ?? null;
 	const state = hashParams?.get("state") ?? parsed.searchParams.get("state");
 
 	if (!token) {
@@ -64,7 +65,7 @@ export function handleAuthDeepLink(url: string): boolean {
 		return true;
 	}
 
-	storeToken(token);
+	storeAuthTokens(token, refreshToken);
 	pendingResolve?.(token);
 	clearPending();
 	return true;
@@ -132,7 +133,7 @@ async function authenticateWithLocalhost(
 				return;
 			}
 
-			storeToken(token);
+			storeAuthTokens(token, parsed.searchParams.get("refresh_token"));
 			resolve(token);
 		});
 
@@ -189,25 +190,9 @@ function authenticateWithDeepLink(
 	});
 }
 
-function clearPending(): void {
+/** Forgets the sign-in that is waiting for its deep link, if any. */
+export function clearPending(): void {
 	pendingState = null;
 	pendingResolve = null;
 	pendingReject = null;
-}
-
-function storeToken(token: string): void {
-	localStorage.setItem(TOKEN_STORAGE_KEY, token);
-	// StorageEvent doesn't fire from the same tab — dispatch manually
-	// so useSyncExternalStore in useUserSessionTauri re-renders.
-	window.dispatchEvent(new StorageEvent("storage", { key: TOKEN_STORAGE_KEY }));
-}
-
-export function getTauriToken(): string | null {
-	return localStorage.getItem(TOKEN_STORAGE_KEY);
-}
-
-export function clearTauriToken(): void {
-	localStorage.removeItem(TOKEN_STORAGE_KEY);
-	window.dispatchEvent(new StorageEvent("storage", { key: TOKEN_STORAGE_KEY }));
-	clearPending();
 }

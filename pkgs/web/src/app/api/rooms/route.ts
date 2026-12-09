@@ -1,39 +1,17 @@
 import { z } from "zod";
 import { createServiceClient, verifyAuthToken } from "@/infra/supabase/server";
 import { apiHandler } from "@/utils/nextjs";
+import { createRateLimiter } from "@/utils/rateLimit";
 import { signRoomId } from "../collaboration/rooms/roomToken";
 
 const isCloudMode = process.env.NEXT_PUBLIC_COLLAB_MODE === "cloud";
 
-// Simple in-memory rate limiter (per-IP, resets on server restart)
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT = 10;
-const RATE_WINDOW = 60_000; // 1 minute
-
-function checkRateLimit(ip: string): boolean {
-	const now = Date.now();
-	const entry = rateLimitMap.get(ip);
-
-	if (entry && now >= entry.resetAt) {
-		rateLimitMap.delete(ip);
-	}
-
-	if (entry && now < entry.resetAt) {
-		if (entry.count >= RATE_LIMIT) return false;
-		entry.count++;
-	} else {
-		rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW });
-	}
-
-	return true;
-}
+const isWithinRateLimit = createRateLimiter({ limit: 10, windowMs: 60_000 });
 
 export const dynamic = "force-dynamic";
 
 export const { POST } = apiHandler({}, async (request) => {
-	const ip =
-		request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-	if (!checkRateLimit(ip)) {
+	if (!isWithinRateLimit(request)) {
 		return Response.json({ error: "Rate limit exceeded" }, { status: 429 });
 	}
 

@@ -37,7 +37,12 @@ function TokenRelay() {
 
 		const params = parseHashParams(window.location.hash);
 		const token = params.get("access_token") ?? params.get("token");
+		const refreshToken = params.get("refresh_token");
 		const state = params.get("state");
+
+		// The tab stays open after the relay. Keep the tokens out of its
+		// address bar and the browser's history.
+		window.history.replaceState(null, "", window.location.pathname);
 
 		if (!token) {
 			setStatus("failed");
@@ -54,6 +59,7 @@ function TokenRelay() {
 		setStatus("relayed");
 		relayTokenToTauriApp(
 			token,
+			refreshToken,
 			state ?? savedState ?? "",
 			callbackName,
 			callbackPort,

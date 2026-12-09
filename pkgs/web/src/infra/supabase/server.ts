@@ -21,6 +21,27 @@ export function createServiceClient() {
 }
 
 /**
+ * Server-side Supabase client using the publishable key, for auth calls made
+ * on behalf of a visitor. It uses the public URL only, because the OAuth URLs
+ * it builds are opened by the visitor's browser.
+ */
+export function createPublishableClient() {
+	const url = process.env.SUPABASE_URL;
+	const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+
+	if (!url) {
+		throw new Error("Missing SUPABASE_URL environment variable");
+	}
+	if (!publishableKey) {
+		throw new Error("Missing SUPABASE_PUBLISHABLE_KEY environment variable");
+	}
+
+	return createClient(url, publishableKey, {
+		auth: { persistSession: false, autoRefreshToken: false },
+	});
+}
+
+/**
  * Verify a Supabase JWT and return the user.
  * Use this in API routes to authenticate requests.
  */

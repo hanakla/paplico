@@ -318,7 +318,7 @@ export function useActiveFontSettings(): ActiveFontSettings {
 
 // ---------------------------------------------------------------------------
 // Font list cache (shared across all components, Valtio-backed like the
-// rest of this app's cross-component state — see useUserSession's authState)
+// rest of this app's cross-component state)
 // ---------------------------------------------------------------------------
 
 const fontListState = proxy<{

@@ -1,5 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
 import { prettifyError, z } from "zod";
+import { createPublishableClient } from "@/infra/supabase/server";
 import { apiHandler } from "@/utils/nextjs";
 
 const querySchema = z.object({
@@ -28,17 +28,7 @@ export const { GET, dynamic } = apiHandler({}, async (request) => {
 
 	const { provider, callback, port, state } = parsed.data;
 
-	const supabaseUrl = process.env.SUPABASE_URL;
-	const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY;
-
-	if (!supabaseUrl || !supabaseKey) {
-		return Response.json(
-			{ error: "Supabase environment variables are not configured" },
-			{ status: 500 },
-		);
-	}
-
-	const supabase = createClient(supabaseUrl, supabaseKey);
+	const supabase = createPublishableClient();
 
 	const encodedState = btoa(
 		JSON.stringify({ tauriState: state, callback, port }),
