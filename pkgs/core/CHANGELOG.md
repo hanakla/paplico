@@ -34,6 +34,7 @@
   - Fix the canvas staying dead after Safari drops the GPU device, and exports throwing until the device is back.
   - Fix every export, thumbnail and bucket fill making the canvas allocate its working textures again on the next frame.
   - Fix a stroke being drawn inside a group being edited showing dimmed like the elements outside the group until it is committed.
+  - Fix an image in a clip group keeping its old clipped shape after the clip path is reshaped within its bounds, as by a corner radius change, both while dragging and after the edit is committed.
 
 ## [0.18.0] - 2026-12-10
 

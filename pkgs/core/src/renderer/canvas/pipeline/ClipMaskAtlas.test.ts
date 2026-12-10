@@ -87,6 +87,31 @@ describe("ClipMaskAtlas.planBake", () => {
 	});
 });
 
+describe("ClipMaskAtlas mask entry fingerprint", () => {
+	it("should keep the fingerprint while the cached mask is served", () => {
+		const { atlas, renderClipMask } = createAtlas();
+		renderClipMask();
+		const before = atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint;
+
+		renderClipMask();
+
+		expect(atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint).toBe(before);
+	});
+
+	it("should change the fingerprint when an edit to the clip path re-bakes it within the same bounds", () => {
+		const { atlas, renderClipMask } = createAtlas();
+		renderClipMask();
+		const before = atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint;
+
+		atlas.invalidateChanged(new Set(["clip"]));
+		renderClipMask();
+
+		const after = atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint;
+		expect(after).toBeDefined();
+		expect(after).not.toBe(before);
+	});
+});
+
 describe("ClipMaskAtlas shared atlas release", () => {
 	let now = 0;
 

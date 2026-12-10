@@ -88,7 +88,10 @@ export interface MaskRenderRequest {
 
 /** Result of looking up a pre-rendered mask. */
 export interface MaskEntry {
-	/** Content and coverage identity used by downstream bake caches. */
+	/** Identity of this bake, used by downstream bake caches. Every bake gets
+	 *  a new one: a silhouette's planning fingerprint cannot see an in-place
+	 *  geometry edit (a corner radius keeps the bounds), so a re-bake after a
+	 *  dependency change must still read as new content downstream. */
 	fingerprint: string;
 	/** Texture layer index. The 2D atlas and standalone textures use 0. */
 	layerIndex: number;
@@ -238,6 +241,8 @@ export class ClipMaskAtlas {
 	/** Set for the duration of each preRender; see its parameter. */
 	private sourceFilteredTextures: Map<string, FilteredTextureInfo> =
 		EMPTY_FILTERED_TEXTURES;
+	/** Bakes so far, which tags each bake's {@link MaskEntry.fingerprint}. */
+	private bakeCount = 0;
 
 	public constructor(deps: ClipMaskAtlasDeps) {
 		this.deps = deps;
@@ -429,7 +434,7 @@ export class ClipMaskAtlas {
 				i,
 				elementsMap,
 				coverage,
-				fingerprint,
+				`${fingerprint}#${++this.bakeCount}`,
 				parent?.entry ?? null,
 				drawnIds,
 				flushBatch,

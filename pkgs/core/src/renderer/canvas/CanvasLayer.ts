@@ -2382,6 +2382,9 @@ export class CanvasLayer {
 			}
 			const evicted = this.elementHierarchy.invalidateBounds(staleIds);
 			if (evicted.size > 0) this.viewportManager.markTransformsDirty();
+			// A clip path's mask is cached by bounds alone, so a preview that
+			// reshapes it within them (a corner radius drag) needs it dropped.
+			this.clipMaskAtlas.invalidateChanged(staleIds);
 			// SpatialIndex only reflects committed document geometry, so its
 			// world bounds for the overridden ids (and their ancestors) are
 			// equally stale while overrides are live — offscreen compositing
@@ -6479,8 +6482,10 @@ export class CanvasLayer {
 	 *  counterpart of computeFilteredElementHash. Push invalidation via
 	 *  dependencyIds is the primary eviction path; the hash catches async paint
 	 *  changes plus everything that reshapes the bake without an element delta.
-	 *  Mask fingerprints include content, coverage, and zoom. Shared-atlas
-	 *  entries deliberately keep one bind-group identity across those changes. */
+	 *  Mask fingerprints change with every mask bake, so a re-baked clip path
+	 *  misses here even though the masked element's own deps never name it.
+	 *  Shared-atlas entries deliberately keep one bind-group identity across
+	 *  those changes. */
 	private computeMaskedElementContentHash(
 		element: AnyArtObject,
 		elementsMap: Map<string, AnyArtObject>,
