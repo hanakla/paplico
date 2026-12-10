@@ -67,6 +67,17 @@ describe("Scene3DTool", () => {
 	}
 
 	describe("entering edit mode", () => {
+		it("should refuse creating a new scene and report the attempt when the current layer is locked", () => {
+			vi.mocked(context.isCurrentLayerLocked).mockReturnValue(true);
+
+			down(400, 300);
+			up(400, 300);
+
+			expect(context.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+			expect(context.scene3dCreate).not.toHaveBeenCalled();
+			expect(controller.isEditing()).toBe(false);
+		});
+
 		it("should create a new scene and enter edit when clicking empty canvas", () => {
 			context.scene3dCreate.mockReturnValue(element);
 

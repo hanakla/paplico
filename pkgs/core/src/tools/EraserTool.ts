@@ -273,6 +273,17 @@ export class EraserTool implements Tool {
 		canvasHeight: number,
 	): void {
 		if (this.context.isReadonly()) return;
+		// Piercing still erases the unlocked layers, so only a stroke with
+		// nothing left to erase is refused. Inside an editing scope, piercing
+		// does not apply and a locked scope blocks every element inside it.
+		if (
+			this.context.isCurrentLayerLocked() &&
+			(this.context.getEditingScopeId() != null ||
+				this.resolveTargetLayers().length === 0)
+		) {
+			this.context.onLayerLockedDrawAttempt();
+			return;
+		}
 
 		const worldPos = screenToWorld(
 			event.x,

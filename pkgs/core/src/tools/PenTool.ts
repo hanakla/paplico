@@ -165,8 +165,11 @@ export class PenTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		if (this.context.isReadonly() || this.context.isCurrentLayerLocked())
+		if (this.context.isReadonly()) return;
+		if (this.context.isCurrentLayerLocked()) {
+			this.context.onLayerLockedDrawAttempt();
 			return;
+		}
 
 		const worldPos = screenToWorld(
 			event.x,

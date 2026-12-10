@@ -269,6 +269,111 @@ describe("EraserTool", () => {
 			expect(ctx.mockCommands.updateElement).not.toHaveBeenCalled();
 		});
 
+		it("should not erase and should report the attempt when the current layer is locked", () => {
+			const lockedLayer: Layer = { ...testLayer, locked: true };
+			const lockedCtx = createMockToolContext({
+				getCurrentLayer: vi.fn(() => lockedLayer),
+				getLayerList: vi.fn(() => flatLayerList([lockedLayer])),
+				getObjects: vi.fn(() => ({ "path-1": testPath })),
+				isCurrentLayerLocked: vi.fn(() => true),
+			});
+			const lockedTool = new EraserTool(lockedCtx, {
+				width: opts.width,
+				mode: "slice" as const,
+			});
+
+			lockedTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(lockedTool.getCurrentStroke()).toBeNull();
+			expect(lockedCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		});
+
+		it("should not report a locked current layer when pierce mode still has unlocked layers to erase", () => {
+			const lockedLayer: Layer = { ...testLayer, locked: true };
+			const unlockedLayer: Layer = { ...testLayer, id: "l2", name: "Layer 2" };
+			const pierceCtx = createMockToolContext({
+				getCurrentLayer: vi.fn(() => lockedLayer),
+				getLayerList: vi.fn(() => flatLayerList([lockedLayer, unlockedLayer])),
+				getObjects: vi.fn(() => ({ "path-1": testPath })),
+				isCurrentLayerLocked: vi.fn(() => true),
+			});
+			const pierceTool = new EraserTool(pierceCtx, {
+				width: opts.width,
+				mode: "slice" as const,
+				pierceAllLayers: true,
+			});
+
+			pierceTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(pierceTool.getCurrentStroke()).not.toBeNull();
+			expect(pierceCtx.onLayerLockedDrawAttempt).not.toHaveBeenCalled();
+		});
+
+		it("should report the attempt when pierce mode is on and every layer is locked", () => {
+			const lockedLayer1: Layer = { ...testLayer, locked: true };
+			const lockedLayer2: Layer = {
+				...testLayer,
+				id: "l2",
+				name: "Layer 2",
+				locked: true,
+			};
+			const pierceCtx = createMockToolContext({
+				getCurrentLayer: vi.fn(() => lockedLayer1),
+				getLayerList: vi.fn(() => flatLayerList([lockedLayer1, lockedLayer2])),
+				getObjects: vi.fn(() => ({ "path-1": testPath })),
+				isCurrentLayerLocked: vi.fn(() => true),
+			});
+			const pierceTool = new EraserTool(pierceCtx, {
+				width: opts.width,
+				mode: "slice" as const,
+				pierceAllLayers: true,
+			});
+
+			pierceTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(pierceTool.getCurrentStroke()).toBeNull();
+			expect(pierceCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		});
+
+		it("should report the attempt when inside a locked editing scope on an unlocked layer", () => {
+			const scopeCtx = createMockToolContext({
+				getCurrentLayer: vi.fn(() => testLayer),
+				getLayerList: vi.fn(() => flatLayerList([testLayer])),
+				getObjects: vi.fn(() => ({ "path-1": testPath })),
+				getEditingScopeId: vi.fn(() => "group-1"),
+				isCurrentLayerLocked: vi.fn(() => true),
+			});
+			const scopeTool = new EraserTool(scopeCtx, {
+				width: opts.width,
+				mode: "slice" as const,
+			});
+
+			scopeTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(scopeTool.getCurrentStroke()).toBeNull();
+			expect(scopeCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		});
+
 		it("should erase paths on every layer when pierce mode is on", () => {
 			// Two layers, each holding a path over the stroke line (world y=0).
 			const secondPath = { ...testPath, id: "path-2" };

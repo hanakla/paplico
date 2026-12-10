@@ -67,6 +67,25 @@ describe("PenTool", () => {
 		});
 	});
 
+	describe("Locked layer", () => {
+		it("should not start a stroke and should report the attempt when the current layer is locked", () => {
+			const context = createMockToolContext({
+				isCurrentLayerLocked: () => true,
+			});
+			const lockedPenTool = new PenTool(context, { strokeWidth: 2 });
+
+			lockedPenTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(lockedPenTool.getCurrentStroke()).toBeNull();
+			expect(context.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	describe("Stroke creation", () => {
 		it("should start stroke on pointer down", () => {
 			const event = ev(400, 300);

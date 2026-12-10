@@ -22,6 +22,10 @@ export function ViewIdProvider({
 	);
 }
 
+export function useViewId(): string | null {
+	return useContext(ViewIdContext);
+}
+
 /**
  * Get the viewport for the current view target.
  * Falls back to the primary target's viewport if no ViewIdContext is provided.

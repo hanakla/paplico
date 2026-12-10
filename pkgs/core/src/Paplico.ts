@@ -234,6 +234,8 @@ type PaplicoEventMap = {
 	};
 	/** A copy or cut could not write to the system clipboard. */
 	clipboardWriteFailed: { error: unknown };
+	/** A drawing tool refused a stroke because the current layer is locked. */
+	layerLockedDrawAttempt: { targetId: string | null };
 };
 
 interface PaplicoOptions {
@@ -3225,6 +3227,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					return true;
 				return false;
 			},
+			onLayerLockedDrawAttempt: () =>
+				this.emit("layerLockedDrawAttempt", {
+					targetId: this.getActiveTarget()?.id ?? null,
+				}),
 			isReadonly: () => this.isReadonly,
 			getElement: (id) => this.rendererStore.document.objects[id] ?? null,
 			resolveElementAppearance: (element) =>

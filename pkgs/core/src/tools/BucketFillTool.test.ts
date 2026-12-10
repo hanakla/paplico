@@ -34,6 +34,32 @@ describe("BucketFillTool", () => {
 		tool = new BucketFillTool(ctx);
 	});
 
+	describe("locked layer", () => {
+		it("reports the attempt before computing a fill region when the current layer is locked", () => {
+			const lockedCtx = createMockToolContext({
+				isCurrentLayerLocked: () => true,
+				renderWorldRegionToImageData: vi.fn(async () => null),
+			});
+			const lockedTool = new BucketFillTool(lockedCtx);
+
+			lockedTool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			lockedTool.onPointerUp(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(lockedCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+			expect(lockedCtx.renderWorldRegionToImageData).not.toHaveBeenCalled();
+		});
+	});
+
 	describe("click (no drag)", () => {
 		it("calls renderWorldRegionToImageData on pointer up after a stationary click", async () => {
 			tool.onPointerDown(

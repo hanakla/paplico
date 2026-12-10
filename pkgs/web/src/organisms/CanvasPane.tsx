@@ -11,6 +11,7 @@ import { BucketFillComputingOverlay } from "./BucketFillComputingOverlay";
 import { CanvasZoomToast } from "./CanvasZoomToast";
 import { ContextActionsOverlay } from "./ContextAction";
 import { DeviceRecoveryOverlay } from "./DeviceRecoveryOverlay";
+import { LayerLockedToast } from "./LayerLockedToast";
 import { MaskEditBar } from "./MaskEditBar";
 import { MeshDeformHintOverlay } from "./MeshDeformHintOverlay";
 import { PatternEditBar } from "./PatternEditBar";
@@ -165,6 +166,7 @@ export function CanvasPane({
 								<MaskEditBar />
 							</>
 						)}
+						<LayerLockedToast />
 						<CanvasZoomToast />
 						<BucketFillComputingOverlay />
 						{isDeviceRecovering && <DeviceRecoveryOverlay />}

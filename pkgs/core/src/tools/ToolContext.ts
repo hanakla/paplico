@@ -164,6 +164,8 @@ export type ToolContextOptions = {
 	/** Whether the element is a guide: marked as one, or inside a container that is. */
 	isElementGuide: (elementId: string) => boolean;
 	isCurrentLayerLocked: () => boolean;
+	/** Tells the host that a stroke was refused because the current layer is locked, so it can explain why nothing was drawn. */
+	onLayerLockedDrawAttempt: () => void;
 	isReadonly: () => boolean;
 	getElement: (elementId: string) => AnyArtObject | null;
 	/**

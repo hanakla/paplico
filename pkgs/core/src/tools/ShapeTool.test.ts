@@ -82,6 +82,38 @@ describe("ShapeTool", () => {
 		expect(tool.getCursor()).toBe("crosshair");
 	});
 
+	it("should report the attempt and create no shape when the current layer is locked", () => {
+		const onLayerLockedDrawAttempt = vi.fn();
+		const lockedTool = createTool(opts, {
+			isCurrentLayerLocked: () => true,
+			onLayerLockedDrawAttempt,
+		});
+
+		lockedTool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		lockedTool.onPointerMove(
+			ev(500, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		expect(opts.previewUpdate).not.toHaveBeenCalled();
+
+		lockedTool.onPointerUp(
+			ev(500, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		expect(opts.shapeComplete).not.toHaveBeenCalled();
+	});
+
 	describe("Polygon", () => {
 		it("should create rectangle path with 4 segments on drag", () => {
 			// Drag from world(0,0) to world(100,100)

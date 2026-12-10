@@ -396,6 +396,10 @@ export class Scene3DTool implements Tool {
 				this.enterEditModeForElement(hitElement);
 				return;
 			}
+			if (this.context.isCurrentLayerLocked()) {
+				this.context.onLayerLockedDrawAttempt();
+				return;
+			}
 			// Empty canvas: decide on pointer-up — a click creates a
 			// default-size element, a drag defines the element's rect.
 			this.dragState = {

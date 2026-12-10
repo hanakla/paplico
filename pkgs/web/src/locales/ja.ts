@@ -1500,6 +1500,9 @@ export const ja = {
 	canvasZoomToast: {
 		scale: "{{value}}倍",
 	},
+	layerLockedToast: {
+		message: "レイヤーがロックされています",
+	},
 	closeDocumentDialog: {
 		title: "{{name}} への変更を保存しますか？",
 		description: "保存しなくても、変更はアプリ内のドキュメントに残ります。",

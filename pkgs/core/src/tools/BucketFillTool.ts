@@ -227,6 +227,12 @@ export class BucketFillTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
+		if (this.context.isReadonly()) return;
+		if (this.context.isCurrentLayerLocked()) {
+			this.context.onLayerLockedDrawAttempt();
+			return;
+		}
+
 		// Clicking a leak marker jumps the view to the gap (and keeps the
 		// markers visible).
 		const hit = this.context.uiHitTest({ x: event.x, y: event.y });

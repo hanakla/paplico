@@ -237,8 +237,11 @@ export class PathTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		if (this.context.isReadonly() || this.context.isCurrentLayerLocked())
+		if (this.context.isReadonly()) return;
+		if (this.context.isCurrentLayerLocked()) {
+			this.context.onLayerLockedDrawAttempt();
 			return;
+		}
 		if (event.button !== 0) return;
 
 		if (this.hoveredPathId) {

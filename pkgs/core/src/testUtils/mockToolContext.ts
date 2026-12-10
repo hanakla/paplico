@@ -101,6 +101,7 @@ export function createMockToolContext(
 		isElementLocked: vi.fn(() => false),
 		isElementGuide: vi.fn(() => false),
 		isCurrentLayerLocked: vi.fn(() => false),
+		onLayerLockedDrawAttempt: vi.fn(),
 		isReadonly: vi.fn(() => false),
 		getElement: vi.fn(() => null),
 		resolveElementAppearance: vi.fn((element) => element),

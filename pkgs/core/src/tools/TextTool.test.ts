@@ -57,6 +57,26 @@ function createTool(previewUpdate: (text: TextElement | null) => void) {
 }
 
 describe("TextTool", () => {
+	it("reports the attempt and skips creation when the current layer is locked", () => {
+		const previewUpdate = vi.fn();
+		const lockedCtx = createMockToolContext({
+			isCurrentLayerLocked: () => true,
+			textPreviewUpdate: previewUpdate,
+		});
+		const lockedTool = new TextTool(lockedCtx);
+
+		lockedTool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(lockedCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
+		expect(previewUpdate).not.toHaveBeenCalled();
+		expect(lockedCtx.textCreate).not.toHaveBeenCalled();
+	});
+
 	it("does not request preview updates when only moving cursor", () => {
 		const previewUpdate = vi.fn();
 		const tool = createTool(previewUpdate);

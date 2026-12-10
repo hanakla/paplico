@@ -1498,6 +1498,9 @@ export const en = {
 	canvasZoomToast: {
 		scale: "{{value}}x",
 	},
+	layerLockedToast: {
+		message: "The layer is locked",
+	},
 	closeDocumentDialog: {
 		title: "Save changes to {{name}}?",
 		description:

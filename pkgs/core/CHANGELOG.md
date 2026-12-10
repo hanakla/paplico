@@ -18,6 +18,7 @@
 ### Changed
 
 - **Tools**
+  - `Paplico` emits `layerLockedDrawAttempt` when the pen, path, shape, text, eraser, bucket fill or 3D scene tool refuses a stroke because the current layer is locked.
   - The eyedropper's pixel pick and the pen tool's long-press pick read the color the canvas shows instead of rendering the viewport again, so they also pick 3D scenes and the artboard paper.
 - **Brushes**
   - Scale-domain brush property curves on distinct inputs multiply their factors instead of summing their offsets, while curves sharing an input still sum.

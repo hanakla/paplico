@@ -33,6 +33,30 @@ describe("PathTool", () => {
 		tool = new PathTool(ctx);
 	});
 
+	it("reports locked-layer draw attempts before button filtering and creates no draft", () => {
+		const lockedCtx = createMockToolContext({
+			getCurrentLayerId: () => "layer-1",
+			isCurrentLayerLocked: () => true,
+		});
+		const lockedTool = new PathTool(lockedCtx);
+
+		lockedTool.onPointerDown(
+			ev(400, 300),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		lockedTool.onPointerDown(
+			ev(420, 300, { button: 2 }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(lockedCtx.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(2);
+		expect(lockedCtx.pathDraftCreate).not.toHaveBeenCalled();
+	});
+
 	it("creates draft path on second vertex and updates on subsequent vertices", () => {
 		// First click: 1 anchor only — no draft path yet (single anchor produces no segment)
 		toolClick(tool, 400, 300);
