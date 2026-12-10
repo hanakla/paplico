@@ -42,6 +42,7 @@ const CLIP_GROUP_ID = "clip-group";
 const BLURRED_ID = "blurred-rect";
 const GLASS_GROUP_ID = "glass-group";
 const GUIDE_GROUP_ID = "guide-group";
+const SCOPE_GROUP_ID = "scope-group";
 const UNCHANGED: ChangedElements = { upserted: new Set(), deleted: new Set() };
 const BASE_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 
@@ -500,6 +501,41 @@ describe("editing scope isolation", () => {
 		// draws for it. The presented frame is BGRA.
 		const i = ((CANVAS_HEIGHT / 2) * CANVAS_WIDTH + CANVAS_WIDTH / 2) * 4;
 		expect(frame[i + 2] - frame[i + 1]).toBeLessThan(40);
+	});
+
+	it("should draw a stroke preview in an edited group at full strength", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const preview: Path = {
+			id: "stroke-preview",
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: rectSegments(-60, 60, -60, 60),
+			filters: [fill({ r: 0.9, g: 0.1, b: 0.1, a: 1 })],
+		};
+		renderer.render(
+			{
+				viewport: BASE_VIEWPORT,
+				document: createScopeGroupDocument(),
+				strategy: "full",
+				changedElements: UNCHANGED,
+				editingScopeStack: [{ kind: "element", id: SCOPE_GROUP_ID }],
+				transientElements: new Map([
+					[preview.id, { layerId: "layer-1", element: preview }],
+				]),
+			},
+			{},
+		);
+		await device.queue.onSubmittedWorkDone();
+		const frame = await capturePresented(renderer, canvas);
+
+		// The middle of the preview square. A dimmed copy blends toward the
+		// background and loses most of its red-over-green margin.
+		const i = presentedIndex(0, 0);
+		expect(frame[i + 2] - frame[i + 1]).toBeGreaterThan(150);
 	});
 });
 
@@ -1011,6 +1047,35 @@ function createGuideGroupDocument(): Document {
 		blendMode: "normal",
 		transform: createDefaultTransform(),
 		isGuide: true,
+		childIds: [square.id],
+	};
+	document.objects[square.id] = square;
+	document.objects[group.id] = group;
+	layer.elementIds.push(group.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** A group holding a blue square left of the canvas center, to edit as the
+ *  scope while a preview is drawn at the center. */
+function createScopeGroupDocument(): Document {
+	const document = createDefaultDocument("editing-scope-preview");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const square: Path = {
+		id: "scope-child",
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-260, -140, -60, 60),
+		filters: [fill({ r: 0.1, g: 0.3, b: 0.8, a: 1 })],
+	};
+	const group: Group = {
+		id: SCOPE_GROUP_ID,
+		type: "group",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
 		childIds: [square.id],
 	};
 	document.objects[square.id] = square;

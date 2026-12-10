@@ -35,6 +35,7 @@
 - **Renderer**
   - Fix the canvas staying dead after Safari drops the GPU device, and exports throwing until the device is back.
   - Fix every export, thumbnail and bucket fill making the canvas allocate its working textures again on the next frame.
+  - Fix a stroke being drawn inside a group being edited showing dimmed like the elements outside the group until it is committed.
 
 ## [0.18.0] - 2026-12-10
 

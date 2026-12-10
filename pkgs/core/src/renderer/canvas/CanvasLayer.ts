@@ -55,6 +55,7 @@ import {
 	type ImageObject,
 	isBlend,
 	isCompoundPath,
+	isContainer,
 	isFilterEnabled,
 	isGroup,
 	isIdentityTransform,
@@ -5025,6 +5026,29 @@ export class CanvasLayer {
 						scopeElement,
 						ctx.filteredTextures,
 						ctx.elementsMap,
+						ctx.mainCompositeContext,
+						ctx.localBoundsCache,
+					);
+				}
+				// A stroke drawn in a container scope is committed into that
+				// container, so its preview is drawn like the scope's content.
+				if (
+					scopeElement &&
+					isContainer(scopeElement) &&
+					ctx.transientElements
+				) {
+					const previews = [...ctx.transientElements.values()]
+						.filter(({ topLevel }) => topLevel !== false)
+						.map(({ element }) => element);
+					dimPass = this.renderElements(
+						dimPass,
+						previews,
+						ctx.filteredTextures,
+						ctx.elementsMap,
+						ancestorOpacity * (scopeElement.opacity ?? 1.0),
+						null,
+						undefined,
+						"main",
 						ctx.mainCompositeContext,
 						ctx.localBoundsCache,
 					);
