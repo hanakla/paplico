@@ -110,6 +110,32 @@ describe("ClipMaskAtlas mask entry fingerprint", () => {
 		expect(after).toBeDefined();
 		expect(after).not.toBe(before);
 	});
+
+	it("should give masks baked by two atlases different fingerprints", () => {
+		const first = createAtlas();
+		const second = createAtlas();
+		first.renderClipMask();
+		second.renderClipMask();
+
+		expect(
+			second.atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint,
+		).not.toBe(first.atlas.getMaskEntry(clipMaskKey("clip"))?.fingerprint);
+	});
+});
+
+describe("ClipMaskAtlas.invalidateChanged", () => {
+	it("should drop a mesh-warped clip mask when the clip path inside the mesh changes", () => {
+		const { atlas, planClipMask, renderClipMask } = createAtlas({
+			warpedByMesh: true,
+		});
+		renderClipMask();
+
+		atlas.invalidateChanged(new Set(["clip"]));
+
+		expect([...planClipMask().bakedKeys]).toEqual([
+			clipMaskKey("mesh::warp::clip"),
+		]);
+	});
 });
 
 describe("ClipMaskAtlas shared atlas release", () => {
@@ -187,8 +213,9 @@ function box(
 }
 
 /** An atlas over mock GPU objects, and a way to bake one silhouette clip
- *  mask into its shared atlas. */
-function createAtlas() {
+ *  mask into its shared atlas. With `warpedByMesh`, the mask's source is a
+ *  mesh-warped copy of the clip path that only the mesh's elements reach. */
+function createAtlas({ warpedByMesh = false } = {}) {
 	const device = {
 		limits: { maxTextureDimension2D: 8192 },
 		createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
@@ -215,8 +242,14 @@ function createAtlas() {
 		deferDestroy: vi.fn(),
 	} as unknown as ConstructorParameters<typeof ClipMaskAtlas>[0];
 	const atlas = new ClipMaskAtlas(deps);
-	const source = { id: "clip", type: "path" } as AnyArtObject;
-	const elementsMap = new Map([[source.id, source]]);
+	const clipPath = { id: "clip", type: "path" } as AnyArtObject;
+	const mesh = { id: "mesh", type: "mesh", childIds: ["clip"] } as AnyArtObject;
+	const source = warpedByMesh
+		? ({ id: "mesh::warp::clip", type: "path" } as AnyArtObject)
+		: clipPath;
+	const elementsMap = new Map(
+		(warpedByMesh ? [mesh, clipPath] : [clipPath]).map((el) => [el.id, el]),
+	);
 	const planClipMask = () =>
 		atlas.planBake(
 			[
@@ -225,6 +258,7 @@ function createAtlas() {
 					sources: [source],
 					coverBounds: box(0, 0, 64, 64),
 					mode: "silhouette",
+					dependencyRoots: warpedByMesh ? [mesh.id] : undefined,
 				},
 			],
 			elementsMap,
