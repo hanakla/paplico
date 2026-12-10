@@ -1057,6 +1057,12 @@ export class RenderOrchestrator {
 			opts.document,
 			opts.elementFilter,
 		);
+		// The device can be lost during the awaits above, which also destroys
+		// the target's layer.
+		if (this.device !== device) {
+			restoreTextDocumentResolver();
+			return null;
+		}
 
 		// 2. Isolate deferred destroys from the main canvas frame
 		const savedDeferredList =
@@ -1860,17 +1866,19 @@ export class RenderOrchestrator {
 
 	private handleDeviceLost(device: GPUDevice, info: GPUDeviceLostInfo): void {
 		this.disposedDevices.add(device);
+		// The orchestrator clears `this.device` before it destroys one, so a loss
+		// that gets past this check was not asked for, whatever reason the
+		// browser gives. WebKit reports "destroyed" for those too.
 		if (this.device !== device) return;
 
 		console.error(
 			`WebGPU device lost (reason: ${info.reason}): ${info.message}`,
 		);
 
-		this.initialized = false;
+		// WebKit throws from the create* methods of a lost device, so no caller
+		// may reach it while recovery is pending.
+		this.releaseGPUResources();
 		this.onDeviceLost?.();
-
-		if (this.destroyed) return;
-		if (info.reason === "destroyed") return;
 
 		this.scheduleRecovery();
 	}

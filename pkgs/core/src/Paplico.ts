@@ -3770,9 +3770,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				};
 			},
 
-			renderViewportToImageData: async () => {
+			renderViewportToImageData: () => {
 				const vpInfo = this.toolContext.getViewport();
-				if (!vpInfo) return null;
+				if (!vpInfo) return Promise.resolve(null);
 
 				const { viewport: vp, canvasWidth, canvasHeight } = vpInfo;
 				const cache = this.toolContext.cachedViewportImageData;
@@ -3782,25 +3782,35 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					cache.viewport.y === vp.y &&
 					cache.viewport.zoom === vp.zoom &&
 					cache.viewport.rotation === vp.rotation &&
-					cache.imageData.width === canvasWidth &&
-					cache.imageData.height === canvasHeight
+					cache.canvasWidth === canvasWidth &&
+					cache.canvasHeight === canvasHeight
 				) {
 					return cache.imageData;
 				}
 
-				const imageData = await this.renderer.renderViewportToImageData(
-					vp,
-					snapshot(this.rendererStore.document) as Document,
+				// Cached before it resolves: a pen picking a color asks on every
+				// pointer move, and each miss would render the whole viewport again.
+				const entry = {
+					imageData: this.renderer.renderViewportToImageData(
+						vp,
+						snapshot(this.rendererStore.document) as Document,
+						canvasWidth,
+						canvasHeight,
+					),
+					viewport: { ...vp },
 					canvasWidth,
 					canvasHeight,
-				);
-				if (imageData) {
-					this.toolContext.cachedViewportImageData = {
-						imageData,
-						viewport: { ...vp },
-					};
-				}
-				return imageData;
+				};
+				this.toolContext.cachedViewportImageData = entry;
+				const dropEntry = () => {
+					if (this.toolContext.cachedViewportImageData === entry) {
+						this.toolContext.cachedViewportImageData = null;
+					}
+				};
+				entry.imageData.then((imageData) => {
+					if (!imageData) dropEntry();
+				}, dropEntry);
+				return entry.imageData;
 			},
 
 			renderWorldRegionToImageData: async (region, scale, opts) => {

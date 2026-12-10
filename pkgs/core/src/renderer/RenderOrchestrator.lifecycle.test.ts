@@ -44,6 +44,26 @@ describe("RenderOrchestrator GPU lifecycle", () => {
 
 		expect(profiler.destroy).toHaveBeenCalledTimes(1);
 		expect(device.destroy).not.toHaveBeenCalled();
+		renderer.destroy();
+	});
+
+	it("should drop the device and schedule recovery when the browser reports an unrequested loss as destroyed", () => {
+		const renderer = new RenderOrchestrator(new FontManager({ loaders: [] }));
+		const device = createDevice();
+		const onDeviceLost = vi.fn();
+		const lifecycle = accessLifecycle(renderer);
+		lifecycle.device = device;
+		lifecycle.onDeviceLost = onDeviceLost;
+
+		lifecycle.handleDeviceLost(device, {
+			reason: "destroyed",
+			message: "",
+		} as GPUDeviceLostInfo);
+
+		expect(onDeviceLost).toHaveBeenCalledTimes(1);
+		expect(lifecycle.device).toBeNull();
+		expect(lifecycle.recoveryTimer).not.toBeNull();
+		renderer.destroy();
 	});
 
 	it("should ignore a stale loss notification from a replaced device", () => {

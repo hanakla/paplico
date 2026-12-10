@@ -529,9 +529,13 @@ export interface ToolContext extends ToolContextOptions {}
  */
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: intentional declaration merging for mixin pattern
 export class ToolContext {
+	/** The viewport's pixels for the given viewport and canvas size, held from
+	 *  the moment the readback starts so that later requests share it. */
 	public cachedViewportImageData: {
-		imageData: ImageData;
+		imageData: Promise<ImageData | null>;
 		viewport: { x: number; y: number; zoom: number; rotation: number };
+		canvasWidth: number;
+		canvasHeight: number;
 	} | null = null;
 
 	/** Single-slot cache for renderWorldRegionToImageData, keyed by
