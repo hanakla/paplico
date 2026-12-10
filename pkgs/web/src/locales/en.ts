@@ -359,6 +359,8 @@ export const en = {
 	actionsPanel: {
 		actions: "Actions",
 		artboardSelectOrCreate: "Select an artboard or drag to create new",
+		artboardBleed: "Bleed",
+		artboardOwnBleed: "Custom",
 		clearSelection: "Clear Selection",
 		font: "Font",
 		weight: "Weight",

@@ -360,6 +360,8 @@ export const ja = {
 	actionsPanel: {
 		actions: "アクション",
 		artboardSelectOrCreate: "アートボードを選択するか、ドラッグして新規作成",
+		artboardBleed: "裁ち落とし",
+		artboardOwnBleed: "個別に設定",
 		clearSelection: "選択解除",
 		font: "フォント",
 		weight: "ウェイト",

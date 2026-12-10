@@ -310,7 +310,7 @@ function AxisLabel({ label }: { label: string }) {
 }
 
 /** A titled group of the panel on a two-column grid, with the unit its lengths are in when it has one. */
-function Section({
+export function Section({
 	title,
 	unit,
 	children,

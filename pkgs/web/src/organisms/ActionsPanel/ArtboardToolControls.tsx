@@ -1,12 +1,34 @@
-import { formatLength, unitToWorld } from "@paplico/core/document";
+import {
+	formatLength,
+	type LengthUnit,
+	unitToWorld,
+} from "@paplico/core/document";
+import {
+	BLEED_SIDES,
+	type BleedMargins,
+	resolveArtboardBleed,
+} from "@paplico/core/schema";
 import { memo, useEffect, useId, useState } from "react";
 import { useSnapshot } from "valtio";
+import { Checkbox } from "@/components/Checkbox";
 import { Input } from "@/components/Input";
 import { usePaplico } from "@/contexts/PaplicoContext";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
+import { Section } from "./TransformControls";
 
 type DimensionField = "width" | "height" | "x" | "y";
+type BleedSide = keyof BleedMargins;
+
+/** Bleed inputs in reading order of the two-column grid they fill. */
+const BLEED_SIDE_ORDER = ["top", "bottom", "left", "right"] as const;
+
+const BLEED_SIDE_LABEL_KEYS = {
+	top: "common.bleedTop",
+	right: "common.bleedRight",
+	bottom: "common.bleedBottom",
+	left: "common.bleedLeft",
+} as const;
 
 const MIN_ARTBOARD_SIZE = 10;
 
@@ -22,6 +44,10 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 		(a) => a.id === snap.selectedArtboardId,
 	);
 	const units = snap.document.units;
+	const bleed = selectedArtboard
+		? resolveArtboardBleed(selectedArtboard, snap.document.bleed)
+		: null;
+	const hasOwnBleed = selectedArtboard?.bleed != null;
 
 	const [localValues, setLocalValues] = useState({
 		name: "",
@@ -29,6 +55,7 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 		height: "",
 		x: "",
 		y: "",
+		bleed: formatBleed(null, units),
 	});
 
 	useEffect(() => {
@@ -39,8 +66,9 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 			height: formatLength(selectedArtboard.height, units),
 			x: formatLength(selectedArtboard.x, units),
 			y: formatLength(displaySign("y") * selectedArtboard.y, units),
+			bleed: formatBleed(bleed, units),
 		});
-	}, [selectedArtboard, units]);
+	}, [selectedArtboard, units, bleed]);
 
 	const handleNameChange = useEventCallback((value: string) => {
 		setLocalValues((prev) => ({ ...prev, name: value }));
@@ -88,6 +116,39 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 		});
 	});
 
+	const handleOwnBleedChange = useEventCallback((checked: boolean) => {
+		if (!snap.selectedArtboardId || !bleed) return;
+		commands.updateArtboard(snap.selectedArtboardId, {
+			bleed: checked ? { ...bleed } : undefined,
+		});
+	});
+
+	const handleBleedChange = useEventCallback(
+		(side: BleedSide, value: string) => {
+			setLocalValues((prev) => ({
+				...prev,
+				bleed: { ...prev.bleed, [side]: value },
+			}));
+		},
+	);
+
+	const handleBleedBlur = useEventCallback((side: BleedSide) => {
+		if (!snap.selectedArtboardId || !bleed) return;
+
+		const parsed = Number.parseFloat(localValues.bleed[side]);
+		const next = Number.isNaN(parsed)
+			? bleed[side]
+			: Math.max(unitToWorld(parsed, units), 0);
+		setLocalValues((prev) => ({
+			...prev,
+			bleed: { ...prev.bleed, [side]: formatLength(next, units) },
+		}));
+		if (next === bleed[side]) return;
+		commands.updateArtboard(snap.selectedArtboardId, {
+			bleed: { ...bleed, [side]: next },
+		});
+	});
+
 	const handleKeyDown = useEventCallback(
 		(e: React.KeyboardEvent<HTMLInputElement>) => {
 			if (e.key === "Enter") e.currentTarget.blur();
@@ -105,7 +166,7 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 	}
 
 	return (
-		<div className="flex flex-col gap-2 w-full">
+		<div className="flex flex-col gap-3 w-full">
 			<Input
 				$size="xs"
 				value={localValues.name}
@@ -114,18 +175,14 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 				onKeyDown={handleKeyDown}
 			/>
 
-			<div className="type-label text-muted-foreground text-right leading-none">
-				{units}
-			</div>
-
 			{(
 				[
-					["width", "height"],
-					["x", "y"],
+					[t("actionsPanel.transformPosition"), ["x", "y"]],
+					[t("actionsPanel.transformDimensions"), ["width", "height"]],
 				] as const
-			).map((row) => (
-				<div key={row[0]} className="grid grid-cols-2 gap-1.5">
-					{row.map((field) => (
+			).map(([title, fields]) => (
+				<Section key={title} title={title} unit={units}>
+					{fields.map((field) => (
 						<div key={field} className="flex items-center gap-1">
 							<label
 								htmlFor={`${inputId}-${field}`}
@@ -145,8 +202,43 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 							/>
 						</div>
 					))}
-				</div>
+				</Section>
 			))}
+
+			<Section title={t("actionsPanel.artboardBleed")} unit={units}>
+				<span className="col-span-2 flex items-center gap-1.5 text-muted-foreground type-label">
+					<Checkbox
+						id={`${inputId}-own-bleed`}
+						checked={hasOwnBleed}
+						onCheckedChange={(v) => handleOwnBleedChange(!!v)}
+					/>
+					<label htmlFor={`${inputId}-own-bleed`} className="cursor-pointer">
+						{t("actionsPanel.artboardOwnBleed")}
+					</label>
+				</span>
+				{BLEED_SIDE_ORDER.map((side) => (
+					<div key={side} className="flex items-center gap-1">
+						<label
+							htmlFor={`${inputId}-bleed-${side}`}
+							className="type-label text-muted-foreground w-3"
+						>
+							{t(BLEED_SIDE_LABEL_KEYS[side])}
+						</label>
+						<Input
+							id={`${inputId}-bleed-${side}`}
+							type="number"
+							$size="xs"
+							min={0}
+							value={localValues.bleed[side]}
+							onChange={(e) => handleBleedChange(side, e.target.value)}
+							onBlur={() => handleBleedBlur(side)}
+							onKeyDown={handleKeyDown}
+							disabled={!hasOwnBleed}
+							className="font-mono tabular-nums"
+						/>
+					</div>
+				))}
+			</Section>
 		</div>
 	);
 });
@@ -154,4 +246,17 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 /** The sign a field's world value takes on display: world Y grows upward. */
 function displaySign(field: DimensionField): 1 | -1 {
 	return field === "y" ? -1 : 1;
+}
+
+/** Each side of a bleed as the text its input shows; empty while there is none to show. */
+function formatBleed(
+	bleed: BleedMargins | null,
+	units: LengthUnit,
+): Record<BleedSide, string> {
+	return Object.fromEntries(
+		BLEED_SIDES.map((side) => [
+			side,
+			bleed ? formatLength(bleed[side], units) : "",
+		]),
+	) as Record<BleedSide, string>;
 }
