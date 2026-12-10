@@ -71,6 +71,7 @@ import {
 	type AppearancePreset,
 	type AppearancePresetRef,
 	type Artboard,
+	type BleedMargins,
 	type BlendEasing,
 	type BlendMode,
 	type BlendObject,
@@ -101,6 +102,7 @@ import {
 	type HdrSettings,
 	type ImageObject,
 	isAppearancePresetRef,
+	isBleedMargins,
 	isBlend,
 	isCompoundPath,
 	isContainer,
@@ -2903,6 +2905,7 @@ export class PaplicoCommands {
 
 	public updateArtboard(id: string, updates: Partial<Artboard>): void {
 		if (this.cannotMutate()) return;
+		if (updates.bleed !== undefined && !isBleedMargins(updates.bleed)) return;
 		this.ctx.yjsProvider.updateArtboard(id, updates);
 	}
 
@@ -3882,8 +3885,7 @@ export class PaplicoCommands {
 			y: source.y + resolvedOffset.y,
 		};
 
-		const riding =
-			this.ctx.spatial.findElementsOverlappingArtboard(sourceBounds);
+		const riding = this.ctx.spatial.findElementsOverlappingArtboard(source);
 		const ridingIds = new Set(
 			filterOutContainerDescendants(
 				riding.map((e) => e.elementId),
@@ -3953,6 +3955,13 @@ export class PaplicoCommands {
 		if (this.cannotMutate()) return;
 		if (!isLengthUnit(units)) return;
 		this.ctx.yjsProvider.setUnits(units);
+	}
+
+	/** Set the bleed margins every artboard without its own takes. */
+	public setBleed(bleed: BleedMargins): void {
+		if (this.cannotMutate()) return;
+		if (!isBleedMargins(bleed)) return;
+		this.ctx.yjsProvider.setBleed(bleed);
 	}
 
 	// --- Defs (off-canvas ArtObject definitions) ---

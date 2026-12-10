@@ -23,6 +23,7 @@ import type {
 	BlendObject,
 	BrushSettings,
 	CompoundPath,
+	Document,
 	ElementTransform,
 	EmbeddedFile,
 	FillAppearance,
@@ -41,7 +42,14 @@ import type {
 	TextElement,
 	Vec2,
 } from "./schema";
-import { BUILTIN_PAPER_IDS, getTransform, toRGBColor } from "./schema";
+import {
+	BUILTIN_PAPER_IDS,
+	expandArtboardToBleed,
+	getArtboardBounds,
+	getTransform,
+	resolveArtboardBleed,
+	toRGBColor,
+} from "./schema";
 import {
 	expectLayer,
 	flatLayerList,
@@ -2600,6 +2608,71 @@ describe("PaplicoCommands", () => {
 			sync();
 
 			expect(pastedStart(store, ids)).toEqual({ x: 10, y: 10 });
+		});
+	});
+
+	describe("bleed", () => {
+		const documentBleed = { top: 12, right: 12, bottom: 12, left: 12 };
+		const ownBleed = { top: 30, right: 0, bottom: 5, left: 0 };
+
+		function createBleedCommands() {
+			const fixture = createProviderCommands({} as Partial<SpatialIndex>);
+			fixture.provider.addArtboard(createTestArtboard("ab-1", 0, 0));
+			fixture.commands.setBleed(documentBleed);
+			fixture.sync();
+			return fixture;
+		}
+
+		function bleedOfArtboard(store: { document: Document }) {
+			return resolveArtboardBleed(
+				store.document.artboards[0],
+				store.document.bleed,
+			);
+		}
+
+		it("should give an artboard without its own bleed the document's", () => {
+			const { store } = createBleedCommands();
+
+			expect(bleedOfArtboard(store)).toEqual(documentBleed);
+		});
+
+		it("should let an artboard's own bleed take the place of the document's", () => {
+			const { commands, store, sync } = createBleedCommands();
+
+			commands.updateArtboard("ab-1", { bleed: ownBleed });
+			sync();
+
+			expect(bleedOfArtboard(store)).toEqual(ownBleed);
+		});
+
+		it("should return an artboard to the document's bleed when its own is cleared", () => {
+			const { commands, store, sync } = createBleedCommands();
+
+			commands.updateArtboard("ab-1", { bleed: ownBleed });
+			commands.updateArtboard("ab-1", { bleed: undefined });
+			sync();
+
+			expect(bleedOfArtboard(store)).toEqual(documentBleed);
+		});
+
+		it("should grow the artboard toward each side by that side's margin", () => {
+			const { commands, store, sync } = createBleedCommands();
+
+			commands.updateArtboard("ab-1", { bleed: ownBleed });
+			sync();
+
+			const artboard = store.document.artboards[0];
+			const trim = getArtboardBounds(artboard);
+			expect(
+				getArtboardBounds(
+					expandArtboardToBleed(artboard, store.document.bleed),
+				),
+			).toMatchObject({
+				minX: trim.minX,
+				maxX: trim.maxX,
+				minY: trim.minY - 5,
+				maxY: trim.maxY + 30,
+			});
 		});
 	});
 

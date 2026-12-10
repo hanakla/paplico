@@ -30,6 +30,7 @@ import {
 	type Filter,
 	type Group,
 	type ImageObject,
+	isBleedMargins,
 	isTransientLayerKind,
 	type LayerNode,
 	type LayerTreeNode,
@@ -366,6 +367,12 @@ export function extractDocumentFromYDoc(
 	const rawUnits = yMeta.get("units");
 	const units = isLengthUnit(rawUnits) ? rawUnits : DEFAULT_LENGTH_UNIT;
 
+	const parsedBleed = safeJSONParse(String(yMeta.get("bleed") ?? ""));
+	const bleed =
+		parsedBleed.ok && isBleedMargins(parsedBleed.result)
+			? parsedBleed.result
+			: undefined;
+
 	const rawSchemaVersion = yMeta.get("schemaVersion");
 
 	return {
@@ -385,6 +392,7 @@ export function extractDocumentFromYDoc(
 		colorProfile,
 		rasterizationDpi,
 		units,
+		...(bleed != null && { bleed }),
 		defs,
 		scenes3d,
 	};

@@ -666,6 +666,11 @@ export interface Document {
 	/** Length unit used for display and input. Coordinates stay in world units. */
 	units: LengthUnit;
 	/**
+	 * Bleed margins around every artboard. An artboard's own `bleed` takes
+	 * their place. Treated as no bleed when absent.
+	 */
+	bleed?: BleedMargins;
+	/**
 	 * Off-canvas ArtObject definitions referenced by patterns and brush sources.
 	 * Each DefEntry holds rootElementIds into document.objects (absorbed-reference
 	 * pattern, same as BlendObject.spineSourceId). Optional for backward
@@ -2090,6 +2095,26 @@ export interface BrushSettings {
 
 // --- Artboard Types ---
 
+/**
+ * Bleed margin on each side of an artboard, in world units. The sides are
+ * the ones seen on screen: `top` lies toward +Y in world space.
+ */
+export interface BleedMargins {
+	top: number;
+	right: number;
+	bottom: number;
+	left: number;
+}
+
+export const BLEED_SIDES = ["top", "right", "bottom", "left"] as const;
+
+export const NO_BLEED: Readonly<BleedMargins> = Object.freeze({
+	top: 0,
+	right: 0,
+	bottom: 0,
+	left: 0,
+});
+
 export interface Artboard {
 	id: string;
 	name: string;
@@ -2103,6 +2128,8 @@ export interface Artboard {
 	height: number;
 	/** Background color (default: white) */
 	backgroundColor?: RGBColor;
+	/** Bleed margins in place of the document's. Absent = the document's. */
+	bleed?: BleedMargins;
 }
 
 // --- Utility Functions ---
@@ -2130,6 +2157,44 @@ export function getArtboardBounds(artboard: Artboard): BoundingBox {
 		maxY: artboard.y + halfH,
 		width: artboard.width,
 		height: artboard.height,
+	};
+}
+
+/** Whether a value holds a finite, non-negative bleed margin for every side. */
+export function isBleedMargins(value: unknown): value is BleedMargins {
+	if (typeof value !== "object" || value === null) return false;
+	return BLEED_SIDES.every((side) => {
+		const margin = (value as Record<string, unknown>)[side];
+		return typeof margin === "number" && Number.isFinite(margin) && margin >= 0;
+	});
+}
+
+/** Bleed margins of an artboard: its own, or else the document's. */
+export function resolveArtboardBleed(
+	artboard: Artboard,
+	documentBleed: BleedMargins | undefined,
+): BleedMargins {
+	// An artboard arrives from files and peers unchecked, so a malformed bleed is treated as absent.
+	if (isBleedMargins(artboard.bleed)) return artboard.bleed;
+	return documentBleed ?? NO_BLEED;
+}
+
+/** The artboard grown on each side by its bleed margin; the same object when it has none. */
+export function expandArtboardToBleed(
+	artboard: Artboard,
+	documentBleed: BleedMargins | undefined,
+): Artboard {
+	const { top, right, bottom, left } = resolveArtboardBleed(
+		artboard,
+		documentBleed,
+	);
+	if (top === 0 && right === 0 && bottom === 0 && left === 0) return artboard;
+	return {
+		...artboard,
+		x: artboard.x + (right - left) / 2,
+		y: artboard.y + (top - bottom) / 2,
+		width: artboard.width + left + right,
+		height: artboard.height + top + bottom,
 	};
 }
 

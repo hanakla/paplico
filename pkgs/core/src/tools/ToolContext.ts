@@ -313,7 +313,7 @@ export type ToolContextOptions = {
 		zoom: number,
 	) => SnapResult;
 	findElementsOnArtboard: (
-		artboardBounds: BoundingBox,
+		artboard: Artboard,
 	) => Array<{ layerId: string; elementId: string }>;
 	artboardMoveCommit: (
 		id: string,

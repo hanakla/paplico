@@ -12,27 +12,30 @@ export function buildArtboardOverlay(
 	artboards: Artboard[],
 	selection: ArtboardSelectionUIData | null | undefined,
 	theme: UITheme,
+	bleedAreas: Artboard[] = [],
 ): UIPrimitive[] {
 	const prims: UIPrimitive[] = [];
 
-	for (const artboard of artboards) {
-		const { minX, minY, maxX, maxY } = getArtboardBounds(artboard);
-		// A closed polyline joins its corners; a rect stroke is four butt-capped
-		// lines that leave each outer corner pixel unpainted.
-		prims.push({
-			kind: "polyline",
-			points: [
-				{ x: minX, y: minY },
-				{ x: maxX, y: minY },
-				{ x: maxX, y: maxY },
-				{ x: minX, y: maxY },
-			],
-			closed: true,
-			stroke: {
-				color: theme.colors.artboardOutline,
-				width: theme.strokeWidth.artboardOutline,
-			},
-		});
+	for (const [areas, color] of [
+		[bleedAreas, theme.colors.artboardBleed],
+		[artboards, theme.colors.artboardOutline],
+	] as const) {
+		for (const area of areas) {
+			const { minX, minY, maxX, maxY } = getArtboardBounds(area);
+			// A closed polyline joins its corners; a rect stroke is four butt-capped
+			// lines that leave each outer corner pixel unpainted.
+			prims.push({
+				kind: "polyline",
+				points: [
+					{ x: minX, y: minY },
+					{ x: maxX, y: minY },
+					{ x: maxX, y: maxY },
+					{ x: minX, y: maxY },
+				],
+				closed: true,
+				stroke: { color, width: theme.strokeWidth.artboardOutline },
+			});
+		}
 	}
 
 	if (selection) {

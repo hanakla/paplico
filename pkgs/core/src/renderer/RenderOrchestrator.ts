@@ -794,6 +794,7 @@ export class RenderOrchestrator {
 					canvasTexture.width,
 					canvasTexture.height,
 					this.profiler,
+					request.document.bleed,
 				);
 			}
 

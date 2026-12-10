@@ -8,6 +8,7 @@ import {
 	type CubicBezierSegment,
 	type Document,
 	type ElementTransform,
+	expandArtboardToBleed,
 	type Filter,
 	getArtboardBounds,
 	getContainerChildIds,
@@ -834,6 +835,24 @@ export class SpatialIndex {
 		this.artboardQuadtree.insert({ id: artboard.id, data: artboard, bounds });
 	}
 
+	/** Bounds of an artboard together with its bleed area. */
+	private getArtboardBoundsWithBleed(artboard: Artboard): BoundingBox {
+		return getArtboardBounds(
+			expandArtboardToBleed(artboard, this.store.document.bleed),
+		);
+	}
+
+	/** Bounds of the bleed area of every artboard that has one. */
+	private getArtboardBleedBounds(): BoundingBox[] {
+		return this.artboardQuadtree.getAll().flatMap((item) => {
+			const bleedArea = expandArtboardToBleed(
+				item.data,
+				this.store.document.bleed,
+			);
+			return bleedArea === item.data ? [] : [getArtboardBounds(bleedArea)];
+		});
+	}
+
 	public updateArtboard(artboard: Artboard): void {
 		this.artboardQuadtree.remove(artboard.id);
 		this.insertArtboard(artboard);
@@ -966,6 +985,7 @@ export class SpatialIndex {
 			maxX: number;
 			minY: number;
 			maxY: number;
+			edgesOnly?: boolean;
 		}> = [];
 
 		// Full scan: collect all non-moving elements as snap targets; edge alignment is independent of spatial proximity.
@@ -994,6 +1014,10 @@ export class SpatialIndex {
 		for (const item of this.artboardQuadtree.getAll()) {
 			targets.push(item.bounds);
 		}
+		// A bleed area is centred on its artboard only when its margins match, so its centre line is left out.
+		for (const bounds of this.getArtboardBleedBounds()) {
+			targets.push({ ...bounds, edgesOnly: true });
+		}
 
 		let bestCorrectionX = 0;
 		let bestDistX = threshold;
@@ -1006,7 +1030,9 @@ export class SpatialIndex {
 				candidate.maxX,
 				candidateCenterX,
 			]) {
-				for (const targetEdge of [tb.minX, tb.maxX, targetCenterX]) {
+				for (const targetEdge of tb.edgesOnly
+					? [tb.minX, tb.maxX]
+					: [tb.minX, tb.maxX, targetCenterX]) {
 					const dist = Math.abs(movingEdge - targetEdge);
 					if (dist < bestDistX) {
 						bestDistX = dist;
@@ -1033,7 +1059,9 @@ export class SpatialIndex {
 				candidate.maxY,
 				candidateCenterY,
 			]) {
-				for (const targetEdge of [tb.minY, tb.maxY, targetCenterY]) {
+				for (const targetEdge of tb.edgesOnly
+					? [tb.minY, tb.maxY]
+					: [tb.minY, tb.maxY, targetCenterY]) {
 					const dist = Math.abs(movingEdge - targetEdge);
 					if (dist < bestDistY) {
 						bestDistY = dist;
@@ -1064,15 +1092,16 @@ export class SpatialIndex {
 
 	/**
 	 * Find all top-level elements across all layers whose effective bounding box
-	 * overlaps the given artboard bounds by more than 50% of the element's area.
+	 * overlaps the artboard and its bleed area by more than 50% of the element's area.
 	 *
 	 * For ClipGroups (Groups with clipPathId), the "effective BB" is the intersection
 	 * of the clipPath's BB and the group children's union BB.
 	 * Group children are NOT returned individually — only the parent group.
 	 */
 	public findElementsOverlappingArtboard(
-		artboardBounds: BoundingBox,
+		artboard: Artboard,
 	): Array<{ layerId: string; elementId: string }> {
+		const artboardBounds = this.getArtboardBoundsWithBleed(artboard);
 		const results: Array<{ layerId: string; elementId: string }> = [];
 		const elementsMap = this.getElementsMapCached();
 
@@ -1107,7 +1136,12 @@ export class SpatialIndex {
 
 		const { artboards } = this.store.document;
 		for (let i = artboards.length - 1; i >= 0; i--) {
-			if (ridesOnArtboard(effectiveBB, getArtboardBounds(artboards[i]))) {
+			if (
+				ridesOnArtboard(
+					effectiveBB,
+					this.getArtboardBoundsWithBleed(artboards[i]),
+				)
+			) {
 				return artboards[i];
 			}
 		}
@@ -3180,7 +3214,7 @@ function isElementVisible(element: AnyArtObject): boolean {
 	return element.visible !== false;
 }
 
-/** An element rides on an artboard when more than half of its area lies inside it. */
+/** An element rides on an artboard when more than half of its area lies inside the given bounds. */
 function ridesOnArtboard(
 	elementBounds: BoundingBox,
 	artboardBounds: BoundingBox,

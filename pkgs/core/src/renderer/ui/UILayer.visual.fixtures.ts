@@ -515,6 +515,19 @@ export const UI_OVERLAY_FIXTURES: UIOverlayFixture[] = [
 		artboards: TEST_ARTBOARDS,
 	},
 	{
+		// Uneven margins on one artboard and none on the other: the bleed line
+		// follows each side's own margin and is left out where there is none.
+		name: "artboard-bleed",
+		state: {},
+		artboards: [
+			{
+				...TEST_ARTBOARDS[0],
+				bleed: { top: 12, right: 24, bottom: 6, left: 18 },
+			},
+			TEST_ARTBOARDS[1],
+		],
+	},
+	{
 		name: "artboard-selection",
 		state: overlayState(
 			"artboard-selection",

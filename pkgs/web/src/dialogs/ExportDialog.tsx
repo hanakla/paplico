@@ -19,7 +19,11 @@ import {
 	SVGExporter,
 	TIFFExporter,
 } from "@paplico/core/export";
-import type { Artboard, EmbeddedFile } from "@paplico/core/schema";
+import {
+	type Artboard,
+	type EmbeddedFile,
+	expandArtboardToBleed,
+} from "@paplico/core/schema";
 import { Download, ImageIcon, Info, Upload, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button";
@@ -94,6 +98,9 @@ export const ExportDialog = memo(function ExportDialog({
 	const t = useTranslation();
 
 	const document = paplico?.uiState.document;
+	const hasBleed = artboards.some(
+		(artboard) => expandArtboardToBleed(artboard, document?.bleed) !== artboard,
+	);
 	const workingSpace = document?.colorProfile?.workingSpace ?? "display-p3";
 	const embeddedFiles = (document?.files ?? []) as readonly EmbeddedFile[];
 	const rgbEmbeddedProfiles = embeddedFiles.filter(
@@ -119,6 +126,7 @@ export const ExportDialog = memo(function ExportDialog({
 	const [rgbProfileValue, setRgbProfileValue] = useState<string>(workingSpace);
 	const [jpegQuality, setJpegQuality] = useState(DEFAULT_JPEG_QUALITY);
 	const [embedPsdIcc, setEmbedPsdIcc] = useState(true);
+	const [includeBleed, setIncludeBleed] = useState(false);
 	const [disableIncompatibleSvgFilters, setDisableIncompatibleSvgFilters] =
 		useState(false);
 	const [outlineSvgStrokes, setOutlineSvgStrokes] = useState(false);
@@ -202,6 +210,11 @@ export const ExportDialog = memo(function ExportDialog({
 		if (open) setRgbProfileValue(workingSpace);
 	}, [open, workingSpace]);
 
+	// Bleed is opted into per export, so one export's choice never carries over.
+	useEffect(() => {
+		if (open) setIncludeBleed(false);
+	}, [open]);
+
 	// On open, default the TIFF profile to the print-color-preview profile.
 	useEffect(() => {
 		if (open) setProfileValue(defaultProfileValue);
@@ -271,6 +284,7 @@ export const ExportDialog = memo(function ExportDialog({
 					const result = await paplico.exportArtboard(
 						output.exporter,
 						artboardId,
+						{ includeBleed },
 					);
 					if (!result) continue;
 
@@ -397,13 +411,16 @@ export const ExportDialog = memo(function ExportDialog({
 
 	// Calculate output size for selected artboards
 	const getOutputSize = (artboard: Artboard) => {
-		// SVG output is vector: the viewBox always matches the artboard size.
+		const { width, height } = includeBleed
+			? expandArtboardToBleed(artboard, document?.bleed)
+			: artboard;
+		// SVG output is vector: the viewBox always matches the exported area.
 		if (format === "svg") {
 			const units = document?.units ?? DEFAULT_LENGTH_UNIT;
-			return `${formatLength(artboard.width, units, 0)} × ${formatLength(artboard.height, units, 0)}${units}`;
+			return `${formatLength(width, units, 0)} × ${formatLength(height, units, 0)}${units}`;
 		}
 		if (isCustomDpi && !customDpiValid) return "—";
-		return `${Math.round(artboard.width * scale)} × ${Math.round(artboard.height * scale)}px`;
+		return `${Math.round(width * scale)} × ${Math.round(height * scale)}px`;
 	};
 
 	const handleSetFormatPng = useEventCallback(() => setFormat("png"));
@@ -432,6 +449,9 @@ export const ExportDialog = memo(function ExportDialog({
 	);
 	const handleJpegQualityChange = useEventCallback((value: number) =>
 		setJpegQuality(value),
+	);
+	const handleToggleIncludeBleed = useEventCallback((checked: boolean) =>
+		setIncludeBleed(checked),
 	);
 	const handleTogglePsdIcc = useEventCallback((checked: boolean) =>
 		setEmbedPsdIcc(checked),
@@ -652,6 +672,19 @@ export const ExportDialog = memo(function ExportDialog({
 									</div>
 								)}
 							</div>
+						)}
+
+						{hasBleed && (
+							// biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component
+							<label className="flex items-center gap-2 cursor-pointer">
+								<Checkbox
+									checked={includeBleed}
+									onCheckedChange={handleToggleIncludeBleed}
+								/>
+								<span className="text-xs text-muted-foreground">
+									{t("exportDialog.includeBleed")}
+								</span>
+							</label>
 						)}
 
 						{/* SVG embeds each image file as it is */}

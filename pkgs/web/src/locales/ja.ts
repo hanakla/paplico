@@ -1210,6 +1210,10 @@ export const ja = {
 		ok: "OK",
 		cancel: "キャンセル",
 		confirm: "確認",
+		bleedTop: "上",
+		bleedRight: "右",
+		bleedBottom: "下",
+		bleedLeft: "左",
 		hdrNotSupported: "このデバイスではHDRを利用できません",
 		hdrDisplayNotAvailable: "現在のディスプレイではHDRを表示できません",
 	},
@@ -1419,6 +1423,7 @@ export const ja = {
 		exporting: "書き出し中…",
 		colorProfile: "カラープロファイル",
 		embedIccProfile: "ICCプロファイルを埋め込む",
+		includeBleed: "裁ち落としを含める",
 		disableIncompatibleSvgFilters: "SVGで表示できないフィルターを外す",
 		disableIncompatibleSvgFiltersNote:
 			"SVGフィルターとパス変形のアウトラインだけを残し、<br/>オブジェクトの形状を出来るだけパスにします。",
@@ -1549,6 +1554,9 @@ export const ja = {
 		units: "単位",
 		unitsHint:
 			"アートボードのサイズなどを表示・入力するときの単位です。<br/>変更しても図形の位置や大きさは変わりません。",
+		bleed: "裁ち落とし",
+		bleedHint:
+			"アートボードの外側に取る裁ち落としの幅を、上下左右それぞれに決めます。",
 		rasterizationDpi: "フィルター解像度",
 		rasterizationDpiHint:
 			"フィルター効果(ぼかし等)をラスタライズする解像度です。<br/>値を大きくするとズーム時のフィルターが鮮明になりますが、メモリ使用量が増えます。",

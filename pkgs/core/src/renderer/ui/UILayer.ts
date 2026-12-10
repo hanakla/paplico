@@ -1,4 +1,10 @@
-import { type Artboard, getArtboardBounds, type Viewport } from "../../schema";
+import {
+	type Artboard,
+	type BleedMargins,
+	expandArtboardToBleed,
+	getArtboardBounds,
+	type Viewport,
+} from "../../schema";
 import {
 	screenToWorld,
 	worldToScreen,
@@ -159,6 +165,7 @@ export class UILayer {
 		canvasWidth?: number,
 		canvasHeight?: number,
 		profiler?: GPUTimingProfiler | null,
+		documentBleed?: BleedMargins,
 	): void {
 		const overlayEntries = uiState.overlays
 			? Object.entries(uiState.overlays)
@@ -176,19 +183,26 @@ export class UILayer {
 			// Artboard boundaries are system-driven (document artboards), not
 			// tool overlays. They sit below every tool overlay; selection
 			// handles arrive via the generic overlay channel.
+			const snapToPixels = (areas: Artboard[]) =>
+				snapArtboardsToPixels(
+					areas,
+					this.currentViewport,
+					this.pixelRatio,
+					UI_THEME.strokeWidth.artboardOutline,
+					w,
+					h,
+				);
 			groups.push({
 				z: OVERLAY_Z.artboard,
 				prims: buildArtboardOverlay(
-					snapArtboardsToPixels(
-						artboards,
-						this.currentViewport,
-						this.pixelRatio,
-						UI_THEME.strokeWidth.artboardOutline,
-						w,
-						h,
-					),
+					snapToPixels(artboards),
 					null,
 					UI_THEME,
+					snapToPixels(
+						artboards
+							.map((artboard) => expandArtboardToBleed(artboard, documentBleed))
+							.filter((area, i) => area !== artboards[i]),
+					),
 				),
 			});
 		}

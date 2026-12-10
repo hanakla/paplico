@@ -8,10 +8,18 @@ import {
 import { inspectIccProfile, type ProofProfileRef } from "@paplico/core/color";
 import {
 	createEmbeddedFileFromBytes,
+	formatLength,
 	isLengthUnit,
 	LENGTH_UNITS,
+	type LengthUnit,
+	unitToWorld,
 } from "@paplico/core/document";
-import type { EmbeddedFile } from "@paplico/core/schema";
+import {
+	BLEED_SIDES,
+	type BleedMargins,
+	type EmbeddedFile,
+	NO_BLEED,
+} from "@paplico/core/schema";
 import { Info, Upload, X } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { useSnapshot } from "valtio";
@@ -68,6 +76,14 @@ function listIccProfiles(
  *  document fields need no casting. */
 const FALLBACK_STATE: PublicUIState = createRendererState();
 
+/** Bleed inputs in reading order of the two-column grid they fill. */
+const BLEED_SIDE_FIELDS = [
+	["top", "common.bleedTop"],
+	["bottom", "common.bleedBottom"],
+	["left", "common.bleedLeft"],
+	["right", "common.bleedRight"],
+] as const;
+
 export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 	open,
 	onOpenChange,
@@ -90,6 +106,7 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 	const proofProfile = colorProfile?.proofProfile;
 	const rasterizationDpi = snap.document.rasterizationDpi ?? 72;
 	const units = snap.document.units;
+	const bleed = snap.document.bleed ?? NO_BLEED;
 	const iccProfiles = listIccProfiles(snap.document.files);
 	const selectedProofUid =
 		proofProfile?.kind === "builtin"
@@ -101,6 +118,16 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 		useSystemIccProfiles();
 
 	const [docName, setDocName] = useState("");
+	const [bleedText, setBleedText] = useState(() =>
+		formatBleedText(bleed, units),
+	);
+
+	// A full sync hands over a new `bleed` object with the same margins; depending on
+	// the margins themselves keeps it from overwriting a value being typed.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: see above
+	useEffect(() => {
+		setBleedText(formatBleedText(bleed, units));
+	}, [bleed.top, bleed.right, bleed.bottom, bleed.left, units]);
 
 	// Rasterization DPI: preset dropdown + a custom numeric input revealed when
 	// "Custom" is picked or the document holds a non-preset value.
@@ -162,6 +189,29 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 		if (!isLengthUnit(value)) return;
 		paplico?.commands.setUnits(value);
 	});
+
+	const handleBleedChange = useEventCallback(
+		(side: keyof BleedMargins, value: string) => {
+			setBleedText((prev) => ({ ...prev, [side]: value }));
+		},
+	);
+
+	const handleBleedCommit = useEventCallback((side: keyof BleedMargins) => {
+		const parsed = Number.parseFloat(bleedText[side]);
+		const next =
+			Number.isNaN(parsed) || parsed < 0
+				? bleed[side]
+				: unitToWorld(parsed, units);
+		setBleedText((prev) => ({ ...prev, [side]: formatLength(next, units) }));
+		if (next === bleed[side]) return;
+		paplico?.commands.setBleed({ ...bleed, [side]: next });
+	});
+
+	const handleBleedKeyDown = useEventCallback(
+		(e: React.KeyboardEvent<HTMLInputElement>) => {
+			if (e.key === "Enter") e.currentTarget.blur();
+		},
+	);
 
 	const handleDpiSelectChange = useEventCallback((value: string) => {
 		if (value === "custom") {
@@ -478,6 +528,42 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 							/>
 						</div>
 
+						{/* Bleed margin every artboard without its own takes */}
+						<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+							<div className="flex items-center gap-1 shrink-0">
+								<div className="text-xs font-medium">
+									{t("documentSettings.bleed")}
+								</div>
+								<Tooltip content={t("documentSettings.bleedHint")}>
+									<Info
+										size={13}
+										className="text-muted-foreground cursor-help"
+									/>
+								</Tooltip>
+							</div>
+							<div className="grid grid-cols-2 gap-1.5 w-[260px]">
+								{BLEED_SIDE_FIELDS.map(([side, labelKey]) => (
+									<div key={side} className="flex items-center gap-1.5">
+										<span className="text-xs text-muted-foreground shrink-0">
+											{t(labelKey)}
+										</span>
+										<Input
+											$size="sm"
+											type="number"
+											min={0}
+											unit={units}
+											value={bleedText[side]}
+											onChange={(e) => handleBleedChange(side, e.target.value)}
+											onBlur={() => handleBleedCommit(side)}
+											onKeyDown={handleBleedKeyDown}
+											disabled={!paplico}
+											aria-label={`${t("documentSettings.bleed")} ${t(labelKey)}`}
+										/>
+									</div>
+								))}
+							</div>
+						</div>
+
 						{/* Filter Rasterization Resolution */}
 						<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 							<div className="flex items-center gap-1 shrink-0">
@@ -548,3 +634,13 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 		</Dialog.Root>
 	);
 });
+
+/** Each side of a bleed as the text its input shows. */
+function formatBleedText(
+	bleed: BleedMargins,
+	units: LengthUnit,
+): Record<keyof BleedMargins, string> {
+	return Object.fromEntries(
+		BLEED_SIDES.map((side) => [side, formatLength(bleed[side], units)]),
+	) as Record<keyof BleedMargins, string>;
+}

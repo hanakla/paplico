@@ -471,6 +471,7 @@ function buildMetaPayload(
 			colorProfile: doc.colorProfile,
 			rasterizationDpi: doc.rasterizationDpi,
 			units: doc.units,
+			bleed: doc.bleed,
 			defs: doc.defs,
 			scenes3d: doc.scenes3d,
 		},

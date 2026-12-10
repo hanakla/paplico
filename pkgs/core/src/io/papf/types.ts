@@ -10,6 +10,7 @@ import type {
 	AnyArtObject,
 	AppearancePreset,
 	Artboard,
+	BleedMargins,
 	BrushPreset,
 	ColorProfileSettings,
 	DefEntry,
@@ -178,6 +179,7 @@ export type MetaPayload = {
 		colorProfile?: ColorProfileSettings;
 		rasterizationDpi?: number;
 		units?: LengthUnit;
+		bleed?: BleedMargins;
 		/**
 		 * Off-canvas ArtObject definitions (patterns / vector brushes). Optional
 		 * for backward compatibility — readers should default to `{}` when

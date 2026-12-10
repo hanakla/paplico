@@ -1209,6 +1209,10 @@ export const en = {
 		ok: "OK",
 		cancel: "Cancel",
 		confirm: "Confirm",
+		bleedTop: "Top",
+		bleedRight: "Right",
+		bleedBottom: "Bottom",
+		bleedLeft: "Left",
 		hdrNotSupported: "HDR is not available on this device",
 		hdrDisplayNotAvailable: "Current display does not support HDR preview",
 	},
@@ -1417,6 +1421,7 @@ export const en = {
 		exporting: "Exporting…",
 		colorProfile: "Color Profile",
 		embedIccProfile: "Embed ICC profile",
+		includeBleed: "Include bleed",
 		disableIncompatibleSvgFilters: "Leave out filters SVG cannot display",
 		disableIncompatibleSvgFiltersNote:
 			"Keeps only SVG filters and Path Deform outlines, and turns shapes into paths as far as possible.",
@@ -1548,6 +1553,9 @@ export const en = {
 		units: "Units",
 		unitsHint:
 			"Unit used to show and type sizes such as artboard dimensions.<br/>Changing it does not move or resize anything.",
+		bleed: "Bleed",
+		bleedHint:
+			"Width of the bleed kept outside every artboard, set for each side.",
 		rasterizationDpi: "Filter Resolution",
 		rasterizationDpiHint:
 			"Resolution used to rasterize filter effects (blur, etc.).<br/>Higher values sharpen zoomed-in filters but use more memory.",

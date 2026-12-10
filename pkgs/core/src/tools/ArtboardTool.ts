@@ -113,7 +113,7 @@ export class ArtboardTool implements Tool {
 				startX: worldX,
 				startY: worldY,
 				originalBounds,
-				affectedElements: this.context.findElementsOnArtboard(originalBounds),
+				affectedElements: this.context.findElementsOnArtboard(artboard),
 				duplicate: event.altKey,
 			};
 			this.updateSelectionUI(artboard);

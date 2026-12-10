@@ -12,6 +12,7 @@ import { PaplicoError } from "../../errors";
 import {
 	type Document,
 	type EmbeddedFile,
+	isBleedMargins,
 	normalizeAppearanceFields,
 } from "../../schema";
 import type {
@@ -564,6 +565,7 @@ export class PapfFile {
 			colorProfile: docMeta.colorProfile,
 			rasterizationDpi: docMeta.rasterizationDpi,
 			units: docMeta.units ?? DEFAULT_LENGTH_UNIT,
+			...(isBleedMargins(docMeta.bleed) && { bleed: docMeta.bleed }),
 			defs: docMeta.defs ?? {},
 			scenes3d: docMeta.scenes3d ?? docMeta[LEGACY_SCENES3D_KEY] ?? {},
 		};

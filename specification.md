@@ -184,6 +184,7 @@ interface Document {
 	colorProfile?: ColorProfileSettings; // { workingSpace: "srgb" | "display-p3", proofProfile?, proofIntent? }
 	rasterizationDpi?: number;   // フィルタのラスタライズ解像度。72 で 1 texel = 1 world px
 	units: LengthUnit;           // "px" | "pt" | "mm" | "cm" | "in"。表示と入力だけに使う。座標は常にワールド単位
+	bleed?: BleedMargins;        // { top, right, bottom, left }。各アートボードの裁ち落とし幅。Artboard.bleed があればそちらを使う
 	defs?: Record<string, DefEntry>;       // キャンバスの外に置く定義。pattern と vector-brush
 	scenes3d?: Record<string, Scene3DDef>; // 3D リファレンスのシーン。ノードは primitive、figure、mesh
 }

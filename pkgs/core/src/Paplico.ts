@@ -117,6 +117,7 @@ import {
 	type Document,
 	type ElementTransform,
 	type EmbeddedFile,
+	expandArtboardToBleed,
 	type FillAppearance,
 	type FillColor,
 	type Filter,
@@ -3379,8 +3380,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.spatialIndex.snapArtboard(id, bounds, dx, dy, zoom),
 			snapArtboardToElements: (bounds, zoom) =>
 				this.spatialIndex.snapBoundsToElements(bounds, zoom),
-			findElementsOnArtboard: (artboardBounds) =>
-				this.spatialIndex.findElementsOverlappingArtboard(artboardBounds),
+			findElementsOnArtboard: (artboard) =>
+				this.spatialIndex.findElementsOverlappingArtboard(artboard),
 			artboardMoveCommit: (id, updates, elements, deltaX, deltaY) =>
 				this.commands.commitArtboardMove(id, updates, elements, deltaX, deltaY),
 			artboardDuplicate: (id, offset) =>
@@ -4534,22 +4535,32 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 *  in place of the document's. Filters are rasterized at this resolution
 	 *  whatever the output size, so a preview far smaller than the artboard
 	 *  passes its own pixel density to keep the intermediate textures small.
+	 * @param options.includeBleed Export the artboard grown by its bleed margin.
 	 */
 	public exportArtboard(
 		exporter: IExporter,
 		artboardId: string,
-		options?: { rasterizationDpi?: number },
+		options?: { rasterizationDpi?: number; includeBleed?: boolean },
 	): Promise<ExportResult | null> {
 		const context = this.createExportContext();
-		if (options?.rasterizationDpi == null) {
+		if (options?.rasterizationDpi == null && !options?.includeBleed) {
 			return exporter.export(context, artboardId);
 		}
+		const { document } = context;
 		return exporter.export(
 			{
 				...context,
 				document: {
-					...context.document,
-					rasterizationDpi: options.rasterizationDpi,
+					...document,
+					rasterizationDpi:
+						options?.rasterizationDpi ?? document.rasterizationDpi,
+					artboards: options?.includeBleed
+						? document.artboards.map((artboard) =>
+								artboard.id === artboardId
+									? expandArtboardToBleed(artboard, document.bleed)
+									: artboard,
+							)
+						: document.artboards,
 				},
 			},
 			artboardId,

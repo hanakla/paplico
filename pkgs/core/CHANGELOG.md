@@ -6,6 +6,11 @@
 
 - **Document**
   - `PaplicoCommands.setElementsWorldBounds` moves and resizes elements so the world-axis box around them lands on the given bounds.
+  - `Document.bleed` sets the bleed margin on each side of every artboard, and `Artboard.bleed` takes its place on one artboard. `PaplicoCommands.setBleed` writes the document's. `resolveArtboardBleed` and `expandArtboardToBleed` from `@paplico/core/schema` read the margins an artboard ends up with.
+  - The bleed edge of each artboard is drawn as a red outline, and moved elements snap to it.
+  - An element lying in an artboard's bleed area counts as on that artboard, so it moves and is copied with it.
+- **Export**
+  - `Paplico.exportArtboard` takes `includeBleed` to export an artboard together with its bleed margin.
 - **Package**
   - `worldToUnit` is exported from `@paplico/core/document`.
 

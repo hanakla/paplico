@@ -96,6 +96,7 @@ export const UI_THEME = {
 		snapLine: rgba(1.0, 0.2, 0.5, 0.9),
 		// --- Artboard ---
 		artboardOutline: rgba(0, 0, 0, 1),
+		artboardBleed: rgba(1.0, 0.15, 0.15, 1),
 		artboardSelected: rgba(0.2, 0.6, 1.0, 1.0),
 		// --- Guide ---
 		guide: rgba(0, 1, 1, 1),

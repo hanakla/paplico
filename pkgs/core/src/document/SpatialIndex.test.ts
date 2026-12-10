@@ -445,6 +445,111 @@ describe("SpatialIndex", () => {
 
 			expect(result.deltaX).toBe(dx - 3);
 		});
+
+		it("should snap to the bleed edge of an artboard that takes the document's bleed", () => {
+			const img = makeImage("img", 500, 0, 100, 100);
+			const store = makeStore(
+				[makeLayer("layer-1", ["img"])],
+				{ img },
+				[],
+				[makeArtboard("ab-1", 0, 0, 200, 200)],
+			);
+			store.document.bleed = { top: 10, right: 10, bottom: 10, left: 10 };
+			const idx = new SpatialIndex(store);
+			idx.rebuildAllIndices();
+
+			// The bleed edge is at x=-110; drop the image's left edge 3px past it
+			const bounds = idx.getWorldBounds("img")!;
+			const dx = -107 - bounds.minX;
+
+			expect(idx.snapElements(["img"], bounds, dx, 1000, 1).deltaX).toBe(
+				dx - 3,
+			);
+		});
+
+		it("should snap to an artboard's own bleed edge in place of the document's", () => {
+			const img = makeImage("img", 500, 0, 100, 100);
+			const store = makeStore(
+				[makeLayer("layer-1", ["img"])],
+				{ img },
+				[],
+				[
+					{
+						...makeArtboard("ab-1", 0, 0, 200, 200),
+						bleed: { top: 0, right: 0, bottom: 0, left: 30 },
+					},
+				],
+			);
+			store.document.bleed = { top: 10, right: 10, bottom: 10, left: 10 };
+			const idx = new SpatialIndex(store);
+			idx.rebuildAllIndices();
+
+			const bounds = idx.getWorldBounds("img")!;
+			const toOwnBleedEdge = -127 - bounds.minX;
+			const toDocumentBleedEdge = -107 - bounds.minX;
+
+			expect(
+				idx.snapElements(["img"], bounds, toOwnBleedEdge, 1000, 1).deltaX,
+			).toBe(toOwnBleedEdge - 3);
+			expect(
+				idx.snapElements(["img"], bounds, toDocumentBleedEdge, 1000, 1).deltaX,
+			).toBe(toDocumentBleedEdge);
+		});
+
+		it("should not snap to the centre line of a bleed area", () => {
+			const img = makeImage("img", 500, 0, 100, 100);
+			const store = makeStore(
+				[makeLayer("layer-1", ["img"])],
+				{ img },
+				[],
+				[
+					{
+						...makeArtboard("ab-1", 0, 0, 200, 200),
+						bleed: { top: 0, right: 0, bottom: 0, left: 30 },
+					},
+				],
+			);
+			const idx = new SpatialIndex(store);
+			idx.rebuildAllIndices();
+
+			// The bleed area spans x=-130..100, so its centre is x=-15; put the image's centre 2px off it
+			const bounds = idx.getWorldBounds("img")!;
+			const dx = -13 - (bounds.minX + bounds.maxX) / 2;
+
+			expect(idx.snapElements(["img"], bounds, dx, 1000, 1).deltaX).toBe(dx);
+		});
+	});
+
+	describe("elements riding on an artboard", () => {
+		function makeIndexWithImageInBleed(): SpatialIndex {
+			// The artboard spans x=-100..100 and its bleed reaches x=-200; the image spans x=-200..-100
+			const store = makeStore(
+				[makeLayer("layer-1", ["img"])],
+				{ img: makeImage("img", -150, 0, 100, 100) },
+				[],
+				[makeArtboard("ab-1", 0, 0, 200, 200)],
+			);
+			store.document.bleed = { top: 0, right: 0, bottom: 0, left: 100 };
+			const idx = new SpatialIndex(store);
+			idx.rebuildAllIndices();
+			return idx;
+		}
+
+		it("should count an element lying in the bleed area as riding on the artboard", () => {
+			const idx = makeIndexWithImageInBleed();
+
+			const riding = idx.findElementsOverlappingArtboard(
+				makeArtboard("ab-1", 0, 0, 200, 200),
+			);
+
+			expect(riding.map((e) => e.elementId)).toEqual(["img"]);
+		});
+
+		it("should find the artboard of an element lying in its bleed area", () => {
+			const idx = makeIndexWithImageInBleed();
+
+			expect(idx.findArtboardOfElement("img")?.id).toBe("ab-1");
+		});
 	});
 
 	describe("getBounds / setBounds", () => {

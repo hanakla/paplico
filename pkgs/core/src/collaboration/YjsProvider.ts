@@ -30,6 +30,7 @@ import {
 	type AppearancePreset,
 	type Artboard,
 	type ArtObject,
+	type BleedMargins,
 	type BlendObject,
 	type BrushPreset,
 	type ColorProfileSettings,
@@ -2620,6 +2621,11 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		this.yMeta.set("units", units);
 	}
 
+	/** Update the document's bleed margins. */
+	public setBleed(bleed: BleedMargins): void {
+		this.yMeta.set("bleed", JSON.stringify(bleed));
+	}
+
 	// --- Defs (off-canvas ArtObject definitions) ---
 	//
 	// yDefs holds DefEntry metadata (id, kind, name, tile, rootElementIds). The
@@ -2906,6 +2912,7 @@ function populateYDocFromDocument(ydoc: Y.Doc, doc: Document): void {
 	);
 	yMeta.set("rasterizationDpi", doc.rasterizationDpi ?? 72);
 	yMeta.set("units", doc.units);
+	if (doc.bleed != null) yMeta.set("bleed", JSON.stringify(doc.bleed));
 	yMeta.set("schemaVersion", doc.schemaVersion ?? LATEST_SCHEMA_VERSION);
 }
 
