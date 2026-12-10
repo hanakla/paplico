@@ -84,10 +84,6 @@ export interface MaskRenderRequest {
 	 *  sources sample that mask through the regular inline clip path, so the
 	 *  result already carries every enclosing clip. Rendered before this one. */
 	parentKey?: string;
-	/** Document elements the sources are derived from, for sources that are
-	 *  not in the elements map themselves (a clip path warped by a mesh). A
-	 *  change to any of them, or to what they contain, drops the mask. */
-	dependencyRoots?: readonly string[];
 }
 
 /** Result of looking up a pre-rendered mask. */
@@ -221,11 +217,6 @@ interface AtlasBatchItem {
 	parent: MaskEntry | null;
 }
 
-/** Bakes so far across every atlas, which tags each bake's
- *  {@link MaskEntry.fingerprint}. Module-wide because an export atlas is
- *  recreated after idle while the bake caches its entries fed live on. */
-let bakeCount = 0;
-
 export class ClipMaskAtlas {
 	private deps: ClipMaskAtlasDeps;
 	private maskEntries = new Map<string, MaskEntry>();
@@ -250,6 +241,8 @@ export class ClipMaskAtlas {
 	/** Set for the duration of each preRender; see its parameter. */
 	private sourceFilteredTextures: Map<string, FilteredTextureInfo> =
 		EMPTY_FILTERED_TEXTURES;
+	/** Bakes so far, which tags each bake's {@link MaskEntry.fingerprint}. */
+	private bakeCount = 0;
 
 	public constructor(deps: ClipMaskAtlasDeps) {
 		this.deps = deps;
@@ -441,7 +434,7 @@ export class ClipMaskAtlas {
 				i,
 				elementsMap,
 				coverage,
-				`${fingerprint}#${++bakeCount}`,
+				`${fingerprint}#${++this.bakeCount}`,
 				parent?.entry ?? null,
 				drawnIds,
 				flushBatch,
@@ -451,14 +444,6 @@ export class ClipMaskAtlas {
 				this.maskEntries.set(mask.key, rendered.entry);
 				// A change to any enclosing clip path re-bakes the nested mask too.
 				const dependencyIds = new Set(drawnIds);
-				if (mask.dependencyRoots) {
-					for (const id of expandRenderFilter(
-						new Set(mask.dependencyRoots),
-						elementsMap,
-					)) {
-						dependencyIds.add(id);
-					}
-				}
 				for (const id of parent?.dependencyIds ?? []) dependencyIds.add(id);
 				this.maskCache.set(mask.key, {
 					fingerprint,
@@ -492,9 +477,9 @@ export class ClipMaskAtlas {
 
 	/**
 	 * Drop only the masks whose source closure intersects a tracked document
-	 * change. Unchanged masks keep their texture, their bind group and their
-	 * entry fingerprint, so downstream caches keyed on them (the masked-bake
-	 * hash) stay hot across content frames.
+	 * change. Unchanged masks keep their texture AND their bind group, so
+	 * downstream caches keyed on bind-group identity (the masked-bake hash)
+	 * stay hot across content frames.
 	 */
 	public invalidateChanged(changedIds: ReadonlySet<string>): void {
 		for (const [key, cached] of this.maskCache) {

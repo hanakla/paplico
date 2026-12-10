@@ -1675,8 +1675,6 @@ export class CanvasLayer {
 				sources: [entry.clipPath as AnyArtObject],
 				coverBounds: entry.bounds,
 				mode: "silhouette" as const,
-				// The warped clip path lives only in the warp cache.
-				dependencyRoots: [entry.meshId],
 			})),
 			...objectMasks.map((entry) => ({
 				key: objectMaskKey(entry.ownerId),
@@ -2384,6 +2382,9 @@ export class CanvasLayer {
 			}
 			const evicted = this.elementHierarchy.invalidateBounds(staleIds);
 			if (evicted.size > 0) this.viewportManager.markTransformsDirty();
+			// A clip path's mask is cached by bounds alone, so a preview that
+			// reshapes it within them (a corner radius drag) needs it dropped.
+			this.clipMaskAtlas.invalidateChanged(staleIds);
 			// SpatialIndex only reflects committed document geometry, so its
 			// world bounds for the overridden ids (and their ancestors) are
 			// equally stale while overrides are live — offscreen compositing
@@ -2391,17 +2392,9 @@ export class CanvasLayer {
 			if (elementOverrides?.size) {
 				this.renderState.staleWorldBoundsIds = evicted;
 			}
-			// An export through this target swaps in its own mask atlas and draws
-			// without the overrides, so it must leave the ids that just left for
-			// the target's next frame to drop from its own atlas.
-			if (!request.preservesTargetCaches) {
-				// A clip path's mask is cached by bounds alone, so a preview that
-				// reshapes it within them (a corner radius drag) needs it dropped.
-				this.clipMaskAtlas.invalidateChanged(staleIds);
-				this.lastOverrideIds = elementOverrides?.size
-					? new Set(elementOverrides.keys())
-					: null;
-			}
+			this.lastOverrideIds = elementOverrides?.size
+				? new Set(elementOverrides.keys())
+				: null;
 		}
 		// Transient (preview) elements carry their own transforms and parent
 		// relations, so the transforms buffer must be rebuilt whenever the
