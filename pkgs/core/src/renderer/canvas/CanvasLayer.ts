@@ -143,6 +143,7 @@ import {
 	type CompositeRenderContext,
 	type CompositeState,
 	type CoveredSurface,
+	createEmptyCompositeState,
 	type FilteredTextureInfo,
 	FULL_BLIT_UV_RECT,
 	type GradientState,
@@ -409,6 +410,9 @@ export class CanvasLayer {
 		 *  filters and text layout included. */
 		elementBounds: ReadonlyMap<string, BoundingBox> | null;
 		valid: boolean;
+		/** Whether the capture holds the isolation dim of an edited scope, so
+		 *  its texels are not the document's colors. */
+		dimmed: boolean;
 		// Final-blit background reproduced on a blit frame (the cached prebuf is
 		// transparent; the clear + dot grid are applied in the final blit).
 		clearColor: RawRGBA;
@@ -422,6 +426,7 @@ export class CanvasLayer {
 		elementsMap: null,
 		elementBounds: null,
 		valid: false,
+		dimmed: false,
 		clearColor: { r: 1, g: 1, b: 1, a: 1 },
 		dotGrid: false,
 	};
@@ -766,14 +771,7 @@ export class CanvasLayer {
 		currentFiles: [],
 		pendingBrushTextureLoads: new Set(),
 	};
-	private compositeState: CompositeState = {
-		captureTexture: null,
-		layerTexture: null,
-		prebufTexture: null,
-		canvasBaseTexture: null,
-		width: 0,
-		height: 0,
-	};
+	private compositeState: CompositeState = createEmptyCompositeState();
 	private renderState: RenderState = {
 		editingScopeStack: [],
 		isolatedElementId: null,
@@ -4183,11 +4181,11 @@ export class CanvasLayer {
 		// The document can end on plain layers, whose run is still open.
 		flushPendingRuns();
 
-		if (
-			captureHandle &&
+		const isolationDimmed =
+			captureHandle != null &&
 			(this.renderState.editingScopeStack.length > 0 ||
-				this.renderState.isolatedElementId)
-		) {
+				this.renderState.isolatedElementId != null);
+		if (isolationDimmed) {
 			graph.addPass("Isolation Dim", {
 				// Snapshots the prebuf into the capture texture, then redraws
 				// the dimmed scene plus the editing subtree back over it.
@@ -4300,6 +4298,7 @@ export class CanvasLayer {
 					this.compositeFrameCache.elementsMap = mergedElementsMap;
 					this.compositeFrameCache.clearColor = clearColor;
 					this.compositeFrameCache.dotGrid = dotGridBackground;
+					this.compositeFrameCache.dimmed = isolationDimmed;
 					this.compositeFrameCache.valid = true;
 				},
 			});
@@ -9395,6 +9394,24 @@ export class CanvasLayer {
 	}
 
 	/**
+	 * Take the composite textures out of the layer, so an export render
+	 * allocates its own at its own size instead of resizing the canvas's. Pass
+	 * the result to restoreCompositeTextures after the export's submit.
+	 */
+	public detachCompositeTextures(): CompositeState {
+		const detached = { ...this.compositeState };
+		Object.assign(this.compositeState, createEmptyCompositeState());
+		return detached;
+	}
+
+	/** Destroy the composite textures an export render allocated and put the
+	 *  detached ones back. */
+	public restoreCompositeTextures(detached: CompositeState): void {
+		this.cache.destroyCompositeTextures();
+		Object.assign(this.compositeState, detached);
+	}
+
+	/**
 	 * Run one synchronous export/offscreen render against a dedicated export
 	 * clip-mask atlas, so the interactive atlas's textures are never mutated or
 	 * destroyed by the export (fixes the shared-atlas use-after-destroy on
@@ -9452,6 +9469,79 @@ export class CanvasLayer {
 	public invalidateDocumentCache(): void {
 		this.compositeFrameCache.valid = false;
 		this.compositeFrameCache.elementBounds = null;
+	}
+
+	/**
+	 * Read the premultiplied color the cached composite frame holds at a world
+	 * point: the document as the canvas last showed it, without the UI overlay
+	 * or a tool preview. Null when no valid composite covers the point.
+	 */
+	public async readCompositeFramePixel(
+		worldX: number,
+		worldY: number,
+	): Promise<RawRGBA | null> {
+		const texture = this.cache.compositeFrameTexture;
+		const { valid, dimmed, worldBounds, bakedWorldBounds } =
+			this.compositeFrameCache;
+		if (
+			!valid ||
+			dimmed ||
+			!texture ||
+			!worldBounds ||
+			!bakedWorldBounds ||
+			worldX < bakedWorldBounds.minX ||
+			worldX > bakedWorldBounds.maxX ||
+			worldY < bakedWorldBounds.minY ||
+			worldY > bakedWorldBounds.maxY
+		) {
+			return null;
+		}
+
+		// Texture row 0 is the top row (world maxY).
+		const origin = {
+			x: Math.min(
+				texture.width - 1,
+				Math.floor(
+					((worldX - worldBounds.minX) / worldBounds.width) * texture.width,
+				),
+			),
+			y: Math.min(
+				texture.height - 1,
+				Math.floor(
+					((worldBounds.maxY - worldY) / worldBounds.height) * texture.height,
+				),
+			),
+		};
+
+		// WebKit throws from a lost device's create* methods and rejects the
+		// map, and then there is no pixel to report.
+		try {
+			const readBuffer = this.device.createBuffer({
+				label: "Composite Frame Pixel Readback",
+				size: bytesPerTexel(texture.format),
+				usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+			});
+			try {
+				const encoder = this.device.createCommandEncoder({
+					label: "Composite Frame Pixel Readback Encoder",
+				});
+				encoder.copyTextureToBuffer(
+					{ texture, origin },
+					{ buffer: readBuffer },
+					{ width: 1, height: 1 },
+				);
+				this.device.queue.submit([encoder.finish()]);
+				await readBuffer.mapAsync(GPUMapMode.READ);
+				return decodeCompositeTexel(
+					texture.format,
+					readBuffer.getMappedRange(),
+				);
+			} finally {
+				readBuffer.destroy();
+			}
+		} catch {
+			return null;
+		}
 	}
 
 	/**
@@ -10821,4 +10911,26 @@ function blendCaptureRect(
 	const y1 = Math.min(maxHeight, Math.ceil(bottomRight.y) + 1);
 	if (x1 <= x0 || y1 <= y0) return null;
 	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Decode one texel of a composite frame texture to 0..1 channels. Null for
+ *  a format a canvas is never configured with. */
+function decodeCompositeTexel(
+	format: GPUTextureFormat,
+	texel: ArrayBuffer,
+): RawRGBA | null {
+	if (format === "rgba16float") {
+		const [r, g, b, a] = new Float16Array(texel);
+		return {
+			r: Math.min(1, Math.max(0, r)),
+			g: Math.min(1, Math.max(0, g)),
+			b: Math.min(1, Math.max(0, b)),
+			a: Math.min(1, Math.max(0, a)),
+		};
+	}
+	if (format !== "bgra8unorm" && format !== "rgba8unorm") return null;
+	const bytes = new Uint8Array(texel);
+	const [r, b] =
+		format === "bgra8unorm" ? [bytes[2], bytes[0]] : [bytes[0], bytes[2]];
+	return { r: r / 255, g: bytes[1] / 255, b: b / 255, a: bytes[3] / 255 };
 }

@@ -252,7 +252,6 @@ export function createMockToolContext(
 		getCurrentLayerId: vi.fn(() => null),
 		getViewport: vi.fn(() => null),
 
-		renderViewportToImageData: vi.fn(async () => null),
 		renderWorldRegionToImageData: vi.fn(async () => null),
 		getDocumentContentBounds: vi.fn(() => null),
 		getMaxRasterDimension: vi.fn(() => 2048),

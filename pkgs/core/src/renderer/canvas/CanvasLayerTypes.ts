@@ -131,6 +131,18 @@ export interface CompositeState {
 	height: number;
 }
 
+/** A composite state that holds no textures yet. */
+export function createEmptyCompositeState(): CompositeState {
+	return {
+		captureTexture: null,
+		layerTexture: null,
+		prebufTexture: null,
+		canvasBaseTexture: null,
+		width: 0,
+		height: 0,
+	};
+}
+
 export interface RenderState {
 	editingScopeStack: EditingScope[];
 	/** Scene3D edit isolation: element kept at full opacity over the dim. */

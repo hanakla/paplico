@@ -1,5 +1,9 @@
 import type { BoundingBox, Viewport } from "../../../schema";
-import type { CompositeState, GPUCoreResources } from "../CanvasLayerTypes";
+import {
+	type CompositeState,
+	createEmptyCompositeState,
+	type GPUCoreResources,
+} from "../CanvasLayerTypes";
 
 // ---------------------------------------------------------------------------
 // Dependency interface
@@ -67,19 +71,18 @@ export class DocumentCache {
 	}
 
 	public destroy(): void {
-		const { compositeState } = this.deps;
 		this.frameTexture?.destroy();
 		this.frameTexture = null;
+		this.destroyCompositeTextures();
+	}
+
+	public destroyCompositeTextures(): void {
+		const { compositeState } = this.deps;
 		compositeState.captureTexture?.destroy();
-		compositeState.captureTexture = null;
 		compositeState.layerTexture?.destroy();
-		compositeState.layerTexture = null;
 		compositeState.prebufTexture?.destroy();
-		compositeState.prebufTexture = null;
 		compositeState.canvasBaseTexture?.destroy();
-		compositeState.canvasBaseTexture = null;
-		compositeState.width = 0;
-		compositeState.height = 0;
+		Object.assign(compositeState, createEmptyCompositeState());
 	}
 
 	public ensureCompositeTextures(width: number, height: number): void {

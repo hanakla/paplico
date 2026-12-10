@@ -1000,6 +1000,9 @@ export class RenderOrchestrator {
 		/** Paint artboard backgrounds despite the clearColorOverride background
 		 *  (raster analysis renders where artboard edges act as barriers). */
 		paintArtboardBackgrounds?: boolean;
+		/** Leave out the document's HDR exposure, which the canvas applies only
+		 *  when it presents a frame. */
+		withoutHdrExposure?: boolean;
 		/** Render through this target instead of the active one, to keep a
 		 *  caller's cache scope off the editor's target. */
 		targetId?: string;
@@ -1074,6 +1077,13 @@ export class RenderOrchestrator {
 			opts.releasePools && !opts.targetId
 				? td.canvasLayer.snapshotExportPools()
 				: null;
+		// The export sizes the composite textures to its own output, and the
+		// editor's canvas would allocate all of them again on its next frame.
+		// A target given by the caller only ever renders exports, so it keeps
+		// them for the next one.
+		const canvasCompositeTextures = opts.targetId
+			? null
+			: td.canvasLayer.detachCompositeTextures();
 
 		let intermediateTexture: GPUTexture | null = null;
 		let outputTexture: GPUTexture | null = null;
@@ -1124,9 +1134,10 @@ export class RenderOrchestrator {
 						elementFilter: opts.elementFilter,
 						clearColorOverride: opts.backgroundColor,
 						paintArtboardBackgrounds: opts.paintArtboardBackgrounds,
-						hdrExposure: opts.document.hdr?.enabled
-							? (opts.document.hdr.exposure ?? 0)
-							: undefined,
+						hdrExposure:
+							opts.document.hdr?.enabled && !opts.withoutHdrExposure
+								? (opts.document.hdr.exposure ?? 0)
+								: undefined,
 					},
 				);
 				return { encoder, texture, frame };
@@ -1218,6 +1229,9 @@ export class RenderOrchestrator {
 				);
 			}
 			td.canvasLayer.markTransformsDirty();
+			if (canvasCompositeTextures) {
+				td.canvasLayer.restoreCompositeTextures(canvasCompositeTextures);
+			}
 			td.canvasLayer.offscreen.restoreDeferredList(savedDeferredList);
 			const textureToDestroy = intermediateTexture as GPUTexture | null;
 			textureToDestroy?.destroy();
@@ -1449,27 +1463,19 @@ export class RenderOrchestrator {
 		}
 	}
 
-	public async renderViewportToImageData(
-		viewport: Viewport,
-		document: Document,
-		canvasWidth: number,
-		canvasHeight: number,
-	): Promise<ImageData | null> {
-		const result = await this.renderExportToTexture({
-			label: "BucketFill Viewport",
-			centerX: viewport.x,
-			centerY: viewport.y,
-			worldWidth: canvasWidth / viewport.zoom,
-			worldHeight: canvasHeight / viewport.zoom,
-			scale: viewport.zoom,
-			rotation: viewport.rotation ?? 0,
-			backgroundColor: { r: 0, g: 0, b: 0, a: 0 },
-			document,
-		});
-		if (!result) return null;
-
-		const { texture, width, height } = result;
-		return this.readbackTexture(texture, width, height, false);
+	/**
+	 * Read the premultiplied color of the document at a world point from what
+	 * the target's canvas last showed. Null when that frame does not cover the
+	 * point or shows it dimmed.
+	 */
+	public readDocumentPixel(
+		targetId: string,
+		worldX: number,
+		worldY: number,
+	): Promise<RawRGBA | null> {
+		const td = this.targets.get(targetId);
+		if (!td || !this.device) return Promise.resolve(null);
+		return td.canvasLayer.readCompositeFramePixel(worldX, worldY);
 	}
 
 	/**
@@ -1486,7 +1492,10 @@ export class RenderOrchestrator {
 		},
 		scale: number,
 		document: Document,
-		opts?: { paintArtboardBackgrounds?: boolean },
+		opts?: {
+			paintArtboardBackgrounds?: boolean;
+			withoutHdrExposure?: boolean;
+		},
 	): Promise<ImageData | null> {
 		const result = await this.renderExportToTexture({
 			label: "BucketFill WorldRegion",
@@ -1498,6 +1507,7 @@ export class RenderOrchestrator {
 			backgroundColor: { r: 0, g: 0, b: 0, a: 0 },
 			document,
 			paintArtboardBackgrounds: opts?.paintArtboardBackgrounds,
+			withoutHdrExposure: opts?.withoutHdrExposure,
 		});
 		if (!result) return null;
 

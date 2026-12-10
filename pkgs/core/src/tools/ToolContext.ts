@@ -478,8 +478,6 @@ export type ToolContextOptions = {
 		canvasHeight: number;
 	} | null;
 
-	renderViewportToImageData: () => Promise<ImageData | null>;
-
 	/** Render an axis-aligned world region to ImageData for raster analysis
 	 *  (rotation-free, transparent background). Cached per region+scale until
 	 *  the next document/selection render request. */
@@ -529,17 +527,8 @@ export interface ToolContext extends ToolContextOptions {}
  */
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: intentional declaration merging for mixin pattern
 export class ToolContext {
-	/** The viewport's pixels for the given viewport and canvas size, held from
-	 *  the moment the readback starts so that later requests share it. */
-	public cachedViewportImageData: {
-		imageData: Promise<ImageData | null>;
-		viewport: { x: number; y: number; zoom: number; rotation: number };
-		canvasWidth: number;
-		canvasHeight: number;
-	} | null = null;
-
 	/** Single-slot cache for renderWorldRegionToImageData, keyed by
-	 *  region + scale + flags. Invalidated with cachedViewportImageData. */
+	 *  region + scale + flags. Dropped when the document or selection changes. */
 	public cachedRegionImageData: {
 		key: string;
 		imageData: ImageData;

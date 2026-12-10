@@ -275,7 +275,6 @@ Sources: `renderer/canvas/elements/Scene3DElementRenderer.ts`, `scene3d/index.ts
 | --- | --- | --- |
 | `SpatialIndex` | Bounds by element ID, Quadtree by layer ID, child→parent reverse index, objects `Map` keyed by source-record identity | Delta updates alter only affected bounds/tree/parents; document-reference change rebuilds indexes while retaining known text bounds. Owned by `Paplico`. |
 | `DefIndex` | Member→def reverse index; def revision/fingerprint | Full sync rebuilds; object delta increments owning-def revision. The revision belongs in dependent render-cache keys. |
-| `ToolContext.cachedViewportImageData` | One `ImageData` keyed by viewport x/y/zoom/rotation and canvas dimensions | Document/selection render requests clear it; viewport/size mismatch replaces it. Used by Bucket Fill. |
 | Bucket Fill session | Flood mask, path, and bounds by fill-area ID | Click/cut/gap-closing recomputes an area; confirm/cancel/removal clears session data. |
 | `PathEditTool.cachedControlPoints` | Path ID → screen/world handles | Viewport x/y/zoom change clears all; segment change clears one path; selection refresh clears all. |
 | `ArtboardTool` handle cache | Four bounds values → eight resize handles | A one-entry replacement cache for tool lifetime. |

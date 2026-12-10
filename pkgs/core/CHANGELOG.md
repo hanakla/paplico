@@ -17,6 +17,8 @@
 
 ### Changed
 
+- **Tools**
+  - The eyedropper's pixel pick and the pen tool's long-press pick read the color the canvas shows instead of rendering the viewport again, so they also pick 3D scenes and the artboard paper.
 - **Brushes**
   - Scale-domain brush property curves on distinct inputs multiply their factors instead of summing their offsets, while curves sharing an input still sum.
   - Speed-driven dab inputs normalize against 4.0 screen px/ms at the stroke's drawing zoom instead of 0.5–2.0 world px/ms derived from the brush size.
@@ -32,6 +34,7 @@
   - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
 - **Renderer**
   - Fix the canvas staying dead after Safari drops the GPU device, and exports throwing until the device is back.
+  - Fix every export, thumbnail and bucket fill making the canvas allocate its working textures again on the next frame.
 
 ## [0.18.0] - 2026-12-10
 

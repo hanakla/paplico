@@ -135,6 +135,7 @@ import {
 	type StrokeAppearance,
 	type StrokeColor,
 	type TextElement,
+	toRGBColor,
 	type Viewport,
 } from "./schema";
 import { TimelapseExporter } from "./timelapse/TimelapseExporter";
@@ -3024,6 +3025,35 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	private createToolContext(): ToolContext {
+		// A pick with a scope open renders the pixel, which takes longer than
+		// pointer moves arrive. Only the latest point waiting behind the running
+		// render is kept; the ones it replaces pick nothing.
+		let waitingScopePick: {
+			world: { x: number; y: number };
+			zoom: number;
+			resolve: (color: Color | null) => void;
+		} | null = null;
+		let scopePickRunning = false;
+		const pickWithScopeOpen = (world: { x: number; y: number }, zoom: number) =>
+			new Promise<Color | null>((resolve) => {
+				waitingScopePick?.resolve(null);
+				waitingScopePick = { world, zoom, resolve };
+				if (scopePickRunning) return;
+				scopePickRunning = true;
+				void (async () => {
+					while (waitingScopePick) {
+						const pick = waitingScopePick;
+						waitingScopePick = null;
+						pick.resolve(
+							await this.renderPixelColor(pick.world, pick.zoom).catch(
+								() => null,
+							),
+						);
+					}
+					scopePickRunning = false;
+				})();
+			});
+
 		return new ToolContext({
 			textToolController: this.textToolController,
 			scene3dController: this.scene3dController,
@@ -3689,7 +3719,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			requestRender: (reason) => {
 				if (reason === "cursor") this.ui?.refreshToolCursor();
 				if (reason === "document" || reason === "selection") {
-					this.toolContext.cachedViewportImageData = null;
 					this.toolContext.cachedRegionImageData = null;
 				}
 				this.markDirty(reason);
@@ -3770,49 +3799,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				};
 			},
 
-			renderViewportToImageData: () => {
-				const vpInfo = this.toolContext.getViewport();
-				if (!vpInfo) return Promise.resolve(null);
-
-				const { viewport: vp, canvasWidth, canvasHeight } = vpInfo;
-				const cache = this.toolContext.cachedViewportImageData;
-				if (
-					cache &&
-					cache.viewport.x === vp.x &&
-					cache.viewport.y === vp.y &&
-					cache.viewport.zoom === vp.zoom &&
-					cache.viewport.rotation === vp.rotation &&
-					cache.canvasWidth === canvasWidth &&
-					cache.canvasHeight === canvasHeight
-				) {
-					return cache.imageData;
-				}
-
-				// Cached before it resolves: a pen picking a color asks on every
-				// pointer move, and each miss would render the whole viewport again.
-				const entry = {
-					imageData: this.renderer.renderViewportToImageData(
-						vp,
-						snapshot(this.rendererStore.document) as Document,
-						canvasWidth,
-						canvasHeight,
-					),
-					viewport: { ...vp },
-					canvasWidth,
-					canvasHeight,
-				};
-				this.toolContext.cachedViewportImageData = entry;
-				const dropEntry = () => {
-					if (this.toolContext.cachedViewportImageData === entry) {
-						this.toolContext.cachedViewportImageData = null;
-					}
-				};
-				entry.imageData.then((imageData) => {
-					if (!imageData) dropEntry();
-				}, dropEntry);
-				return entry.imageData;
-			},
-
 			renderWorldRegionToImageData: async (region, scale, opts) => {
 				const key = [
 					region.centerX,
@@ -3864,27 +3850,61 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 
 			pickPixelColor: async (screenX, screenY) => {
-				const imageData = await this.toolContext.renderViewportToImageData();
-				if (!imageData) return null;
+				const target = this.getActiveTarget();
+				if (!target) return null;
 
-				const px = Math.round(screenX);
-				const py = Math.round(screenY);
-				if (px < 0 || px >= imageData.width || py < 0 || py >= imageData.height)
-					return null;
+				const viewport = target.getViewport();
+				const world = screenToWorld(
+					screenX,
+					screenY,
+					viewport,
+					target.width,
+					target.height,
+				);
+				// The canvas dims everything outside an edited scope, and no frame
+				// holds the scene without that dim, so the pixel is rendered again.
+				if (
+					this.rendererStore.editingScopeStack.length > 0 ||
+					this.scene3dController.getEditingElementId()
+				) {
+					return pickWithScopeOpen(world, viewport.zoom);
+				}
 
-				const i = (py * imageData.width + px) * 4;
-				return {
-					type: "rgb" as const,
-					r: imageData.data[i] / 255,
-					g: imageData.data[i + 1] / 255,
-					b: imageData.data[i + 2] / 255,
-					a: imageData.data[i + 3] / 255,
-				};
+				const pixel = await this.renderer.readDocumentPixel(
+					target.id,
+					world.x,
+					world.y,
+				);
+				return pixel && toRGBColor(pixel);
 			},
 			emitColorPick: (data) => {
 				this.emit("eyedropperPick", data);
 			},
 		});
+	}
+
+	/** Render the document's color at a world point, one canvas pixel wide. */
+	private async renderPixelColor(
+		world: { x: number; y: number },
+		zoom: number,
+	): Promise<Color | null> {
+		const imageData = await this.renderer.renderWorldRegionToImageData(
+			{
+				centerX: world.x,
+				centerY: world.y,
+				worldWidth: 1 / zoom,
+				worldHeight: 1 / zoom,
+			},
+			zoom,
+			snapshot(this.rendererStore.document) as Document,
+			// The same picture the composite frame holds: the artboard paper
+			// under the elements, before the HDR exposure the canvas applies
+			// when it presents the frame.
+			{ paintArtboardBackgrounds: true, withoutHdrExposure: true },
+		);
+		if (!imageData) return null;
+		const [r, g, b, a] = imageData.data;
+		return toRGBColor({ r: r / 255, g: g / 255, b: b / 255, a: a / 255 });
 	}
 
 	private updateToolState(update: {
