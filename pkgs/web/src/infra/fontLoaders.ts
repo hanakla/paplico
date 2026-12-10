@@ -4,7 +4,7 @@ import {
 	GoogleFontsLoader,
 	type LocalFontBackend,
 } from "@paplico/core/typography";
-import { E2EEFontLoader } from "@/feats/roomFonts";
+import { E2EEFontLoader } from "@/feats/canvasLink/fonts";
 import { IS_TAURI_ENV } from "@/utils/platform";
 import { TauriLocalFontBackend } from "./localfonts.tauri";
 

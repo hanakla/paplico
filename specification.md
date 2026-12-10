@@ -1069,7 +1069,7 @@ Y.Doc の変更は、`syncYjsToValtio` で Valtio に反映する。React は、
 実装場所：
 
 - `pkgs/core/src/collaboration/`
-- `pkgs/web/src/feats/encryptedRoom/`。E2EE のトランスポートと鍵の処理はここにある。`@paplico/core` は E2EE を持たない。
+- `pkgs/web/src/feats/canvasLink/room/`。E2EE のトランスポートと鍵の処理はここにある。`@paplico/core` は E2EE を持たない。
   - `EncryptedRoomSession` は、1台の端末が1つの E2EE ルームにいる間を表す。ルーム ID と鍵を持ち、トランスポートの付け替えを受け持つ。アプリは、このクラスを通して E2EE ルームを開き、参加し、ドキュメントを入れ替える。
 
 ### 3つのバックエンドモード

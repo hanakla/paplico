@@ -12,7 +12,7 @@ import type { InviteTarget } from "@paplico/core/collaboration";
 import {
 	decryptMessage,
 	encryptMessage,
-} from "@/feats/encryptedRoom/roomCrypto";
+} from "@/feats/canvasLink/room/roomCrypto";
 
 /** What a device needs to enter a session: the room and the key to read it. */
 export type SessionSecret = Required<InviteTarget>;

@@ -1,6 +1,6 @@
 import type { Document } from "@paplico/core/schema";
 import type { LoadedFont } from "@paplico/core/typography";
-import { generateRoomKey } from "@/feats/encryptedRoom/roomCrypto";
+import { generateRoomKey } from "@/feats/canvasLink/room/roomCrypto";
 import { receiveFontFile } from "./fontChannel";
 import { decryptSignal, encryptSignal } from "./peerSetup";
 import { RoomFontHost } from "./RoomFontHost";

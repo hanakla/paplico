@@ -3,8 +3,8 @@
 import { Gamepad2, MonitorSmartphone } from "lucide-react";
 import { memo, useState } from "react";
 import { Button } from "@/components/Button";
-import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
-import type { SessionKind } from "@/feats/deviceLobby/lobbyProtocol";
+import type { SessionSecret } from "@/feats/canvasLink/lobby/keyExchange";
+import type { SessionKind } from "@/feats/canvasLink/lobby/lobbyProtocol";
 import {
 	type LobbySession,
 	requestLobbySessionSecret,

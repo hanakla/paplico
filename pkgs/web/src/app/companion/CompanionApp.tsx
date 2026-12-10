@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/Button";
 import { ScanInviteDialog } from "@/dialogs/ScanInviteDialog";
 import { scanCompanionCode } from "@/dialogs/scanCompanionCode";
-import { importRoomKey } from "@/feats/encryptedRoom/roomCrypto";
+import { importRoomKey } from "@/feats/canvasLink/room/roomCrypto";
 import {
 	appConfig,
 	applyThemeToDOM,

@@ -1,5 +1,5 @@
 import type { FontFile } from "@paplico/core/typography";
-import { generateRoomKey } from "@/feats/encryptedRoom/roomCrypto";
+import { generateRoomKey } from "@/feats/canvasLink/room/roomCrypto";
 import { sendFontFile } from "./fontChannel";
 import {
 	CONTROL_CHANNEL_LABEL,

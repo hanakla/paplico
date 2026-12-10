@@ -22,7 +22,7 @@ import { DisconnectedDialog } from "@/dialogs/DisconnectedDialog";
 import {
 	EncryptedRoomSession,
 	type EncryptedRoomSessionOptions,
-} from "@/feats/encryptedRoom/EncryptedRoomSession";
+} from "@/feats/canvasLink/room/EncryptedRoomSession";
 import { appConfig, setCollaborationUserName } from "@/hooks/useAppConfig";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales/index";

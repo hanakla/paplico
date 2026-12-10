@@ -19,17 +19,17 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import { proxy, useSnapshot } from "valtio";
 import { webOrigin } from "@/configs";
 import { usePaplico, usePaplicoMaybe } from "@/contexts/PaplicoContext";
+import {
+	exportRoomKey,
+	generateRoomId,
+	generateRoomKey,
+} from "@/feats/canvasLink/room/roomCrypto";
 import { CompanionChannel } from "@/feats/companion/CompanionChannel";
 import type {
 	CompanionCommand,
 	CompanionState,
 } from "@/feats/companion/companionProtocol";
 import { mapShownMove } from "@/feats/companion/mapShownMove";
-import {
-	exportRoomKey,
-	generateRoomId,
-	generateRoomKey,
-} from "@/feats/encryptedRoom/roomCrypto";
 import { useFirstSelectedElement } from "@/hooks/paplico/useFirstSelectedElement";
 import { useAppConfig } from "@/hooks/useAppConfig";
 import { useBrushEdits } from "@/hooks/useBrushEdits";

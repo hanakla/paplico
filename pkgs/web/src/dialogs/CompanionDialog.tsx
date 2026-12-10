@@ -6,7 +6,7 @@ import { Button } from "@/components/Button";
 import { Dialog } from "@/components/Dialog";
 import { SessionQrCode } from "@/components/SessionQrCode";
 import { scanCompanionCode } from "@/dialogs/scanCompanionCode";
-import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
+import type { SessionSecret } from "@/feats/canvasLink/lobby/keyExchange";
 import { useTranslation } from "@/locales";
 import {
 	companionHostState,

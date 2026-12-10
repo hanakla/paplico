@@ -1,6 +1,6 @@
 import { parseSessionCode } from "@paplico/core/collaboration";
 import { ScanInviteDialog } from "@/dialogs/ScanInviteDialog";
-import { importRoomKey } from "@/feats/encryptedRoom/roomCrypto";
+import { importRoomKey } from "@/feats/canvasLink/room/roomCrypto";
 import type { CompanionCredentials } from "@/hooks/useCompanionClient";
 
 type ScanCompanionCodeResult =

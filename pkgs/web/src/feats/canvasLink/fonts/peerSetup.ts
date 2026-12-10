@@ -9,12 +9,12 @@
  */
 
 import { z } from "zod";
-import type { DeviceLobby } from "@/feats/deviceLobby/DeviceLobby";
-import { fromBase64, toBase64 } from "@/feats/deviceLobby/keyExchange";
+import type { DeviceLobby } from "@/feats/canvasLink/lobby/DeviceLobby";
+import { fromBase64, toBase64 } from "@/feats/canvasLink/lobby/keyExchange";
 import {
 	decryptMessage,
 	encryptMessage,
-} from "@/feats/encryptedRoom/roomCrypto";
+} from "@/feats/canvasLink/room/roomCrypto";
 import { parseJson } from "./fontChannel";
 
 /**

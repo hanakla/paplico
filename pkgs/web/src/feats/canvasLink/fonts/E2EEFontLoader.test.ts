@@ -74,7 +74,7 @@ function hostFontFile(): FontFile {
 		fs.readFileSync(
 			path.resolve(
 				__dirname,
-				"../../../public/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
+				"../../../../public/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
 			),
 		),
 	);

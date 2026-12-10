@@ -18,7 +18,7 @@ import { PARTYSERVER_HOST } from "@/configs";
 import {
 	decryptMessage,
 	encryptMessage,
-} from "@/feats/encryptedRoom/roomCrypto";
+} from "@/feats/canvasLink/room/roomCrypto";
 import {
 	type CompanionMessage,
 	companionRelayRoom,

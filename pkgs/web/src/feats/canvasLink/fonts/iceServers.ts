@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { PARTYSERVER_HOST } from "@/configs";
-import { lobbyServerOrigin } from "@/feats/deviceLobby/lobbySocket";
+import { lobbyServerOrigin } from "@/feats/canvasLink/lobby/lobbySocket";
 
 /**
  * Used when the server offers no TURN, as a local one without the key does.

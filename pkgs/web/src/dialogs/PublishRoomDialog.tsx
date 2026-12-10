@@ -15,7 +15,7 @@ import {
 	OAUTH_PROVIDERS,
 	type OAuthStrategy,
 } from "@/feats/auth/oauthProviders";
-import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
+import type { SessionSecret } from "@/feats/canvasLink/lobby/keyExchange";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales";
 import { LobbySessionList } from "@/organisms/LobbySessionList";

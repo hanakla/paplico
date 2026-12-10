@@ -3,8 +3,8 @@
 import { memo } from "react";
 import { proxy, subscribe, useSnapshot } from "valtio";
 import { Dialog } from "@/components/Dialog";
-import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
-import { importRoomKey } from "@/feats/encryptedRoom/roomCrypto";
+import type { SessionSecret } from "@/feats/canvasLink/lobby/keyExchange";
+import { importRoomKey } from "@/feats/canvasLink/room/roomCrypto";
 import {
 	type CompanionCredentials,
 	useCompanionClient,

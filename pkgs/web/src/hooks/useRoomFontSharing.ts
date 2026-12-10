@@ -10,8 +10,8 @@
 
 import type { Paplico } from "@paplico/core";
 import { useEffect, useRef } from "react";
-import type { DeviceLobby } from "@/feats/deviceLobby/DeviceLobby";
-import { startRoomFontSharing } from "@/feats/roomFonts";
+import { startRoomFontSharing } from "@/feats/canvasLink/fonts";
+import type { DeviceLobby } from "@/feats/canvasLink/lobby/DeviceLobby";
 import { getEncryptedRoomCredentials } from "@/hooks/useCollab";
 import { useUserSession } from "@/hooks/useUserSession";
 

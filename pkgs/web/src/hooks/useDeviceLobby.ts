@@ -11,9 +11,12 @@
 import { parseSessionCode } from "@paplico/core/collaboration";
 import { useEffect, useRef, useState } from "react";
 import { proxy, useSnapshot } from "valtio";
-import { DeviceLobby, type LobbyDevice } from "@/feats/deviceLobby/DeviceLobby";
-import type { SessionSecret } from "@/feats/deviceLobby/keyExchange";
-import type { SessionKind } from "@/feats/deviceLobby/lobbyProtocol";
+import {
+	DeviceLobby,
+	type LobbyDevice,
+} from "@/feats/canvasLink/lobby/DeviceLobby";
+import type { SessionSecret } from "@/feats/canvasLink/lobby/keyExchange";
+import type { SessionKind } from "@/feats/canvasLink/lobby/lobbyProtocol";
 import { useUserSession } from "@/hooks/useUserSession";
 import { companionHostState } from "@/organisms/CompanionHost";
 import { describeDevice } from "@/utils/platform";
