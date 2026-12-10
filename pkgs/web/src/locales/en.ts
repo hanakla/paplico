@@ -389,6 +389,8 @@ export const en = {
 		easingEaseInOut: "Ease in-out",
 		easingCustom: "Custom",
 		transform: "Transform",
+		transformPosition: "Position",
+		transformDimensions: "Dimensions",
 		transformRotation: "Rotation",
 		transformSkew: "Skew",
 		transformFlipHorizontal: "Flip horizontal",

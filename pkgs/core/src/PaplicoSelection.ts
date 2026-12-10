@@ -18,6 +18,8 @@ import {
 	isContainer,
 	isRepeat,
 } from "./schema";
+import { filterOutContainerDescendants } from "./utils/elementQuery";
+import { frameSize } from "./utils/geometry/space/selectionFrame";
 
 /**
  * Public API facade for local UI state operations.
@@ -44,6 +46,20 @@ export class PaplicoSelection {
 		 */
 		private closeSessionOwning?: (scopeId: string) => boolean,
 	) {}
+
+	/**
+	 * The side lengths of the frame the selection is handled through, in world
+	 * lengths: one tilted element's own box, the world-axis box otherwise.
+	 */
+	public getFrameSize(): Pick<BoundingBox, "width" | "height"> | null {
+		const frame = this.spatial.getSelectionFrame(
+			filterOutContainerDescendants(
+				this.store.selectedElementIds,
+				this.store.document.objects,
+			),
+		);
+		return frame && frameSize(frame);
+	}
 
 	/**
 	 * Let sessions close themselves off the top of the stack until it is down to

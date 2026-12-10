@@ -42,4 +42,5 @@ export {
 	LENGTH_UNITS,
 	type LengthUnit,
 	unitToWorld,
+	worldToUnit,
 } from "./units";

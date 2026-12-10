@@ -390,6 +390,8 @@ export const ja = {
 		easingEaseInOut: "イーズインアウト",
 		easingCustom: "カスタム",
 		transform: "変形",
+		transformPosition: "位置",
+		transformDimensions: "サイズ",
 		transformRotation: "回転",
 		transformSkew: "シアー",
 		transformFlipHorizontal: "左右反転",

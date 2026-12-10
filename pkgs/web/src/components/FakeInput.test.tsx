@@ -1,5 +1,5 @@
 import { fireEvent, type RenderResult, render } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeInput } from "./FakeInput";
 
 describe("FakeInput", () => {
@@ -122,6 +122,39 @@ describe("FakeInput", () => {
 		});
 	});
 
+	describe("when a numeric field has a header", () => {
+		it("should scrub the value on a drag across the header", () => {
+			const onChange = vi.fn();
+			const view = render(
+				<FakeInput
+					type="number"
+					step={1}
+					value="10"
+					header="X"
+					onChange={onChange}
+				/>,
+			);
+			const header = view.getByText("X");
+
+			fireEvent.pointerDown(header, { clientX: 0, pointerId: 1 });
+			fireEvent.pointerMove(header, { clientX: 30, pointerId: 1 });
+			fireEvent.pointerUp(header, { clientX: 30, pointerId: 1 });
+
+			expect(onChange.mock.calls.at(-1)?.[0]).toBe("20");
+		});
+
+		it("should not open the editor from the header", () => {
+			const view = render(
+				<FakeInput type="number" value="10" header="X" onChange={vi.fn()} />,
+			);
+
+			fireEvent.doubleClick(view.getByText("X"));
+			expect(view.queryByRole("textbox")).toBeNull();
+			fireEvent.doubleClick(view.getByText("10"));
+			expect(view.getByRole("textbox")).toBeTruthy();
+		});
+	});
+
 	describe("when a numeric field opens on click", () => {
 		it("should scrub the value on a horizontal drag without opening the editor", () => {
 			const onChange = vi.fn();
@@ -161,6 +194,48 @@ describe("FakeInput", () => {
 			fireEvent.click(field);
 
 			expect(view.getByRole("textbox")).toBeTruthy();
+		});
+	});
+
+	describe("when a mouse scrubs a numeric field", () => {
+		const STAND_IN_CURSOR = ".lucide-move-horizontal";
+
+		afterEach(() => {
+			vi.restoreAllMocks();
+			Reflect.deleteProperty(Element.prototype, "requestPointerLock");
+			Reflect.deleteProperty(document, "pointerLockElement");
+			Reflect.deleteProperty(document, "exitPointerLock");
+		});
+
+		it("should show the stand-in cursor only once the lock is granted", () => {
+			const lock = mockPointerLock();
+			const view = render(
+				<FakeInput type="number" step={1} value="10" onChange={vi.fn()} />,
+			);
+			const field = view.getByText("10");
+
+			fireEvent.pointerDown(field, MOUSE_AT_0);
+			fireEvent.pointerMove(field, MOUSE_AT_30);
+			expect(document.querySelector(STAND_IN_CURSOR)).toBeNull();
+
+			lock.grant();
+			expect(document.querySelector(STAND_IN_CURSOR)).not.toBeNull();
+		});
+
+		it("should release a lock granted after the scrub ended", () => {
+			const lock = mockPointerLock();
+			const view = render(
+				<FakeInput type="number" step={1} value="10" onChange={vi.fn()} />,
+			);
+			const field = view.getByText("10");
+
+			fireEvent.pointerDown(field, MOUSE_AT_0);
+			fireEvent.pointerMove(field, MOUSE_AT_30);
+			fireEvent.pointerUp(field, MOUSE_AT_30);
+			lock.grant();
+
+			expect(lock.exit).toHaveBeenCalledTimes(1);
+			expect(document.querySelector(STAND_IN_CURSOR)).toBeNull();
 		});
 	});
 
@@ -266,4 +341,37 @@ function typeAndCommit(view: RenderResult, text: string) {
 	const input = view.getByRole("textbox");
 	fireEvent.change(input, { target: { value: text } });
 	fireEvent.keyDown(input, { key: "Enter" });
+}
+
+const MOUSE_AT_0 = { clientX: 0, pointerId: 1, pointerType: "mouse" };
+const MOUSE_AT_30 = { clientX: 30, pointerId: 1, pointerType: "mouse" };
+
+/** A pointer lock that the test grants by hand, as the browser does later. */
+function mockPointerLock() {
+	let requester: Element | null = null;
+	let held: Element | null = null;
+	const exit = vi.fn(() => {
+		held = null;
+	});
+	Object.defineProperty(Element.prototype, "requestPointerLock", {
+		configurable: true,
+		value(this: Element) {
+			requester = this;
+		},
+	});
+	Object.defineProperty(document, "pointerLockElement", {
+		configurable: true,
+		get: () => held,
+	});
+	Object.defineProperty(document, "exitPointerLock", {
+		configurable: true,
+		value: exit,
+	});
+	return {
+		exit,
+		grant() {
+			held = requester;
+			fireEvent(document, new Event("pointerlockchange"));
+		},
+	};
 }

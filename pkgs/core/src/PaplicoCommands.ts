@@ -240,6 +240,7 @@ import {
 	transformBounds,
 } from "./utils/geometry/space/coordinates";
 import {
+	frameSize,
 	type SelectionFrame,
 	worldSelectionFrame,
 } from "./utils/geometry/space/selectionFrame";
@@ -3035,6 +3036,78 @@ export class PaplicoCommands {
 			this.ctx.spatial.getWorldGeometryBounds(id),
 		);
 		if (frame) this.resizeElements(elementIds, frame, frame.bounds, flip);
+	}
+
+	/**
+	 * Move elements so the top-left corner of the world-axis box around them
+	 * lands on the given world coordinates, as moveElements moves them. A
+	 * coordinate that is left out stays where it is. The spine of a blend
+	 * follows its keys.
+	 */
+	public moveElementsWorldBoxTo(
+		elementIds: string[],
+		topLeft: Partial<Pick<BoundingBox, "minX" | "maxY">>,
+	): void {
+		const box = worldSelectionFrame(elementIds, (id) =>
+			this.ctx.spatial.getWorldGeometryBounds(id),
+		)?.bounds;
+		const layerId = this.ctx.store.currentLayerId;
+		if (!box || !layerId) return;
+		this.moveElements(
+			elementIds.map((elementId) => ({ layerId, elementId })),
+			(topLeft.minX ?? box.minX) - box.minX,
+			(topLeft.maxY ?? box.maxY) - box.maxY,
+		);
+		for (const id of elementIds) {
+			this.ctx.spatial.invalidateBounds(id);
+			this.rebuildBlendSpineIfKey(id);
+		}
+	}
+
+	/**
+	 * Resize elements so the frame they are handled through takes the given
+	 * side lengths, in world lengths. One tilted element is scaled along its
+	 * own axes, as its handles scale it. The world-axis box around the
+	 * elements keeps its top-left corner where it was. A side that is left
+	 * out, or that has no extent, keeps its length.
+	 */
+	public resizeElementsFrame(
+		elementIds: string[],
+		size: Partial<Pick<BoundingBox, "width" | "height">>,
+	): void {
+		const frame = this.ctx.spatial.getSelectionFrame(
+			filterOutContainerDescendants(
+				elementIds,
+				this.ctx.store.document.objects,
+			),
+		);
+		const anchor = worldSelectionFrame(elementIds, (id) =>
+			this.ctx.spatial.getWorldGeometryBounds(id),
+		)?.bounds;
+		if (!frame || !anchor) return;
+		const current = frameSize(frame);
+		const { minX, maxY } = frame.bounds;
+		const width = scaledExtent(frame.bounds.width, current.width, size.width);
+		const height = scaledExtent(
+			frame.bounds.height,
+			current.height,
+			size.height,
+		);
+		this.resizeElements(elementIds, frame, {
+			minX,
+			maxY,
+			maxX: minX + width,
+			minY: maxY - height,
+			width,
+			height,
+		});
+		for (const id of elementIds) this.ctx.spatial.invalidateBounds(id);
+		// A tilted frame grows away from its own corner, which carries the
+		// world-axis box with it.
+		this.moveElementsWorldBoxTo(elementIds, {
+			minX: anchor.minX,
+			maxY: anchor.maxY,
+		});
 	}
 
 	/**
@@ -6138,4 +6211,19 @@ function findArtboardWithinGap(
 			candidate.minY < other.maxY + gap &&
 			other.minY < candidate.maxY + gap,
 	);
+}
+
+/**
+ * A frame-space extent after its world length `worldExtent` becomes
+ * `nextWorldExtent`. It stays as it is when there is no new length or
+ * nothing to scale.
+ */
+function scaledExtent(
+	extent: number,
+	worldExtent: number,
+	nextWorldExtent: number | undefined,
+): number {
+	return nextWorldExtent === undefined || worldExtent === 0
+		? extent
+		: (extent * nextWorldExtent) / worldExtent;
 }

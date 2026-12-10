@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Document**
+  - `PaplicoCommands.setElementsWorldBounds` moves and resizes elements so the world-axis box around them lands on the given bounds.
+- **Package**
+  - `worldToUnit` is exported from `@paplico/core/document`.
+
 ### Changed
 
 - **Brushes**

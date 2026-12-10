@@ -1,3 +1,4 @@
+import { MoveHorizontal } from "lucide-react";
 import type React from "react";
 import { memo, useEffect, useRef, useState } from "react";
 import { tv } from "tailwind-variants";
@@ -7,10 +8,12 @@ import { toHalfWidth } from "@/utils/string";
 import { Clickable } from "./Clickable";
 import { Input } from "./Input";
 import { Portal } from "./Portal";
+import { Tooltip } from "./Tooltip";
 
 const fakeInputStyles = tv({
 	slots: {
 		root: "relative cursor-text w-fit text-inherit",
+		header: "shrink-0 select-none",
 		display: "truncate underline decoration-dotted text-inherit",
 		overlay: [
 			"absolute top-0 z-10 w-fit h-auto p-1 bg-background text-foreground",
@@ -32,6 +35,9 @@ const fakeInputStyles = tv({
 		},
 		$number: {
 			true: { root: "cursor-ew-resize", display: "select-none" },
+		},
+		$header: {
+			true: { root: "flex items-center gap-1.5", display: "min-w-0" },
 		},
 	},
 	defaultVariants: {
@@ -59,6 +65,13 @@ type FakeInputProps = {
 	min?: number;
 	max?: number;
 	unit?: string;
+	/**
+	 * Shown before the value. A numeric field scrubs from it as from the
+	 * value, but a press on it never opens the editor.
+	 */
+	header?: React.ReactNode;
+	/** Shown in a tooltip while the pointer rests on the header. */
+	headerTooltip?: React.ReactNode;
 	disabled?: boolean;
 	$size?: "xs" | "sm" | "md" | "lg";
 	$behaviour?: "default" | "click";
@@ -90,6 +103,8 @@ function FakeInputRoot({
 	min,
 	max,
 	unit,
+	header,
+	headerTooltip,
 	disabled,
 	$size,
 	$behaviour = "default",
@@ -103,6 +118,8 @@ function FakeInputRoot({
 }: FakeInputProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
+	const headerRef = useRef<HTMLSpanElement>(null);
+	const displayRef = useRef<HTMLSpanElement>(null);
 	const [isEditing, setIsEditingState] = useState(false);
 	const setIsEditing = useEventCallback((next: boolean) => {
 		setIsEditingState(next);
@@ -119,9 +136,20 @@ function FakeInputRoot({
 	} | null>(null);
 	const [editValue, setEditValue] = useState(value ?? "");
 	const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const scrubStart = useRef<{ x: number; value: number; fine: boolean } | null>(
-		null,
-	);
+	// `travel` is the horizontal distance dragged since `value` was read. It is
+	// summed from each move because a locked pointer reports no position.
+	const scrubStart = useRef<{
+		lastX: number;
+		y: number;
+		travel: number;
+		value: number;
+		fine: boolean;
+	} | null>(null);
+	// Where the stand-in cursor is drawn; set only while the pointer is locked.
+	const [lockedCursor, setLockedCursor] = useState<{
+		x: number;
+		y: number;
+	} | null>(null);
 	const didScrub = useRef(false);
 	// The last value a scrub or an arrow key sent, reported when that edit ends
 	const uncommitted = useRef<string | null>(null);
@@ -161,7 +189,10 @@ function FakeInputRoot({
 	});
 
 	const startEdit = useEventCallback(() => {
-		const rect = rootRef.current?.getBoundingClientRect();
+		// With a header the editor covers the value only.
+		const rect = (
+			header == null ? rootRef : displayRef
+		).current?.getBoundingClientRect();
 		if (rect) {
 			setOverlayRect({
 				top: rect.top,
@@ -211,7 +242,9 @@ function FakeInputRoot({
 	const beginScrub = useEventCallback((e: React.PointerEvent) => {
 		if (!isNumber) return;
 		scrubStart.current = {
-			x: e.clientX,
+			lastX: e.clientX,
+			y: e.clientY,
+			travel: 0,
 			value: scrubBase,
 			fine: e.ctrlKey,
 		};
@@ -223,7 +256,7 @@ function FakeInputRoot({
 
 	const handleNumberPointerDown = useEventCallback((e: React.PointerEvent) => {
 		beginScrub(e);
-		handlePointerDown();
+		if (!isOnHeader(e)) handlePointerDown();
 	});
 
 	const handlePointerMove = useEventCallback((e: React.PointerEvent) => {
@@ -231,15 +264,36 @@ function FakeInputRoot({
 		// Holding Ctrl scrubs finer (0.1× sensitivity and snap resolution).
 		// Rebase the anchor when Ctrl toggles mid-drag so the value doesn't jump
 		// from re-scaling the whole delta.
+		const locked = document.pointerLockElement === rootRef.current;
+		const moved = locked ? e.movementX : e.clientX - scrubStart.current.lastX;
 		if (e.ctrlKey !== scrubStart.current.fine) {
 			scrubStart.current = {
-				x: e.clientX,
+				lastX: e.clientX,
+				y: scrubStart.current.y,
+				travel: 0,
 				value: scrubBase,
 				fine: e.ctrlKey,
 			};
+		} else {
+			scrubStart.current.lastX = e.clientX;
+			scrubStart.current.travel += moved;
 		}
-		const dx = e.clientX - scrubStart.current.x;
+		if (locked) {
+			setLockedCursor(
+				(cursor) =>
+					cursor && {
+						...cursor,
+						x: wrapWithin(cursor.x + moved, window.innerWidth),
+					},
+			);
+		}
+		const dx = scrubStart.current.travel;
 		if (!didScrub.current && Math.abs(dx) < 3) return;
+		if (!didScrub.current && e.pointerType === "mouse") {
+			// A mouse scrub locks the pointer so the drag never runs out of
+			// screen. A refused lock leaves the scrub following the pointer.
+			Promise.resolve(rootRef.current?.requestPointerLock?.()).catch(() => {});
+		}
 		didScrub.current = true;
 		clearLongPress();
 		const stepNum = Number(step) || 1;
@@ -268,13 +322,63 @@ function FakeInputRoot({
 			} catch {}
 			scrubStart.current = null;
 		}
+		releasePointerLock();
 		clearLongPress();
 		commitUncommitted();
 	});
 
+	const releasePointerLock = useEventCallback(() => {
+		setLockedCursor(null);
+		if (document.pointerLockElement === rootRef.current) {
+			document.exitPointerLock();
+		}
+	});
+
+	const handlePointerLockChange = useEventCallback(() => {
+		if (document.pointerLockElement === rootRef.current) {
+			// The lock is granted some time after the request, by when the
+			// scrub may already be over.
+			if (scrubStart.current) {
+				setLockedCursor({
+					x: scrubStart.current.lastX,
+					y: scrubStart.current.y,
+				});
+			} else {
+				document.exitPointerLock();
+			}
+			return;
+		}
+		// The browser can end the lock on its own, as on Escape; the scrub
+		// ends there like on a release.
+		if (!lockedCursor) return;
+		setLockedCursor(null);
+		scrubStart.current = null;
+		commitUncommitted();
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the handlers are stable (useEventCallback)
+	useEffect(() => {
+		if (!isNumber) return;
+		document.addEventListener("pointerlockchange", handlePointerLockChange);
+		return () => {
+			document.removeEventListener(
+				"pointerlockchange",
+				handlePointerLockChange,
+			);
+		};
+	}, [isNumber]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs on unmount only; releasePointerLock is stable (useEventCallback)
+	useEffect(() => releasePointerLock, []);
+
+	const isOnHeader = useEventCallback((e: React.SyntheticEvent) =>
+		Boolean(headerRef.current?.contains(e.target as Node)),
+	);
+
 	const handleDoubleClick = useEventCallback((e: React.MouseEvent) => {
 		e.stopPropagation();
 		clearLongPress();
+		if (isOnHeader(e)) return;
 		startEdit();
 	});
 
@@ -287,6 +391,7 @@ function FakeInputRoot({
 				didScrub.current = false;
 				return;
 			}
+			if (isOnHeader(e)) return;
 			startEdit();
 		},
 	);
@@ -379,10 +484,16 @@ function FakeInputRoot({
 	});
 
 	const isClickMode = $behaviour === "click";
-	const { root, display, overlay } = fakeInputStyles({
+	const {
+		root,
+		header: headerStyle,
+		display,
+		overlay,
+	} = fakeInputStyles({
 		$size,
 		$side,
 		$number: isNumber,
+		$header: header != null,
 	});
 
 	return (
@@ -411,7 +522,18 @@ function FakeInputRoot({
 			onPointerUp={disabled ? undefined : handleNumberPointerUp}
 			onPointerLeave={disabled || isClickMode ? undefined : clearLongPress}
 		>
-			<span className={display()}>
+			{header != null && (
+				<Tooltip
+					content={headerTooltip}
+					side="bottom"
+					disabled={headerTooltip == null}
+				>
+					<span ref={headerRef} className={headerStyle()}>
+						{header}
+					</span>
+				</Tooltip>
+			)}
+			<span ref={displayRef} className={display()}>
 				{displayText}
 				{unit && <span className="text-muted-foreground">{unit}</span>}
 			</span>
@@ -442,6 +564,16 @@ function FakeInputRoot({
 					</div>
 				</Portal>
 			)}
+
+			{lockedCursor && (
+				<Portal>
+					<MoveHorizontal
+						size={16}
+						className="fixed z-50 -translate-1/2 pointer-events-none text-foreground drop-shadow-sm drop-shadow-background"
+						style={{ left: lockedCursor.x, top: lockedCursor.y }}
+					/>
+				</Portal>
+			)}
 		</Clickable>
 	);
 }
@@ -470,4 +602,9 @@ function stepNumber(
 	if (min != null) next = Math.max(min, next);
 	if (max != null) next = Math.min(max, next);
 	return String(Number(next.toFixed(6)));
+}
+
+/** `value` carried around the range 0..`size`, so leaving one edge enters the other. */
+function wrapWithin(value: number, size: number): number {
+	return ((value % size) + size) % size;
 }

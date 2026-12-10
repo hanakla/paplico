@@ -499,6 +499,110 @@ describe("PaplicoCommands.resizeElements", () => {
 	});
 });
 
+describe("PaplicoCommands.moveElementsWorldBoxTo", () => {
+	it("should land the top-left corner of the box around several elements", () => {
+		const f = createFixture();
+		f.addPath(rectPath("a", { x: 0, y: 0 }, 40, 20, []));
+		f.addPath({
+			...rectPath("b", { x: 100, y: 50 }, 60, 30, []),
+			transform: { ...createIdentityTransform(), rotation: 0.5 },
+		});
+		const a = f.worldBounds("a");
+		const b = f.worldBounds("b");
+
+		f.commands.moveElementsWorldBoxTo(COMBINED_PATH_IDS, {
+			minX: -30,
+			maxY: 60,
+		});
+
+		const a2 = f.worldBounds("a");
+		const b2 = f.worldBounds("b");
+		expect(Math.min(a2.minX, b2.minX)).toBeCloseTo(-30, 6);
+		expect(Math.max(a2.maxY, b2.maxY)).toBeCloseTo(60, 6);
+		expect(a2.width).toBeCloseTo(a.width, 6);
+		expect(b2.height).toBeCloseTo(b.height, 6);
+	});
+
+	it("should move a path without rewriting its points", () => {
+		const f = createFixture();
+		f.addPath(rectPath("a", { x: 0, y: 0 }, 40, 20, []));
+		const before = f.element("a");
+		if (before.type !== "path") throw new Error("a is not a path");
+		const boundsBefore = f.worldBounds("a");
+
+		f.commands.moveElementsWorldBoxTo(["a"], {
+			minX: boundsBefore.minX + 25,
+		});
+
+		const after = f.element("a");
+		if (after.type !== "path") throw new Error("a is not a path");
+		expect(after.segments).toEqual(before.segments);
+		const boundsAfter = f.worldBounds("a");
+		expect(boundsAfter.minX).toBeCloseTo(boundsBefore.minX + 25, 6);
+		expect(boundsAfter.maxY).toBeCloseTo(boundsBefore.maxY, 6);
+	});
+});
+
+describe("PaplicoCommands.resizeElementsFrame", () => {
+	it("should scale a tilted element along its own axes", () => {
+		const f = createFixture();
+		f.addPath({
+			...rectPath("a", { x: 0, y: 0 }, 40, 20, []),
+			transform: { ...createIdentityTransform(), rotation: 0.5 },
+		});
+
+		f.commands.resizeElementsFrame(["a"], { width: 100 });
+
+		const [nw, ne, se, sw] = f.worldBoxCorners("a");
+		const side = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.y - p.y);
+		expect(side(nw, ne)).toBeCloseTo(100, 6);
+		expect(side(nw, sw)).toBeCloseTo(20, 6);
+		// Still a rectangle: its sides meet at a right angle.
+		expect(
+			(ne.x - nw.x) * (sw.x - nw.x) + (ne.y - nw.y) * (sw.y - nw.y),
+		).toBeCloseTo(0, 6);
+		expect(side(ne, se)).toBeCloseTo(20, 6);
+	});
+
+	it("should keep the top-left corner of the world box of a tilted element", () => {
+		const f = createFixture();
+		f.addPath({
+			...rectPath("a", { x: 0, y: 0 }, 40, 20, []),
+			transform: { ...createIdentityTransform(), rotation: 0.5 },
+		});
+		const before = f.worldBounds("a");
+
+		f.commands.resizeElementsFrame(["a"], { width: 100 });
+
+		const after = f.worldBounds("a");
+		expect(after.minX).toBeCloseTo(before.minX, 6);
+		expect(after.maxY).toBeCloseTo(before.maxY, 6);
+		expect(after.width).toBeGreaterThan(before.width);
+	});
+
+	it("should resize several elements along the world axes", () => {
+		const f = createFixture();
+		f.addPath(rectPath("a", { x: 0, y: 0 }, 40, 20, []));
+		f.addPath(rectPath("b", { x: 100, y: 50 }, 60, 30, []));
+		const a = f.worldBounds("a");
+		const b = f.worldBounds("b");
+
+		f.commands.resizeElementsFrame(COMBINED_PATH_IDS, { height: 120 });
+
+		const a2 = f.worldBounds("a");
+		const b2 = f.worldBounds("b");
+		expect(Math.max(a2.maxY, b2.maxY) - Math.min(a2.minY, b2.minY)).toBeCloseTo(
+			120,
+			6,
+		);
+		expect(Math.max(a2.maxY, b2.maxY)).toBeCloseTo(Math.max(a.maxY, b.maxY), 6);
+		expect(Math.max(a2.maxX, b2.maxX) - Math.min(a2.minX, b2.minX)).toBeCloseTo(
+			Math.max(a.maxX, b.maxX) - Math.min(a.minX, b.minX),
+			6,
+		);
+	});
+});
+
 function createFixture() {
 	const store = createRendererState();
 	const callbacks: YjsProviderCallbacks = {

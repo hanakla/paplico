@@ -87,7 +87,10 @@ import {
 	transformLinearMatrix,
 	type WorldBezierSegment,
 } from "../utils/geometry/space/coordinates";
-import type { SelectionFrame } from "../utils/geometry/space/selectionFrame";
+import {
+	resolveSelectionFrame,
+	type SelectionFrame,
+} from "../utils/geometry/space/selectionFrame";
 import {
 	getWorldSegments,
 	toWorldPath,
@@ -414,6 +417,17 @@ export class SpatialIndex {
 		const bounds = this.getLocalGeometryBounds(elementId);
 		const matrix = this.getElementWorldMatrix(elementId);
 		return bounds && matrix ? { bounds, matrix, elementId } : null;
+	}
+
+	/** The frame a selection of these elements is handled through. */
+	public getSelectionFrame(
+		elementIds: readonly string[],
+	): SelectionFrame | null {
+		return resolveSelectionFrame(
+			elementIds,
+			(id) => this.getElementFrame(id),
+			(id) => this.getWorldGeometryBounds(id),
+		);
 	}
 
 	/**

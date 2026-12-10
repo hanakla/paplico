@@ -73,6 +73,17 @@ export function frameCorners(
 	];
 }
 
+/** How long the sides of the frame's box are in the world. */
+export function frameSize(
+	frame: SelectionFrame,
+): Pick<BoundingBox, "width" | "height"> {
+	const [nw, ne, , sw] = frameCorners(frame);
+	return {
+		width: Math.hypot(ne.x - nw.x, ne.y - nw.y),
+		height: Math.hypot(sw.x - nw.x, sw.y - nw.y),
+	};
+}
+
 /** The centre of the frame's box, in the world. */
 export function frameCenter(frame: SelectionFrame): Point {
 	const { minX, minY, maxX, maxY } = frame.bounds;

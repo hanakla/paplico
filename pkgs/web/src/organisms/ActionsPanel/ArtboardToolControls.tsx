@@ -10,7 +10,10 @@ type DimensionField = "width" | "height" | "x" | "y";
 
 const MIN_ARTBOARD_SIZE = 10;
 
-/** Name and geometry editor for the artboard selected by the artboard tool. */
+/**
+ * Name and geometry editor for the artboard selected by the artboard tool.
+ * X / Y are the artboard's centre, with Y growing downward.
+ */
 export const ArtboardToolControls = memo(function ArtboardToolControls() {
 	const t = useTranslation();
 	const { commands, uiState: store } = usePaplico();
@@ -35,7 +38,7 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 			width: formatLength(selectedArtboard.width, units),
 			height: formatLength(selectedArtboard.height, units),
 			x: formatLength(selectedArtboard.x, units),
-			y: formatLength(selectedArtboard.y, units),
+			y: formatLength(displaySign("y") * selectedArtboard.y, units),
 		});
 	}, [selectedArtboard, units]);
 
@@ -63,21 +66,26 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 		if (Number.isNaN(parsed)) {
 			setLocalValues((prev) => ({
 				...prev,
-				[field]: formatLength(selectedArtboard[field], units),
+				[field]: formatLength(
+					displaySign(field) * selectedArtboard[field],
+					units,
+				),
 			}));
 			return;
 		}
 
 		const isSize = field === "width" || field === "height";
-		const world = Math.max(
+		const displayed = Math.max(
 			unitToWorld(parsed, units),
 			isSize ? MIN_ARTBOARD_SIZE : Number.NEGATIVE_INFINITY,
 		);
 		setLocalValues((prev) => ({
 			...prev,
-			[field]: formatLength(world, units),
+			[field]: formatLength(displayed, units),
 		}));
-		commands.updateArtboard(snap.selectedArtboardId, { [field]: world });
+		commands.updateArtboard(snap.selectedArtboardId, {
+			[field]: displaySign(field) * displayed,
+		});
 	});
 
 	const handleKeyDown = useEventCallback(
@@ -142,3 +150,8 @@ export const ArtboardToolControls = memo(function ArtboardToolControls() {
 		</div>
 	);
 });
+
+/** The sign a field's world value takes on display: world Y grows upward. */
+function displaySign(field: DimensionField): 1 | -1 {
+	return field === "y" ? -1 : 1;
+}
