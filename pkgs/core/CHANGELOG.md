@@ -13,6 +13,7 @@
 - **Tools**
   - Fix the pen tool flattening the entry pressure of a short stroke when pressure rises after contact or tapers off inside the initial 100 ms.
   - Fix a touch or pen drag ending before release when an element of the page appears under the idle mouse cursor.
+  - Fix the corners of the selection frame starting a rotation from inside the frame.
 - **Document**
   - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
 

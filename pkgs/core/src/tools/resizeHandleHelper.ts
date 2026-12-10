@@ -23,6 +23,7 @@ import {
 } from "../schema";
 import {
 	applyTransformToPoint,
+	inverseTransformPoint,
 	transformLinearMatrix,
 } from "../utils/geometry/space/coordinates";
 import {
@@ -256,7 +257,7 @@ export function hitTestRotationHandle(
  * Index `0..3` (nw, ne, se, sw in `frameCorners` order) of the corner whose
  * outer rotation zone contains `(worldX, worldY)`, or `null` if none.
  * The band is square (Chebyshev distance) to match the square resize handle
- * it surrounds.
+ * it surrounds, and only its part outside the frame counts.
  */
 export function hitTestRotationCorner(
 	worldX: number,
@@ -264,6 +265,17 @@ export function hitTestRotationCorner(
 	frame: SelectionFrame,
 	viewport: Viewport,
 ): RotateCornerIndex | null {
+	const local = inverseTransformPoint(worldX, worldY, frame.matrix);
+	const { minX, minY, maxX, maxY } = frame.bounds;
+	if (
+		local.x >= minX &&
+		local.x <= maxX &&
+		local.y >= minY &&
+		local.y <= maxY
+	) {
+		return null;
+	}
+
 	// Must match hitTestResizeHandle's half size so the zones don't overlap
 	const handleHalf = 12 / viewport.zoom / 2;
 	const rotationMargin = 14 / viewport.zoom;

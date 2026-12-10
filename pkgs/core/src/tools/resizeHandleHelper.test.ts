@@ -122,6 +122,13 @@ describe("frame handles", () => {
 		// On the top rotation handle -> null.
 		expect(hitTestRotationCorner(50, 112, frame, viewport)).toBeNull();
 
+		// Inside the frame next to the corner -> null.
+		expect(hitTestRotationCorner(95, 95, frame, viewport)).toBeNull();
+		expect(hitTestRotationCorner(95, 100, frame, viewport)).toBeNull();
+		// Outside a turned frame's nw corner at world (-100, 0), but not inside it.
+		expect(hitTestRotationCorner(-105, -5, turned, viewport)).toBe(0);
+		expect(hitTestRotationCorner(-95, 5, turned, viewport)).toBeNull();
+
 		const withCorner = createSelectionUIData(frame, 2, true, {
 			hoveredRotateCorner: 1,
 		});
