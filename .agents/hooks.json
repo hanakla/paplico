@@ -1,0 +1,16 @@
+{
+	"claude-permissions": {
+		"PreToolUse": [
+			{
+				"matcher": "run_command|call_mcp_tool|mcp__.*",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node ./hooks/check-permissions.mjs",
+						"timeout": 5
+					}
+				]
+			}
+		]
+	}
+}
