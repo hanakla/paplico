@@ -234,7 +234,7 @@ describe("PathEditTool", () => {
 				height: 100,
 			};
 			ctx.getCurrentLayerId.mockReturnValue("layer-1");
-			ctx.findElementAtPoint.mockReturnValue(image);
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
 			ctx.getBounds.mockReturnValue(
 				brandWorldBBox({
 					minX: -50,
@@ -260,6 +260,7 @@ describe("PathEditTool", () => {
 			expect(ctx.uiUpdateSelectionUI).not.toHaveBeenCalled();
 
 			ctx.findPathAtPoint.mockReturnValue(cloneTestPath());
+			ctx.findLeafElementAtPoint.mockReturnValue(cloneTestPath());
 			tool.onPointerDown(
 				ev(400, 300),
 				testViewport,
@@ -277,6 +278,122 @@ describe("PathEditTool", () => {
 			expect(ctx.uiUpdateSelectionUI.mock.invocationCallOrder[0]).toBeLessThan(
 				ctx.pathSelect.mock.invocationCallOrder[0],
 			);
+		});
+
+		it("should pick an image inside a group alone, not the whole group", () => {
+			const image: ImageObject = {
+				id: "image-in-group",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				fileUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			const bounds = brandWorldBBox({
+				minX: -50,
+				minY: -50,
+				maxX: 50,
+				maxY: 50,
+				width: 100,
+				height: 100,
+			});
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			// The container-promoting lookup would answer with the group.
+			ctx.findElementAtPoint.mockReturnValue({
+				id: "group-1",
+				type: "group",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				childIds: ["image-in-group"],
+			});
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
+			ctx.getBounds.mockReturnValue(bounds);
+
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.elementSelect).toHaveBeenCalledWith("image-in-group", bounds);
+			expect(ctx.elementSelect).not.toHaveBeenCalledWith(
+				"group-1",
+				expect.anything(),
+			);
+		});
+
+		it("should pick an image painted over a path of the same group instead of the path behind it", () => {
+			const image: ImageObject = {
+				id: "image-over-path",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				fileUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			const bounds = brandWorldBBox({
+				minX: -50,
+				minY: -50,
+				maxX: 50,
+				maxY: 50,
+				width: 100,
+				height: 100,
+			});
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			// The deep path search reaches through the image to the path behind.
+			ctx.findPathAtPoint.mockReturnValue(cloneTestPath());
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
+			ctx.getBounds.mockReturnValue(bounds);
+
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.elementSelect).toHaveBeenCalledWith("image-over-path", bounds);
+			expect(ctx.pathSelect).not.toHaveBeenCalled();
+		});
+
+		it("should reach the path behind a locked image", () => {
+			const image: ImageObject = {
+				id: "locked-image",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				fileUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			ctx.findPathAtPoint.mockReturnValue(cloneTestPath());
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
+			ctx.isElementLocked.mockImplementation(
+				(id: string) => id === "locked-image",
+			);
+
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.pathSelect).toHaveBeenCalledWith("path-1");
+			expect(ctx.elementSelect).not.toHaveBeenCalled();
 		});
 
 		it("should drop the default selection frame before taking handed-over paths as the selection", () => {
@@ -1449,7 +1566,7 @@ describe("PathEditTool", () => {
 				height: 100,
 			};
 			ctx.getCurrentLayerId.mockReturnValue("layer-1");
-			ctx.findElementAtPoint.mockReturnValue(image);
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
 			ctx.getBounds.mockReturnValue(
 				brandWorldBBox({
 					minX: -50,
@@ -4512,7 +4629,7 @@ describe("PathEditTool", () => {
 				height: 100,
 			});
 			ctx.getCurrentLayerId.mockReturnValue("layer-1");
-			ctx.findElementAtPoint.mockReturnValue(image);
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
 			ctx.getBounds.mockReturnValue(imageBounds);
 			ctx.getElement.mockReturnValue(image);
 
@@ -4561,7 +4678,7 @@ describe("PathEditTool", () => {
 			};
 			const ancestorT = { ...createIdentityTransform(), rotation: Math.PI / 2 };
 			ctx.getCurrentLayerId.mockReturnValue("layer-1");
-			ctx.findElementAtPoint.mockReturnValue(image);
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
 			ctx.getBounds.mockReturnValue(
 				brandWorldBBox({
 					minX: -50,

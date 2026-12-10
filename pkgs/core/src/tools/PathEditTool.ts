@@ -22,6 +22,7 @@ import type {
 	SelectionUIData,
 } from "../renderer/ui/types";
 import {
+	type AnyArtObject,
 	type BezierPoint,
 	type BoundingBox,
 	type CubicBezierSegment,
@@ -1022,12 +1023,7 @@ export class PathEditTool implements Tool {
 				return;
 			}
 
-			const hitPath = this.context.findPathAtPoint(
-				world.x,
-				world.y,
-				PathEditTool.HIT_TOLERANCE_SCREEN_PX / viewport.zoom,
-				true,
-			);
+			const hitPath = this.pickTargetAt(world, viewport)?.path;
 			if (hitPath && this.selectedPaths.has(hitPath.id)) {
 				// Clicked on the face of an already-selected path → pending before drag
 				this.dragState = {
@@ -1044,12 +1040,8 @@ export class PathEditTool implements Tool {
 		}
 
 		// No handle and no face drag - try to select a path
-		const hitPath = this.context.findPathAtPoint(
-			world.x,
-			world.y,
-			PathEditTool.HIT_TOLERANCE_SCREEN_PX / viewport.zoom,
-			true,
-		);
+		const target = this.pickTargetAt(world, viewport);
+		const hitPath = target?.path;
 
 		if (hitPath) {
 			this.pickPath(
@@ -1075,7 +1067,14 @@ export class PathEditTool implements Tool {
 			// Update UI to show control points
 			this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 		} else if (
-			this.selectWholeElementAt(world, viewport, canvasWidth, canvasHeight)
+			target?.element &&
+			this.selectWholeElement(
+				target.element,
+				world,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			)
 		) {
 			// A non-path element (image, mesh container, …) was picked up.
 			return;
@@ -4058,7 +4057,7 @@ export class PathEditTool implements Tool {
 	}
 
 	/**
-	 * Drop the selection frame selectWholeElementAt drew. Paths and meshes are
+	 * Drop the selection frame selectWholeElement drew. Paths and meshes are
 	 * edited through their own handles, so the frame goes before they take the
 	 * element selection; selecting them sets the selection bounds again.
 	 */
@@ -4231,33 +4230,16 @@ export class PathEditTool implements Tool {
 				: NO_HOVER;
 		}
 
-		const tolerance = PathEditTool.HIT_TOLERANCE_SCREEN_PX / viewport.zoom;
-		const path = this.context.findPathAtPoint(
-			world.x,
-			world.y,
-			tolerance,
-			true,
-		);
-		if (path) {
-			return this.selectedPaths.has(path.id)
+		const target = this.pickTargetAt(world, viewport);
+		if (target?.path) {
+			return this.selectedPaths.has(target.path.id)
 				? NO_HOVER
-				: { handleKey: null, elementId: path.id };
+				: { handleKey: null, elementId: target.path.id };
 		}
-
-		const element = this.context.findElementAtPoint(
-			world.x,
-			world.y,
-			tolerance,
-		);
-		if (
-			!element ||
-			isPath(element) ||
-			this.selectedMeshes.has(element.id) ||
-			this.context.isElementLocked(element.id)
-		) {
+		if (!target?.element || this.selectedMeshes.has(target.element.id)) {
 			return NO_HOVER;
 		}
-		return { handleKey: null, elementId: element.id };
+		return { handleKey: null, elementId: target.element.id };
 	}
 
 	/** Vertices of the hovered unselected path, or undefined off a path. */
@@ -4379,28 +4361,54 @@ export class PathEditTool implements Tool {
 	}
 
 	/**
+	 * What a press at a point lands on: the element painted frontmost under
+	 * the pointer, not the group it sits in. An unlocked image, text, … there
+	 * is picked up whole; otherwise the frontmost unlocked path is, which
+	 * findPathAtPoint's deep search would also reach through a non-path
+	 * element painted over it.
+	 */
+	private pickTargetAt(
+		world: { x: number; y: number },
+		viewport: Viewport,
+	):
+		| { path: Path; element?: never }
+		| { element: AnyArtObject; path?: never }
+		| null {
+		const tolerance = PathEditTool.HIT_TOLERANCE_SCREEN_PX / viewport.zoom;
+		const leaf = this.context.findLeafElementAtPoint(
+			world.x,
+			world.y,
+			tolerance,
+		);
+		if (leaf && !isPath(leaf) && !this.context.isElementLocked(leaf.id)) {
+			return { element: leaf };
+		}
+		const path = this.context.findPathAtPoint(
+			world.x,
+			world.y,
+			tolerance,
+			true,
+		);
+		return path ? { path } : null;
+	}
+
+	/**
 	 * Pick up a whole element that has no editable vertices of its own (image,
 	 * mesh container, …) so it can be selected and dragged from this tool, the
 	 * way a direct-selection tool does. Paths keep their anchor-level handling.
 	 *
 	 * @returns true when an element was picked up.
 	 */
-	private selectWholeElementAt(
+	private selectWholeElement(
+		element: AnyArtObject,
 		world: { x: number; y: number },
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
 	): boolean {
-		const element = this.context.findElementAtPoint(
-			world.x,
-			world.y,
-			PathEditTool.HIT_TOLERANCE_SCREEN_PX / viewport.zoom,
-		);
-		if (!element || isPath(element)) return false;
 		// A cage already in this session keeps the marquee, so vertices inside it
 		// stay selectable by dragging over them.
 		if (isMesh(element) && this.selectedMeshes.has(element.id)) return false;
-		if (this.context.isElementLocked(element.id)) return false;
 		const bounds = this.context.getBounds(element.id);
 		if (!bounds) return false;
 

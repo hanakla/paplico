@@ -3183,9 +3183,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.findInTopmostLayer((layerId) =>
 					this.spatialIndex.findElementAtPoint(layerId, x, y, tolerance),
 				),
-			findLeafElementAtPoint: (x, y) =>
+			findLeafElementAtPoint: (x, y, tolerance) =>
 				this.findInTopmostLayer((layerId) =>
-					this.spatialIndex.findLeafElementAtPoint(layerId, x, y),
+					this.spatialIndex.findLeafElementAtPoint(layerId, x, y, tolerance),
 				),
 			findPaintedElementsAtPoint: (x, y) =>
 				this.flatMapPickableLayers((layerId) =>

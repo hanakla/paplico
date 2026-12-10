@@ -133,7 +133,11 @@ export type ToolContextOptions = {
 		tolerance?: number,
 	) => AnyArtObject | null;
 	/** Frontmost painted element at a point, not promoted to its container. */
-	findLeafElementAtPoint: (x: number, y: number) => AnyArtObject | null;
+	findLeafElementAtPoint: (
+		x: number,
+		y: number,
+		tolerance?: number,
+	) => AnyArtObject | null;
 	/** Every element painted at a point across the pickable layers, front to back. */
 	findPaintedElementsAtPoint: (x: number, y: number) => ElementHit[];
 	/** Every element the select tool can pick at a point across the pickable layers, front to back. */
