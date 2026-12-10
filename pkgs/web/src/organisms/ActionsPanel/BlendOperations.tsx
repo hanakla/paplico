@@ -124,36 +124,38 @@ export const BlendOperations = memo(function BlendOperations() {
 
 	return (
 		<div className="flex flex-col gap-1.5 w-full">
-			<span className="type-section text-muted-foreground">
-				{t("actionsPanel.blend")}
-			</span>
-			<div className="flex gap-1">
-				{canCreate && (
-					<Tooltip content={t("contextActions.createBlend")} side="bottom">
-						<IconButton $size="xs" $variant="ghost" onClick={handleCreate}>
-							<Shuffle size={14} />
-						</IconButton>
-					</Tooltip>
-				)}
-				{hasBlend && (
-					<>
-						<Tooltip content={t("contextActions.reverseBlend")} side="bottom">
-							<IconButton $size="xs" $variant="ghost" onClick={handleReverse}>
-								<ArrowDownUp size={14} />
+			<div className="flex items-center justify-between">
+				<span className="type-section text-muted-foreground">
+					{t("actionsPanel.blend")}
+				</span>
+				<div className="flex gap-1">
+					{canCreate && (
+						<Tooltip content={t("contextActions.createBlend")} side="bottom">
+							<IconButton $size="xs" $variant="ghost" onClick={handleCreate}>
+								<Shuffle size={14} />
 							</IconButton>
 						</Tooltip>
-						<Tooltip content={t("contextActions.releaseBlend")} side="bottom">
-							<IconButton $size="xs" $variant="ghost" onClick={handleRelease}>
-								<Unlink size={14} />
-							</IconButton>
-						</Tooltip>
-					</>
-				)}
+					)}
+					{hasBlend && (
+						<>
+							<Tooltip content={t("contextActions.reverseBlend")} side="bottom">
+								<IconButton $size="xs" $variant="ghost" onClick={handleReverse}>
+									<ArrowDownUp size={14} />
+								</IconButton>
+							</Tooltip>
+							<Tooltip content={t("contextActions.releaseBlend")} side="bottom">
+								<IconButton $size="xs" $variant="ghost" onClick={handleRelease}>
+									<Unlink size={14} />
+								</IconButton>
+							</Tooltip>
+						</>
+					)}
+				</div>
 			</div>
 			{singleBlend && (
-				<div className="flex flex-col gap-1.5 px-1">
+				<div className="flex flex-col gap-1.5">
 					<SimpleSelect
-						$size="sm"
+						$size="xs"
 						items={[
 							{ label: t("actionsPanel.blendModeSteps"), value: "steps" },
 							{
@@ -167,9 +169,16 @@ export const BlendOperations = memo(function BlendOperations() {
 					/>
 					{singleBlend.spacing.type === "steps" && (
 						<div className="flex items-center gap-2">
-							<GitCommitHorizontal
-								size={14}
-								className="text-muted-foreground shrink-0"
+							<FakeInput
+								$size="xs"
+								type="number"
+								header={<SpacingIcon />}
+								step={1}
+								min={0}
+								max={200}
+								value={String(stepsCount)}
+								onChange={(v) => handleStepsChange(v ? Number(v) : 0)}
+								className="tabular-nums"
 							/>
 							<Slider
 								min={0}
@@ -179,48 +188,42 @@ export const BlendOperations = memo(function BlendOperations() {
 								onValueChange={handleStepsChange}
 								className="flex-1"
 							/>
-							<FakeInput
-								$size="xs"
-								type="number"
-								step={1}
-								min={0}
-								max={200}
-								value={String(stepsCount)}
-								onChange={(v) => handleStepsChange(v ? Number(v) : 0)}
-								className="w-10 text-right tabular-nums"
-							/>
 						</div>
 					)}
 					{singleBlend.spacing.type === "distance" && (
 						<div className="flex items-center gap-2">
-							<GitCommitHorizontal
-								size={14}
-								className="text-muted-foreground shrink-0"
-							/>
 							<FakeInput
 								$size="xs"
 								type="number"
+								header={<SpacingIcon />}
 								step={1}
 								min={1}
 								value={String(singleBlend.spacing.spacing)}
 								onChange={(v) => handleDistanceChange(v ? Number(v) : 1)}
-								className="w-12 text-right tabular-nums"
+								className="tabular-nums"
 							/>
 							<span className="type-label text-muted-foreground">
 								{t("actionsPanel.blendSpacing")}
 							</span>
 						</div>
 					)}
-					<EasingField
-						label={t("actionsPanel.blendPlacementEasing")}
-						value={singleBlend.placementEasing}
-						onChange={handlePlacementEasingChange}
-					/>
-					<EasingField
-						label={t("actionsPanel.blendAppearanceEasing")}
-						value={singleBlend.appearanceEasing}
-						onChange={handleAppearanceEasingChange}
-					/>
+					<span className="type-label text-muted-foreground">
+						{t("actionsPanel.blendEasing")}
+					</span>
+					<div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
+						<EasingField
+							label={t("actionsPanel.blendEasingPlacement")}
+							title={t("actionsPanel.blendPlacementEasing")}
+							value={singleBlend.placementEasing}
+							onChange={handlePlacementEasingChange}
+						/>
+						<EasingField
+							label={t("actionsPanel.blendEasingAppearance")}
+							title={t("actionsPanel.blendAppearanceEasing")}
+							value={singleBlend.appearanceEasing}
+							onChange={handleAppearanceEasingChange}
+						/>
+					</div>
 					<label
 						htmlFor={tiltId}
 						className="flex items-center gap-2 type-label text-muted-foreground cursor-pointer select-none"
@@ -241,10 +244,12 @@ export const BlendOperations = memo(function BlendOperations() {
 /** Preset picker for one blend easing, with a curve editor for custom curves. */
 const EasingField = memo(function EasingField({
 	label,
+	title,
 	value,
 	onChange,
 }: {
 	label: string;
+	title: string;
 	value: BlendEasing;
 	onChange: (easing: BlendEasing) => void;
 }) {
@@ -263,12 +268,12 @@ const EasingField = memo(function EasingField({
 	});
 
 	return (
-		<div className="flex flex-col gap-1">
+		<>
 			<span className="type-label text-muted-foreground">{label}</span>
-			<div className="flex items-center gap-1">
+			<div className="flex min-w-0 items-center gap-1">
 				<SimpleSelect
-					$size="sm"
-					className="flex-1"
+					$size="xs"
+					className="flex-1 min-w-0"
 					items={[
 						{ label: t("actionsPanel.easingLinear"), value: "linear" },
 						{ label: t("actionsPanel.easingEaseIn"), value: "ease-in" },
@@ -299,17 +304,23 @@ const EasingField = memo(function EasingField({
 						</Tooltip>
 						<Popover.Content className="w-auto">
 							<div className="flex flex-col gap-2">
-								<div className="pl-1 type-section text-foreground">{label}</div>
+								<div className="pl-1 type-section text-foreground">{title}</div>
 								<BezierCurveEditor
 									value={value.nodes}
 									onChange={handleCurveChange}
-									label={label}
+									label={title}
 								/>
 							</div>
 						</Popover.Content>
 					</Popover.Root>
 				)}
 			</div>
-		</div>
+		</>
 	);
 });
+
+function SpacingIcon() {
+	return (
+		<GitCommitHorizontal size={14} className="text-muted-foreground block" />
+	);
+}

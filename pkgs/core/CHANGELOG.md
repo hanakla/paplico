@@ -5,7 +5,8 @@
 ### Added
 
 - **Document**
-  - `PaplicoCommands.setElementsWorldBounds` moves and resizes elements so the world-axis box around them lands on the given bounds.
+  - `PaplicoCommands.moveElementsWorldBoxTo` moves elements so the top-left corner of the world-axis box around them lands on the given coordinates.
+  - `PaplicoCommands.resizeElementsFrame` sets the side lengths of the frame a selection is handled through, so one tilted element is scaled along its own axes. `PaplicoSelection.getFrameSize` reads those lengths.
   - `Document.bleed` sets the bleed margin on each side of every artboard, and `Artboard.bleed` takes its place on one artboard. `PaplicoCommands.setBleed` writes the document's. `resolveArtboardBleed` and `expandArtboardToBleed` from `@paplico/core/schema` read the margins an artboard ends up with.
   - The bleed edge of each artboard is drawn as a red outline, and moved elements snap to it.
   - An element lying in an artboard's bleed area counts as on that artboard, so it moves and is copied with it.

@@ -3,7 +3,7 @@ import {
 	unitToWorld,
 	worldToUnit,
 } from "@paplico/core/document";
-import type { BoundingBox, ElementTransform } from "@paplico/core/schema";
+import type { ElementTransform } from "@paplico/core/schema";
 import {
 	FlipHorizontal2,
 	FlipVertical2,
@@ -16,7 +16,11 @@ import { useSnapshot } from "valtio";
 import { FakeInput } from "@/components/FakeInput";
 import { IconButton } from "@/components/IconButton";
 import { Tooltip } from "@/components/Tooltip";
-import { usePaplicoCommands, usePaplicoStore } from "@/contexts/PaplicoContext";
+import {
+	usePaplicoCommands,
+	usePaplicoSelection,
+	usePaplicoStore,
+} from "@/contexts/PaplicoContext";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 
@@ -38,7 +42,8 @@ const LENGTH_SCRUB_STEP: Record<LengthUnit, number> = {
  * around the whole selection, rotation / skew of the selected element(s), plus
  * horizontal / vertical flips of the whole selection around its bounds center.
  * Position is the box's top-left corner with Y growing downward, and lengths
- * are in the document's unit; a size edit keeps that corner in place. Paired
+ * are in the document's unit. Size is the sides of the frame the selection is
+ * handled through, so one tilted element is sized along its own axes. Paired
  * values share one row. Rotation and skew show the first selected element's
  * transform; edits patch the field on every selected element, each turning
  * around the centre of its own bounds. Scrub the numbers to adjust; hold Ctrl
@@ -47,6 +52,7 @@ const LENGTH_SCRUB_STEP: Record<LengthUnit, number> = {
 export const TransformControls = memo(function TransformControls() {
 	const t = useTranslation();
 	const commands = usePaplicoCommands();
+	const selection = usePaplicoSelection();
 	const store = usePaplicoStore();
 	const snap = useSnapshot(store);
 
@@ -67,22 +73,6 @@ export const TransformControls = memo(function TransformControls() {
 		);
 	};
 
-	/** Land the selection's box on the one `place` makes from the current box. */
-	const placeSelection = (
-		place: (
-			current: BoundingBox,
-		) => Pick<BoundingBox, "minX" | "minY" | "maxX" | "maxY">,
-	) => {
-		commands.setElementsWorldBounds(store.selectedElementIds, (current) => {
-			const next = place(current);
-			return {
-				...next,
-				width: next.maxX - next.minX,
-				height: next.maxY - next.minY,
-			};
-		});
-	};
-
 	// A scrub or a held arrow key writes many times into the open undo step.
 	// Closing it when an edit starts and ends keeps that step apart from the
 	// edits before and after.
@@ -98,31 +88,26 @@ export const TransformControls = memo(function TransformControls() {
 	};
 
 	const handleXChange = useEventCallback((value: number) => {
-		placeSelection((current) => {
-			const minX = unitToWorld(value, store.document.units);
-			return { ...current, minX, maxX: minX + current.width };
+		commands.moveElementsWorldBoxTo(store.selectedElementIds, {
+			minX: unitToWorld(value, store.document.units),
 		});
 	});
 	const handleYChange = useEventCallback((value: number) => {
-		placeSelection((current) => {
-			const maxY = -unitToWorld(value, store.document.units);
-			return { ...current, maxY, minY: maxY - current.height };
+		commands.moveElementsWorldBoxTo(store.selectedElementIds, {
+			maxY: -unitToWorld(value, store.document.units),
 		});
 	});
-	// A box with no extent along an axis has nothing to scale along it.
 	const handleWidthChange = useEventCallback((value: number) => {
-		if (value <= 0 || store.selectionBounds?.width === 0) return;
-		placeSelection((current) => ({
-			...current,
-			maxX: current.minX + unitToWorld(value, store.document.units),
-		}));
+		if (value <= 0) return;
+		commands.resizeElementsFrame(store.selectedElementIds, {
+			width: unitToWorld(value, store.document.units),
+		});
 	});
 	const handleHeightChange = useEventCallback((value: number) => {
-		if (value <= 0 || store.selectionBounds?.height === 0) return;
-		placeSelection((current) => ({
-			...current,
-			minY: current.maxY - unitToWorld(value, store.document.units),
-		}));
+		if (value <= 0) return;
+		commands.resizeElementsFrame(store.selectedElementIds, {
+			height: unitToWorld(value, store.document.units),
+		});
 	});
 	const handleRotationChange = useEventCallback((degrees: number) => {
 		updateTransform("rotation", degrees * DEG_TO_RAD);
@@ -144,111 +129,125 @@ export const TransformControls = memo(function TransformControls() {
 	const transform = first.transform;
 	const units = snap.document.units;
 	const bounds = snap.selectionBounds;
+	// Read on each render: the snapshot re-renders this on every change to
+	// the selection and to its elements.
+	const size = selection.getFrameSize();
 
 	return (
-		<div className="flex flex-col gap-3 w-full">
-			{bounds &&
-				(
-					[
-						[
-							t("actionsPanel.transformPosition"),
-							[
-								["X", bounds.minX, handleXChange],
-								["Y", -bounds.maxY, handleYChange],
-							],
-						],
-						[
-							t("actionsPanel.transformDimensions"),
-							[
-								["W", bounds.width, handleWidthChange],
-								["H", bounds.height, handleHeightChange],
-							],
-						],
-					] as const
-				).map(([title, fields]) => (
-					<Section key={title} title={title} unit={units}>
-						<div className="grid grid-cols-2 gap-x-4 px-1">
-							{fields.map(([label, world, onChange]) => (
-								<NumInput
-									key={label}
-									header={
-										<span className="type-label text-muted-foreground inline-block w-3">
-											{label}
-										</span>
-									}
-									step={LENGTH_SCRUB_STEP[units]}
-									value={round2(worldToUnit(world, units))}
-									onChange={onChange}
-								/>
-							))}
-						</div>
+		<div
+			className="flex flex-col gap-3 w-full"
+			onPointerDownCapture={closeUndoStep}
+			onKeyDownCapture={handleKeyDownCapture}
+		>
+			{bounds && size && (
+				<>
+					<Section title={t("actionsPanel.transformPosition")} unit={units}>
+						<NumInput
+							header={<AxisLabel label="X" />}
+							step={LENGTH_SCRUB_STEP[units]}
+							value={round2(worldToUnit(bounds.minX, units))}
+							onChange={handleXChange}
+							onValueCommitted={closeUndoStep}
+						/>
+						<NumInput
+							header={<AxisLabel label="Y" />}
+							step={LENGTH_SCRUB_STEP[units]}
+							value={round2(worldToUnit(-bounds.maxY, units))}
+							onChange={handleYChange}
+							onValueCommitted={closeUndoStep}
+						/>
 					</Section>
-				))}
+					<Section title={t("actionsPanel.transformDimensions")} unit={units}>
+						<NumInput
+							header={<AxisLabel label="W" />}
+							step={LENGTH_SCRUB_STEP[units]}
+							value={round2(worldToUnit(size.width, units))}
+							onChange={handleWidthChange}
+							onValueCommitted={closeUndoStep}
+						/>
+						<NumInput
+							header={<AxisLabel label="H" />}
+							step={LENGTH_SCRUB_STEP[units]}
+							value={round2(worldToUnit(size.height, units))}
+							onChange={handleHeightChange}
+							onValueCommitted={closeUndoStep}
+						/>
+					</Section>
+				</>
+			)}
 			<Section title={t("actionsPanel.transform")}>
-				<div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1">
-					<NumInput
-						header={
-							<RowLabel
-								icon={RotateCw}
-								label={t("actionsPanel.transformRotation")}
-							/>
-						}
-						step={1}
-						unit="°"
-						value={round2(transform.rotation * RAD_TO_DEG)}
-						onChange={handleRotationChange}
-					/>
-					<div className="flex items-center gap-3">
-						<NumInput
-							header={
-								<RowLabel
-									icon={Italic}
-									label={t("actionsPanel.transformSkew")}
-								/>
-							}
-							step={1}
-							min={-MAX_SKEW_DEG}
-							max={MAX_SKEW_DEG}
-							unit="°"
-							value={round2((transform.skewX ?? 0) * RAD_TO_DEG)}
-							onChange={handleSkewXChange}
+				<NumInput
+					header={
+						<RowLabel
+							icon={RotateCw}
+							label={t("actionsPanel.transformRotation")}
 						/>
-						<NumInput
-							step={1}
-							min={-MAX_SKEW_DEG}
-							max={MAX_SKEW_DEG}
-							unit="°"
-							value={round2((transform.skewY ?? 0) * RAD_TO_DEG)}
-							onChange={handleSkewYChange}
-						/>
-					</div>
-					<div className="flex items-center gap-1">
-						<Tooltip
-							content={t("actionsPanel.transformFlipHorizontal")}
-							side="bottom"
+					}
+					headerTooltip={t("actionsPanel.transformRotation")}
+					step={1}
+					unit="°"
+					value={round2(transform.rotation * RAD_TO_DEG)}
+					onChange={handleRotationChange}
+					onValueCommitted={closeUndoStep}
+				/>
+				<div className="flex items-center gap-1">
+					<Tooltip
+						content={t("actionsPanel.transformFlipHorizontal")}
+						side="bottom"
+					>
+						<IconButton
+							$size="xs"
+							$variant="ghost"
+							onClick={handleFlipHorizontal}
 						>
-							<IconButton
-								$size="xs"
-								$variant="ghost"
-								onClick={handleFlipHorizontal}
-							>
-								<FlipHorizontal2 size={14} />
-							</IconButton>
-						</Tooltip>
-						<Tooltip
-							content={t("actionsPanel.transformFlipVertical")}
-							side="bottom"
+							<FlipHorizontal2 size={14} />
+						</IconButton>
+					</Tooltip>
+					<Tooltip
+						content={t("actionsPanel.transformFlipVertical")}
+						side="bottom"
+					>
+						<IconButton
+							$size="xs"
+							$variant="ghost"
+							onClick={handleFlipVertical}
 						>
-							<IconButton
-								$size="xs"
-								$variant="ghost"
-								onClick={handleFlipVertical}
-							>
-								<FlipVertical2 size={14} />
-							</IconButton>
-						</Tooltip>
-					</div>
+							<FlipVertical2 size={14} />
+						</IconButton>
+					</Tooltip>
 				</div>
+				<NumInput
+					header={
+						<RowLabel
+							icon={Italic}
+							label={`${t("actionsPanel.transformSkew")} X`}
+						/>
+					}
+					headerTooltip={`${t("actionsPanel.transformSkew")} X`}
+					step={1}
+					min={-MAX_SKEW_DEG}
+					max={MAX_SKEW_DEG}
+					unit="°"
+					value={round2((transform.skewX ?? 0) * RAD_TO_DEG)}
+					onChange={handleSkewXChange}
+					onValueCommitted={closeUndoStep}
+				/>
+				<NumInput
+					header={
+						<RowLabel
+							icon={Italic}
+							label={`${t("actionsPanel.transformSkew")} Y`}
+						/>
+					}
+					headerTooltip={`${t("actionsPanel.transformSkew")} Y`}
+					step={1}
+					min={-MAX_SKEW_DEG}
+					max={MAX_SKEW_DEG}
+					unit="°"
+					value={round2((transform.skewY ?? 0) * RAD_TO_DEG)}
+					onChange={handleSkewYChange}
+					onValueCommitted={closeUndoStep}
+				/>
 			</Section>
 		</div>
 	);
@@ -265,6 +264,8 @@ export function NumInput({
 	max,
 	unit,
 	header,
+	headerTooltip,
+	onValueCommitted,
 }: {
 	value: number;
 	onChange: (value: number) => void;
@@ -273,6 +274,8 @@ export function NumInput({
 	max?: number;
 	unit?: string;
 	header?: FakeInput.Props["header"];
+	headerTooltip?: FakeInput.Props["headerTooltip"];
+	onValueCommitted?: FakeInput.Props["onValueCommitted"];
 }) {
 	const handleChange = useEventCallback((input: string | undefined) => {
 		const parsed = Number(input);
@@ -288,14 +291,25 @@ export function NumInput({
 			max={max}
 			unit={unit}
 			header={header}
+			headerTooltip={headerTooltip}
 			value={String(value)}
 			onChange={handleChange}
+			onValueCommitted={onValueCommitted}
 			className="tabular-nums"
 		/>
 	);
 }
 
-/** A titled group of the panel, with the unit its lengths are in when it has one. */
+/** The letter that names a length of the panel, such as X or W. */
+function AxisLabel({ label }: { label: string }) {
+	return (
+		<span className="type-label text-muted-foreground inline-block w-3.5">
+			{label}
+		</span>
+	);
+}
+
+/** A titled group of the panel on a two-column grid, with the unit its lengths are in when it has one. */
 function Section({
 	title,
 	unit,
@@ -307,13 +321,17 @@ function Section({
 }) {
 	return (
 		<div className="flex flex-col gap-1.5">
-			<div className="flex items-center justify-between px-1">
+			<div className="flex items-baseline gap-1.5">
 				<span className="type-section text-muted-foreground">{title}</span>
 				{unit && (
-					<span className="type-label text-muted-foreground">{unit}</span>
+					<span className="type-section font-normal text-muted-foreground">
+						{unit}
+					</span>
 				)}
 			</div>
-			{children}
+			<div className="grid grid-cols-2 items-center gap-x-2 gap-y-1.5">
+				{children}
+			</div>
 		</div>
 	);
 }
@@ -323,7 +341,6 @@ function RowLabel({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
 		<span
 			className="text-muted-foreground shrink-0"
 			role="img"
-			title={label}
 			aria-label={label}
 		>
 			<Icon size={14} />

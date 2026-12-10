@@ -16,7 +16,7 @@ const sliderVariants = tv({
 	slots: {
 		root: "relative flex touch-none select-none data-disabled:opacity-40 data-disabled:pointer-events-none",
 		control: "flex items-center justify-center",
-		track: "relative grow rounded-full bg-foreground/60",
+		track: "relative grow rounded-full bg-foreground/30",
 		indicator: "absolute rounded-full bg-accent",
 		thumb:
 			"block rounded-full bg-accent shadow cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",

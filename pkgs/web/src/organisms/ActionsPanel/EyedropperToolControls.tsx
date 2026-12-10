@@ -17,11 +17,11 @@ export const EyedropperToolControls = memo(function EyedropperToolControls() {
 	);
 
 	return (
-		<div className="flex flex-col gap-2 w-full">
+		<div className="flex flex-col gap-1.5 w-full">
 			<span className="type-section text-muted-foreground">
 				{t("actionsPanel.eyedropperCopyTargets")}
 			</span>
-			<div className="flex flex-col gap-1.5 px-1">
+			<div className="flex flex-col gap-1.5">
 				<EyedropperCheckboxRow
 					checked={toolSnap.eyedropperCopyTargets.stroke}
 					onToggle={(v) => handleToggle("stroke", v)}

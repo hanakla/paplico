@@ -175,8 +175,8 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 		<div className="flex flex-col gap-3 w-full">
 			<Scene3DField element={scene} />
 
-			<div className="flex flex-col">
-				<span className="mb-1 type-section text-muted-foreground">
+			<div className="flex flex-col gap-1.5">
+				<span className="type-section text-muted-foreground">
 					{t("actionsPanel.scene3dAddPrimitive")}
 				</span>
 				<div className="flex gap-1">
@@ -196,8 +196,8 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 				{t("toolbar.scene3dAddModel")}
 			</Button>
 
-			<div className="flex flex-col">
-				<span className="mb-1 type-section text-muted-foreground">
+			<div className="flex flex-col gap-1.5">
+				<span className="type-section text-muted-foreground">
 					{t("actionsPanel.scene3dCamera")}
 				</span>
 				<LabeledInfiniteSlider
@@ -244,7 +244,7 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 						onDragEnd={handleMoveDragEnd}
 					/>
 				</div>
-				<div className="mt-2 flex flex-col gap-1">
+				<div className="flex flex-col gap-1">
 					<Button
 						$size="sm"
 						$variant="secondary"
@@ -259,8 +259,8 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 				</div>
 			</div>
 
-			<div className="flex flex-col">
-				<span className="mb-1 type-section text-muted-foreground">
+			<div className="flex flex-col gap-1.5">
+				<span className="type-section text-muted-foreground">
 					{t("actionsPanel.scene3dLight")}
 				</span>
 				<LabeledSlider
@@ -282,7 +282,7 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 			</div>
 
 			{/* biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component */}
-			<label className="flex items-center gap-2 text-muted-foreground type-label cursor-pointer px-1">
+			<label className="flex items-center gap-2 text-muted-foreground type-label cursor-pointer">
 				<Checkbox
 					checked={includeInExport}
 					onCheckedChange={handleIncludeInExportChange}
@@ -334,12 +334,12 @@ export const Scene3DField = memo(function Scene3DField({
 		t("actionsPanel.scene3dLabel");
 
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1.5">
 			<span className="type-section text-muted-foreground">
 				{t("actionsPanel.scene3dLabel")}
 			</span>
 			<SimpleSelect
-				$size="sm"
+				$size="xs"
 				items={sceneItems}
 				value={element.sceneId}
 				onValueChange={handleSceneChange}
@@ -393,7 +393,7 @@ function LabeledSlider({
 }) {
 	return (
 		<div className="flex flex-col">
-			<div className="flex items-center justify-between px-1">
+			<div className="flex items-center justify-between">
 				<span className="type-label text-muted-foreground">{label}</span>
 				<NumInput
 					value={value}
@@ -433,7 +433,7 @@ function LabeledInfiniteSlider({
 }) {
 	return (
 		<div className="flex flex-col">
-			<div className="flex items-center justify-between px-1">
+			<div className="flex items-center justify-between">
 				<span className="type-label text-muted-foreground">{label}</span>
 				<NumInput
 					value={Number(value.toFixed(1))}
@@ -469,7 +469,7 @@ function MoveAxisSlider({
 	onDragEnd: () => void;
 }) {
 	return (
-		<div className="flex items-center gap-2 px-1">
+		<div className="flex items-center gap-2">
 			<span className="type-label text-muted-foreground w-3">{axisLabel}</span>
 			<InfiniteSlider
 				min={-Infinity}

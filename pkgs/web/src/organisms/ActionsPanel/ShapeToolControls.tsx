@@ -62,7 +62,7 @@ function ShapeParameterFields({
 			);
 		case "star":
 			return (
-				<>
+				<div className="flex flex-col gap-1.5">
 					<NumberRow
 						label={t("actionsPanel.starPoints")}
 						min={MIN_VERTEX_COUNT}
@@ -86,11 +86,11 @@ function ShapeParameterFields({
 							onChange({ ...shape, depth: Math.min(1, Math.max(0, v)) })
 						}
 					/>
-				</>
+				</div>
 			);
 		case "spiral":
 			return (
-				<>
+				<div className="flex flex-col gap-1.5">
 					<NumberRow
 						label={t("actionsPanel.spiralTurns")}
 						min={1}
@@ -124,7 +124,7 @@ function ShapeParameterFields({
 							</Tooltip>
 						</ToggleGroup.Root>
 					</div>
-				</>
+				</div>
 			);
 		case "ellipse":
 		case "line":

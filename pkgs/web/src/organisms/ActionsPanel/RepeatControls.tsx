@@ -103,7 +103,7 @@ export const RepeatControls = memo(function RepeatControls() {
 
 	return (
 		<div className="flex flex-col gap-1.5 w-full">
-			<div className="flex items-center justify-between px-1">
+			<div className="flex items-center justify-between">
 				<span className="type-section text-muted-foreground">
 					{t("actionsPanel.repeat")}
 				</span>
@@ -113,9 +113,9 @@ export const RepeatControls = memo(function RepeatControls() {
 					</IconButton>
 				</Tooltip>
 			</div>
-			<div className="flex flex-col gap-1.5 px-1">
+			<div className="flex flex-col gap-1.5">
 				<SimpleSelect
-					$size="sm"
+					$size="xs"
 					items={[
 						{ label: t("actionsPanel.repeatModeGrid"), value: "grid" },
 						{ label: t("actionsPanel.repeatModeRadial"), value: "radial" },

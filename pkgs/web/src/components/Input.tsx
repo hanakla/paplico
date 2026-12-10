@@ -1,6 +1,7 @@
 import { Input as BUIInput } from "@base-ui/react/input";
 import { memo } from "react";
 import { tv } from "tailwind-variants";
+import { useEventCallback } from "@/utils/hooks";
 import type { PropsWithNativeClassName } from "./types";
 
 const inputVariants = tv({
@@ -43,12 +44,24 @@ export namespace Input {
 	export type Props = InputProps;
 }
 
-function InputRoot({ className, $size, unit, ...props }: InputProps) {
+function InputRoot({ className, $size, unit, onFocus, ...props }: InputProps) {
 	const styles = inputVariants({ $size });
+
+	// A number is usually replaced whole, so focusing one selects all of it.
+	const handleFocus = useEventCallback<NonNullable<InputProps["onFocus"]>>(
+		(e) => {
+			if (props.type === "number") e.currentTarget.select();
+			onFocus?.(e);
+		},
+	);
 
 	return (
 		<div className={styles.root()}>
-			<BUIInput className={styles.input({ className })} {...props} />
+			<BUIInput
+				className={styles.input({ className })}
+				{...props}
+				onFocus={handleFocus}
+			/>
 			{unit && <span className={styles.unit()}>{unit}</span>}
 		</div>
 	);

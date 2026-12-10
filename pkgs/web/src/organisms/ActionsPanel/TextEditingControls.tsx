@@ -119,7 +119,7 @@ function TextEditTextDecorationControl({
 	});
 
 	return (
-		<div className="flex gap-1 px-1">
+		<div className="flex gap-1">
 			<Tooltip content={t("actionsPanel.underline")} side="bottom">
 				<IconButton
 					$size="xs"
@@ -228,7 +228,7 @@ function TextEditAlignmentControl() {
 			<span className="type-section text-muted-foreground">
 				{t("actionsPanel.align")}
 			</span>
-			<div className="flex gap-1 px-1">
+			<div className="flex gap-1">
 				<Tooltip content={t("actionsPanel.left")} side="bottom">
 					<IconButton
 						$size="xs"
