@@ -12,14 +12,46 @@ permissions:
   contents: write
 
 jobs:
-  tag-name:
+  # A version in the root package.json that has no tag yet is released under
+  # that version with its pkgs/desktop/RELEASE_NOTES.md section as the body. Every
+  # other push is a prerelease under a dated tag.
+  release-plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      body: ${{ steps.plan.outputs.body }}
     steps:
-      - id: tag
-        run: echo "tag=$(TZ=Asia/Tokyo date +%Y-%m-%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+
+      - id: plan
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::package.json version '$version' must be YY.M.N without leading zeros (e.g. 27.1.0, not 27.01.0)."
+            exit 1
+          fi
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || status=$?
+          case "$status" in
+            0)
+              echo "tag=$(TZ=Asia/Tokyo date +%Y-%m-%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            2) ;;
+            *) echo "::error::Could not list the tags of origin."; exit 1 ;;
+          esac
+
+          body="$(awk -v heading="## [$version]" 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' pkgs/desktop/RELEASE_NOTES.md)"
+          if [ -z "$(echo "$body" | tr -d '[:space:]')" ]; then
+            echo "::error::pkgs/desktop/RELEASE_NOTES.md has no entries under ## [$version]."
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          { echo "body<<CHANGELOG_EOF"; echo "$body"; echo "CHANGELOG_EOF"; } >> "$GITHUB_OUTPUT"
 
   build-web:
     runs-on: ubuntu-latest
@@ -49,8 +81,33 @@ jobs:
           path: pkgs/web/out
           retention-days: 1
 
+  create-draft:
+    needs: [release-plan, build-web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      - id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-plan.outputs.tag }}
+          BODY: ${{ needs.release-plan.outputs.body }}
+          PRERELEASE: ${{ needs.release-plan.outputs.prerelease }}
+        run: |
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --method POST \
+            -f tag_name="$TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f name="$TAG" \
+            -f body="$BODY" \
+            -F draft=true \
+            -F prerelease="$PRERELEASE" \
+            --jq .id)"
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
   release:
-    needs: [tag-name, build-web]
+    needs: [release-plan, create-draft, build-web]
     strategy:
       fail-fast: false
       matrix:
@@ -150,8 +207,19 @@ jobs:
           ANYLINUX_LIB_SOURCE: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib/anylinux.c
         with:
           projectPath: pkgs/desktop
-          tagName: ${{ needs.tag-name.outputs.tag }}
-          releaseName: ${{ needs.tag-name.outputs.tag }}
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.create-draft.outputs.release_id }}
+          tagName: ${{ needs.release-plan.outputs.tag }}
           args: ${{ matrix.args && format('{0} ', matrix.args) || '' }}--config '{"build":{"beforeBuildCommand":""}}'
+
+  publish-release:
+    needs: [create-draft, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-draft.outputs.release_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            --method PATCH \
+            -F draft=false

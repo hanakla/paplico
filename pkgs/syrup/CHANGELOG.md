@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-### Added
+### Misc
 
 - The published package includes its `LICENSE` file.
 

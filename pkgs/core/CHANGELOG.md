@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-### Added
+### Features
 
 - **Document**
   - `PaplicoCommands.moveElementsWorldBoxTo` moves elements so the top-left corner of the world-axis box around them lands on the given coordinates.
@@ -14,9 +14,6 @@
   - `Paplico.exportArtboard` takes `includeBleed` to export an artboard together with its bleed margin.
 - **Package**
   - `worldToUnit` is exported from `@paplico/core/document`.
-
-### Changed
-
 - **Tools**
   - `Paplico` emits `layerLockedDrawAttempt` when the pen, path, shape, text, eraser, bucket fill or 3D scene tool refuses a stroke because the current layer is locked.
   - The eyedropper's pixel pick and the pen tool's long-press pick read the color the canvas shows instead of rendering the viewport again, so they also pick 3D scenes and the artboard paper.
@@ -24,7 +21,7 @@
   - Scale-domain brush property curves on distinct inputs multiply their factors instead of summing their offsets, while curves sharing an input still sum.
   - Speed-driven dab inputs normalize against 4.0 screen px/ms at the stroke's drawing zoom instead of 0.5–2.0 world px/ms derived from the brush size.
 
-### Fixed
+### Fixes
 
 - **Tools**
   - Fix the pen tool flattening the entry pressure of a short stroke when pressure rises after contact or tapers off inside the initial 100 ms.

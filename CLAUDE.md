@@ -269,9 +269,9 @@ A word you read every day looks like a plain word. It is not. Before shipping, c
 
 Being told about a single word is a report about a habit, not about that word. Grep the whole document for the same pattern before replying; fixing the one instance and reporting done will draw the same complaint again. Apply to word choice the same verification you apply to facts.
 
-## Writing Package Changelogs (`pkgs/*/CHANGELOG.md`)
+## Writing Package Changelogs (`pkgs/*/CHANGELOG.md`, `pkgs/desktop/RELEASE_NOTES.md`)
 
-When adding or editing a changelog entry, read the `paplico-releasenote` skill first. The rules live there only.
+When adding or editing a changelog or release note entry, read the `paplico-releasenote` skill first. The rules live there only.
 
 ## Codebase Exploration
 
