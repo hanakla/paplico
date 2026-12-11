@@ -54,13 +54,19 @@ import { useMenuActions } from "@/hooks/useMenuActions";
 import { useShortcutBinding } from "@/hooks/useShortcutBinding";
 import { tauriRevealFileInFolder } from "@/infra/filesystem";
 import { tauriOpenNewWindow } from "@/infra/newWindow.tauri";
+import { tauriToggleMaximizeWindow } from "@/infra/windowControls.tauri";
 import { useTranslation } from "@/locales";
 import { RoomParticipants } from "@/organisms/RoomParticipants";
 import { UserMenu } from "@/organisms/UserMenu";
+import { WindowsWindowControls } from "@/organisms/WindowsWindowControls";
 import { documentSessionState } from "@/stores/documentSessionStore";
 import { useUIState } from "@/stores/uiStore";
 import { useEventCallback } from "@/utils/hooks";
-import { detectMacOSTauri, IS_TAURI_ENV } from "@/utils/platform";
+import {
+	detectMacOSTauri,
+	detectWindowsTauri,
+	IS_TAURI_ENV,
+} from "@/utils/platform";
 import { twm } from "@/utils/tailwind";
 
 export function DesktopMenuBar({
@@ -200,9 +206,14 @@ export function DesktopMenuBar({
 		<div
 			ref={menuBarObstacleRef}
 			data-tauri-drag-region
+			onDoubleClick={(e) => {
+				if (e.target === e.currentTarget && detectWindowsTauri()) {
+					void tauriToggleMaximizeWindow();
+				}
+			}}
 			className={twm(
 				"relative min-h-10.5 flex items-center pl-1.25 pr-3 pointer-events-auto pt-safe-top",
-				"tauri-mac:pl-22",
+				"tauri-mac:pl-22 tauri-win:pr-0",
 			)}
 		>
 			<Menubar.Root>
@@ -540,6 +551,7 @@ export function DesktopMenuBar({
 					}
 				/>
 			</div>
+			<WindowsWindowControls />
 		</div>
 	);
 }
