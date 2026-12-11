@@ -31,6 +31,8 @@ jobs:
           cache: "yarn"
 
       - run: yarn install --immutable
+        env:
+          YARN_ENABLE_HARDENED_MODE: "false"
 
       - run: bash pkgs/web/scripts/build-tauri.sh
         env:
@@ -106,6 +108,8 @@ jobs:
           workspaces: pkgs/desktop/src-tauri -> target
 
       - run: yarn install --immutable
+        env:
+          YARN_ENABLE_HARDENED_MODE: "false"
 
       # The Tauri 3.0.0-alpha.6 bundler copies the ANGLE libraries from CEF into
       # the Linux and Windows bundles, but CEF 154 no longer ships them and
