@@ -43,7 +43,7 @@ export interface ICollaboration extends Emitter<CollaborationEventMap> {
 	readonly isOwner: boolean;
 	readonly isReadonly: boolean;
 	kickUser(clientId: number): void;
-	closeRoom(): void;
+	closeRoom(): void | Promise<void>;
 }
 
 /**
@@ -67,7 +67,7 @@ export abstract class CollaborationBase
 	public abstract simulateDisconnect(): void;
 	public abstract destroy(): void;
 	public abstract kickUser(clientId: number): void;
-	public abstract closeRoom(): void;
+	public abstract closeRoom(): void | Promise<void>;
 }
 
 export interface CollaborationConfig {

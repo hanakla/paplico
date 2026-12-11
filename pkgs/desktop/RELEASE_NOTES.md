@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 🛠️ Fixes / 不具合修正
+
+- Fix reconnecting in Connect Other Devices reporting reconnected even when the sharing device was gone, dropping edits made during a brief disconnect, or ending the session immediately on a short drop on the sharing device.
+
+  「他の端末とつなぐ」で再接続したとき、共有元の端末がすでに終了していても再接続できた表示のままになる問題、切断中の編集が共有元に反映されない問題、共有元の通信が一瞬切れただけで即座に切断されてしまう問題を修正しました。
+
+- Fix disconnecting from Connect Other Devices while signed in immediately starting a new sharing session instead of staying disconnected.
+
+  サインイン中に「他の端末とつなぐ」の接続をやめても、すぐに新しい共有が始まって切断できない問題を修正しました。
+
 ## [26.12.0] - 2026-12-11
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
@@ -67,33 +77,3 @@
   Paplico now asks before closing when you have unsaved work.
 
   未保存の変更があるまま閉じようとしたとき、確認が出るようになりました。
-
-- ⚡️ **Locked layers / レイヤーのロック**
-
-  Trying to draw on a locked layer now shows "The layer is locked" in the middle of the canvas.
-
-  ロックされたレイヤーに描こうとしたとき、キャンバスの中央に「レイヤーがロックされています」と出るようになりました。
-
-- ⚡️ **Eyedropper / スポイト**
-
-  The eyedropper and the pen tool's long-press pick the color you see on the canvas, including 3D scenes and the artboard paper.
-
-  スポイトとペンツールの長押しで、3Dシーンやアートボードの用紙も含めて、キャンバスに見えている色をそのまま拾えるようになりました。
-
-### 🛠️ Fixes / 不具合修正
-
-- Fix the canvas staying blank on macOS after the GPU was reset, with exports failing too.
-
-  macOS で GPU がリセットされたあと、キャンバスが真っ白のまま戻らず、書き出しもできなくなる問題を修正しました。
-
-- Fix a stroke drawn inside a group you are editing looking faded until you finished it.
-
-  編集中のグループの中で線を描いているあいだ、その線が薄く表示される問題を修正しました。
-
-- Fix the path edit tool selecting the whole group when you click an image or text inside it.
-
-  パス編集ツールでグループの中の画像やテキストをクリックすると、グループ全体が選ばれてしまう問題を修正しました。
-
-- Fix a clipped image keeping its old shape after you changed the clip path's corner radius.
-
-  クリップパスの角丸を変えても、クリップされた画像が前の形のまま切り抜かれていた問題を修正しました。

@@ -18,6 +18,7 @@ describe("E2EECollaboration", () => {
 	// A peer left running keeps its sync timer alive, which then fires inside
 	// whichever test comes next.
 	afterEach(() => {
+		vi.useRealTimers();
 		for (const peer of livePeers.splice(0)) peer.collab.destroy();
 	});
 
@@ -118,10 +119,6 @@ describe("E2EECollaboration", () => {
 	});
 
 	describe("waiting for the document", () => {
-		afterEach(() => {
-			vi.useRealTimers();
-		});
-
 		it("should give up when nobody offers the document", async () => {
 			vi.useFakeTimers();
 
@@ -217,10 +214,6 @@ describe("E2EECollaboration", () => {
 	});
 
 	describe("awareness", () => {
-		afterEach(() => {
-			vi.useRealTimers();
-		});
-
 		it("should say nothing more of itself while it is alone in the room", async () => {
 			vi.useFakeTimers();
 			const host = createPeer(relay, roomKey, { isOwner: true });
@@ -311,10 +304,6 @@ describe("E2EECollaboration", () => {
 	});
 
 	describe("switching documents", () => {
-		afterEach(() => {
-			vi.useRealTimers();
-		});
-
 		it("should hold the document back until a deferring host begins serving", async () => {
 			const host = createPeer(relay, roomKey, {
 				isOwner: true,
@@ -415,18 +404,20 @@ describe("E2EECollaboration", () => {
 		it("should notify other peers when the room is closed", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
 			const guest = createPeer(relay, roomKey, { isOwner: false });
+			await relay.settle();
 
 			const onRoomClosed = vi.fn();
 			guest.collab.on("roomClosed", onRoomClosed);
 
-			host.collab.closeRoom();
+			await host.collab.closeRoom();
+			host.collab.destroy();
 
 			await vi.waitFor(() => {
-				expect(onRoomClosed).toHaveBeenCalled();
+				expect(onRoomClosed).toHaveBeenCalledTimes(1);
 			});
 		});
 
-		it("should tell a guest when the host drops without closing the room", async () => {
+		it("should tell a guest when the host drops without closing the room after the grace period", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
 			host.ydoc.getMap("doc").set("title", "sent by the host");
 
@@ -439,15 +430,21 @@ describe("E2EECollaboration", () => {
 			});
 
 			const onRoomClosed = vi.fn();
+			const onStatus = vi.fn();
 			guest.collab.on("roomClosed", onRoomClosed);
+			guest.collab.on("status", onStatus);
 
+			vi.useFakeTimers();
 			// destroy() closes the socket without sending anything, which is what
 			// a crashed or backgrounded device looks like from here.
 			host.collab.destroy();
+			await vi.advanceTimersByTimeAsync(0);
 
-			await vi.waitFor(() => {
-				expect(onRoomClosed).toHaveBeenCalled();
-			});
+			expect(onStatus).toHaveBeenCalledWith("disconnected");
+			expect(onRoomClosed).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(onRoomClosed).toHaveBeenCalledTimes(1);
 		});
 
 		it("should not report the room closed when a guest leaves", async () => {
@@ -508,6 +505,256 @@ describe("E2EECollaboration", () => {
 				expect(onHostSaveRequested).toHaveBeenCalledTimes(1);
 			});
 			expect(onGuestSaveRequested).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("reconnection", () => {
+		it("should sync both sides' offline edits and report connected once without re-emitting synced", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("initial", "v1");
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			const onSynced = vi.fn();
+			const onStatus = vi.fn();
+			guest.collab.on("synced", onSynced);
+			guest.collab.on("status", onStatus);
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("initial")).toBe("v1");
+			});
+			expect(onSynced).toHaveBeenCalledTimes(1);
+			expect(onStatus).not.toHaveBeenCalled();
+
+			guest.collab.simulateDisconnect();
+			await relay.settle();
+			expect(onStatus).toHaveBeenCalledWith("disconnected");
+
+			// Both sides edit while the guest is offline.
+			host.ydoc.getMap("doc").set("fromHost", "while guest offline");
+			guest.ydoc.getMap("doc").set("fromGuest", "while guest offline");
+			await relay.settle();
+			expect(host.ydoc.getMap("doc").get("fromGuest")).toBeUndefined();
+			expect(guest.ydoc.getMap("doc").get("fromHost")).toBeUndefined();
+
+			guest.collab.reconnect();
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("fromHost")).toBe(
+					"while guest offline",
+				);
+				expect(host.ydoc.getMap("doc").get("fromGuest")).toBe(
+					"while guest offline",
+				);
+			});
+
+			expect(onStatus).toHaveBeenCalledWith("connected");
+			expect(onSynced).toHaveBeenCalledTimes(1);
+		});
+
+		it("should time out and never report connected when the guest reconnects to an empty relay", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "before drop");
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("title")).toBe("before drop");
+			});
+
+			const onStatus = vi.fn();
+			const onSyncTimeout = vi.fn();
+			guest.collab.on("status", onStatus);
+			guest.collab.on("syncTimeout", onSyncTimeout);
+
+			// Guest drops first, then host leaves while the guest is away.
+			guest.collab.simulateDisconnect();
+			await relay.settle();
+			host.collab.destroy();
+			await relay.settle();
+
+			vi.useFakeTimers();
+			guest.collab.reconnect();
+			await vi.advanceTimersByTimeAsync(15_000);
+
+			expect(onStatus).not.toHaveBeenCalledWith("connected");
+			expect(onSyncTimeout).toHaveBeenCalledTimes(1);
+		});
+
+		it("should keep the session and sync both ways when the host drops briefly and returns", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "initial");
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("title")).toBe("initial");
+			});
+
+			const onRoomClosed = vi.fn();
+			const onStatus = vi.fn();
+			const onSynced = vi.fn();
+			guest.collab.on("roomClosed", onRoomClosed);
+			guest.collab.on("status", onStatus);
+			guest.collab.on("synced", onSynced);
+
+			// Host drops briefly without closing the room.
+			host.collab.simulateDisconnect();
+			await relay.settle();
+			expect(onStatus).toHaveBeenCalledWith("disconnected");
+			expect(onRoomClosed).not.toHaveBeenCalled();
+
+			// Both sides edit during the blip.
+			host.ydoc.getMap("doc").set("hostEdit", "during blip");
+			guest.ydoc.getMap("doc").set("guestEdit", "during blip");
+			await relay.settle();
+
+			// Host reconnects within the grace period.
+			host.collab.reconnect();
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("hostEdit")).toBe("during blip");
+				expect(host.ydoc.getMap("doc").get("guestEdit")).toBe("during blip");
+			});
+
+			expect(onRoomClosed).not.toHaveBeenCalled();
+			expect(onStatus).toHaveBeenCalledWith("connected");
+			expect(onSynced).not.toHaveBeenCalled();
+		});
+
+		it("should still time out when manual reconnect fails while offline", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "initial");
+
+			let failReconnect = false;
+			let statusHandler:
+				| ((status: "connected" | "disconnected") => void)
+				| null = null;
+			const baseSocket = relay.createSocket();
+			const flakySocket = {
+				...baseSocket,
+				onStatusChange: (
+					handler: (status: "connected" | "disconnected") => void,
+				) => {
+					statusHandler = handler;
+					baseSocket.onStatusChange(handler);
+				},
+				reconnect: () => {
+					if (failReconnect) {
+						statusHandler?.("disconnected");
+						return;
+					}
+					baseSocket.reconnect();
+				},
+			};
+
+			const ydoc = new Y.Doc();
+			const collab = new E2EECollaboration(
+				ydoc,
+				{
+					roomId: "test-room",
+					wsUrl: "unused",
+					roomKey,
+					awarenessSendIntervalMs: 300,
+					isOwner: false,
+				},
+				() => flakySocket,
+			);
+			livePeers.push({ ydoc, collab });
+
+			await vi.waitFor(() => {
+				expect(ydoc.getMap("doc").get("title")).toBe("initial");
+			});
+
+			const onSyncTimeout = vi.fn();
+			collab.on("syncTimeout", onSyncTimeout);
+
+			failReconnect = true;
+			collab.simulateDisconnect();
+			await relay.settle();
+
+			vi.useFakeTimers();
+			collab.reconnect();
+			await vi.advanceTimersByTimeAsync(15_000);
+
+			expect(onSyncTimeout).toHaveBeenCalledTimes(1);
+		});
+
+		it("should not mark a joining guest synced on another guest's state response", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "full document");
+			const caughtUp = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				expect(caughtUp.ydoc.getMap("doc").get("title")).toBe("full document");
+			});
+
+			// A fresh guest joins while the caught-up guest reconnects at the
+			// same time; each guest must only complete sync on its own response.
+			caughtUp.collab.simulateDisconnect();
+			await relay.settle();
+
+			const newcomer = createPeer(relay, roomKey, { isOwner: false });
+			const onNewcomerSynced = vi.fn(() =>
+				newcomer.ydoc.getMap("doc").get("title"),
+			);
+			newcomer.collab.on("synced", onNewcomerSynced);
+
+			caughtUp.collab.reconnect();
+
+			await vi.waitFor(() => {
+				expect(onNewcomerSynced).toHaveBeenCalledTimes(1);
+			});
+			expect(onNewcomerSynced.mock.results[0].value).toBe("full document");
+		});
+
+		it("should reject a malformed StateRequest without breaking subsequent syncs", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "still servable");
+			await relay.settle();
+
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+			const onRejected = vi.fn();
+			host.collab.on("messageRejected", onRejected);
+
+			// Kind 2 = StateRequest, followed by a 4-byte clientId and truncated state vector.
+			relay
+				.createSocket()
+				.send(
+					await encryptMessage(
+						roomKey,
+						new Uint8Array([2, 0, 0, 0, 1, 0xff, 0xff, 0xff]),
+					),
+				);
+			await relay.settle();
+
+			expect(onRejected).toHaveBeenCalledTimes(1);
+
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("title")).toBe("still servable");
+			});
+			errorSpy.mockRestore();
+		});
+
+		it("should not push local edits from a readonly guest back to the host on reconnect", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("title", "host doc");
+			const guest = createPeer(relay, roomKey, {
+				isOwner: false,
+				roomReadonly: true,
+			});
+
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("title")).toBe("host doc");
+			});
+
+			guest.collab.simulateDisconnect();
+			await relay.settle();
+
+			guest.ydoc.getMap("doc").set("unauthorized", "should stay local");
+			await relay.settle();
+			guest.collab.reconnect();
+			await relay.settle();
+
+			expect(host.ydoc.getMap("doc").get("unauthorized")).toBeUndefined();
 		});
 	});
 });

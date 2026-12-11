@@ -5,6 +5,7 @@
 ### Features
 
 - **Document**
+  - `ICollaboration.closeRoom` may return a `Promise<void>` so callers can wait for the close notice to finish sending before closing the transport.
   - `PaplicoCommands.moveElementsWorldBoxTo` moves elements so the top-left corner of the world-axis box around them lands on the given coordinates.
   - `PaplicoCommands.resizeElementsFrame` sets the side lengths of the frame a selection is handled through, so one tilted element is scaled along its own axes. `PaplicoSelection.getFrameSize` reads those lengths.
   - `Document.bleed` sets the bleed margin on each side of every artboard, and `Artboard.bleed` takes its place on one artboard. `PaplicoCommands.setBleed` writes the document's. `resolveArtboardBleed` and `expandArtboardToBleed` from `@paplico/core/schema` read the margins an artboard ends up with.
@@ -31,6 +32,8 @@
   - Fix the color pick of a long press with the pen tool, and of the eyedropper, rendering the whole viewport again on every pointer move until the first pick came back.
 - **Document**
   - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
+- **Package**
+  - Fix `InMemoryRelay` delivering messages from a closed socket and omitting status change events on close and reconnect.
 - **Renderer**
   - Fix the canvas staying dead after Safari drops the GPU device, and exports throwing until the device is back.
   - Fix every export, thumbnail and bucket fill making the canvas allocate its working textures again on the next frame.

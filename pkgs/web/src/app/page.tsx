@@ -233,15 +233,16 @@ export default function Page() {
 	const lobby = useDeviceLobbyHost(collab.inviteUrl);
 	useRoomFontSharing(paplico, lobby, collab);
 
-	// A signed-in device always hosts an encrypted room for the open document,
-	// which is what the account's other devices find in the lobby. Signing out
-	// does not close it, since devices may be in it.
+	// A signed-in device starts hosting an encrypted room for the open document
+	// once on sign-in, which is what the account's other devices find in the
+	// lobby. Signing out does not close it, and disconnecting must not
+	// immediately re-open another room.
 	const { isSignedIn } = useUserSession();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: collab.handlePublishRoom is stable (useEventCallback)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: auto-hosts once per sign-in, not after disconnecting
 	useEffect(() => {
 		if (!paplico || !isSignedIn || collab.connectedRoomId != null) return;
 		void collab.handlePublishRoom(true, { quiet: true });
-	}, [paplico, isSignedIn, collab.connectedRoomId]);
+	}, [paplico, isSignedIn]);
 
 	useEffect(() => {
 		if (!paplico) return;
@@ -1410,7 +1411,11 @@ export default function Page() {
 						onOpenChange={setConnectRoomDialogOpen}
 						defaultRoomId={initialRoomId ?? undefined}
 						onConnect={collab.handleConnectRoom}
-						onDisconnect={collab.handleDisconnectRoom}
+						onDisconnect={
+							collab.isEncryptedRoom
+								? collab.handleStopDeviceSharing
+								: collab.handleDisconnectRoom
+						}
 						onScanCode={handleScanInviteCode}
 						isConnected={collab.connectedRoomId !== null}
 						currentRoomId={collab.connectedRoomId}

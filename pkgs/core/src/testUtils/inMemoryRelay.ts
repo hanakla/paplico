@@ -20,6 +20,7 @@ export class InMemoryRelay {
 
 		const leave = () => {
 			if (!this.sockets.delete(self)) return;
+			queueMicrotask(() => self.onStatusChange?.("disconnected"));
 			// The relay announces the departure to whoever is still in the room.
 			for (const peer of this.sockets) {
 				if (peer.room !== self.room) continue;
@@ -30,6 +31,7 @@ export class InMemoryRelay {
 		return {
 			id: self.id,
 			send: (data) => {
+				if (!this.sockets.has(self)) return;
 				this.transmitted.push(data);
 				for (const peer of this.sockets) {
 					if (peer === self || peer.room !== self.room) continue;
@@ -38,7 +40,9 @@ export class InMemoryRelay {
 			},
 			close: leave,
 			reconnect: () => {
+				if (this.sockets.has(self)) leave();
 				this.sockets.add(self);
+				queueMicrotask(() => self.onStatusChange?.("connected"));
 			},
 			onMessage: (handler) => {
 				self.onMessage = handler;
@@ -47,6 +51,7 @@ export class InMemoryRelay {
 				self.onPeerLeft = handler;
 			},
 			onStatusChange: (handler) => {
+				self.onStatusChange = handler;
 				queueMicrotask(() => handler("connected"));
 			},
 		};
@@ -78,4 +83,5 @@ type InMemoryPeer = {
 	room: string;
 	onMessage?: (data: Uint8Array) => void;
 	onPeerLeft?: (connectionId: string) => void;
+	onStatusChange?: (status: "connected" | "disconnected") => void;
 };

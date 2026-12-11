@@ -73,8 +73,8 @@ const RelayMessage = {
 	HostSwitching: 6,
 	/** The host connected, which a peer still waiting for the document acts on. */
 	HostArrived: 7,
-	/** The host's next update is the whole document, answering a request. */
-	StateFollows: 8,
+	/** The host's targeted state sync answer (host state vector + missing update). */
+	StateResponse: 8,
 	/** A guest asking the host to save the document to its file. */
 	SaveRequest: 9,
 } as const;
@@ -92,6 +92,16 @@ const SYNC_TIMEOUT_MS = 15_000;
  */
 const HOST_SWITCH_TIMEOUT_MS = 60_000;
 
+/**
+ * How long a guest waits for a host whose relay socket dropped without closing
+ * the room. Covers brief network blips while still ending the session when the
+ * host actually went away.
+ */
+const HOST_RECONNECT_GRACE_MS = 15_000;
+
+/** Length of an empty Yjs v1 update (`[0, 0]`: zero structs, zero deletes). */
+const EMPTY_YJS_UPDATE_BYTES = 2;
+
 export class E2EECollaboration extends CollaborationBase {
 	public readonly awareness: Awareness;
 	public readonly isOwner: boolean;
@@ -105,7 +115,13 @@ export class E2EECollaboration extends CollaborationBase {
 	private readonly remoteOrigin = Symbol("e2ee-remote");
 	private destroyed = false;
 	private synced = false;
+	private hasSyncedOnce = false;
+	/** A manual reconnect is in progress; keep its sync timeout across socket retries. */
+	private reconnecting = false;
+	private connectionStatus: "connecting" | "connected" | "disconnected" =
+		"connecting";
 	private syncTimer: ReturnType<typeof setTimeout> | null = null;
+	private hostReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Relay connection the host is on, learned from the host itself. */
 	private hostConnectionId: string | null = null;
 	private readonly awaitingHost: boolean;
@@ -113,8 +129,6 @@ export class E2EECollaboration extends CollaborationBase {
 	private readonly onSaveRequested: (() => void) | undefined;
 	/** The host said it is switching documents, so its leaving ends nothing. */
 	private hostSwitching = false;
-	/** The host said the whole document is on its way. */
-	private stateFollows = false;
 	/** Whether this host hands the document to the peers that ask for it. */
 	private serving: boolean;
 	/** Serializes decryption so messages are acted on in arrival order. */
@@ -204,9 +218,12 @@ export class E2EECollaboration extends CollaborationBase {
 		void this.sendEncrypted(RelayMessage.Kick, body);
 	}
 
-	/** Tells the other peers the session is over. Nothing is stored to delete. */
-	public closeRoom(): void {
-		void this.sendEncrypted(RelayMessage.RoomClosed, new Uint8Array(0));
+	/**
+	 * Tells the other peers the session is over. Resolves once sent so callers
+	 * can close the transport right after without dropping the notice.
+	 */
+	public closeRoom(): Promise<void> {
+		return this.sendEncrypted(RelayMessage.RoomClosed, new Uint8Array(0));
 	}
 
 	/**
@@ -239,30 +256,39 @@ export class E2EECollaboration extends CollaborationBase {
 	// --- Lifecycle ---
 
 	public disconnect(): void {
-		this.clearSyncTimeout();
+		this.reconnecting = false;
+		this.resetDisconnected({ clearSyncTimer: true });
 		removeAwarenessStates(this.awareness, [this.awareness.clientID], "local");
 		this.socket.close();
-		this.emit("status", "disconnected");
 	}
 
 	public reconnect(): void {
 		// The relay kept no state, so reconnecting re-runs the join handshake and
-		// pulls the document from whichever peer is still holding it.
-		this.synced = false;
+		// reconciles the document with the host.
+		this.clearHostReconnectTimeout();
+		if (!this.isOwner) {
+			this.synced = false;
+			this.reconnecting = true;
+			// Start the timeout now and keep it across socket close events so
+			// retrying while offline fails instead of hanging indefinitely.
+			if (this.syncTimer == null) this.startSyncTimeout(SYNC_TIMEOUT_MS);
+		}
 		this.socket.reconnect();
 	}
 
 	public simulateDisconnect(): void {
-		this.clearSyncTimeout();
+		this.reconnecting = false;
+		this.resetDisconnected({ clearSyncTimer: true });
 		this.socket.close();
-		this.emit("status", "disconnected");
 	}
 
 	public destroy(): void {
 		if (this.destroyed) return;
 
 		this.destroyed = true;
+		this.reconnecting = false;
 		this.clearSyncTimeout();
+		this.clearHostReconnectTimeout();
 		if (this.awarenessTimer !== null) clearTimeout(this.awarenessTimer);
 		this.offAll();
 		this.ydoc.off("update", this.handleLocalUpdate);
@@ -274,19 +300,30 @@ export class E2EECollaboration extends CollaborationBase {
 	// --- Protocol ---
 
 	private handleStatusChange = (status: "connected" | "disconnected"): void => {
-		this.emit("status", status);
-		if (status !== "connected") return;
+		if (this.destroyed) return;
+
+		if (status !== "connected") {
+			this.resetDisconnected({ clearSyncTimer: !this.reconnecting });
+			return;
+		}
 
 		if (this.isOwner) {
 			// The host already holds the document, so there is nothing to wait for.
+			this.connectionStatus = "connected";
+			this.emit("status", "connected");
 			this.markSynced();
 			void this.announceHostConnection();
 			if (this.serving) {
 				void this.sendEncrypted(RelayMessage.HostArrived, new Uint8Array(0));
 			}
 		} else {
+			// Wait for the host to answer before reporting connected: reaching
+			// the relay alone does not mean the host is still there.
+			this.synced = false;
 			this.requestState(
-				this.awaitingHost ? HOST_SWITCH_TIMEOUT_MS : SYNC_TIMEOUT_MS,
+				this.awaitingHost && !this.hasSyncedOnce
+					? HOST_SWITCH_TIMEOUT_MS
+					: SYNC_TIMEOUT_MS,
 			);
 		}
 
@@ -294,7 +331,7 @@ export class E2EECollaboration extends CollaborationBase {
 	};
 
 	private handleLocalUpdate = (update: Uint8Array, origin: unknown): void => {
-		if (origin === this.remoteOrigin) return;
+		if (origin === this.remoteOrigin || this.isReadonly) return;
 		void this.sendEncrypted(RelayMessage.Update, update);
 	};
 
@@ -384,7 +421,7 @@ export class E2EECollaboration extends CollaborationBase {
 
 			this.hostConnectionId = null;
 			if (this.hostSwitching) return;
-			this.emit("roomClosed");
+			this.waitForHostReconnect();
 		});
 	};
 
@@ -393,14 +430,36 @@ export class E2EECollaboration extends CollaborationBase {
 	 * again — without that it could not tell the host leaving from any other
 	 * peer leaving. Naming the connection goes first and is awaited, so the
 	 * newcomer knows who answered before the answer itself arrives.
+	 *
+	 * The response carries the target client id, this host's state vector, and
+	 * the update the requester is missing in a single message so concurrent
+	 * guests cannot mistake another guest's delta for their own snapshot.
 	 */
-	private async answerStateRequest(): Promise<void> {
-		await this.announceHostConnection();
-		await this.sendEncrypted(RelayMessage.StateFollows, new Uint8Array(0));
-		await this.sendEncrypted(
-			RelayMessage.Update,
-			Y.encodeStateAsUpdate(this.ydoc),
+	private async answerStateRequest(body: Uint8Array): Promise<void> {
+		if (body.length < 4) {
+			throw new Error("Malformed StateRequest payload");
+		}
+		const targetClientId = new DataView(body.buffer, body.byteOffset).getUint32(
+			0,
 		);
+		const guestStateVector = body.subarray(4);
+		// Compute the delta before sending anything so a malformed state vector
+		// rejects cleanly inside receiveChain instead of leaving partial frames.
+		const update =
+			guestStateVector.length > 0
+				? Y.encodeStateAsUpdate(this.ydoc, guestStateVector)
+				: Y.encodeStateAsUpdate(this.ydoc);
+		const hostStateVector = Y.encodeStateVector(this.ydoc);
+
+		const response = new Uint8Array(8 + hostStateVector.length + update.length);
+		const view = new DataView(response.buffer);
+		view.setUint32(0, targetClientId);
+		view.setUint32(4, hostStateVector.length);
+		response.set(hostStateVector, 8);
+		response.set(update, 8 + hostStateVector.length);
+
+		await this.announceHostConnection();
+		await this.sendEncrypted(RelayMessage.StateResponse, response);
 	}
 
 	private announceHostConnection(): Promise<void> {
@@ -423,9 +482,6 @@ export class E2EECollaboration extends CollaborationBase {
 		switch (kind) {
 			case RelayMessage.Update:
 				Y.applyUpdate(this.ydoc, body, this.remoteOrigin);
-				// A host back from switching sends edits before it answers, and
-				// those alone are not the document this peer waits for.
-				if (!this.awaitingHost || this.stateFollows) this.markSynced();
 				break;
 
 			case RelayMessage.Awareness:
@@ -440,30 +496,60 @@ export class E2EECollaboration extends CollaborationBase {
 				// The cost is that a session outlives its host only as far as the
 				// peers already in it: once the host is gone nobody hands the
 				// document to a newcomer, and the request times out.
-				if (this.isOwner && this.serving) void this.answerStateRequest();
+				if (this.isOwner && this.serving) await this.answerStateRequest(body);
 				this.broadcastAwareness([this.awareness.clientID]);
 				break;
 
 			case RelayMessage.HostConnection:
 				this.hostConnectionId = new TextDecoder().decode(body);
+				this.clearHostReconnectTimeout();
 				break;
 
 			case RelayMessage.RoomClosed:
+				this.reconnecting = false;
+				this.clearSyncTimeout();
+				this.clearHostReconnectTimeout();
 				this.emit("roomClosed");
 				break;
 
 			case RelayMessage.HostSwitching:
+				this.clearHostReconnectTimeout();
 				this.hostSwitching = true;
 				this.onHostSwitching?.();
 				break;
 
-			case RelayMessage.StateFollows:
-				this.stateFollows = true;
+			case RelayMessage.StateResponse: {
+				if (this.isOwner || body.length < 8) return;
+				const view = new DataView(body.buffer, body.byteOffset);
+				const targetClientId = view.getUint32(0);
+				if (targetClientId !== this.awareness.clientID) return;
+
+				const hostStateVectorLength = view.getUint32(4);
+				if (8 + hostStateVectorLength > body.length) {
+					throw new Error("Malformed StateResponse payload");
+				}
+				const hostStateVector = body.subarray(8, 8 + hostStateVectorLength);
+				const update = body.subarray(8 + hostStateVectorLength);
+
+				// Compute what the host is missing before applying the host's
+				// update and before marking synced, so malformed vectors reject
+				// without advancing handshake state.
+				const missing =
+					!this.isReadonly && hostStateVector.length > 0
+						? Y.encodeStateAsUpdate(this.ydoc, hostStateVector)
+						: null;
+				Y.applyUpdate(this.ydoc, update, this.remoteOrigin);
+				if (missing && missing.length > EMPTY_YJS_UPDATE_BYTES) {
+					void this.sendEncrypted(RelayMessage.Update, missing);
+				}
+				this.markSynced();
 				break;
+			}
 
 			case RelayMessage.HostArrived:
+				this.clearHostReconnectTimeout();
 				// A request sent while the host was away reached nobody.
-				if (!this.isOwner && !this.synced && !this.stateFollows) {
+				if (!this.isOwner && !this.synced) {
 					this.requestState(SYNC_TIMEOUT_MS);
 				}
 				break;
@@ -485,21 +571,63 @@ export class E2EECollaboration extends CollaborationBase {
 	}
 
 	private markSynced(): void {
+		this.reconnecting = false;
 		this.clearSyncTimeout();
+		this.clearHostReconnectTimeout();
 		if (this.synced) return;
 		this.synced = true;
-		this.emit("synced", true);
+
+		if (!this.hasSyncedOnce) {
+			this.hasSyncedOnce = true;
+			this.connectionStatus = "connected";
+			this.emit("synced", true);
+			return;
+		}
+
+		// Reconnection after an earlier sync: report connected once the host
+		// has actually responded, without re-firing the initial synced event.
+		if (!this.isOwner) {
+			this.connectionStatus = "connected";
+			this.emit("status", "connected");
+		}
+	}
+
+	private resetDisconnected({
+		clearSyncTimer,
+	}: {
+		clearSyncTimer: boolean;
+	}): void {
+		if (clearSyncTimer) this.clearSyncTimeout();
+		this.clearHostReconnectTimeout();
+		if (!this.isOwner) this.synced = false;
+		if (this.connectionStatus === "disconnected") return;
+		this.connectionStatus = "disconnected";
+		this.emit("status", "disconnected");
 	}
 
 	private requestState(timeoutMs: number): void {
-		void this.sendEncrypted(RelayMessage.StateRequest, new Uint8Array(0));
+		const stateVector = Y.encodeStateVector(this.ydoc);
+		const body = new Uint8Array(4 + stateVector.length);
+		new DataView(body.buffer).setUint32(0, this.awareness.clientID);
+		body.set(stateVector, 4);
+		void this.sendEncrypted(RelayMessage.StateRequest, body);
 		this.startSyncTimeout(timeoutMs);
+	}
+
+	private waitForHostReconnect(): void {
+		this.resetDisconnected({ clearSyncTimer: !this.reconnecting });
+		this.hostReconnectTimer = setTimeout(() => {
+			this.hostReconnectTimer = null;
+			if (this.destroyed || this.synced) return;
+			this.emit("roomClosed");
+		}, HOST_RECONNECT_GRACE_MS);
 	}
 
 	private startSyncTimeout(timeoutMs: number): void {
 		this.clearSyncTimeout();
 		this.syncTimer = setTimeout(() => {
 			this.syncTimer = null;
+			this.reconnecting = false;
 			if (this.synced || this.destroyed) return;
 			this.emit("syncTimeout");
 		}, timeoutMs);
@@ -509,6 +637,12 @@ export class E2EECollaboration extends CollaborationBase {
 		if (this.syncTimer == null) return;
 		clearTimeout(this.syncTimer);
 		this.syncTimer = null;
+	}
+
+	private clearHostReconnectTimeout(): void {
+		if (this.hostReconnectTimer == null) return;
+		clearTimeout(this.hostReconnectTimer);
+		this.hostReconnectTimer = null;
 	}
 
 	private async sendEncrypted(

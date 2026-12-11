@@ -171,7 +171,7 @@ export function useCollab(
 			});
 
 			collab.on("synced", (isSynced) => {
-				if (!isSynced) return;
+				if (!isSynced || hasSynced) return;
 				hasSynced = true;
 				if (quiet) return;
 				toastManager.add({
@@ -537,7 +537,7 @@ export function useCollab(
 		if (!confirmed) return;
 
 		if (collabState.isRoomOwner) {
-			paplicoRef.current?.getCollaboration()?.closeRoom();
+			await paplicoRef.current?.getCollaboration()?.closeRoom();
 		}
 
 		handleDisconnectRoom();
@@ -554,7 +554,7 @@ export function useCollab(
 
 		const pap = paplicoRef.current;
 		const collab = pap?.getCollaboration();
-		collab?.closeRoom();
+		await collab?.closeRoom();
 
 		pap?.clearCollaboration();
 		encryptedRoomSession = null;
