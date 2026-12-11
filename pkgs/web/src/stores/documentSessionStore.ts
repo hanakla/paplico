@@ -245,18 +245,25 @@ export async function openDocumentFile(
 			: file,
 	);
 	const id = paplico.uiState.document.id || generateUid("doc");
-	await upsertDocument(
-		id,
-		documentNameFromFile(file),
-		await paplico.exportDocument(),
-	);
-	documentManagerState.currentDocumentId = id;
+	// Commit the external session as soon as the canvas holds the new document,
+	// and clear currentDocumentId until upsertDocument creates its local record:
+	// a failing backup then neither traps the user on the home dialog nor leaves
+	// auto-save writing into the previous document or an unindexed id.
+	documentManagerState.currentDocumentId = null;
 	// A converted file is never the save target: saving would replace it with
 	// a papf under the other application's extension.
 	setExternalDocumentSession(
 		importer || source instanceof File || source.handle == null ? null : source,
 	);
 	const saveOptions = saveOptionsFromAppData(appData);
+	if (saveOptions) rememberSaveOptions(saveOptions);
+
+	await upsertDocument(
+		id,
+		documentNameFromFile(file),
+		await paplico.exportDocument(),
+	);
+	documentManagerState.currentDocumentId = id;
 	if (saveOptions) rememberSaveOptions(saveOptions);
 	setLastDocumentId(id);
 }

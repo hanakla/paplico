@@ -232,6 +232,10 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
  *   never whole in the live document.
  * @param options.sourcePaths EmbeddedFile.sourcePath by file uid. The Y.Doc
  *   does not hold them.
+ *
+ * Returns `Omit<Document, "timelapse">` because timelapse history is owned by
+ * `TimelapseRecorder` rather than stored in Yjs (and keeping it off the synced
+ * Valtio store prevents in-place proxying from breaking worker `postMessage`).
  */
 export function extractDocumentFromYDoc(
 	ydoc: Y.Doc,
@@ -242,7 +246,7 @@ export function extractDocumentFromYDoc(
 		skipUnreadableObjects?: boolean;
 		sourcePaths?: ReadonlyMap<string, string>;
 	} = {},
-): Document {
+): Omit<Document, "timelapse"> {
 	const yObjects = ydoc.getMap<Y.Map<unknown>>("objects");
 	const yMeta = ydoc.getMap("meta");
 	const yArtboards = ydoc.getArray<Artboard>("artboards");

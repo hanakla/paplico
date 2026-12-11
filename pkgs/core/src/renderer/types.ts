@@ -147,7 +147,13 @@ export interface UIOverlayState {
 }
 
 export interface RendererState {
-	document: Document;
+	/**
+	 * Live document synced from Yjs. Omits `timelapse` because timelapse history
+	 * is owned by `TimelapseRecorder` rather than Yjs, and assigning it to this
+	 * Valtio store would proxy its entries in place and break worker
+	 * `postMessage` structured cloning.
+	 */
+	document: Omit<Document, "timelapse">;
 	currentLayerId: string | null;
 	canUndo: boolean;
 	canRedo: boolean;

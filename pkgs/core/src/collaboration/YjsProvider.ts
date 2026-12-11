@@ -186,7 +186,13 @@ export interface YjsSyncAppliedMeta {
 }
 
 export interface YjsProviderCallbacks {
-	onDocumentUpdate: (document: Document) => void;
+	/**
+	 * Full document state synced from Yjs. Omits `timelapse` because timelapse
+	 * history is not stored in Yjs (owned by `TimelapseRecorder`) and keeping it
+	 * off the synced Valtio store avoids in-place proxying that breaks worker
+	 * `postMessage` structured cloning.
+	 */
+	onDocumentUpdate: (document: Omit<Document, "timelapse">) => void;
 	/** Delta callback for changed objects. Runs after onLayersUpdate when both changed. */
 	onObjectsChange?: (delta: ObjectsChangeDelta) => void;
 	onLayersUpdate: (
@@ -843,8 +849,11 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 * Used by importDocument to keep Yjs in sync with Valtio.
 	 */
 	public replaceDocument(incoming: Document): void {
-		const doc = {
-			...incoming,
+		// Timelapse is not stored in Yjs (TimelapseRecorder owns it); strip it
+		// before passing the shell to onDocumentUpdate so Valtio never proxies it.
+		const { timelapse: _timelapse, ...incomingWithoutTimelapse } = incoming;
+		const doc: Omit<Document, "timelapse"> = {
+			...incomingWithoutTimelapse,
 			layerTree: resolveLayerTree(incoming.layerNodes, incoming.layerTree),
 		};
 		// A fresh Y.Doc holds nothing but the incoming document. Deleting the

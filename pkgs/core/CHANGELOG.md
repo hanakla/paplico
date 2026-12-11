@@ -31,6 +31,7 @@
   - Fix the corners of the selection frame starting a rotation from inside the frame.
   - Fix the color pick of a long press with the pen tool, and of the eyedropper, rendering the whole viewport again on every pointer move until the first pick came back.
 - **Document**
+  - Fix `exportDocument` failing with a `DataCloneError` when a host-provided `serializeDocument` posts a document imported with timelapse data to a worker.
   - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
 - **Package**
   - Fix `InMemoryRelay` delivering messages from a closed socket and omitting status change events on close and reconnect.

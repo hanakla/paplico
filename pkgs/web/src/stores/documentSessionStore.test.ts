@@ -165,6 +165,29 @@ describe("openDocumentFile", () => {
 			expect(documentSessionState.saveOptions).toBeNull();
 		}
 	});
+
+	it("should commit the external session and clear currentDocumentId if exporting the local copy fails", async () => {
+		documentManagerState.currentDocumentId = "previous-document";
+		documentSessionState.source = { kind: "initial" };
+		const handle = createFileHandle("opened.papf");
+		const paplico = createOpeningPaplico({
+			paplico: { schema: 1, saveOptions: CHOSEN_OPTIONS },
+		});
+		vi.mocked(paplico.exportDocument)
+			.mockResolvedValueOnce(new Blob())
+			.mockRejectedValueOnce(new Error("export failed"));
+
+		await expect(
+			openDocumentFile(paplico, handle, paplico.importDocument),
+		).rejects.toThrow("export failed");
+
+		expect(documentManagerState.currentDocumentId).toBeNull();
+		expect(documentSessionState.source).toEqual({ kind: "external" });
+		expect(documentSessionState.fileHandle?.handle).toBe(
+			"/documents/opened.papf",
+		);
+		expect(documentSessionState.saveOptions).toEqual(CHOSEN_OPTIONS);
+	});
 });
 
 describe("exportDocumentCopy", () => {

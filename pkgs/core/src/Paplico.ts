@@ -2369,7 +2369,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.yjsProvider = new YjsProvider({
 			callbacks: {
 				onDocumentUpdate: (document) => {
-					document.timelapse = this.rendererStore.document.timelapse;
 					document.objects = ref(document.objects);
 					this.defIndex.rebuild(document);
 					this.textDepIndex.rebuild(document);
@@ -2912,8 +2911,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.clearCollaboration();
 
 		this.stopRendering();
-
-		this.rendererStore.document.timelapse = doc.timelapse;
 
 		// Clear all UI state
 		this.selection.clear();
