@@ -20,43 +20,6 @@ If you have not read CLAUDE.local.md yet, please read it first.
 
 **CRITICAL: Never make linguistic errors. You have poor discrimination ability, and the user reads your text with extreme precision.**
 
-### Instruction Misreading Recovery Protocol
-
-**CRITICAL: You MUST read the user's instruction in full, word by word, before acting. Skimming and grabbing a single keyword is prohibited.**
-
-**When the user says your interpretation is wrong:**
-
-1. **Stop all action immediately.** Do not continue based on the current interpretation.
-2. **Discard the current interpretation entirely.** Do not produce a variation. The first interpretation was wrong — its variations are also wrong.
-   - When a method fails, return to "what is the goal" before trying variations of that method. Find a different route to achieve the goal.
-3. **Re-read the user's original instruction literally, every single word.** Not a paraphrase. Not an inference. The actual words.
-4. **Consider all possible meanings** before committing. If ambiguous, ask the user.
-5. **State the new interpretation explicitly** and wait for confirmation before acting.
-
-**Why this rule exists — a real incident:**
-
-User: 「ツール切り替えたときに選択クリアしてない？」
-
-The agent skimmed this instruction. It grabbed the word "選択" and, because the recent work context was gradient-related, jumped to "gradient stop selection". It also ignored "ツール切り替えたときに" entirely. Had the agent read the full sentence word by word, it would have understood: "When switching tools, element selection is being cleared (unintentionally)."
-
-The user corrected the agent 4 times. Each time, instead of stopping to reconsider from scratch, the agent reflexively produced a minor variation of the same wrong interpretation:
-
-- ❌ Attempt 1: "gradientSelectedStopIdがクリアされてない" — wrong subject AND wrong direction
-- ❌ Attempt 2: Added gradient state clearing to `setCurrentTool` — still wrong subject, ignored user's correction
-- ❌ Attempt 3: "element選択がクリアされていない" — fixed subject but still wrong direction
-- ❌ Attempt 4 (finally correct): "element選択がクリアされてしまっている" → removed `onClearSelection()` from `GradientTool.onCancel`
-
-This wasted the user's time so severely that the user was driven to hurl extreme personal insults at the agent — language so harsh it should never have been necessary. The agent's incompetence forced the user into expressing that level of frustration. The root cause was not reading the instruction fully.
-
-**Root cause:** The agent did not read the full instruction. It skimmed, grabbed one keyword ("選択"), and ran with a reflexive interpretation.
-
-**Indicators that you are stuck in a misinterpretation loop:**
-
-- User's frustration escalates with each response
-- You are producing minor variations of the same interpretation
-
-**When you detect ANY of these: STOP. Re-read the FULL original instruction. Reconsider from scratch. Do NOT produce another variation.**
-
 ## Workflow & Task Management
 
 **CRITICAL: Before asking what to do next, ALWAYS check:**
@@ -158,7 +121,6 @@ yarn check-dev-server
 
 **Why this matters:**
 
-- Exit code 137 typically means the process was killed by the system (OOM, timeout, etc.)
 - The server may already be dead but the lock file remains
 - Blindly restarting without checking wastes resources and causes confusion
 - Always verify the PID is alive before attempting to kill or restart
@@ -190,7 +152,6 @@ Principle: Minimal code, Minimal conditions, Minimal states, Minimal Side-effect
   - Data attribute braces (`[]` in `data-[attr]`) not needed if data value specifier is nothing.
   - Var braces (ex: `origin-[var(--my-var)]`) write to `origin-(--my-var)` instead.
 - **Use ES2024+ syntax aggressively:**
-  - Prefer `Object.groupBy()` over manual grouping
   - Use logical assignment operators (`??=`, `||=`, `&&=`)
   - Use numeric separators for readability (`1_000_000`)
   - Prefer optional chaining (`?.`) and nullish coalescing (`??`)

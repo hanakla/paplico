@@ -83,7 +83,7 @@ Sites that leak for **any** new element/container kind (verified leak points,
 not tied to one feature):
 
 - **Copy/duplicate/paste child collection** — `PaplicoCommands.
-  collectElementsByIds` / `collectGroupChildren` / `getTopLevelElements` /
+collectElementsByIds` / `collectGroupChildren` / `getTopLevelElements` /
   `pasteElements`. A container kind missing here shares children between the
   original and the copy (the clone id-remap passes through IDs outside the
   set) — a silent data-corruption class of bug.
@@ -151,7 +151,7 @@ Require the agent to also list pairs it investigated that turned out NOT to
 be duplication (name-similarity false positives), so the report is
 trustworthy.
 
-## Perspective 4 — Cross-feature operation consistency
+## Perspective 4 — Cross-feature operation consistency (UX)
 
 Applies whenever the PR makes a second tool or feature operate on a data
 structure another one already edits, or reimplements an interaction that
@@ -282,8 +282,7 @@ Triggers: Sentry, logging, CSP, `pkgs/web/src/app/api/dev/`.
 - **Sentry events and logs carry no absolute paths and no document
   content.**
 - **Dev-only APIs answer only in development.** Known site:
-  `saveDevRecord` returns null outside development, so its routes answer
-  404.
+  `saveDevRecord` returns null outside development, so its routes answer 404.
 - **A wider CSP `connect-src` states its reason.**
 
 ### Severity
