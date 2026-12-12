@@ -47,14 +47,8 @@ export const PresetRefItem = memo(function PresetRefItem({
 	const stack = useFilterStack();
 	const t = useTranslation();
 	const [open, setOpen] = useState(false);
-	const {
-		attributes,
-		listeners,
-		setNodeRef,
-		transform,
-		transition,
-		isDragging,
-	} = useSortable({ id: sortableId });
+	const { attributes, listeners, setNodeRef, transform, isDragging } =
+		useSortable({ id: sortableId });
 
 	const enabled = entry.enabled !== false;
 
@@ -75,8 +69,7 @@ export const PresetRefItem = memo(function PresetRefItem({
 	});
 
 	const dragStyle = {
-		transform: CSS.Transform.toString(transform),
-		transition,
+		transform: isDragging ? CSS.Transform.toString(transform) : undefined,
 		zIndex: isDragging ? 1 : undefined,
 		opacity: isDragging ? 0.5 : undefined,
 	} satisfies CSSProperties;
@@ -89,16 +82,21 @@ export const PresetRefItem = memo(function PresetRefItem({
 	return (
 		<>
 			{showIndicatorBefore && (
-				<div className="h-0.5 bg-accent rounded-full mx-1" />
+				<div
+					className={`h-0.5 bg-accent rounded-full ${
+						dropIndicator.depth === 1 ? "ml-5 mr-1" : "mx-1"
+					}`}
+				/>
 			)}
-			<div style={dragStyle}>
+			<div>
 				<div
 					ref={setNodeRef}
+					style={dragStyle}
 					{...attributes}
 					{...listeners}
-					className="rounded hover:bg-accent/10 transition-colors"
+					className="relative rounded hover:bg-accent/20 transition-colors"
 				>
-					<div className="flex items-center justify-between px-2 py-1">
+					<div className="flex h-6 items-center justify-between px-2">
 						<div className="flex min-w-0 items-center gap-1.5">
 							<IconButton
 								$size="xs"
@@ -152,31 +150,31 @@ export const PresetRefItem = memo(function PresetRefItem({
 							</IconButton>
 						</div>
 					</div>
-
-					{open && preset && (
-						<div className="pb-1 pl-9 pr-2">
-							{preset.filters.toReversed().map((filter) => (
-								<div
-									key={filter.uid}
-									className="flex items-center gap-1.5 py-0.5 type-label text-muted-foreground"
-								>
-									{getFilterIcon(filter.processor)}
-									<span className="truncate">
-										{FILTER_TEXT_KEYS[
-											filter.processor as keyof typeof FILTER_TEXT_KEYS
-										]
-											? t(
-													FILTER_TEXT_KEYS[
-														filter.processor as keyof typeof FILTER_TEXT_KEYS
-													],
-												)
-											: filter.processor}
-									</span>
-								</div>
-							))}
-						</div>
-					)}
 				</div>
+
+				{open && preset && (
+					<div className="pb-1 pl-9 pr-2">
+						{preset.filters.toReversed().map((filter) => (
+							<div
+								key={filter.uid}
+								className="flex items-center gap-1.5 py-0.5 type-label text-muted-foreground"
+							>
+								{getFilterIcon(filter.processor)}
+								<span className="truncate">
+									{FILTER_TEXT_KEYS[
+										filter.processor as keyof typeof FILTER_TEXT_KEYS
+									]
+										? t(
+												FILTER_TEXT_KEYS[
+													filter.processor as keyof typeof FILTER_TEXT_KEYS
+												],
+											)
+										: filter.processor}
+								</span>
+							</div>
+						))}
+					</div>
+				)}
 			</div>
 			{showIndicatorAfter && (
 				<div className="h-0.5 bg-accent rounded-full mx-1" />

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix filters being unable to move into another appearance or outside an appearance by dragging in the Appearance panel.
+  アピアランスパネルでフィルターをドラッグしたとき、別のアピアランスの中やアピアランスの外へ移動できない問題を修正しました。
+
 ## [26.12.1] - 2026-12-12
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

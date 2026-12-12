@@ -297,6 +297,7 @@ export class FilterStackCommands {
 		fromFilterIndex: number,
 		subFilterIndex: number,
 		toFilterIndex: number,
+		toSubIndex?: number,
 	): void {
 		const filters = this.read();
 		if (!filters) return;
@@ -335,13 +336,90 @@ export class FilterStackCommands {
 				} as Filter;
 			}
 			if (i === toFilterIndex) {
+				const existing = [...(filter.subFilters ?? [])];
+				const insertAt =
+					toSubIndex == null
+						? existing.length
+						: Math.max(0, Math.min(existing.length, toSubIndex));
+				existing.splice(insertAt, 0, moved);
 				return {
 					...filter,
-					subFilters: [...(filter.subFilters ?? []), moved],
+					subFilters: existing,
 				} as Filter;
 			}
 			return filter;
 		});
+
+		this.write(newFilters);
+	}
+
+	public promoteSubFilter(
+		fromFilterIndex: number,
+		subFilterIndex: number,
+		toFilterIndex: number,
+	): void {
+		const filters = this.read();
+		if (!filters) return;
+		if (fromFilterIndex < 0 || fromFilterIndex >= filters.length) return;
+
+		const source = filters[fromFilterIndex];
+		if (isAppearancePresetRef(source) || !source.subFilters) return;
+		if (subFilterIndex < 0 || subFilterIndex >= source.subFilters.length)
+			return;
+
+		const moved = source.subFilters[subFilterIndex];
+		const newFilters = filters.map((filter, i) => {
+			if (i !== fromFilterIndex || isAppearancePresetRef(filter)) return filter;
+			return {
+				...filter,
+				subFilters: filter.subFilters?.filter((_, si) => si !== subFilterIndex),
+			} as Filter;
+		});
+
+		const insertAt = Math.max(0, Math.min(newFilters.length, toFilterIndex));
+		newFilters.splice(insertAt, 0, moved);
+
+		this.write(newFilters);
+	}
+
+	public demoteFilterToSubFilter(
+		fromFilterIndex: number,
+		toFilterIndex: number,
+		toSubIndex?: number,
+	): void {
+		const filters = this.read();
+		if (!filters) return;
+		if (fromFilterIndex === toFilterIndex) return;
+		if (
+			fromFilterIndex < 0 ||
+			fromFilterIndex >= filters.length ||
+			toFilterIndex < 0 ||
+			toFilterIndex >= filters.length
+		)
+			return;
+
+		const source = filters[fromFilterIndex];
+		const target = filters[toFilterIndex];
+		if (isAppearancePresetRef(source) || isAppearancePresetRef(target)) return;
+		if (target.processor !== "fill" && target.processor !== "stroke") return;
+		if (!isUsableAsSubFilter(this.filterLookup, source.processor)) return;
+
+		const newFilters: FilterEntry[] = [];
+		for (let i = 0; i < filters.length; i++) {
+			if (i === fromFilterIndex) continue;
+			const entry = filters[i];
+			if (i === toFilterIndex && !isAppearancePresetRef(entry)) {
+				const existing = [...(entry.subFilters ?? [])];
+				const insertAt =
+					toSubIndex == null
+						? existing.length
+						: Math.max(0, Math.min(existing.length, toSubIndex));
+				existing.splice(insertAt, 0, source);
+				newFilters.push({ ...entry, subFilters: existing } as Filter);
+			} else {
+				newFilters.push(entry);
+			}
+		}
 
 		this.write(newFilters);
 	}

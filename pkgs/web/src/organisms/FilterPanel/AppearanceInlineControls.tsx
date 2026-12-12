@@ -70,7 +70,7 @@ export const AppearanceInlineControls = memo(function AppearanceInlineControls({
 		// biome-ignore lint/a11y/useKeyWithClickEvents: click handler only stops propagation
 		// biome-ignore lint/a11y/noStaticElementInteractions: click handler only stops propagation
 		<div
-			className="flex h-6 items-center gap-2"
+			className="flex h-5 items-center gap-2 text-muted-foreground"
 			onPointerDown={handleStop}
 			onMouseDown={handleStop}
 			onTouchStart={handleStop}
@@ -83,12 +83,12 @@ export const AppearanceInlineControls = memo(function AppearanceInlineControls({
 				max={100}
 				unit="%"
 				$side="end"
-				$size="sm"
+				$size="xs"
 				value={`${Math.round(opacity * 100)}`}
 				onChange={handleOpacityInput}
 			/>
 			<FakeSelect
-				$size="sm"
+				$size="xs"
 				className="min-w-0"
 				items={blendModeItems}
 				value={blendMode}

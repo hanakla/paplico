@@ -45,7 +45,7 @@ export const AddFilterButton = memo(function AddFilterButton({
 	if (!isSheet) {
 		return (
 			<Menu.Root highlightItemOnHover={false}>
-				<Menu.Trigger className="p-0 hover:bg-transparent data-popup-open:bg-transparent">
+				<Menu.Trigger className="inline-flex items-center p-0 hover:bg-transparent data-popup-open:bg-transparent">
 					<IconButton
 						$size="xs"
 						$variant="ghost"

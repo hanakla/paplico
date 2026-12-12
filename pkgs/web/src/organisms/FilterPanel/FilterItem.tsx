@@ -1,9 +1,4 @@
-import {
-	type DragEndEvent,
-	useDndContext,
-	useDndMonitor,
-	useDroppable,
-} from "@dnd-kit/core";
+import { type DragEndEvent, useDndMonitor } from "@dnd-kit/core";
 import {
 	SortableContext,
 	useSortable,
@@ -17,13 +12,18 @@ import type {
 	StrokeAppearance,
 } from "@paplico/core/schema";
 import { Eye, EyeOff, Trash2 } from "lucide-react";
-import { type CSSProperties, memo, type ReactNode, useRef } from "react";
+import {
+	type CSSProperties,
+	memo,
+	type ReactNode,
+	useMemo,
+	useRef,
+} from "react";
 import { ColorSwatch } from "@/components/ColorSwatch";
 import { IconButton } from "@/components/IconButton";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
-import { AddFilterButton } from "./AddFilterButton";
 import {
 	AppearanceBaseControls,
 	FillAppearanceControls,
@@ -47,33 +47,33 @@ export const FilterItem = memo(function FilterItem({
 	filter,
 	index,
 	sortableId,
+	canBeSubFilter,
 	isSelected,
 	isOpen,
+	selectedSubFilterUid,
+	surfaceOpen,
 	onSelect,
+	onSelectSubFilter,
 	onCloseSurface,
-	onAddSubFilter,
 	dropIndicator,
 }: {
 	filter: FilterType;
 	index: number;
 	sortableId: string;
+	canBeSubFilter: boolean;
 	isSelected: boolean;
 	isOpen: boolean;
+	selectedSubFilterUid: string | null;
+	surfaceOpen: boolean;
 	onSelect: (index: number) => void;
+	onSelectSubFilter: (uid: string) => void;
 	onCloseSurface: () => void;
-	onAddSubFilter: (processor: string, asSubFilter: boolean) => void;
 	dropIndicator: FilterDropIndicator;
 }) {
 	const stack = useFilterStack();
 	const t = useTranslation();
-	const {
-		attributes,
-		listeners,
-		setNodeRef,
-		transform,
-		transition,
-		isDragging,
-	} = useSortable({ id: sortableId });
+	const { attributes, listeners, setNodeRef, transform, isDragging } =
+		useSortable({ id: sortableId, data: { nestable: canBeSubFilter } });
 
 	// The mouseup that drops this row also fires a click on it. Selecting on
 	// that click would toggle the surface as if the row had been tapped.
@@ -106,8 +106,7 @@ export const FilterItem = memo(function FilterItem({
 	const filterLabel = filterTextKey ? t(filterTextKey) : filter.processor;
 
 	const dragStyle = {
-		transform: CSS.Transform.toString(transform),
-		transition,
+		transform: isDragging ? CSS.Transform.toString(transform) : undefined,
 		zIndex: isDragging ? 1 : undefined,
 		opacity: isDragging ? 0.5 : undefined,
 	} satisfies CSSProperties;
@@ -120,9 +119,22 @@ export const FilterItem = memo(function FilterItem({
 		dropIndicator != null &&
 		dropIndicator.overId === sortableId &&
 		dropIndicator.position === "after";
-
 	const isAppearance =
 		filter.processor === "fill" || filter.processor === "stroke";
+	// Topmost-painted first, matching top-level displayedFilters
+	const displayedSubFilters = useMemo(
+		() =>
+			((filter.subFilters ?? []) as FilterType[])
+				.map((sf, si) => ({ subFilter: sf, originalIndex: si }))
+				.toReversed(),
+		[filter.subFilters],
+	);
+	const showNestedIndicatorAfterHeader =
+		showIndicatorAfter && isAppearance && dropIndicator.depth === 1;
+	const showTopIndicatorAfter =
+		showIndicatorAfter && !showNestedIndicatorAfterHeader;
+	const isNestTarget =
+		isAppearance && dropIndicator?.targetAppearanceUid === filter.uid;
 	const appearanceColor = isAppearance
 		? getAppearanceColor(filter as FillAppearance | StrokeAppearance)
 		: null;
@@ -166,90 +178,49 @@ export const FilterItem = memo(function FilterItem({
 					<SvgPrimitiveControls filter={filter} onUpdate={updateFilter} />
 				)
 			)}
-
-			{/* Sub-filters for appearances: expanded flat (no indent) in Popover */}
-			{isAppearance && (
-				<div className="space-y-3">
-					<div className="border-t border-border/50" />
-					<div className="flex items-center justify-between">
-						<div className="text-muted-foreground type-section">
-							{t("filterPanel.effects")}
-						</div>
-						<AddFilterButton
-							isSubFilter
-							onAdd={onAddSubFilter}
-							side="left"
-							iconSize={12}
-						/>
-					</div>
-
-					{filter.subFilters &&
-						(filter.subFilters as FilterType[]).map((sub, si) => (
-							<div key={si} className="space-y-1.5">
-								<div className="flex items-center gap-1 text-foreground type-section">
-									{getFilterIcon(sub.processor)}
-									{FILTER_TEXT_KEYS[
-										sub.processor as keyof typeof FILTER_TEXT_KEYS
-									]
-										? t(
-												FILTER_TEXT_KEYS[
-													sub.processor as keyof typeof FILTER_TEXT_KEYS
-												],
-											)
-										: sub.processor}
-									<div className="flex-1" />
-									<IconButton
-										$size="xs"
-										$variant="ghost"
-										onClick={() => stack.removeSubFilter(index, si)}
-									>
-										<Trash2 size={10} />
-									</IconButton>
-								</div>
-								<FilterEffectControls
-									filter={sub}
-									onUpdate={(params) =>
-										stack.updateSubFilterParams(index, si, params)
-									}
-								/>
-							</div>
-						))}
-				</div>
-			)}
 		</div>
 	);
 
 	return (
 		<>
 			{showIndicatorBefore && (
-				<div className="h-0.5 bg-accent rounded-full mx-1" />
-			)}
-			<div style={dragStyle}>
-				{/* biome-ignore lint/a11y/useKeyWithClickEvents: dnd-kit sortable item */}
-				{/* biome-ignore lint/a11y/noStaticElementInteractions: dnd-kit sortable item */}
 				<div
-					ref={setNodeRef}
-					{...attributes}
-					{...listeners}
-					onClick={handleSelect}
-					className="rounded"
+					className={twm(
+						"h-0.5 bg-accent rounded-full",
+						dropIndicator.depth === 1 ? "ml-5 mr-1" : "mx-1",
+					)}
+				/>
+			)}
+			<div
+				className={twm(
+					"rounded transition-colors",
+					isNestTarget ? "bg-accent/15 ring-1 ring-accent/30" : "",
+				)}
+			>
+				<AppearanceSurface.Root
+					open={isOpen && !isDragging}
+					onSheetDismiss={onCloseSurface}
 				>
-					<AppearanceSurface.Root
-						open={isOpen && !isDragging}
-						onSheetDismiss={onCloseSurface}
+					{/* biome-ignore lint/a11y/useKeyWithClickEvents: dnd-kit sortable item */}
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: dnd-kit sortable item */}
+					<div
+						ref={setNodeRef}
+						style={dragStyle}
+						{...attributes}
+						{...listeners}
+						onClick={handleSelect}
+						className="relative rounded"
 					>
 						<AppearanceSurface.Trigger>
 							<div
-								className={`flex items-center justify-between rounded px-2 py-1 transition-colors ${
-									isSelected
-										? "bg-accent/30 ring-1 ring-accent/30"
-										: "hover:bg-accent/10"
+								className={`flex h-6 items-center justify-between rounded px-2 transition-colors text-foreground ${
+									isSelected ? "bg-accent/30" : "hover:bg-accent/20"
 								}`}
 							>
 								<div className="flex min-w-0 items-center gap-1.5">
 									{getFilterIcon(filter.processor)}
 
-									<span className="truncate text-foreground type-section">
+									<span className="truncate text-xs font-medium">
 										{filterLabel}
 									</span>
 
@@ -294,42 +265,48 @@ export const FilterItem = memo(function FilterItem({
 								</div>
 							</div>
 						</AppearanceSurface.Trigger>
-						{showsInlineControls && (
-							<div className="px-2 pb-1 pl-4">
-								<FilterInlineControls filter={filter} index={index} />
-							</div>
-						)}
-						<AppearanceSurface.Content
-							title={
-								<>
-									{getFilterIcon(filter.processor)}
-									<span className="truncate">{filterLabel}</span>
-								</>
-							}
+					</div>
+					{showsInlineControls && (
+						<div
+							className={twm("mt-0.5 pl-6.5 pr-2", isDragging && "invisible")}
 						>
-							{paramsContent}
-						</AppearanceSurface.Content>
-					</AppearanceSurface.Root>
-				</div>
-
-				{/* Sub-filter rows: sortable within appearance, droppable across appearances */}
-				{isAppearance && (
-					<SubFilterDropZone
-						filterUid={filter.uid}
-						hasSubFilters={!!filter.subFilters?.length}
+							<FilterInlineControls filter={filter} index={index} />
+						</div>
+					)}
+					<AppearanceSurface.Content
+						title={
+							<>
+								{getFilterIcon(filter.processor)}
+								<span className="truncate">{filterLabel}</span>
+							</>
+						}
 					>
+						{paramsContent}
+					</AppearanceSurface.Content>
+				</AppearanceSurface.Root>
+
+				{/* Sub-filter rows: sortable within and across appearances */}
+				{isAppearance && (
+					<SubFilterDropZone hasSubFilters={!!filter.subFilters?.length}>
+						{showNestedIndicatorAfterHeader && (
+							<div className="h-0.5 bg-accent rounded-full mx-1" />
+						)}
 						<SortableContext
-							items={((filter.subFilters ?? []) as FilterType[]).map(
-								(sf) => `sf:${sf.uid}`,
+							items={displayedSubFilters.map(
+								({ subFilter }) => `sf:${subFilter.uid}`,
 							)}
 							strategy={verticalListSortingStrategy}
 						>
-							{((filter.subFilters ?? []) as FilterType[]).map((sub, si) => (
+							{displayedSubFilters.map(({ subFilter, originalIndex }) => (
 								<SubFilterRow
-									key={sub.uid}
-									subFilter={sub}
+									key={subFilter.uid}
+									subFilter={subFilter}
 									parentFilterIndex={index}
-									subFilterIndex={si}
+									subFilterIndex={originalIndex}
+									isSelected={selectedSubFilterUid === subFilter.uid}
+									isOpen={surfaceOpen && selectedSubFilterUid === subFilter.uid}
+									onSelect={onSelectSubFilter}
+									onCloseSurface={onCloseSurface}
 									dropIndicator={dropIndicator}
 								/>
 							))}
@@ -337,7 +314,7 @@ export const FilterItem = memo(function FilterItem({
 					</SubFilterDropZone>
 				)}
 			</div>
-			{showIndicatorAfter && (
+			{showTopIndicatorAfter && (
 				<div className="h-0.5 bg-accent rounded-full mx-1" />
 			)}
 		</>
@@ -345,29 +322,18 @@ export const FilterItem = memo(function FilterItem({
 });
 
 function SubFilterDropZone({
-	filterUid,
 	hasSubFilters,
 	children,
 }: {
-	filterUid: string;
 	hasSubFilters: boolean;
 	children: ReactNode;
 }) {
-	const { setNodeRef, isOver } = useDroppable({ id: `drop:${filterUid}` });
-	const { active } = useDndContext();
-	const isSubDrag = active && String(active.id).startsWith("sf:");
-
 	return (
 		<div
-			ref={setNodeRef}
 			className={twm(
 				"space-y-0.5 rounded transition-colors",
-				hasSubFilters || isSubDrag ? "pl-4 py-1 min-h-4" : "",
-				isSubDrag && isOver ? "bg-accent/20 ring-1 ring-accent/30" : "",
+				hasSubFilters ? "pl-4 py-1" : "pl-4",
 			)}
-			onPointerDown={(e) => {
-				if (isSubDrag) e.stopPropagation();
-			}}
 		>
 			{children}
 		</div>
@@ -378,29 +344,60 @@ export const SubFilterRow = memo(function SubFilterRow({
 	subFilter,
 	parentFilterIndex,
 	subFilterIndex,
+	isSelected,
+	isOpen,
+	onSelect,
+	onCloseSurface,
 	dropIndicator,
 }: {
 	subFilter: FilterType;
 	parentFilterIndex: number;
 	subFilterIndex: number;
+	isSelected: boolean;
+	isOpen: boolean;
+	onSelect: (uid: string) => void;
+	onCloseSurface: () => void;
 	dropIndicator: FilterDropIndicator;
 }) {
 	const stack = useFilterStack();
 	const t = useTranslation();
 	const uid = subFilter.uid;
 	const sortableId = `sf:${uid}`;
-	const {
-		attributes,
-		listeners,
-		setNodeRef,
-		transform,
-		transition,
-		isDragging,
-	} = useSortable({ id: sortableId });
+	const { attributes, listeners, setNodeRef, transform, isDragging } =
+		useSortable({ id: sortableId, data: { nestable: true } });
+
+	const skipNextClickRef = useRef(false);
+	const markDropClick = useEventCallback(
+		({ active, activatorEvent }: DragEndEvent) => {
+			if (active.id !== sortableId) return;
+			skipNextClickRef.current = activatorEvent instanceof MouseEvent;
+		},
+	);
+	useDndMonitor({ onDragEnd: markDropClick, onDragCancel: markDropClick });
+
+	const handleSelect = useEventCallback((e: React.MouseEvent) => {
+		if (skipNextClickRef.current) {
+			skipNextClickRef.current = false;
+			return;
+		}
+		if (
+			e.target instanceof Node &&
+			e.currentTarget instanceof Node &&
+			!e.currentTarget.contains(e.target)
+		) {
+			return;
+		}
+		onSelect(uid);
+	});
+
+	const updateSubFilterParams = useEventCallback(
+		(params: Record<string, unknown>) =>
+			stack.updateSubFilterParams(parentFilterIndex, subFilterIndex, params),
+	);
 
 	const style = {
-		transform: CSS.Transform.toString(transform),
-		transition,
+		transform: isDragging ? CSS.Transform.toString(transform) : undefined,
+		zIndex: isDragging ? 1 : undefined,
 		opacity: isDragging ? 0.5 : undefined,
 	} satisfies CSSProperties;
 
@@ -413,65 +410,97 @@ export const SubFilterRow = memo(function SubFilterRow({
 		dropIndicator.overId === sortableId &&
 		dropIndicator.position === "after";
 
+	const filterTextKey =
+		FILTER_TEXT_KEYS[subFilter.processor as keyof typeof FILTER_TEXT_KEYS];
+	const subFilterLabel = filterTextKey ? t(filterTextKey) : subFilter.processor;
+
 	return (
 		<div ref={setNodeRef} style={style}>
 			{showIndicatorBefore && (
-				<div className="h-0.5 bg-accent rounded-full mx-1" />
-			)}
-			<div
-				{...attributes}
-				{...listeners}
-				className={twm(
-					"flex items-center justify-between px-2 rounded",
-					subFilter.enabled === false ? "opacity-50" : "",
-				)}
-			>
-				<div className="flex min-w-0 items-center gap-1">
-					{getFilterIcon(subFilter.processor)}
-					<span className="truncate text-foreground type-value">
-						{FILTER_TEXT_KEYS[
-							subFilter.processor as keyof typeof FILTER_TEXT_KEYS
-						]
-							? t(
-									FILTER_TEXT_KEYS[
-										subFilter.processor as keyof typeof FILTER_TEXT_KEYS
-									],
-								)
-							: subFilter.processor}
-					</span>
-				</div>
 				<div
-					className="flex shrink-0 items-center gap-0.5"
-					onPointerDown={(e) => e.stopPropagation()}
-				>
-					<IconButton
-						$size="xs"
-						$variant="ghost"
-						onClick={() =>
-							stack.updateSubFilter(parentFilterIndex, subFilterIndex, {
-								enabled: subFilter.enabled === false,
-							})
-						}
-					>
-						{subFilter.enabled === false ? (
-							<EyeOff size={12} />
-						) : (
-							<Eye size={12} />
+					className={twm(
+						"h-0.5 bg-accent rounded-full",
+						dropIndicator.depth === 0 ? "-ml-3 mr-1" : "mx-1",
+					)}
+				/>
+			)}
+			<AppearanceSurface.Root
+				open={isOpen && !isDragging}
+				onSheetDismiss={onCloseSurface}
+			>
+				<AppearanceSurface.Trigger>
+					{/* biome-ignore lint/a11y/useKeyWithClickEvents: dnd-kit sortable item */}
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: dnd-kit sortable item */}
+					<div
+						{...attributes}
+						{...listeners}
+						onClick={handleSelect}
+						className={twm(
+							"flex h-6 items-center justify-between px-2 rounded transition-colors text-foreground",
+							isSelected ? "bg-accent/30 font-medium" : "hover:bg-accent/20",
+							subFilter.enabled === false ? "opacity-50" : "",
 						)}
-					</IconButton>
-					<IconButton
-						$size="xs"
-						$variant="ghost"
-						onClick={() =>
-							stack.removeSubFilter(parentFilterIndex, subFilterIndex)
-						}
 					>
-						<Trash2 size={12} />
-					</IconButton>
-				</div>
-			</div>
+						<div className="flex min-w-0 items-center gap-1.5">
+							{getFilterIcon(subFilter.processor)}
+							<span className="truncate type-value">{subFilterLabel}</span>
+						</div>
+						<div
+							className="flex shrink-0 items-center gap-0.5"
+							onPointerDown={(e) => e.stopPropagation()}
+						>
+							<IconButton
+								$size="xs"
+								$variant="ghost"
+								onClick={(e) => {
+									e.stopPropagation();
+									stack.updateSubFilter(parentFilterIndex, subFilterIndex, {
+										enabled: subFilter.enabled === false,
+									});
+								}}
+							>
+								{subFilter.enabled === false ? (
+									<EyeOff size={12} />
+								) : (
+									<Eye size={12} />
+								)}
+							</IconButton>
+							<IconButton
+								$size="xs"
+								$variant="ghost"
+								onClick={(e) => {
+									e.stopPropagation();
+									stack.removeSubFilter(parentFilterIndex, subFilterIndex);
+								}}
+							>
+								<Trash2 size={12} />
+							</IconButton>
+						</div>
+					</div>
+				</AppearanceSurface.Trigger>
+				<AppearanceSurface.Content
+					title={
+						<>
+							{getFilterIcon(subFilter.processor)}
+							<span className="truncate">{subFilterLabel}</span>
+						</>
+					}
+				>
+					<div className="space-y-2">
+						<FilterEffectControls
+							filter={subFilter}
+							onUpdate={updateSubFilterParams}
+						/>
+					</div>
+				</AppearanceSurface.Content>
+			</AppearanceSurface.Root>
 			{showIndicatorAfter && (
-				<div className="h-0.5 bg-accent rounded-full mx-1" />
+				<div
+					className={twm(
+						"h-0.5 bg-accent rounded-full",
+						dropIndicator.depth === 0 ? "-ml-3 mr-1" : "mx-1",
+					)}
+				/>
 			)}
 		</div>
 	);

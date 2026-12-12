@@ -5,6 +5,7 @@
 ### Features
 
 - **Document**
+  - `FilterStackCommands.promoteSubFilter` moves a sub-filter out of its appearance onto the top-level stack, `FilterStackCommands.demoteFilterToSubFilter` moves a usable top-level filter into a fill or stroke appearance, and `FilterStackCommands.moveSubFilter` accepts an optional `toSubIndex`.
   - `ICollaboration.closeRoom` may return a `Promise<void>` so callers can wait for the close notice to finish sending before closing the transport.
   - `PaplicoCommands.moveElementsWorldBoxTo` moves elements so the top-left corner of the world-axis box around them lands on the given coordinates.
   - `PaplicoCommands.resizeElementsFrame` sets the side lengths of the frame a selection is handled through, so one tilted element is scaled along its own axes. `PaplicoSelection.getFrameSize` reads those lengths.

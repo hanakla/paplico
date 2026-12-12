@@ -45,18 +45,23 @@ import { FilterStackProvider } from "./FilterStackContext";
 import { PresetRefItem } from "./PresetRefItem";
 import {
 	FILTER_DND_MODIFIERS,
+	type FilterVisualRow,
 	STACK_DROP_ID,
 	useFilterPanelDragDrop,
 	useFilterPanelSensors,
 } from "./useFilterPanelDragDrop";
 
 export function FilterPanel() {
-	const { uiState: store, commands, maskEdit } = usePaplico();
+	const paplico = usePaplico();
+	const { uiState: store, commands, maskEdit } = paplico;
 	const selectedElement = useFirstSelectedElement(store);
 	const t = useTranslation();
 	const [selectedFilterIndex, setSelectedFilterIndex] = useState<number | null>(
 		null,
 	);
+	const [selectedSubFilterUid, setSelectedSubFilterUid] = useState<
+		string | null
+	>(null);
 	// Whether the selected row's settings surface is showing. Kept apart from
 	// the selection so closing the surface leaves the row highlighted.
 	const [surfaceOpen, setSurfaceOpen] = useState(false);
@@ -91,6 +96,7 @@ export function FilterPanel() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: intentional reset on element change
 	useEffect(() => {
 		setSelectedFilterIndex(null);
+		setSelectedSubFilterUid(null);
 		setSurfaceOpen(false);
 	}, [selectedElementId, editingPreset?.uid]);
 
@@ -118,9 +124,12 @@ export function FilterPanel() {
 
 			if (asSubFilter && isAppearanceSelected && selectedFilterIndex !== null) {
 				stack.addSubFilter(selectedFilterIndex, newFilter);
+				setSelectedFilterIndex(null);
+				setSelectedSubFilterUid(newFilter.uid);
 			} else {
 				stack.addFilter(newFilter);
 				setSelectedFilterIndex(filters.length);
+				setSelectedSubFilterUid(null);
 			}
 			setSurfaceOpen(true);
 		},
@@ -128,6 +137,7 @@ export function FilterPanel() {
 
 	const handleSelectElementHeader = useEventCallback(() => {
 		setSelectedFilterIndex(null);
+		setSelectedSubFilterUid(null);
 		setSurfaceOpen(true);
 	});
 
@@ -137,8 +147,19 @@ export function FilterPanel() {
 	});
 
 	const handleSelectFilter = useEventCallback((index: number) => {
-		setSurfaceOpen(selectedFilterIndex !== index || !surfaceOpen);
+		setSurfaceOpen(
+			selectedSubFilterUid !== null ||
+				selectedFilterIndex !== index ||
+				!surfaceOpen,
+		);
 		setSelectedFilterIndex(index);
+		setSelectedSubFilterUid(null);
+	});
+
+	const handleSelectSubFilter = useEventCallback((uid: string) => {
+		setSurfaceOpen(selectedSubFilterUid !== uid || !surfaceOpen);
+		setSelectedFilterIndex(null);
+		setSelectedSubFilterUid(uid);
 	});
 
 	// Library presets live outside the document, so editing one means editing
@@ -220,23 +241,41 @@ export function FilterPanel() {
 		[displayedFilters],
 	);
 
-	// Lookup: sub-filter uid → { filterIndex, subIndex }
-	const subFilterParent = useMemo(() => {
-		const map = new Map<string, { filterIndex: number; subIndex: number }>();
-		for (const [fi, f] of filters.entries()) {
-			if (isAppearancePresetRef(f)) continue;
-			for (const [si, sf] of (f.subFilters ?? []).entries()) {
-				map.set(sf.uid, {
-					filterIndex: fi,
-					subIndex: si,
-				});
+	const visualRows = useMemo<FilterVisualRow[]>(() => {
+		const rows: FilterVisualRow[] = [];
+		for (const { filter, originalIndex } of displayedFilters) {
+			const isPresetRef = isAppearancePresetRef(filter);
+			const isAppearance =
+				!isPresetRef &&
+				(filter.processor === "fill" || filter.processor === "stroke");
+			const canBeSubFilter =
+				!isPresetRef && paplico.isUsableAsSubFilter(filter.processor);
+			rows.push({
+				kind: "top",
+				id: filter.uid,
+				filterIndex: originalIndex,
+				isAppearance,
+				canBeSubFilter,
+			});
+			if (isAppearance && filter.subFilters) {
+				// Topmost-painted first, matching top-level displayedFilters
+				for (let si = filter.subFilters.length - 1; si >= 0; si--) {
+					const sf = filter.subFilters[si];
+					rows.push({
+						kind: "sub",
+						id: `sf:${sf.uid}`,
+						filterIndex: originalIndex,
+						subIndex: si,
+					});
+				}
 			}
 		}
-		return map;
-	}, [filters]);
+		return rows;
+	}, [displayedFilters, paplico]);
 
 	const {
 		handleDragOver,
+		handleDragMove,
 		handleDragEnd,
 		dropIndicator,
 		customCollision,
@@ -245,13 +284,17 @@ export function FilterPanel() {
 		commands: {
 			reorderFilter: (from, to) => stack.reorderFilter(from, to),
 			reorderSubFilter: (i, from, to) => stack.reorderSubFilter(i, from, to),
-			moveSubFilter: (from, si, to) => stack.moveSubFilter(from, si, to),
+			moveSubFilter: (from, si, to, toSubIndex) =>
+				stack.moveSubFilter(from, si, to, toSubIndex),
+			promoteSubFilter: (from, si, to) => stack.promoteSubFilter(from, si, to),
+			demoteFilterToSubFilter: (from, to, toSubIndex) =>
+				stack.demoteFilterToSubFilter(from, to, toSubIndex),
 			insertAppearancePresetRef: (presetUid, index) =>
 				commands.insertAppearancePresetRefToSelectedElements(presetUid, index),
 		},
 		addLibraryPresetToDocument: library.addToDocument,
 		uidToIndex,
-		subFilterParent,
+		visualRows,
 		selectedFilterIndex,
 		setSelectedFilterIndex,
 	});
@@ -259,8 +302,8 @@ export function FilterPanel() {
 	if (!selectedElement && !editingPreset) {
 		return (
 			<div className="w-52 bg-background/80 backdrop-liquid rounded-lg shadow-lg overflow-hidden">
-				<div className="px-3 py-1 border-b border-border flex items-center gap-1.5">
-					<span className="min-w-0 flex-1 truncate type-panel-title text-muted-foreground">
+				<div className="px-3 py-1 border-b border-border flex items-center gap-1">
+					<span className="min-w-0 flex-1 truncate type-panel-title leading-none text-muted-foreground">
 						{t("filterPanel.appearance")}
 					</span>
 					<IconButton
@@ -302,14 +345,15 @@ export function FilterPanel() {
 				collisionDetection={customCollision}
 				modifiers={FILTER_DND_MODIFIERS}
 				onDragOver={handleDragOver}
+				onDragMove={handleDragMove}
 				onDragEnd={handleDragEnd}
 				onDragCancel={clearDropIndicator}
 			>
 				<div className="w-52 bg-background/80 backdrop-liquid rounded-lg shadow-lg flex flex-col overflow-hidden">
-					<div className="px-3 py-1 border-b border-border flex items-center gap-1.5">
-						<Sparkles className="text-accent" size={14} />
+					<div className="px-3 py-1 border-b border-border flex items-center gap-1">
+						<Sparkles className="shrink-0 text-accent" size={13} />
 
-						<span className="min-w-0 flex-1 truncate type-panel-title text-muted-foreground">
+						<span className="min-w-0 flex-1 truncate type-panel-title leading-none text-muted-foreground">
 							{t("filterPanel.appearance")}
 						</span>
 
@@ -390,25 +434,30 @@ export function FilterPanel() {
 						{/* Element type header (non-sortable, always first) */}
 						{selectedElement && !editingPreset && (
 							<AppearanceSurface.Root
-								open={surfaceOpen && selectedFilterIndex === null}
+								open={
+									surfaceOpen &&
+									selectedFilterIndex === null &&
+									selectedSubFilterUid === null
+								}
 								onOpenChange={setSurfaceOpen}
 							>
-								<div className="w-full">
+								<div className="w-full space-y-0.5">
 									<div
-										className={`w-full rounded flex items-center transition-colors ${
-											selectedFilterIndex === null
-												? "bg-accent/30 ring-1 ring-accent/30"
-												: "bg-muted/30 hover:bg-accent/20"
+										className={`h-6 w-full rounded flex items-center transition-colors text-foreground ${
+											selectedFilterIndex === null &&
+											selectedSubFilterUid === null
+												? "bg-accent/30"
+												: "hover:bg-accent/20"
 										}`}
 									>
 										<AppearanceSurface.Trigger>
 											<button
 												type="button"
-												className="min-w-0 flex-1 px-2 py-1 flex items-center gap-1.5 text-left"
+												className="min-w-0 flex-1 h-full px-2 flex items-center gap-1.5 text-left"
 												onClick={handleSelectElementHeader}
 											>
 												{getElementTypeIcon(selectedElement.type)}
-												<span className="truncate type-section">
+												<span className="truncate text-xs font-medium">
 													{t(getElementTypeLabelKey(selectedElement.type))}
 												</span>
 											</button>
@@ -430,7 +479,7 @@ export function FilterPanel() {
 											</Tooltip>
 										)}
 									</div>
-									<div className="px-2 pb-1 pl-4">
+									<div className="pl-6.5 pr-2">
 										<ElementInlineControls
 											element={selectedElement}
 											layerId={store.currentLayerId ?? ""}
@@ -491,13 +540,23 @@ export function FilterPanel() {
 											filter={filter}
 											index={originalIndex}
 											sortableId={sortableIds[i]}
-											isSelected={selectedFilterIndex === originalIndex}
-											isOpen={
-												surfaceOpen && selectedFilterIndex === originalIndex
+											canBeSubFilter={paplico.isUsableAsSubFilter(
+												filter.processor,
+											)}
+											isSelected={
+												selectedSubFilterUid === null &&
+												selectedFilterIndex === originalIndex
 											}
+											isOpen={
+												surfaceOpen &&
+												selectedSubFilterUid === null &&
+												selectedFilterIndex === originalIndex
+											}
+											selectedSubFilterUid={selectedSubFilterUid}
+											surfaceOpen={surfaceOpen}
 											onSelect={handleSelectFilter}
+											onSelectSubFilter={handleSelectSubFilter}
 											onCloseSurface={handleCloseSurface}
-											onAddSubFilter={handleAddFilter}
 											dropIndicator={dropIndicator}
 										/>
 									),
