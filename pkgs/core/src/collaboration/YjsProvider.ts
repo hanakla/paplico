@@ -218,6 +218,15 @@ export interface YjsProviderCallbacks {
 	 * container. Not fired when no object was involved.
 	 */
 	onUndoRedoObjectsChanged?: (objectIds: ReadonlySet<string>) => void;
+	/**
+	 * Optional pre-write interceptor for element mutations (used by stacked
+	 * `DocumentEvaluator`s to route or inverse-transform updates before Y.Doc).
+	 * Returning `null` or an empty object skips the Y.Doc write for that element.
+	 */
+	interceptElementMutation?: (
+		elementId: string,
+		updates: Partial<AnyArtObject>,
+	) => Partial<AnyArtObject> | null;
 }
 
 /**
@@ -723,11 +732,12 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		transforms: ReadonlyMap<string, ElementTransform>,
 		origin?: unknown,
 	): void {
+		const effectiveTransforms = this.resolveEffectiveTransforms(transforms);
 		this.ydoc.transact(() => {
 			for (const object of objects) {
 				this.yObjects.set(object.id, this.objectToYMap(object));
 			}
-			this.writeTransforms(transforms);
+			this.writeResolvedElementUpdates(effectiveTransforms);
 		}, origin);
 	}
 
@@ -1044,6 +1054,12 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		updates: Partial<AnyArtObject>,
 		origin?: unknown,
 	): void {
+		const effectiveUpdates = this.resolveEffectiveElementUpdates(
+			elementId,
+			updates,
+		);
+		if (!effectiveUpdates) return;
+
 		this.ydoc.transact(() => {
 			const yObj = this.yObjects.get(elementId);
 			if (!yObj) {
@@ -1051,7 +1067,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				return;
 			}
 
-			writeElementUpdates(yObj, updates);
+			writeElementUpdates(yObj, effectiveUpdates);
 		}, origin);
 	}
 
@@ -1066,13 +1082,12 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		}>,
 		origin?: unknown,
 	): void {
-		this.ydoc.transact(() => {
-			for (const { elementId, updates } of elementUpdates) {
-				const yObj = this.yObjects.get(elementId);
-				if (!yObj) continue;
+		const effectiveList =
+			this.resolveEffectiveElementUpdateList(elementUpdates);
+		if (effectiveList.length === 0) return;
 
-				writeElementUpdates(yObj, updates);
-			}
+		this.ydoc.transact(() => {
+			this.writeResolvedElementUpdates(effectiveList);
 		}, origin);
 	}
 
@@ -1344,18 +1359,23 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 					: null;
 			if (!childIds || elementIds.length < 2) return;
 
-			const selectedSet = new Set(elementIds);
+			const selectedSet = new Set(
+				elementIds.filter((id) => this.yObjects.has(id)),
+			);
+			if (selectedSet.size < 2) return;
 			const indicesToRemove = childIds
 				.map((id, index) => (selectedSet.has(id) ? index : -1))
 				.filter((index) => index !== -1);
+			if (indicesToRemove.length < 2) return;
 			const minIndex = indicesToRemove.at(0);
 			if (minIndex == null) return;
 
+			const groupedChildIds = elementIds.filter((id) => selectedSet.has(id));
 			groupId = `group-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 			const group: Group = {
 				type: "group",
 				id: groupId,
-				childIds: elementIds,
+				childIds: groupedChildIds,
 				opacity: 1,
 				blendMode: "normal",
 				transform: createIdentityTransform(),
@@ -1929,8 +1949,10 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				: [];
 		const replacement = [...restoreIds, mesh.id];
 
+		const effectiveTransforms =
+			this.resolveEffectiveTransforms(restoredTransforms);
 		this.ydoc.transact(() => {
-			this.writeTransforms(restoredTransforms);
+			this.writeResolvedElementUpdates(effectiveTransforms);
 			this.yObjects.set(mesh.id, this.objectToYMap(mesh));
 			if (yLayer) {
 				const yElementIds = this.getYElementIds(yLayer);
@@ -1969,12 +1991,14 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		childTransforms: ReadonlyMap<string, ElementTransform>,
 		outline?: Path,
 	): void {
+		const effectiveTransforms =
+			this.resolveEffectiveTransforms(childTransforms);
 		this.ydoc.transact(() => {
 			const yMesh = this.yObjects.get(meshId);
 			if (!yMesh) return;
 			const childIdsRaw = yMesh.get("childIds") as string | undefined;
 			const restoreIds: string[] = childIdsRaw ? JSON.parse(childIdsRaw) : [];
-			this.writeTransforms(childTransforms);
+			this.writeResolvedElementUpdates(effectiveTransforms);
 			if (outline) this.yObjects.set(outline.id, this.objectToYMap(outline));
 			this.restoreAbsorbedAndDeleteContainer(
 				meshId,
@@ -2031,12 +2055,71 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		});
 	}
 
-	/** Store each element's transform as given. */
-	private writeTransforms(
+	private resolveEffectiveElementUpdates(
+		elementId: string,
+		updates: Partial<AnyArtObject>,
+	): Partial<AnyArtObject> | null {
+		let candidate: Partial<AnyArtObject> | null = updates;
+		const intercept = this.callbacks.interceptElementMutation;
+		if (intercept) {
+			try {
+				candidate = intercept(elementId, updates);
+			} catch (error) {
+				console.error("interceptElementMutation threw:", error);
+			}
+		}
+		return candidate && Object.keys(candidate).length > 0 ? candidate : null;
+	}
+
+	private resolveEffectiveElementUpdateList(
+		elementUpdates: ReadonlyArray<{
+			elementId: string;
+			updates: Partial<AnyArtObject>;
+		}>,
+	): Array<{
+		elementId: string;
+		updates: Partial<AnyArtObject>;
+	}> {
+		const effective: Array<{
+			elementId: string;
+			updates: Partial<AnyArtObject>;
+		}> = [];
+		for (const { elementId, updates } of elementUpdates) {
+			const next = this.resolveEffectiveElementUpdates(elementId, updates);
+			if (next) effective.push({ elementId, updates: next });
+		}
+		return effective;
+	}
+
+	private resolveEffectiveTransforms(
 		transforms: ReadonlyMap<string, ElementTransform>,
+	): Array<{
+		elementId: string;
+		updates: Partial<AnyArtObject>;
+	}> {
+		const effective: Array<{
+			elementId: string;
+			updates: Partial<AnyArtObject>;
+		}> = [];
+		for (const [elementId, transform] of transforms) {
+			const next = this.resolveEffectiveElementUpdates(elementId, {
+				transform,
+			});
+			if (next) effective.push({ elementId, updates: next });
+		}
+		return effective;
+	}
+
+	private writeResolvedElementUpdates(
+		effectiveList: ReadonlyArray<{
+			elementId: string;
+			updates: Partial<AnyArtObject>;
+		}>,
 	): void {
-		for (const [id, transform] of transforms) {
-			this.yObjects.get(id)?.set("transform", JSON.stringify(transform));
+		for (const { elementId, updates } of effectiveList) {
+			const yObj = this.yObjects.get(elementId);
+			if (!yObj) continue;
+			writeElementUpdates(yObj, updates);
 		}
 	}
 
@@ -2290,16 +2373,12 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			updates: Partial<AnyArtObject>;
 		}>,
 	): void {
+		const effectiveMoves = this.resolveEffectiveElementUpdateList(elementMoves);
+
 		this.ydoc.transact(() => {
 			writeArtboardUpdates(this.yArtboards, artboardId, artboardUpdates);
-
-			for (const { elementId, updates } of elementMoves) {
-				const yObj = this.yObjects.get(elementId);
-				if (!yObj) continue;
-
-				writeElementUpdates(yObj, updates);
-			}
-		});
+			this.writeResolvedElementUpdates(effectiveMoves);
+		}, undefined);
 	}
 
 	/**

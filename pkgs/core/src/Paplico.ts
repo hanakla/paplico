@@ -20,6 +20,12 @@ import {
 	PREVIEW_ELEMENT_SENTINEL_ID,
 } from "./document/constants";
 import { DefIndex } from "./document/DefIndex";
+import {
+	type DocumentEvaluator,
+	type DocumentEvaluatorHandle,
+	DocumentEvaluatorStack,
+	type EvaluatedChangeNotification,
+} from "./document/DocumentEvaluatorStack";
 import { collectEditablePaths } from "./document/editablePaths";
 import { isUsableAsSubFilter } from "./document/elementGeometry/filterCapabilities";
 import {
@@ -115,7 +121,6 @@ import {
 	cloneAppearance,
 	colorToRawRGBA,
 	type Document,
-	type ElementTransform,
 	type EmbeddedFile,
 	expandArtboardToBleed,
 	type FillAppearance,
@@ -125,7 +130,6 @@ import {
 	getArtboardBounds,
 	getTransform,
 	isAppearancePresetRef,
-	isPath,
 	isScene3D,
 	type Layer,
 	type Path,
@@ -196,19 +200,13 @@ import {
 } from "./utils/geometry/generate/selectionOutlines";
 import { buildArcLengthTable } from "./utils/geometry/measure/arcLength";
 import { brandWorldBBox } from "./utils/geometry/primitives/box";
-import { transformBetween } from "./utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
 	clientToWorld,
 	composeTransforms,
 	screenToWorld,
-	transformBounds,
 } from "./utils/geometry/space/coordinates";
 import { resolveSelectionFrame } from "./utils/geometry/space/selectionFrame";
-import {
-	getWorldSegments,
-	transformWorldSegments,
-} from "./utils/geometry/space/worldSegments";
 import { assertNonNull, deepClone } from "./utils/lang";
 import { transformPressure } from "./utils/pressureCurve";
 
@@ -384,6 +382,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	private valtioUnsubscribes: Array<() => void> = [];
 	private readonly renderChangeSubscriber: DocumentChangeSubscriber;
+	private readonly evaluatorStack: DocumentEvaluatorStack;
 	private readonly defIndex = new DefIndex();
 	private readonly textDepIndex = new TextDependencyIndex();
 	private readonly textInteraction = new TextInteraction({
@@ -453,6 +452,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	/** Element highlighted from outside the canvas (layer panel row hover). */
 	private hoveredElementId: string | null = null;
+	/** Text element ID currently holding an active `textPreviewUpdate` override. */
+	private activeTextPreviewId: string | null = null;
 
 	private filterShortcutEvents:
 		| ((event: KeyboardEvent) => false | undefined)
@@ -484,6 +485,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.currentToolType = this.toolSettings.currentTool;
 		this.rendererStore = createRendererState();
 		this.uiState = this.rendererStore;
+		this.evaluatorStack = new DocumentEvaluatorStack(
+			structuredClone(snapshot(this.rendererStore.document)) as Document,
+			{
+				onEvaluatedChange: (event) => this.handleEvaluatedChange(event),
+			},
+		);
 		this.renderChangeSubscriber = new DocumentChangeSubscriber(
 			this.rendererStore,
 			(reason, _source, changes) => this.markDirty(reason, changes),
@@ -1034,6 +1041,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			// there. Pattern edit works on throwaway copies and does need its own.
 			getSessionHistory: () =>
 				this.patternEdit?.isActive() ? this.patternEdit : null,
+			addDocumentEvaluator: (evaluator) => this.addDocumentEvaluator(evaluator),
+			getAuthoringDocument: () => this.evaluatorStack.getAuthoringDocument(),
+			getPreToolPreviewDocument: () =>
+				this.evaluatorStack.getPreToolPreviewDocument(),
 		});
 		(this as { patternEdit: PaplicoPatternEdit }).patternEdit =
 			new PaplicoPatternEdit({
@@ -1269,7 +1280,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			render,
 			() =>
 				this.rendererStore.transientElements.size > 0 ||
-				this.rendererStore.elementOverrides.size > 0,
+				this.evaluatorStack.getVolatileIds().size > 0,
 			// Keep what the last frame drew, so returning to the same view after
 			// a pause does not re-allocate its working set.
 			() => this.renderer.trimIdle(1),
@@ -1288,14 +1299,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	private setElementOverride(elementId: string, element: AnyArtObject): void {
-		this.rendererStore.elementOverrides.set(elementId, element);
-		this.markDirty("preview");
+		this.evaluatorStack.setToolPreview(elementId, element);
 	}
 
 	private clearElementOverride(elementId: string): void {
-		if (this.rendererStore.elementOverrides.delete(elementId)) {
-			this.markDirty("preview");
-		}
+		this.evaluatorStack.clearToolPreview(elementId);
 	}
 
 	private addTransientElement(layerId: string, element: AnyArtObject): void {
@@ -1317,11 +1325,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	private clearAllOverrides(): void {
-		const hadOverrides = this.rendererStore.elementOverrides.size > 0;
 		const hadTransients = this.rendererStore.transientElements.size > 0;
-		this.rendererStore.elementOverrides.clear();
-		if (hadTransients) this.rendererStore.transientElements = ref(new Map());
-		if (hadOverrides || hadTransients) {
+		this.evaluatorStack.clearAllToolPreviews();
+		if (hadTransients) {
+			this.rendererStore.transientElements = ref(new Map());
 			this.markDirty("preview");
 		}
 	}
@@ -1613,10 +1620,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		let guides: PerspectiveGuideData | null = null;
 
 		if (id) {
-			// A live camera-drag preview (element override) wins over the store.
-			const element =
-				this.rendererStore.elementOverrides.get(id) ??
-				this.rendererStore.document.objects[id];
+			const element = this.rendererStore.document.objects[id];
 			if (element && isScene3D(element)) {
 				const ancestor = this.spatialIndex.getAncestorTransform(id);
 				guides = computePerspectiveGuides({
@@ -2163,6 +2167,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			: INACTIVE_TARGET_UI_OVERLAY_STATE;
 		this.renderer.setCanvasTarget(target);
 
+		const volatileIds = this.evaluatorStack.getVolatileIds();
+
 		return this.renderer.render(
 			{
 				viewport: target.getViewport(),
@@ -2179,10 +2185,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				scene3dEditorCamera: isActiveTarget
 					? this.scene3dController.getEditorCamera()
 					: null,
-				elementOverrides:
-					this.rendererStore.elementOverrides.size > 0
-						? this.rendererStore.elementOverrides
-						: undefined,
+				volatileElementIds: volatileIds.size > 0 ? volatileIds : undefined,
 				transientElements:
 					this.rendererStore.transientElements.size > 0
 						? this.rendererStore.transientElements
@@ -2216,18 +2219,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			return;
 		}
 
-		// Previews live only in the element overrides, while the frame and
-		// outlines below are measured on the committed document. A geometry
-		// preview (the free-transform tool's warp) is read through
-		// previewGeometryOf; a transform preview (the skew tool before Enter) is
-		// carried onto its previewed placement by previewDeltas.
-		const previewDeltas = new Map(
-			selectedIds.flatMap((id) => {
-				const delta = this.previewTransformDelta(id);
-				return delta ? [[id, delta] as const] : [];
-			}),
-		);
-
 		// A selected container carries its selected descendants, so the frame
 		// is the one the container alone would get.
 		const frame = resolveSelectionFrame(
@@ -2235,18 +2226,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				selectedIds,
 				this.rendererStore.document.objects,
 			),
-			(id) => {
-				const frame = this.spatialIndex.getElementFrame(id);
-				const delta = previewDeltas.get(id);
-				return frame && delta
-					? { ...frame, matrix: composeTransforms(delta, frame.matrix) }
-					: frame;
-			},
-			(id) => {
-				const bounds = this.spatialIndex.getWorldGeometryBounds(id);
-				const delta = previewDeltas.get(id);
-				return bounds && delta ? transformBounds(bounds, delta) : bounds;
-			},
+			(id) => this.spatialIndex.getElementFrame(id),
+			(id) => this.spatialIndex.getWorldGeometryBounds(id),
 		);
 		if (!frame) {
 			setSelectionOverlay(this.rendererStore.uiOverlayState, null);
@@ -2257,27 +2238,13 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const pathSegments: SelectionUIData["pathSegments"] = [];
 		const keyObjectSegments: SelectionUIData["keyObjectSegments"] = [];
 		for (const id of selectedIds) {
-			const element = this.previewGeometryOf(id);
+			const element = this.rendererStore.document.objects[id];
 			if (!element) continue;
-			const delta = previewDeltas.get(id);
 			const outlines = collectSelectionOutlines(
 				element,
-				(oid) => this.previewGeometryOf(oid),
+				(oid) => this.rendererStore.document.objects[oid],
 				(oid) => this.spatialIndex.getAncestorTransform(oid),
-				(oid) => {
-					if (!this.rendererStore.elementOverrides.has(oid)) {
-						return this.spatialIndex.getElementWorldSegments(oid);
-					}
-					const path = this.previewGeometryOf(oid);
-					return path && isPath(path) && path.segments.length > 0
-						? getWorldSegments(
-								path,
-								this.spatialIndex.getAncestorTransform(oid) ?? undefined,
-							)
-						: null;
-				},
-			).map((outline) =>
-				delta ? transformWorldSegments(outline, delta) : outline,
+				(oid) => this.spatialIndex.getElementWorldSegments(oid),
 			);
 			if (id === keyObjectId) keyObjectSegments.push(...outlines);
 			else pathSegments.push(...outlines);
@@ -2295,40 +2262,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					selectedIds.map((id) => this.rendererStore.document.objects[id]),
 				),
 			}),
-		);
-	}
-
-	/**
-	 * An element with its previewed shape and its committed transform, so a
-	 * geometry preview shows through while transform previews stay with
-	 * previewTransformDelta.
-	 */
-	private previewGeometryOf(elementId: string): AnyArtObject | undefined {
-		const committed = this.rendererStore.document.objects[elementId];
-		const preview = this.rendererStore.elementOverrides.get(elementId);
-		if (!committed || !preview) return committed;
-		return { ...preview, transform: committed.transform } as AnyArtObject;
-	}
-
-	/**
-	 * The world-space transform from where the document places an element to
-	 * where its override previews it, or null when the override keeps the
-	 * committed transform.
-	 */
-	private previewTransformDelta(elementId: string): ElementTransform | null {
-		const preview = this.rendererStore.elementOverrides.get(elementId);
-		const committed = this.rendererStore.document.objects[elementId];
-		if (!preview || !committed || preview.transform === committed.transform) {
-			return null;
-		}
-		const committedMatrix = this.spatialIndex.getElementWorldMatrix(elementId);
-		if (!committedMatrix) return null;
-		const ancestor = this.spatialIndex.getAncestorTransform(elementId);
-		return transformBetween(
-			committedMatrix,
-			ancestor
-				? composeTransforms(ancestor, preview.transform)
-				: preview.transform,
 		);
 	}
 
@@ -2369,73 +2302,43 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.yjsProvider = new YjsProvider({
 			callbacks: {
 				onDocumentUpdate: (document) => {
-					document.objects = ref(document.objects);
-					this.defIndex.rebuild(document);
-					this.textDepIndex.rebuild(document);
-					this.guideOverlay.trackDocument(document);
-					this.rendererStore.document = document;
+					const evaluated = cloneDocumentForRendererStore(
+						this.evaluatorStack.setAuthoringDocument(document as Document),
+					);
+					this.defIndex.rebuild(evaluated);
+					this.textDepIndex.rebuild(evaluated);
+					this.guideOverlay.trackDocument(evaluated);
+					this.rendererStore.document = evaluated;
 					this.patternEdit.refreshSessionVisuals();
 					this.renderChangeSubscriber.syncFullDocument();
 					this.renderer.setColorSpace(
-						document.colorProfile?.workingSpace ?? "display-p3",
+						evaluated.colorProfile?.workingSpace ?? "display-p3",
 					);
 					void this.renderer
-						.setHdrEnabled(!!document.hdr?.enabled)
+						.setHdrEnabled(!!evaluated.hdr?.enabled)
 						.catch((e) => console.error("Failed to switch HDR mode:", e));
-					this.syncSoftProofToDocument(document);
+					this.syncSoftProofToDocument(evaluated);
 					this.requestScene3DServiceIfDocumentNeedsIt();
 					if (this.perspectiveGuideSourceId) this.refreshPerspectiveGuides();
 					this.refreshGuideOverlay();
 				},
 				onArtboardsUpdate: (artboards) => {
-					this.rendererStore.document.artboards = artboards;
-					this.renderChangeSubscriber.syncArtboardsOnly();
+					this.applyEvaluatedNotification(
+						this.evaluatorStack.setAuthoringArtboards(artboards),
+						{ fromYjsSync: true },
+					);
 				},
 				onLayersUpdate: ({ layerNodes, layerTree }) => {
-					const previousLayers = this.rendererStore.document.layerNodes;
-					this.rendererStore.document.layerNodes = layerNodes;
-					this.rendererStore.document.layerTree = layerTree;
-					this.renderChangeSubscriber.syncLayersOnly(previousLayers);
-					this.refreshGuideOverlay();
+					this.applyEvaluatedNotification(
+						this.evaluatorStack.setAuthoringLayers(layerNodes, layerTree),
+						{ fromYjsSync: true },
+					);
 				},
 				onObjectsChange: (delta) => {
-					const objects = this.rendererStore.document.objects;
-					const layers = this.rendererStore.document.layerNodes;
-
-					// Snapshot deleted objects before mutation (for hasGroupMutation)
-					const deletedSnapshot: Record<string, AnyArtObject> = {};
-					for (const id of delta.deleted) {
-						if (objects[id]) deletedSnapshot[id] = objects[id];
-					}
-
-					// In-place mutation of the ref'd object — Valtio does not
-					// observe these writes, so subscribers don't fire until the
-					// SpatialIndex / change subscriber notifies them below.
-					for (const [id, obj] of delta.added) objects[id] = obj;
-					for (const [id, obj] of delta.updated) objects[id] = obj;
-					for (const id of delta.deleted) delete objects[id];
-
-					// Undo reaches the document while a mask session is open, so it
-					// can take away the very mask being edited.
 					this.maskEdit?.leaveIfMaskGone();
-
-					// Update the SpatialIndex cache incrementally
-					this.spatialIndex.applyObjectsDelta(delta);
-					this.defIndex.notifyDelta(delta);
-					this.guideOverlay.trackObjectsDelta(delta);
-					for (const staleTextId of this.textDepIndex.notifyDelta(delta)) {
-						this.renderer.invalidateTextCache(staleTextId);
-					}
-					if (this.currentToolType === "text") {
-						this.scheduleTextOverflowBadgeRefresh();
-						this.scheduleFontMissingOutlineRefresh();
-					}
-
-					// Phase 3: SpatialIndex + rendering updates (bypasses proxy traps)
-					this.renderChangeSubscriber.syncObjectsDelta(
-						delta,
-						layers,
-						deletedSnapshot,
+					this.applyEvaluatedNotification(
+						this.evaluatorStack.applyAuthoringObjectsDelta(delta),
+						{ fromYjsSync: true },
 					);
 
 					// The SpatialIndex now holds post-update bounds, so the timelapse
@@ -2444,38 +2347,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						upserted: new Set([...delta.added.keys(), ...delta.updated.keys()]),
 						deleted: new Set(delta.deleted),
 					};
-
-					// Phase 4: Valtio notification for React UI panels
-					const replacedObjects = this.rendererStore.document.objects;
-					this.rendererStore.document.objects = ref({ ...replacedObjects });
-					this.spatialIndex.adoptObjectsRecord(
-						replacedObjects,
-						this.rendererStore.document.objects,
-					);
-					this.patternEdit.refreshSessionVisuals();
-
-					if (!this.scene3dLoadRequested) {
-						for (const [, obj] of delta.added) {
-							if (obj.type === "scene3d") {
-								this.requestScene3DService();
-								break;
-							}
-						}
-					}
-
-					// Guide source camera edits arrive as per-object deltas; moving
-					// an ancestor group shifts the composed transform, so the
-					// (short) parent chain is checked too.
-					const guideSourceId = this.perspectiveGuideSourceId;
-					if (
-						guideSourceId &&
-						guideSourceAffectedByDelta(guideSourceId, delta, (id) =>
-							this.spatialIndex.getParentGroupId(id),
-						)
-					) {
-						this.refreshPerspectiveGuides();
-					}
-					this.refreshGuideOverlay();
 				},
 				getCurrentLayerId: () => this.rendererStore.currentLayerId,
 				setCurrentLayerId: (layerId) => {
@@ -2515,10 +2386,158 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					}
 					this.selection.selectChangedByHistory(objectIds);
 				},
+				interceptElementMutation: (elementId, updates) =>
+					this.evaluatorStack.interceptMutation(elementId, updates),
 			},
 		});
 
 		console.log("✅ YjsProvider initialized");
+	}
+
+	private handleEvaluatedChange(event: EvaluatedChangeNotification): void {
+		this.applyEvaluatedNotification(event, { fromYjsSync: false });
+	}
+
+	private applyEvaluatedNotification(
+		event: EvaluatedChangeNotification,
+		{ fromYjsSync }: { fromYjsSync: boolean },
+	): void {
+		const { evaluatedDoc } = event;
+		if (!this.spatialIndex) {
+			this.rendererStore.document = cloneDocumentForRendererStore(evaluatedDoc);
+			return;
+		}
+
+		if (fromYjsSync) {
+			this.renderChangeSubscriber.noteEvaluatedSyncTransformOnly(
+				event.hasObjectChanges &&
+					event.transformOnly &&
+					!event.artboardsChanged &&
+					event.previousLayerNodes === null &&
+					!event.layerTreeChanged,
+			);
+		}
+
+		if (event.artboardsChanged) {
+			this.rendererStore.document.artboards = structuredClone(
+				evaluatedDoc.artboards,
+			);
+			this.renderChangeSubscriber.syncArtboardsOnly();
+		}
+		if (event.layerTreeChanged) {
+			this.rendererStore.document.layerTree = structuredClone(
+				evaluatedDoc.layerTree,
+			);
+		}
+		if (event.previousLayerNodes !== null) {
+			const previousStoreLayers = this.rendererStore.document.layerNodes;
+			this.rendererStore.document.layerNodes = structuredClone(
+				evaluatedDoc.layerNodes,
+			);
+			this.renderChangeSubscriber.syncLayersOnly(previousStoreLayers);
+			this.refreshGuideOverlay();
+		} else if (event.layerTreeChanged) {
+			this.renderChangeSubscriber.syncLayersOnly(
+				this.rendererStore.document.layerNodes,
+			);
+			this.refreshGuideOverlay();
+		}
+		if (event.hasObjectChanges) {
+			this.applyEvaluatedObjectsDelta(event.delta, {
+				transformOnly: event.transformOnly,
+				refreshActiveTool: !event.isToolPreviewOnly,
+			});
+		} else if (
+			event.volatileChanged &&
+			!event.artboardsChanged &&
+			event.previousLayerNodes === null &&
+			!event.layerTreeChanged
+		) {
+			this.markDirty("render");
+		}
+	}
+
+	private applyEvaluatedObjectsDelta(
+		delta: {
+			added: Map<string, AnyArtObject>;
+			updated: Map<string, AnyArtObject>;
+			deleted: Set<string>;
+		},
+		options: {
+			transformOnly: boolean;
+			refreshActiveTool: boolean;
+		},
+	): void {
+		if (
+			delta.added.size === 0 &&
+			delta.updated.size === 0 &&
+			delta.deleted.size === 0
+		) {
+			return;
+		}
+
+		const objects = this.rendererStore.document.objects;
+		const layers = this.rendererStore.document.layerNodes;
+
+		const deletedSnapshot: Record<string, AnyArtObject> = {};
+		for (const id of delta.deleted) {
+			if (objects[id]) deletedSnapshot[id] = objects[id];
+		}
+
+		for (const [id, obj] of delta.added) objects[id] = obj;
+		for (const [id, obj] of delta.updated) objects[id] = obj;
+		for (const id of delta.deleted) delete objects[id];
+
+		this.spatialIndex.applyObjectsDelta(delta);
+		this.defIndex.notifyDelta(delta);
+		this.guideOverlay.trackObjectsDelta(delta);
+		for (const staleTextId of this.textDepIndex.notifyDelta(delta)) {
+			this.renderer.invalidateTextCache(staleTextId);
+		}
+		if (options.refreshActiveTool && this.currentToolType === "text") {
+			this.scheduleTextOverflowBadgeRefresh();
+			this.scheduleFontMissingOutlineRefresh();
+		}
+
+		const runSync = () =>
+			this.renderChangeSubscriber.syncObjectsDelta(
+				delta,
+				layers,
+				deletedSnapshot,
+				{ refreshTools: options.refreshActiveTool },
+			);
+		this.renderChangeSubscriber.withTransformOnlyChange(
+			runSync,
+			options.transformOnly,
+		);
+
+		const replacedObjects = this.rendererStore.document.objects;
+		this.rendererStore.document.objects = ref({ ...replacedObjects });
+		this.spatialIndex.adoptObjectsRecord(
+			replacedObjects,
+			this.rendererStore.document.objects,
+		);
+		this.patternEdit?.refreshSessionVisuals();
+
+		if (!this.scene3dLoadRequested) {
+			for (const [, obj] of delta.added) {
+				if (obj.type === "scene3d") {
+					this.requestScene3DService();
+					break;
+				}
+			}
+		}
+
+		const guideSourceId = this.perspectiveGuideSourceId;
+		if (
+			guideSourceId &&
+			guideSourceAffectedByDelta(guideSourceId, delta, (id) =>
+				this.spatialIndex.getParentGroupId(id),
+			)
+		) {
+			this.refreshPerspectiveGuides();
+		}
+		this.refreshGuideOverlay();
 	}
 
 	/**
@@ -2528,12 +2547,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 */
 	private wireTextDocumentResolver(): void {
 		this.renderer.setTextDocumentResolver({
-			// Override-aware: chain member layouts must see a drag-previewed
-			// head (touch-type/edit previews), not only the committed document
-			getElementById: (id) =>
-				this.rendererStore.elementOverrides.get(id) ??
-				this.rendererStore.document.objects[id] ??
-				null,
+			getElementById: (id) => this.rendererStore.document.objects[id] ?? null,
 			getWorldSegments: (id) =>
 				this.spatialIndex.getElementWorldPath(id)?.segments ?? null,
 			getGeometryRevision: (id) => this.textDepIndex.getGeometryRevision(id),
@@ -2590,7 +2604,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			if (obj.flow?.nextTextElementId) continue;
 			// Skip the element being edited (override active): its layout is in
 			// flux and recomputing it here races the editor's own extraction
-			if (this.rendererStore.elementOverrides.has(obj.id)) continue;
+			if (this.evaluatorStack.hasToolPreview(obj.id)) continue;
 			try {
 				const state = await textRenderer.getOverflowState(obj);
 				if (!state.hasOverflow) continue;
@@ -2732,14 +2746,22 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	// lint-unused-ignore: called by hosts outside this repository
 	/**
-	 * The document as a plain object, for hosts that read it outside Valtio
-	 * (e.g. to post it to a worker). It does not follow later edits: call
-	 * again to read them. `uiState.document` is the live proxy.
+	 * The authoring document (Y.Doc source of truth, before any stacked
+	 * `DocumentEvaluator`s) as a plain cloned object. `uiState.document` holds
+	 * the live evaluated view.
 	 */
 	public getDocumentSnapshot(): Document {
-		// structuredClone cannot read through a Valtio proxy, so it copies the
-		// snapshot instead.
-		return structuredClone(snapshot(this.rendererStore.document)) as Document;
+		return structuredClone(this.evaluatorStack.getAuthoringDocument());
+	}
+
+	/**
+	 * Stack a `DocumentEvaluator` onto the evaluation pipeline (`Authoring -> Evaluated`)
+	 * and optionally intercept element mutations in reverse stack order.
+	 */
+	public addDocumentEvaluator(
+		evaluator: DocumentEvaluator,
+	): DocumentEvaluatorHandle {
+		return this.evaluatorStack.addEvaluator(evaluator);
 	}
 
 	// ===== Collaboration (Dynamic) =====
@@ -2752,6 +2774,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		factory: (ydoc: Y.Doc) => T,
 		{ document }: { document: CollaborationDocumentMode },
 	): T {
+		this.clearAllOverrides();
 		this.collaboration?.destroy();
 		this.collaboration = null;
 		this.collaborationAbort?.abort();
@@ -2819,7 +2842,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const recording = timelapse
 			? this.timelapseRecorder.getPackedTimelapseData()
 			: null;
-		const document = snapshot(this.rendererStore).document;
+		const document = this.evaluatorStack.getAuthoringDocument();
 		const doc = {
 			...document,
 			viewport: primaryTarget?.getViewport() ?? document.viewport,
@@ -2851,7 +2874,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	): Promise<Blob> {
 		const [papf, pages, { wrapPapfInPdf }] = await Promise.all([
 			this.exportDocument(options),
-			renderPdfPreviewPages(this.createExportContext()),
+			renderPdfPreviewPages(
+				this.createExportContext(this.evaluatorStack.getAuthoringDocument()),
+			),
 			import("./io/papf/pdfContainer"),
 		]);
 		return wrapPapfInPdf(new Uint8Array(await papf.arrayBuffer()), pages);
@@ -3082,15 +3107,31 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			textPreviewUpdate: (text) => {
 				if (text) {
+					if (
+						this.activeTextPreviewId &&
+						this.activeTextPreviewId !== text.id
+					) {
+						const prevId = this.activeTextPreviewId;
+						this.clearElementOverride(prevId);
+						this.renderer.invalidateTextCache(prevId);
+					}
+					this.activeTextPreviewId = text.id;
 					this.setElementOverride(text.id, text);
 					this.renderer.invalidateTextCache(text.id);
+				} else if (this.activeTextPreviewId) {
+					const prevId = this.activeTextPreviewId;
+					this.activeTextPreviewId = null;
+					this.clearElementOverride(prevId);
+					this.renderer.invalidateTextCache(prevId);
 				}
 			},
 
 			eraseElement: (id) => this.commands.deleteElements([id]),
 			updateElement: (elementId, updates) => {
 				const layerId = this.rendererStore.currentLayerId ?? "";
-				this.commands.updateElement(layerId, elementId, updates);
+				this.evaluatorStack.commitWithDroppedToolPreviews([elementId], () => {
+					this.commands.updateElement(layerId, elementId, updates);
+				});
 			},
 			addPaths: (paths) => {
 				for (const path of paths) {
@@ -3100,7 +3141,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			transact: (fn) => this.commands.transact(fn),
 			getCurrentLayer: () => this.getCurrentLayer(),
 			getLayerList: () => this.rendererStore.document,
-			getObjects: () => this.rendererStore.document.objects,
+			getObjects: () => this.evaluatorStack.getPreToolPreviewDocument().objects,
 
 			elementSelect: (id, bounds) => {
 				this.selection.selectElement(id, bounds);
@@ -3114,12 +3155,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				const currentLayerId = this.rendererStore.currentLayerId;
 				if (!currentLayerId) return;
 
-				this.renderChangeSubscriber.withTransformOnlyChange(() => {
-					this.commands.moveElements(
-						ids.map((id) => ({ layerId: currentLayerId, elementId: id })),
-						dx,
-						dy,
-					);
+				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+					this.renderChangeSubscriber.withTransformOnlyChange(() => {
+						this.commands.moveElements(
+							ids.map((id) => ({ layerId: currentLayerId, elementId: id })),
+							dx,
+							dy,
+						);
+					});
 				});
 
 				// Reshape the spine to follow any moved blend keys.
@@ -3133,13 +3176,19 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				}
 			},
 			elementsResize: (ids, frame, newBounds, flip) => {
-				this.commands.resizeElements(ids, frame, newBounds, flip);
+				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+					this.commands.resizeElements(ids, frame, newBounds, flip);
+				});
 			},
 			elementsReflect: (ids, origin, angle) => {
-				this.commands.reflectElements(ids, origin, angle);
+				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+					this.commands.reflectElements(ids, origin, angle);
+				});
 			},
 			elementsRotate: (ids, angleDeg, cx, cy) => {
-				this.commands.rotateElements(ids, angleDeg, cx, cy);
+				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+					this.commands.rotateElements(ids, angleDeg, cx, cy);
+				});
 			},
 			uiUpdateSelectionUI: (ui) => {
 				if (this.tool instanceof ArtboardTool) {
@@ -3229,7 +3278,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					targetId: this.getActiveTarget()?.id ?? null,
 				}),
 			isReadonly: () => this.isReadonly,
-			getElement: (id) => this.rendererStore.document.objects[id] ?? null,
+			getElement: (id) =>
+				this.evaluatorStack.getPreToolPreviewDocument().objects[id] ?? null,
 			resolveElementAppearance: (element) =>
 				this.spatialIndex.resolveAppearance(element),
 			getBounds: (id) => this.spatialIndex.getWorldBounds(id),
@@ -3275,14 +3325,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (!camera) {
 					this.clearElementOverride(elementId);
 				} else {
-					const element = this.rendererStore.document.objects[elementId];
+					const element =
+						this.evaluatorStack.getPreToolPreviewDocument().objects[elementId];
 					if (element && isScene3D(element)) {
 						this.setElementOverride(elementId, { ...element, camera });
 					}
-				}
-				// Perspective guides follow the live camera preview.
-				if (this.perspectiveGuideSourceId === elementId) {
-					this.refreshPerspectiveGuides();
 				}
 			},
 			scene3dPreviewNodes: (sceneId, nodes) => {
@@ -3311,26 +3358,31 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 			pathSelect: (id) => this.selection.selectElement(id),
 			pathUpdate: (pathId, segments) => {
-				this.clearElementOverride(pathId);
-				this.commands.updateElement("", pathId, { segments });
+				this.evaluatorStack.commitWithDroppedToolPreviews([pathId], () => {
+					this.commands.updateElement("", pathId, { segments });
+				});
 				// Blend spine ↔ keys sync: editing the spine redistributes the keys;
 				// editing/moving a key reshapes the spine through the keys.
 				this.commands.reflowBlendsForSpine(pathId);
 				this.commands.rebuildBlendSpineIfKey(pathId);
 			},
 			batchPathUpdate: (paths) => {
-				const updates = paths.map(([pathId, segments]) => {
-					this.clearElementOverride(pathId);
-					return { elementId: pathId, updates: { segments } };
+				const pathIds = paths.map(([pathId]) => pathId);
+				const updates = paths.map(([pathId, segments]) => ({
+					elementId: pathId,
+					updates: { segments },
+				}));
+				this.evaluatorStack.commitWithDroppedToolPreviews(pathIds, () => {
+					this.yjsProvider.batchUpdateElements(updates);
 				});
-				this.yjsProvider.batchUpdateElements(updates);
-				for (const [pathId] of paths) {
+				for (const pathId of pathIds) {
 					this.commands.reflowBlendsForSpine(pathId);
 					this.commands.rebuildBlendSpineIfKey(pathId);
 				}
 			},
 			previewSegments: (pathId, segments) => {
-				const obj = this.rendererStore.document.objects[pathId];
+				const obj =
+					this.evaluatorStack.getPreToolPreviewDocument().objects[pathId];
 				if (obj?.type !== "path") return;
 				this.setElementOverride(pathId, {
 					...obj,
@@ -3536,8 +3588,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			textCharTouchCommit: (text, { newUndoStep }) => {
 				const layerId = this.rendererStore.currentLayerId;
 				if (!layerId) return undefined;
+				if (this.activeTextPreviewId === text.id) {
+					this.activeTextPreviewId = null;
+				}
 				if (newUndoStep) this.commands.stopUndoCapture();
-				this.commands.updateElement(layerId, text.id, text);
+				this.evaluatorStack.commitWithDroppedToolPreviews([text.id], () => {
+					this.renderer.invalidateTextCache(text.id);
+					this.commands.updateElement(
+						layerId,
+						text.id,
+						pickTextEditUpdates(text),
+					);
+				});
 				const stored = this.rendererStore.document.objects[text.id];
 				// Glyphs moved, so refresh precise bounds/selection like textComplete
 				void (async () => {
@@ -3563,12 +3625,23 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.toolSettings.textCharTouchMode = enabled;
 			},
 			textComplete: async (text) => {
-				this.clearElementOverride(text.id);
+				if (this.activeTextPreviewId === text.id) {
+					this.activeTextPreviewId = null;
+				}
 				const currentLayerId = this.rendererStore.currentLayerId;
-				if (!currentLayerId) return;
+				if (!currentLayerId) {
+					this.clearElementOverride(text.id);
+					return;
+				}
 
-				this.renderer.invalidateTextCache(text.id);
-				this.commands.updateElement(currentLayerId, text.id, text);
+				this.evaluatorStack.commitWithDroppedToolPreviews([text.id], () => {
+					this.renderer.invalidateTextCache(text.id);
+					this.commands.updateElement(
+						currentLayerId,
+						text.id,
+						pickTextEditUpdates(text),
+					);
+				});
 				const textRenderer = this.renderer?.getTextRenderer();
 				if (!textRenderer) return;
 
@@ -3595,11 +3668,26 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			persistTextEdit: (textElement) => {
 				const layerId = this.rendererStore.currentLayerId;
 				if (!layerId) return undefined;
-				this.commands.updateElement(layerId, textElement.id, textElement);
+				if (this.activeTextPreviewId === textElement.id) {
+					this.activeTextPreviewId = null;
+				}
+				this.evaluatorStack.commitWithDroppedToolPreviews(
+					[textElement.id],
+					() => {
+						this.commands.updateElement(
+							layerId,
+							textElement.id,
+							pickTextEditUpdates(textElement),
+						);
+					},
+				);
 				const stored = this.rendererStore.document.objects[textElement.id];
 				return stored ? deepClone(stored as TextElement) : undefined;
 			},
 			textDelete: (id) => {
+				if (this.activeTextPreviewId === id) {
+					this.activeTextPreviewId = null;
+				}
 				this.clearElementOverride(id);
 				this.commands.deleteElements([id]);
 			},
@@ -3704,7 +3792,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				return this.spatialIndex.getWorldBounds(id);
 			},
 			updateFill: (fill) => {
-				this.commands.updateGradientTargetFill(fill);
+				const selectedIds = this.rendererStore.selectedElementIds;
+				this.evaluatorStack.commitWithDroppedToolPreviews(selectedIds, () => {
+					this.commands.updateGradientTargetFill(fill);
+				});
 			},
 			getGradientTargetFillUid: () => this.toolSettings.gradientTargetFillUid,
 			setGradientTargetFillUid: (uid) => {
@@ -3744,40 +3835,38 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				);
 			},
 			previewDeformation: (updates) => {
+				const baseObjects =
+					this.evaluatorStack.getPreToolPreviewDocument().objects;
+				const entries: Array<readonly [string, AnyArtObject]> = [];
 				for (const { elementId, updates: elUpdates } of updates) {
-					const obj = this.rendererStore.document.objects[elementId];
+					const obj = baseObjects[elementId];
 					if (obj) {
-						this.setElementOverride(elementId, {
-							...obj,
-							...elUpdates,
-						} as AnyArtObject);
-						this.spatialIndex.invalidateBounds(elementId);
+						entries.push([elementId, { ...obj, ...elUpdates } as AnyArtObject]);
 					}
+				}
+				if (entries.length > 0) {
+					this.evaluatorStack.setToolPreviews(entries);
 				}
 			},
 			clearDeformationPreview: (elementIds) => {
-				for (const elementId of elementIds) {
-					this.clearElementOverride(elementId);
-				}
+				this.evaluatorStack.clearToolPreviews(elementIds);
 			},
 			applyDeformation: (updates) => {
-				for (const { elementId, layerId, updates: elUpdates } of updates) {
-					this.clearElementOverride(elementId);
-					// The tool judged the lock on its targets when the gesture began;
-					// these are the elements that gesture reaches through them.
-					this.commands.writeElement(layerId, elementId, elUpdates);
-				}
+				this.evaluatorStack.commitWithDroppedToolPreviews(
+					updates.map(({ elementId }) => elementId),
+					() => {
+						for (const { elementId, layerId, updates: elUpdates } of updates) {
+							// The tool judged the lock on its targets when the gesture began;
+							// these are the elements that gesture reaches through them.
+							this.commands.writeElement(layerId, elementId, elUpdates);
+						}
+					},
+				);
 			},
 			restoreOriginal: (updates) => {
-				for (const { elementId, updates: elUpdates } of updates) {
-					const obj = this.rendererStore.document.objects[elementId];
-					if (!obj) continue;
-					for (const [key, value] of Object.entries(elUpdates)) {
-						(obj as unknown as Record<string, unknown>)[key] = value;
-					}
-					this.spatialIndex.invalidateBounds(elementId);
-				}
-				this.markDirty("document");
+				this.evaluatorStack.clearToolPreviews(
+					updates.map(({ elementId }) => elementId),
+				);
 			},
 			perspectiveWarpCompute: (ids, corners, sourceCorners) => {
 				const layerId = this.rendererStore.currentLayerId;
@@ -4030,6 +4119,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.tool?.onCancel?.();
 			}
 			this.tool?.dispose?.();
+			this.activeTextPreviewId = null;
+			this.clearAllOverrides();
 
 			this.rendererStore.toolSession = null;
 			const prevOverlays = this.rendererStore.uiOverlayState.overlays;
@@ -4543,9 +4634,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			data,
 			{
 				...callbacks,
-				// The recording ends at the live document, so the intro frame
+				// The recording ends at the authoring document, so the intro frame
 				// needs no replay pass to reach the finished artwork.
-				getCompletedDocument: () => this.rendererStore.document,
+				getCompletedDocument: () => this.evaluatorStack.getAuthoringDocument(),
 				onIndexBuilt: (index) =>
 					this.timelapseRecorder.adoptRebuiltIndex(index),
 			},
@@ -4648,9 +4739,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return new TimelapseExporter(surface, player);
 	}
 
-	private createExportContext(): ExportContext {
+	private createExportContext(
+		document: Document = this.evaluatorStack.getAuthoringDocument(),
+	): ExportContext {
 		return {
-			document: this.rendererStore.document,
+			document,
 			renderer: this.renderer,
 			getBuiltinProfileBytes: this.getBuiltinProfileBytes,
 		};
@@ -4862,5 +4955,39 @@ async function readDocumentFile(
 			typeof appData === "object" && appData !== null && !Array.isArray(appData)
 				? appData
 				: null,
+	};
+}
+
+/**
+ * Clones metadata slices of `doc` before assigning into Valtio's
+ * `rendererStore.document`. Valtio mutates nested plain objects and arrays in
+ * place when wrapping them in proxies, so sharing references with
+ * `DocumentEvaluatorStack` would leak Valtio proxies into `authoringDoc`.
+ * `objects` stays wrapped in `ref(...)` and `files[].bin` are `Uint8Array`s,
+ * so neither element payloads nor binary blobs are copied.
+ */
+function cloneDocumentForRendererStore(doc: Document): Document {
+	const { objects, files, ...rest } = doc;
+	return {
+		...structuredClone(rest),
+		objects: ref({ ...objects }),
+		files: files.map((file) => ({ ...file })),
+	};
+}
+
+/**
+ * Extracts only the fields `TextTool` edits so committing text never writes
+ * evaluated `filters` / `opacity` / `blendMode` back to `Y.Doc`.
+ */
+function pickTextEditUpdates(text: TextElement): Partial<TextElement> {
+	return {
+		x: text.x,
+		y: text.y,
+		content: text.content,
+		defaultStyle: text.defaultStyle,
+		layout: text.layout,
+		axisBinding: text.axisBinding,
+		flow: text.flow,
+		transform: text.transform,
 	};
 }

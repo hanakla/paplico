@@ -31,7 +31,6 @@ beforeAll(async () => {
 function createStore(): DocumentChangeSubscriberStore {
 	return proxy<DocumentChangeSubscriberStore>({
 		document: testDoc,
-		elementOverrides: new Map(),
 		transientElements: new Map(),
 		uiOverlayState: {
 			overlays: {},
@@ -86,11 +85,6 @@ describe("DocumentChangeSubscriber", () => {
 				| "editingScope";
 		}> = [
 			{ key: "document", value: { updated: true }, expectedReason: "document" },
-			{
-				key: "elementOverrides",
-				value: new Map([["test", { id: "test" }]]),
-				expectedReason: "preview",
-			},
 			{
 				key: "transientElements",
 				value: new Map([
@@ -163,6 +157,31 @@ describe("DocumentChangeSubscriber", () => {
 			"yjs-undo-redo",
 			undefined,
 		]);
+	});
+
+	it("should preserve outer transform-only mode across nested withTransformOnlyChange and delta onSyncApplied", () => {
+		const store = createStore();
+		const onInvalidate = vi.fn();
+		const hub = new DocumentChangeSubscriber(store, onInvalidate);
+
+		hub.withTransformOnlyChange(() => {
+			hub.withTransformOnlyChange(() => {
+				hub.noteEvaluatedSyncTransformOnly(true);
+			}, true);
+			hub.onSyncApplied({ syncKind: "delta", undoRedo: false });
+		});
+
+		expect(onInvalidate).toHaveBeenCalledTimes(1);
+		expect(onInvalidate.mock.calls[0]?.[0]).toBe("elementMove");
+
+		onInvalidate.mockClear();
+		hub.withTransformOnlyChange(() => {
+			hub.withTransformOnlyChange(() => {
+				hub.noteEvaluatedSyncTransformOnly(false);
+				hub.onSyncApplied({ syncKind: "delta", undoRedo: false });
+			}, false);
+		});
+		expect(onInvalidate.mock.calls[0]?.[0]).toBe("document");
 	});
 
 	it("refreshes tool UI on undo/redo sync when runtime hooks exist", () => {

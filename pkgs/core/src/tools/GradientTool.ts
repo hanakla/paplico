@@ -943,6 +943,12 @@ export class GradientTool implements Tool {
 	}
 
 	public onCancel(): void {
+		if (this.dragState.mode !== "idle") {
+			const element = this.context.getSelectedElement();
+			if (element) {
+				this.context.clearDeformationPreview?.([element.id]);
+			}
+		}
 		this.dragState = { mode: "idle" };
 		this.setSelectedStop(null);
 		this.setSelectedStopIndex(null);

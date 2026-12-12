@@ -1631,6 +1631,8 @@ export class PathEditTool implements Tool {
 						event.shiftKey,
 					),
 				);
+			} else {
+				this.context.clearDeformationPreview?.([ds.elementId]);
 			}
 			this.dragState = { mode: "idle" };
 			this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
@@ -2093,6 +2095,9 @@ export class PathEditTool implements Tool {
 
 	public onCancel(): void {
 		this.clearLongPressRing();
+		if (this.dragState.mode === "elementDrag") {
+			this.context.clearDeformationPreview?.([this.dragState.elementId]);
+		}
 		this.dragState = { mode: "idle" };
 		this.vertexFrameCursor = null;
 		this.hoveredRotateCorner = null;
@@ -2107,8 +2112,12 @@ export class PathEditTool implements Tool {
 	}
 
 	public onDeselectAll(): void {
-		if (this.selectedMeshes.size > 0) {
-			this.context.clearDeformationPreview([...this.selectedMeshes.keys()]);
+		const previewIds = [
+			...this.selectedMeshes.keys(),
+			...this.selectedPaths.keys(),
+		];
+		if (previewIds.length > 0) {
+			this.context.clearDeformationPreview?.(previewIds);
 		}
 		this.selectedMeshes.clear();
 		this.meshAncestorTransforms.clear();

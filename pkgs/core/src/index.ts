@@ -9,6 +9,13 @@ export type {
 } from "./PaplicoCommands";
 export type { PaplicoSelection } from "./PaplicoSelection";
 export type {
+	DocumentEvaluationPatch,
+	DocumentEvaluator,
+	DocumentEvaluatorHandle,
+	ElementMutationContext,
+	ElementMutationInterceptor,
+} from "./document/DocumentEvaluatorStack";
+export type {
 	DocumentPointerInput,
 	DocumentPointerPhase,
 	DocumentPointerSample,

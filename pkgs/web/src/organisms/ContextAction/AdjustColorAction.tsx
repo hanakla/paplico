@@ -1,6 +1,6 @@
 import type { AdjustColorSession } from "@paplico/core";
 import { Palette } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconButton } from "@/components/IconButton";
 import { Popover } from "@/components/Popover";
 import { Tooltip } from "@/components/Tooltip";
@@ -18,6 +18,14 @@ export function AdjustColorAction() {
 	const commands = usePaplicoCommands();
 	const [adjustColorOpen, setAdjustColorOpen] = useState(false);
 	const sessionRef = useRef<AdjustColorSession | null>(null);
+
+	useEffect(
+		() => () => {
+			sessionRef.current?.apply();
+			sessionRef.current = null;
+		},
+		[],
+	);
 
 	const handleAdjustColorOpenChange = useEventCallback((open: boolean) => {
 		if (open) {

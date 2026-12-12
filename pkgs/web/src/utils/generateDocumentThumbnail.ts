@@ -78,7 +78,9 @@ export function computeAllElementsBounds(
 export async function generateDocumentThumbnail(
 	paplico: Paplico,
 ): Promise<Blob | null> {
-	const doc = snapshot(paplico.uiState).document;
+	const doc = paplico.getDocumentSnapshot
+		? paplico.getDocumentSnapshot()
+		: snapshot(paplico.uiState).document;
 
 	try {
 		// Try first artboard

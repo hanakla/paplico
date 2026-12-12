@@ -922,18 +922,12 @@ export class PathTool implements Tool {
 		}
 
 		if (this.vertexInsertDrag) {
-			this.context.previewSegments(
-				this.vertexInsertDrag.pathId,
-				this.vertexInsertDrag.originalSegments,
-			);
+			this.context.clearDeformationPreview?.([this.vertexInsertDrag.pathId]);
 			this.vertexInsertDrag = null;
 		}
 
 		if (this.curveEditDrag) {
-			this.context.previewSegments(
-				this.curveEditDrag.pathId,
-				this.curveEditDrag.originalSegments,
-			);
+			this.context.clearDeformationPreview?.([this.curveEditDrag.pathId]);
 			this.curveEditDrag = null;
 		}
 		this.pendingDelete = null;

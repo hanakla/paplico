@@ -1210,7 +1210,7 @@ User action → Tool → PaplicoCommands → YjsProvider → Y.Doc update → sy
 入力中のプレビューには、Awareness を使わない。Yjs に流れない、ローカルの Valtio state を使う。
 
 - `transientElements`：描いている途中のストロークのプレビュー。sentinel ID は `__pen_preview__` である。確定したらクリアして、`commands.addPath` を呼ぶ。
-- `elementOverrides`：ドラッグ中に要素を差し替えるプレビュー。commit したらクリアして、`commands.updateElement` を呼ぶ。
+- `DocumentEvaluatorStack` のツールプレビュー段：ドラッグ中に既存要素を差し替えるプレビュー。評価済みドキュメント（`rendererStore.document`）と `FrameRequest.volatileElementIds` に反映し、commit 時に解除して `commands` 経由で Yjs に書く。
 
 ### local サーバー：server.mjs
 
@@ -1230,8 +1230,8 @@ User action → Tool → PaplicoCommands → YjsProvider → Y.Doc update → sy
 
 エンジンの状態を一括で持つ。
 
-- 持つもの：document、currentLayerId、canUndo と canRedo、elementOverrides と transientElements、選択状態、uiOverlayState、編集セッション、editingScopeStack、viewports など。
-- elementOverrides と transientElements は、`ref()` で包む。Valtio のプロキシにしないためである。
+- 持つもの：document（評価済みビュー）、currentLayerId、canUndo と canRedo、transientElements、選択状態、uiOverlayState、編集セッション、editingScopeStack、viewports など。
+- transientElements と `document.objects` は、`ref()` で包む。Valtio のプロキシにしないためである。
 - 外部には、読み取り専用の `PublicUIState` として公開する。`Paplico.uiState` から読める。
 
 生成と型の場所は次のとおり。
@@ -1548,5 +1548,5 @@ OAuth 認証は、システムのブラウザで行う。トークンをアプ�
    - Yjs の差分同期。変更した分だけを送る。
    - Undo のキャプチャ窓500ms と、`batchUpdateElements` による1トランザクション化。
 3. **共同編集**
-   - ローカルエコー：transientElements と elementOverrides で、すぐに画面に反映する。
+   - ローカルエコー：transientElements と `DocumentEvaluatorStack` のプレビュー段で、すぐに画面に反映する。
    - Awareness による、軽いカーソル共有。

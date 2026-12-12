@@ -6,9 +6,11 @@ import {
 	type YjsProviderCallbacks,
 } from "./collaboration/YjsProvider";
 import { localAppearances } from "./document/appearancePresets";
+import { DocumentEvaluatorStack } from "./document/DocumentEvaluatorStack";
 import type { EditingScope } from "./document/editingScope";
 import {
 	createDefaultBrushSettings,
+	createDefaultDocument,
 	createDefaultLayerFolder,
 	createIdentityTransform,
 } from "./document/factory";
@@ -3962,7 +3964,7 @@ describe("PaplicoCommands", () => {
 	});
 
 	describe("startAdjustColorSession", () => {
-		it("should adjust the colors of a selected mesh's children", () => {
+		it("should evaluate previews without mutating Yjs until apply(), and never undo unrelated history on cancel()", () => {
 			const child = createPath("child");
 			child.filters = [
 				{
@@ -3990,26 +3992,74 @@ describe("PaplicoCommands", () => {
 				transform: createIdentityTransform(),
 			};
 			const batchUpdateElements = vi.fn<YjsProvider["batchUpdateElements"]>();
+			const undo = vi.fn<YjsProvider["undo"]>();
+			const doc = {
+				...createDefaultDocument("doc-1"),
+				...flatLayerList([]),
+				objects: { [mesh.id]: mesh, [child.id]: child },
+			};
+			const registeredEvaluators: Array<
+				Parameters<
+					NonNullable<
+						ConstructorParameters<
+							typeof PaplicoCommands
+						>[0]["addDocumentEvaluator"]
+					>
+				>[0]
+			> = [];
+			let invalidatedCount = 0;
+			let disposedCount = 0;
 			const commands = new PaplicoCommands({
 				store: {
 					selectedElementIds: [mesh.id],
 					editingScopeStack: [],
-					document: {
-						...flatLayerList([]),
-						objects: { [mesh.id]: mesh, [child.id]: child },
-					},
+					document: doc,
 				} as unknown as RendererState,
 				yjsProvider: {
 					batchUpdateElements,
 					stopUndoCapture: vi.fn(),
+					undo,
 				} as unknown as YjsProvider,
 				spatial: { isElementLocked: () => false } as unknown as SpatialIndex,
 				isReadonly: () => false,
+				addDocumentEvaluator: (evaluator) => {
+					registeredEvaluators.push(evaluator);
+					return {
+						invalidate: () => {
+							invalidatedCount += 1;
+						},
+						dispose: () => {
+							disposedCount += 1;
+						},
+					};
+				},
 			});
 			const blue = toRGBColor({ r: 0, g: 0, b: 1, a: 1 });
 
-			commands.startAdjustColorSession()?.preview(() => blue);
+			// Cancel without previewing must never write or undo
+			const cancelledSession = commands.startAdjustColorSession();
+			cancelledSession?.cancel();
+			expect(batchUpdateElements).not.toHaveBeenCalled();
+			expect(undo).not.toHaveBeenCalled();
+			expect(disposedCount).toBe(1);
 
+			// Preview updates via DocumentEvaluator only; apply() commits once to Yjs
+			const session = commands.startAdjustColorSession();
+			session?.preview(() => blue);
+			expect(batchUpdateElements).not.toHaveBeenCalled();
+			expect(invalidatedCount).toBe(1);
+
+			const patch = registeredEvaluators.at(-1)?.evaluate(doc);
+			const previewFill = (patch?.objects?.get(child.id)?.filters?.[0] ??
+				null) as FillAppearance | null;
+			expect(previewFill?.paramData.params.fill).toEqual({
+				type: "solid",
+				color: blue,
+			});
+			expect(patch?.volatileIds?.has(child.id)).toBe(true);
+
+			session?.apply();
+			expect(batchUpdateElements).toHaveBeenCalledTimes(1);
 			const childUpdate = batchUpdateElements.mock.calls[0][0].find(
 				(update) => update.elementId === child.id,
 			);
@@ -4018,6 +4068,214 @@ describe("PaplicoCommands", () => {
 				type: "solid",
 				color: blue,
 			});
+
+			// Deleted elements must not be resurrected by an open AdjustColorSession
+			const sessionOnDeleted = commands.startAdjustColorSession();
+			sessionOnDeleted?.preview(() => blue);
+			const docWithoutChild = {
+				...doc,
+				objects: { [mesh.id]: mesh },
+			};
+			const deletedPatch = registeredEvaluators
+				.at(-1)
+				?.evaluate(docWithoutChild);
+			expect(deletedPatch?.objects?.has(child.id) ?? false).toBe(false);
+			sessionOnDeleted?.cancel();
+		});
+
+		it("should preserve child transform compensation when addPath runs inside a transformed editing-scope group", () => {
+			const groupTransform = {
+				...createIdentityTransform(),
+				x: 100,
+				y: 50,
+				scaleX: 2,
+				scaleY: 2,
+			};
+			const group: Group = {
+				type: "group",
+				id: "group-1",
+				childIds: [],
+				opacity: 1,
+				blendMode: "normal",
+				transform: groupTransform,
+				filters: [],
+			};
+			const layer = createLayer("layer-1", [group.id]);
+			const initialDoc: Document = {
+				...createDefaultDocument("doc-scope"),
+				...flatLayerList([layer]),
+				objects: { [group.id]: group },
+			};
+			const stack = new DocumentEvaluatorStack(initialDoc);
+			let currentLayerId = layer.id;
+			const provider = new YjsProvider({
+				callbacks: {
+					onDocumentUpdate: (doc) => {
+						stack.setAuthoringDocument(doc as Document);
+					},
+					onLayersUpdate: ({ layerNodes, layerTree }) => {
+						stack.setAuthoringLayers(layerNodes, layerTree);
+					},
+					onObjectsChange: (delta) => {
+						stack.applyAuthoringObjectsDelta(delta);
+					},
+					getCurrentLayerId: () => currentLayerId,
+					setCurrentLayerId: (id) => {
+						currentLayerId = id ?? layer.id;
+					},
+					interceptElementMutation: (id, updates) =>
+						stack.interceptMutation(id, updates),
+				},
+			});
+			provider.replaceDocument(initialDoc);
+
+			// Add an active evaluator too so both 0-stage and N-stage paths are exercised
+			stack.addEvaluator({
+				evaluate: () => null,
+			});
+
+			const store = {
+				currentLayerId: layer.id,
+				selectedElementIds: [],
+				editingScopeStack: [{ kind: "group", id: group.id }],
+				animationMode: false,
+				document: stack.getEvaluatedDocument(),
+			} as unknown as RendererState;
+			const spatial = new SpatialIndex(store);
+			spatial.rebuildAllIndices();
+
+			const commands = new PaplicoCommands({
+				store,
+				yjsProvider: provider,
+				spatial,
+				isReadonly: () => false,
+				getAuthoringDocument: () => stack.getAuthoringDocument(),
+				getPreToolPreviewDocument: () => stack.getPreToolPreviewDocument(),
+			});
+
+			const drawnPath: Path = {
+				...createPath("drawn-1"),
+				transform: {
+					...createIdentityTransform(),
+					x: 140,
+					y: 90,
+				},
+			};
+			commands.addPath(drawnPath);
+
+			const persisted = extractDocumentFromYDoc(provider.ydoc);
+			const savedPath = persisted.objects["drawn-1"];
+			expect(savedPath).toBeDefined();
+			expect((persisted.objects[group.id] as Group).childIds).toContain(
+				"drawn-1",
+			);
+			// World (140, 90) under group translate (100, 50) + scale (2, 2) -> local (20, 20), scale (0.5, 0.5)
+			expect(savedPath.transform.x).toBeCloseTo(20, 6);
+			expect(savedPath.transform.y).toBeCloseTo(20, 6);
+			expect(savedPath.transform.scaleX).toBeCloseTo(0.5, 6);
+			expect(savedPath.transform.scaleY).toBeCloseTo(0.5, 6);
+		});
+
+		it("should duplicate from the authoring document without materializing virtual elements or uncommitted evaluator colors", () => {
+			const red = toRGBColor({ r: 1, g: 0, b: 0, a: 1 });
+			const blue = toRGBColor({ r: 0, g: 0, b: 1, a: 1 });
+			const authoredPath: Path = {
+				...createPath("p-auth"),
+				filters: [
+					{
+						uid: "fill-1",
+						processor: "fill",
+						paramData: {
+							version: "1",
+							params: { fill: { type: "solid", color: red } },
+						},
+					} as FillAppearance,
+				],
+			};
+			const virtualPath: Path = {
+				...createPath("p-virtual"),
+			};
+			const evaluatedPath: Path = {
+				...authoredPath,
+				filters: [
+					{
+						uid: "fill-1",
+						processor: "fill",
+						paramData: {
+							version: "1",
+							params: { fill: { type: "solid", color: blue } },
+						},
+					} as FillAppearance,
+				],
+			};
+			const authoringLayer = createLayer("layer-1", [authoredPath.id]);
+			const evaluatedLayer = createLayer("layer-1", [
+				authoredPath.id,
+				virtualPath.id,
+			]);
+			const authoringDoc: Document = {
+				...createDefaultDocument("doc-dup"),
+				...flatLayerList([authoringLayer]),
+				objects: { [authoredPath.id]: authoredPath },
+			};
+			const evaluatedDoc: Document = {
+				...authoringDoc,
+				...flatLayerList([evaluatedLayer]),
+				objects: {
+					[authoredPath.id]: evaluatedPath,
+					[virtualPath.id]: virtualPath,
+				},
+			};
+
+			let currentLayerId = "layer-1";
+			const provider = new YjsProvider({
+				callbacks: {
+					onDocumentUpdate: () => {},
+					onLayersUpdate: () => {},
+					getCurrentLayerId: () => currentLayerId,
+					setCurrentLayerId: (id) => {
+						currentLayerId = id ?? "layer-1";
+					},
+				},
+			});
+			provider.replaceDocument(authoringDoc);
+
+			const store = {
+				currentLayerId: "layer-1",
+				selectedElementIds: [authoredPath.id, virtualPath.id],
+				editingScopeStack: [],
+				animationMode: false,
+				document: evaluatedDoc,
+			} as unknown as RendererState;
+			const spatial = new SpatialIndex(store);
+			spatial.rebuildAllIndices();
+
+			const commands = new PaplicoCommands({
+				store,
+				yjsProvider: provider,
+				spatial,
+				isReadonly: () => false,
+				getAuthoringDocument: () => authoringDoc,
+			});
+
+			commands.duplicateElements();
+
+			const persisted = extractDocumentFromYDoc(provider.ydoc);
+			const allIds = Object.keys(persisted.objects);
+			expect(allIds).toHaveLength(2);
+			const clonedId = allIds.find((id) => id !== authoredPath.id)!;
+			const clonedFill = persisted.objects[clonedId]?.filters?.[0] as
+				| FillAppearance
+				| undefined;
+			expect(clonedFill?.paramData.params.fill).toEqual({
+				type: "solid",
+				color: red,
+			});
+
+			// Grouping one real element + one virtual element must not create a dangling childId in Y.Doc
+			expect(
+				provider.groupElements("layer-1", [authoredPath.id, virtualPath.id]),
+			).toBeNull();
 		});
 	});
 });

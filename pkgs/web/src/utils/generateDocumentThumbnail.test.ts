@@ -49,4 +49,37 @@ describe("generateDocumentThumbnail", () => {
 		expect(artboardId).toBe("artboard-1");
 		expect(options.rasterizationDpi).toBeCloseTo(19.2);
 	});
+
+	it("should prefer getDocumentSnapshot() over evaluated uiState.document", async () => {
+		const blob = new Blob();
+		const exportArtboard = vi.fn(async () => ({
+			blob,
+			width: 512,
+			height: 288,
+		}));
+		const paplico = {
+			uiState: proxy({
+				document: {
+					rasterizationDpi: 300,
+					artboards: [{ id: "virtual-ab", width: 1920, height: 1080 }],
+					objects: {},
+				},
+			}),
+			getDocumentSnapshot: () => ({
+				rasterizationDpi: 144,
+				artboards: [{ id: "authoring-ab", width: 512, height: 512 }],
+				objects: {},
+			}),
+			exportArtboard,
+		} as unknown as Paplico;
+
+		const result = await generateDocumentThumbnail(paplico);
+
+		expect(result).toBe(blob);
+		expect(exportArtboard).toHaveBeenCalledWith(
+			expect.anything(),
+			"authoring-ab",
+			{ rasterizationDpi: 72 },
+		);
+	});
 });

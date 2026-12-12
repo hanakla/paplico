@@ -93,9 +93,10 @@ export interface FrameRequest {
 	/** Camera of the scene editor open on `isolatedElementId`: its scene is
 	 *  drawn over the whole canvas through this camera instead. */
 	scene3dEditorCamera?: Scene3DCamera | null;
-	/** Transient overrides for existing elements (keyed by element ID).
-	 *  Replaces the corresponding entry in document.objects for this frame only. */
-	elementOverrides?: ReadonlyMap<string, AnyArtObject>;
+	/** Element IDs actively changing frame-to-frame (tool previews, live color
+	 *  adjustments, timeline playback). Persistent element bakes and composite
+	 *  frame captures are bypassed for these IDs while non-empty. */
+	volatileElementIds?: ReadonlySet<string>;
 	/** Transient new elements to render within specific layers.
 	 *  Appended to the layer's element list for this frame only. */
 	transientElements?: ReadonlyMap<string, TransientElementEntry>;
@@ -157,7 +158,6 @@ export interface RendererState {
 	currentLayerId: string | null;
 	canUndo: boolean;
 	canRedo: boolean;
-	elementOverrides: Map<string, AnyArtObject>;
 	transientElements: Map<string, TransientElementEntry>;
 	selectedElementIds: string[];
 	selectionBounds: BoundingBox | null;

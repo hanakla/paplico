@@ -12,6 +12,7 @@
   - `Document.bleed` sets the bleed margin on each side of every artboard, and `Artboard.bleed` takes its place on one artboard. `PaplicoCommands.setBleed` writes the document's. `resolveArtboardBleed` and `expandArtboardToBleed` from `@paplico/core/schema` read the margins an artboard ends up with.
   - The bleed edge of each artboard is drawn as a red outline, and moved elements snap to it.
   - An element lying in an artboard's bleed area counts as on that artboard, so it moves and is copied with it.
+  - `paplico.addDocumentEvaluator` stacks a `DocumentEvaluator` that computes non-persistent `Document` patches in priority order, with an optional `mutationInterceptor` that transforms or consumes element writes before they reach the document.
 - **Export**
   - `Paplico.exportArtboard` takes `includeBleed` to export an artboard together with its bleed margin.
 - **Package**
@@ -34,6 +35,8 @@
 - **Document**
   - Fix `exportDocument` failing with a `DataCloneError` when a host-provided `serializeDocument` posts a document imported with timelapse data to a worker.
   - Fix an undo or redo that only adds, removes or reorders the children of a group selecting that group, as when undoing a stroke drawn inside a group being edited.
+- **Color**
+  - Fix canceling color adjustment before moving a slider undoing the previous edit, and slider drags sending uncommitted colors to collaborators.
 - **Package**
   - Fix `InMemoryRelay` delivering messages from a closed socket and omitting status change events on close and reconnect.
 - **Renderer**

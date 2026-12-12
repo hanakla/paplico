@@ -159,15 +159,6 @@ export interface RenderState {
 	/** Reference to SpatialIndex bounds cache to skip per-element bounds recomputation. */
 	boundsCache: WorldBoundsCache | null;
 	/**
-	 * Ids (plus their ancestor groups) whose SpatialIndex entry in
-	 * `boundsCache` is stale this frame because a tool preview override
-	 * replaced their geometry without a document update. Bounds for these
-	 * must be recomputed from the live (override) geometry — offscreen
-	 * compositing textures sized from the stale entry clip the preview
-	 * at the pre-drag bbox.
-	 */
-	staleWorldBoundsIds: ReadonlySet<string> | null;
-	/**
 	 * Path ids referenced by a text element's axisBinding this frame. These
 	 * paths are guides (Illustrator-style): their fill/stroke is never painted,
 	 * regardless of the opacity bookkeeping on the path element itself.

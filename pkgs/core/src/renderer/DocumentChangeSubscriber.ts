@@ -17,7 +17,6 @@ import { setArtboardSelectionOverlay } from "./ui/overlaySink";
 
 type DocumentChangeSubscriberStoreKey =
 	| "document"
-	| "elementOverrides"
 	| "transientElements"
 	| "uiOverlayState"
 	| "editingScopeStack"
@@ -51,7 +50,6 @@ type RuntimeHooks = {
 
 const STORE_WATCH_ENTRIES: readonly StoreWatchEntry[] = [
 	{ key: "document", reason: "document" },
-	{ key: "elementOverrides", reason: "preview" },
 	{ key: "transientElements", reason: "preview" },
 
 	{ key: "editingScopeStack", reason: "editingScope" },
@@ -121,14 +119,24 @@ export class DocumentChangeSubscriber {
 		return this.started;
 	}
 
-	/** Run `fn` with transform-only mode active so document invalidations emit "elementMove" instead of "document". */
-	public withTransformOnlyChange(fn: () => void): void {
-		this.transformOnlyChangeActive = true;
+	/** Whether the current Yjs delta transaction's evaluated change was transform-only. */
+	private pendingSyncTransformOnly: boolean | null = null;
+	/** Run `fn` with transform-only mode set to `enabled`, restoring the outer flag afterwards. */
+	public withTransformOnlyChange(fn: () => void, enabled = true): void {
+		const prev = this.transformOnlyChangeActive;
+		this.transformOnlyChangeActive = enabled;
 		try {
 			fn();
 		} finally {
-			this.transformOnlyChangeActive = false;
+			this.transformOnlyChangeActive = prev;
 		}
+	}
+
+	public noteEvaluatedSyncTransformOnly(transformOnly: boolean): void {
+		this.pendingSyncTransformOnly =
+			this.pendingSyncTransformOnly === null
+				? transformOnly
+				: this.pendingSyncTransformOnly && transformOnly;
 	}
 
 	private invalidate(
@@ -145,6 +153,9 @@ export class DocumentChangeSubscriber {
 
 	public onSyncApplied(meta: YjsSyncAppliedMeta): void {
 		const source = meta.undoRedo ? "yjs-undo-redo" : "yjs-sync";
+		const deltaTransformOnly =
+			meta.syncKind === "delta" && this.pendingSyncTransformOnly === true;
+		this.pendingSyncTransformOnly = null;
 
 		if (meta.undoRedo && this.runtimeHooks) {
 			// Undo/redo can keep stale transient UI state unless tools are refreshed
@@ -158,6 +169,10 @@ export class DocumentChangeSubscriber {
 		// or syncLayersOnly, and an artboard-only sync changes no element — pass
 		// an empty change set so this second "document" dirty doesn't void the
 		// frame's tracking. A full sync has no ids and must void it.
+		if (deltaTransformOnly) {
+			this.onInvalidate("elementMove", source, EMPTY_CHANGES);
+			return;
+		}
 		this.invalidate(
 			"document",
 			source,
@@ -229,6 +244,7 @@ export class DocumentChangeSubscriber {
 		delta: ObjectsChangeDelta,
 		layers: LayerNodesView,
 		deletedSnapshot: Record<string, AnyArtObject>,
+		options?: { refreshTools?: boolean },
 	): void {
 		const hooks = this.requireRuntimeHooks();
 		const spatialIndex = hooks.getSpatialIndex();
@@ -329,8 +345,10 @@ export class DocumentChangeSubscriber {
 			if (del && isContainer(del)) spatialIndex.clearContainerMappings(del);
 		}
 
-		hooks.refreshToolUI();
-		hooks.syncPathToolFromDocument();
+		if (options?.refreshTools !== false) {
+			hooks.refreshToolUI();
+			hooks.syncPathToolFromDocument();
+		}
 		this.invalidate("document", "yjs-sync", {
 			upserted: new Set([...delta.added.keys(), ...delta.updated.keys()]),
 			deleted: new Set(delta.deleted),

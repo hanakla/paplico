@@ -110,7 +110,7 @@ CanvasLayer はこの FramePlan に、マスクの適用計画（`maskApplicatio
 
 計画は2つの関数で作られる。
 
-- `buildFramePlanStructure()` — ドキュメントだけから決まる部分（`FramePlanStructure`）を作る。下の段階1〜3がこれに当たる。ビューポートに依存しないため、CanvasLayer は `document.objects`・`layers`・`artboards`・`appearancePresets` と transient 要素の参照が変わるまで結果を再利用する。ツールのオーバーライド（`elementOverrides`）があるフレームは再利用しない。
+- `buildFramePlanStructure()` — ドキュメントだけから決まる部分（`FramePlanStructure`）を作る。下の段階1〜3がこれに当たる。ビューポートに依存しないため、CanvasLayer は `document.objects`・`layers`・`artboards`・`appearancePresets` と transient 要素の参照が変わるまで結果を再利用する。
 - `buildFramePlanView()` — 毎フレーム、`FramePlanStructure` の候補をビューポートでカリングし、段階4のセグメント分割を行って `FramePlan` を返す。コストは O(候補数 + レイヤー数) で、全要素の走査を含まない。
 
 ### 1. レイヤー要素キャッシュの構築

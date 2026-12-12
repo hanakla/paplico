@@ -17,6 +17,11 @@ import {
 	localAppearances,
 	mapLocalAppearances,
 } from "./document/appearancePresets";
+import {
+	type DocumentEvaluator,
+	type DocumentEvaluatorHandle,
+	SESSION_EVALUATOR_PRIORITY,
+} from "./document/DocumentEvaluatorStack";
 import type { FilterCapabilityLookup } from "./document/elementGeometry/filterCapabilities";
 import { canBecomeGuide } from "./document/elementGeometry/guideOutlines";
 import { resolveElementGeometry } from "./document/elementGeometry/preFilters";
@@ -88,6 +93,7 @@ import {
 	cloneAppearance,
 	type DefEntry,
 	type DefKind,
+	type Document,
 	type ElementTransform,
 	type EmbeddedFile,
 	type FillAppearance,
@@ -321,6 +327,11 @@ interface CommandContext {
 		beginUndoGroup: () => void;
 		endUndoGroup: () => void;
 	} | null;
+	addDocumentEvaluator?: (
+		evaluator: DocumentEvaluator,
+	) => DocumentEvaluatorHandle;
+	getAuthoringDocument?: () => Document;
+	getPreToolPreviewDocument?: () => Document;
 }
 
 /** World-space gap kept between an auto-placed artboard copy and its neighbours. */
@@ -1328,10 +1339,11 @@ export class PaplicoCommands {
 		const layerId = this.ctx.store.currentLayerId;
 		if (!layerId) return [];
 
+		const authoringObjects = this.getAuthoringDoc().objects;
 		const newGroupIds: string[] = [];
 
 		for (const elementId of elementIds) {
-			const element = this.ctx.store.document.objects[elementId];
+			const element = authoringObjects[elementId];
 			if (!element || element.type !== "text") continue;
 			// A guide has no paint for its outlines to carry.
 			if (this.ctx.spatial.findGuideOwnerId(elementId)) continue;
@@ -1387,7 +1399,7 @@ export class PaplicoCommands {
 	 * buildStrokeOutline).
 	 */
 	public async outlineElements(elementIds: string[]): Promise<string[]> {
-		const { objects } = this.ctx.store.document;
+		const { objects } = this.getAuthoringDoc();
 		const textIds = elementIds.filter((id) => objects[id]?.type === "text");
 		const outlinedIds = await this.outlineTextElements(textIds);
 
@@ -3674,8 +3686,11 @@ export class PaplicoCommands {
 			sourceArea > 0 ? Math.sqrt(quadArea(corners) / sourceArea) : 1;
 		const worldDeform = (x: number, y: number) => projectViaH(x, y, H);
 
+		const sourceObjects = (
+			this.ctx.getPreToolPreviewDocument?.() ?? this.ctx.store.document
+		).objects;
 		const getElement = (id: string): AnyArtObject | null =>
-			this.ctx.store.document.objects[id] ?? null;
+			sourceObjects[id] ?? null;
 
 		// Expand groups to leaves, then compound paths to their source paths.
 		const leafIds: string[] = [];
@@ -4182,7 +4197,9 @@ export class PaplicoCommands {
 	public removeUnusedFiles(): number {
 		if (this.cannotMutate()) return 0;
 
-		const uids = findUnusedFileUids(this.ctx.store.document);
+		const authoringDoc =
+			this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
+		const uids = findUnusedFileUids(authoringDoc);
 		if (uids.length === 0) return 0;
 
 		this.ctx.yjsProvider.removeFiles(uids);
@@ -4797,6 +4814,10 @@ export class PaplicoCommands {
 		return this.collectElementsByIds([...this.ctx.store.selectedElementIds]);
 	}
 
+	private getAuthoringDoc(): Document {
+		return this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
+	}
+
 	/**
 	 * Deep-clone the given elements plus their absorbed container children
 	 * (group children, a blend's source/spine objects) into a flat list.
@@ -4805,6 +4826,7 @@ export class PaplicoCommands {
 		elementIds: string[];
 		artObjects: AnyArtObject[];
 	} {
+		const authoringDoc = this.getAuthoringDoc();
 		// Normalize to the current container's stacking (z) order so
 		// copy/paste/duplicate preserve the original layer order, independent
 		// of selection order (click order or marquee/lasso quadtree traversal
@@ -4814,7 +4836,7 @@ export class PaplicoCommands {
 			this.ctx.store.currentLayerId;
 		const orderedIds = parentId
 			? orderSourcesByContainer(
-					this.ctx.store.document,
+					authoringDoc,
 					parentId,
 					elementIds.map((id) => ({ id })),
 				).map((s) => s.id)
@@ -4823,7 +4845,7 @@ export class PaplicoCommands {
 		const artObjects: AnyArtObject[] = [];
 
 		for (const id of orderedIds) {
-			const element = this.ctx.store.document.objects[id];
+			const element = authoringDoc.objects[id];
 			if (!element) continue;
 
 			const clone = deepClone(element);
@@ -4837,7 +4859,11 @@ export class PaplicoCommands {
 				clone.transform = composeTransforms(ancestorT, getTransform(clone));
 			}
 			artObjects.push(clone);
-			this.collectAbsorbedDescendants(element, artObjects);
+			this.collectAbsorbedDescendants(
+				element,
+				artObjects,
+				authoringDoc.objects,
+			);
 		}
 
 		// Bound axis paths travel with their texts so copy/cut/duplicate are
@@ -4848,7 +4874,7 @@ export class PaplicoCommands {
 			if (obj.type !== "text") continue;
 			const axisId = obj.axisBinding?.pathObjectId;
 			if (!axisId || included.has(axisId)) continue;
-			const path = this.ctx.store.document.objects[axisId];
+			const path = authoringDoc.objects[axisId];
 			if (path?.type !== "path") continue;
 			included.add(axisId);
 			const clone = deepClone(path);
@@ -4870,7 +4896,7 @@ export class PaplicoCommands {
 			const stack = [...(obj.mask?.elementIds ?? [])];
 			for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
 				if (included.has(id)) continue;
-				const source = this.ctx.store.document.objects[id];
+				const source = authoringDoc.objects[id];
 				if (!source) continue;
 				included.add(id);
 				artObjects.push(deepClone(source));
@@ -5240,12 +5266,14 @@ export class PaplicoCommands {
 	private collectAbsorbedDescendants(
 		container: AnyArtObject,
 		out: AnyArtObject[],
+		objects: Readonly<Record<string, AnyArtObject>> = this.getAuthoringDoc()
+			.objects,
 	): void {
 		for (const childId of getContainerChildIds(container) ?? []) {
-			const child = this.ctx.store.document.objects[childId];
+			const child = objects[childId];
 			if (!child) continue;
 			out.push(deepClone(child));
-			this.collectAbsorbedDescendants(child, out);
+			this.collectAbsorbedDescendants(child, out, objects);
 		}
 	}
 
@@ -5354,9 +5382,10 @@ export class PaplicoCommands {
 	public startAdjustColorSession(): AdjustColorSession | null {
 		if (this.cannotMutate()) return null;
 		const originals = new Map<string, AnyArtObject>();
+		const sourceDoc = this.getAuthoringDoc();
 
 		const collect = (id: string) => {
-			const obj = this.ctx.store.document.objects[id];
+			const obj = sourceDoc.objects[id];
 			if (!obj) return;
 			originals.set(id, deepClone(obj));
 			if (obj.type === "group" || obj.type === "mesh") {
@@ -5385,6 +5414,8 @@ export class PaplicoCommands {
 			this.ctx.yjsProvider,
 			this.getMutationOrigin(),
 			this.ctx.filterHandlerLookup,
+			this.ctx.addDocumentEvaluator,
+			this.ctx.getAuthoringDocument,
 		);
 	}
 
@@ -5797,30 +5828,55 @@ export class PaplicoCommands {
 export class AdjustColorSession {
 	public readonly collectedColors: CollectedColor[];
 	private disposed = false;
+	private currentAdjuster: ((color: Color) => Color) | null = null;
+	private evaluatorHandle: DocumentEvaluatorHandle | null = null;
 
 	public constructor(
 		private originalElements: Map<string, AnyArtObject>,
 		private yjsProvider: YjsProvider,
 		private origin?: unknown,
 		private filterHandlerLookup?: FilterHandlerLookup,
+		addDocumentEvaluator?: (
+			evaluator: DocumentEvaluator,
+		) => DocumentEvaluatorHandle,
+		private getAuthoringDocument?: () => Document,
 	) {
 		this.collectedColors = [...originalElements.entries()]
 			.flatMap(([id, el]) =>
 				collectElementColors(id, el, this.filterHandlerLookup),
 			)
 			.map((c, i) => ({ ...c, index: i }));
-		this.yjsProvider.stopUndoCapture();
+
+		if (addDocumentEvaluator) {
+			this.evaluatorHandle = addDocumentEvaluator({
+				priority: SESSION_EVALUATOR_PRIORITY,
+				evaluate: (inputDoc) => {
+					const adjuster = this.currentAdjuster;
+					if (!adjuster) return null;
+					const objects = new Map<string, AnyArtObject>();
+					const volatileIds = new Set<string>();
+					for (const elementId of this.originalElements.keys()) {
+						const base = inputDoc.objects[elementId];
+						if (!base) continue;
+						const updates = buildElementColorUpdates(
+							base,
+							adjuster,
+							this.filterHandlerLookup,
+						);
+						objects.set(elementId, { ...base, ...updates } as AnyArtObject);
+						volatileIds.add(elementId);
+					}
+					return objects.size > 0 ? { objects, volatileIds } : null;
+				},
+			});
+		}
 	}
 
 	public preview(adjuster: (color: Color) => Color): CollectedColor[] {
 		if (this.disposed) return this.collectedColors;
 
-		const updates = [...this.originalElements.entries()].map(([id, el]) => ({
-			elementId: id,
-			updates: buildElementColorUpdates(el, adjuster, this.filterHandlerLookup),
-		}));
-
-		this.yjsProvider.batchUpdateElements(updates, this.origin);
+		this.currentAdjuster = adjuster;
+		this.evaluatorHandle?.invalidate();
 
 		return this.collectedColors.map((cc) => ({
 			...cc,
@@ -5830,25 +5886,45 @@ export class AdjustColorSession {
 
 	public apply(): void {
 		if (this.disposed) return;
-		this.yjsProvider.stopUndoCapture();
 		this.disposed = true;
+		const adjuster = this.currentAdjuster;
+		this.currentAdjuster = null;
+
+		if (adjuster) {
+			const authoringObjects = this.getAuthoringDocument?.().objects;
+			const updates: Array<{
+				elementId: string;
+				updates: Partial<AnyArtObject>;
+			}> = [];
+			for (const [id, fallback] of this.originalElements) {
+				const base = authoringObjects ? authoringObjects[id] : fallback;
+				if (!base) continue;
+				updates.push({
+					elementId: id,
+					updates: buildElementColorUpdates(
+						base,
+						adjuster,
+						this.filterHandlerLookup,
+					),
+				});
+			}
+			if (updates.length > 0) {
+				this.yjsProvider.stopUndoCapture();
+				this.yjsProvider.batchUpdateElements(updates, this.origin);
+				this.yjsProvider.stopUndoCapture();
+			}
+		}
+
+		this.evaluatorHandle?.dispose();
+		this.evaluatorHandle = null;
 	}
 
 	public cancel(): void {
 		if (this.disposed) return;
-
-		const updates = [...this.originalElements.entries()].map(([id, el]) => ({
-			elementId: id,
-			updates: {
-				filters: el.filters,
-			} as Partial<AnyArtObject>,
-		}));
-
-		this.yjsProvider.batchUpdateElements(updates, this.origin);
-		this.yjsProvider.stopUndoCapture();
-		// Undo the preview changes
-		this.yjsProvider.undo();
 		this.disposed = true;
+		this.currentAdjuster = null;
+		this.evaluatorHandle?.dispose();
+		this.evaluatorHandle = null;
 	}
 }
 

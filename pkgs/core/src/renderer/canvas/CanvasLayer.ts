@@ -334,7 +334,7 @@ type RendererFramePlan = FramePlan & {
 /**
  * Canvas Layer - Renders document elements (paths, shapes, etc.)
  * Note: CanvasLayer doesn't implement RenderLayer because it requires
- * additional parameters (document, elementOverrides, etc.) for rendering.
+ * additional parameters (document, volatileElementIds, etc.) for rendering.
  */
 /** A viewport binding on the encode stack; the main canvas has no scoped buffer. */
 type ViewportBindingEntry = Omit<UniformEntry, "buffer"> & {
@@ -780,7 +780,6 @@ export class CanvasLayer {
 		isExport: false,
 		excludeDrafts: false,
 		boundsCache: null,
-		staleWorldBoundsIds: null,
 		textAxisPathIds: null,
 		paintedAxisPathIds: null,
 		localBoundsCache: null,
@@ -841,12 +840,6 @@ export class CanvasLayer {
 		string,
 		TransientElementEntry
 	> | null = null;
-	/**
-	 * Element ids overridden in the previous frame. The overrides map is
-	 * mutated in place (no identity change per update), so bounds eviction
-	 * runs every frame while any override is active — see render().
-	 */
-	private lastOverrideIds: ReadonlySet<string> | null = null;
 	/**
 	 * Per-frame filtered-element cache participation, set by renderDocument.
 	 * Null disables the cache for the frame (partial/isolated renders, and
@@ -2209,7 +2202,7 @@ export class CanvasLayer {
 			disableViewportCulling,
 			elementFilter,
 			clearColorOverride,
-			elementOverrides,
+			volatileElementIds,
 			transientElements,
 		} = request;
 		this.settleLastGestureFrame(strategy);
@@ -2223,12 +2216,12 @@ export class CanvasLayer {
 
 		// Only a full-viewport, non-preview, non-subset render produces a frame
 		// worth caching for later viewport-only blits. Export/clipboard subsets
-		// (elementFilter), tool previews (elementOverrides/transientElements) and
+		// (elementFilter), volatile elements (tool/session/playback previews) and
 		// export frames must never contaminate the cache.
 		this.captureCompositeFrameThisFrame =
 			!this.renderState.isExport &&
 			!elementFilter &&
-			!elementOverrides?.size &&
+			!volatileElementIds?.size &&
 			!transientElements?.size;
 
 		// Content strategies (full / fullTransformOnly) keep the draw region at
@@ -2354,10 +2347,10 @@ export class CanvasLayer {
 			strategy === RenderStrategy.fullTransformOnly;
 		// The frame plan reads cached local bounds before the transforms buffer
 		// recomposes anything, so a changed element's bounds — and its
-		// ancestors', which aggregate them — must go now. This and the override
-		// eviction below walk the parent edges, so both run before the
-		// transient rebuild forgets them. A shape-preserving move leaves the
-		// moved elements' own bounds valid, so only their ancestors go.
+		// ancestors', which aggregate them — must go now. This walks the parent
+		// edges, so it runs before the transient rebuild forgets them. A
+		// shape-preserving move leaves the moved elements' own bounds valid, so
+		// only their ancestors go.
 		if (isDocumentFrame && request.changedElements) {
 			if (strategy === RenderStrategy.fullTransformOnly) {
 				const { upserted, deleted } = request.changedElements;
@@ -2367,40 +2360,6 @@ export class CanvasLayer {
 				);
 			} else {
 				this.elementHierarchy.applyChanges(request.changedElements);
-			}
-		}
-		// Element overrides swap in new geometry under the same element id
-		// (e.g. path-edit drag previews), so the cached local bounds — and the
-		// texture tile rects derived from them — go stale the moment an
-		// override appears, changes, or clears. The map is
-		// mutated in place (no identity change per update), so evict by id
-		// every frame while any override is active, and once more after the
-		// set empties to restore the un-overridden bounds.
-		this.renderState.staleWorldBoundsIds = null;
-		if (elementOverrides?.size || this.lastOverrideIds?.size) {
-			const staleIds = new Set(this.lastOverrideIds);
-			if (elementOverrides) {
-				for (const id of elementOverrides.keys()) staleIds.add(id);
-			}
-			const evicted = this.elementHierarchy.invalidateBounds(staleIds);
-			if (evicted.size > 0) this.viewportManager.markTransformsDirty();
-			// SpatialIndex only reflects committed document geometry, so its
-			// world bounds for the overridden ids (and their ancestors) are
-			// equally stale while overrides are live — offscreen compositing
-			// textures sized from them clip the preview at the pre-drag bbox.
-			if (elementOverrides?.size) {
-				this.renderState.staleWorldBoundsIds = evicted;
-			}
-			// An export through this target swaps in its own mask atlas and draws
-			// without the overrides, so it must leave the ids that just left for
-			// the target's next frame to drop from its own atlas.
-			if (!request.preservesTargetCaches) {
-				// A clip path's mask is cached by bounds alone, so a preview that
-				// reshapes it within them (a corner radius drag) needs it dropped.
-				this.clipMaskAtlas.invalidateChanged(staleIds);
-				this.lastOverrideIds = elementOverrides?.size
-					? new Set(elementOverrides.keys())
-					: null;
 			}
 		}
 		// Transient (preview) elements carry their own transforms and parent
@@ -2566,7 +2525,7 @@ export class CanvasLayer {
 			disableViewportCulling,
 			elementFilter,
 			clearColorOverride,
-			elementOverrides,
+			volatileElementIds,
 			transientElements,
 			request.paintArtboardBackgrounds,
 		);
@@ -2795,7 +2754,7 @@ export class CanvasLayer {
 		disableViewportCulling?: boolean,
 		elementFilter?: ReadonlySet<string>,
 		clearColorOverride?: RawRGBA,
-		elementOverrides?: ReadonlyMap<string, AnyArtObject>,
+		volatileElementIds?: ReadonlySet<string>,
 		transientElements?: ReadonlyMap<string, TransientElementEntry>,
 		paintArtboardBackgrounds?: boolean,
 	): Map<string, FilteredTextureInfo> {
@@ -2855,7 +2814,6 @@ export class CanvasLayer {
 		const cachedPlan = this.framePlanStructureCache;
 		const documentMatches =
 			cachedPlan != null &&
-			!elementOverrides?.size &&
 			cachedPlan.objects === document.objects &&
 			cachedPlan.layerNodes === document.layerNodes &&
 			cachedPlan.layerTree === document.layerTree &&
@@ -2865,18 +2823,13 @@ export class CanvasLayer {
 		// document's own map and structure as they are, so those are built
 		// without the preview, kept, and extended by it each frame.
 		const extendsDocumentPlan =
-			!elementOverrides?.size &&
-			transientElements != null &&
-			drawAboveTheirLayers(transientElements);
+			transientElements != null && drawAboveTheirLayers(transientElements);
 		const buildFor = (
 			transients: typeof transientElements,
 		): { map: Map<string, AnyArtObject>; structure: FramePlanStructure } => {
 			const map = new Map<string, AnyArtObject>(
 				Object.entries(document.objects),
 			);
-			if (elementOverrides) {
-				for (const [id, el] of elementOverrides) map.set(id, el);
-			}
 			if (transients) {
 				for (const [, { element }] of transients) map.set(element.id, element);
 			}
@@ -2897,19 +2850,17 @@ export class CanvasLayer {
 				map,
 				transients,
 			);
-			if (!elementOverrides?.size) {
-				void this.prefetchTextOutlines(map);
-				this.framePlanStructureCache = {
-					objects: document.objects,
-					layerNodes: document.layerNodes,
-					layerTree: document.layerTree,
-					artboards: document.artboards,
-					appearancePresets: document.appearancePresets,
-					transients,
-					mergedElementsMap: map,
-					structure,
-				};
-			}
+			void this.prefetchTextOutlines(map);
+			this.framePlanStructureCache = {
+				objects: document.objects,
+				layerNodes: document.layerNodes,
+				layerTree: document.layerTree,
+				artboards: document.artboards,
+				appearancePresets: document.appearancePresets,
+				transients,
+				mergedElementsMap: map,
+				structure,
+			};
 			return { map, structure };
 		};
 		let mergedElementsMap: Map<string, AnyArtObject>;
@@ -2973,9 +2924,9 @@ export class CanvasLayer {
 		// bypass the cache per element instead of disabling the frame, so
 		// dragging one element keeps every other filtered element's bake hot.
 		const overrideIds: ReadonlySet<string> =
-			elementOverrides?.size || transientElements?.size
+			volatileElementIds?.size || transientElements?.size
 				? new Set<string>([
-						...(elementOverrides?.keys() ?? []),
+						...(volatileElementIds ?? []),
 						...(transientElements?.keys() ?? []),
 					])
 				: EMPTY_ID_SET;
@@ -3848,9 +3799,7 @@ export class CanvasLayer {
 			for (const element of elements) {
 				if (element.visible === false) continue;
 				const bounds =
-					(this.renderState.staleWorldBoundsIds?.has(element.id)
-						? undefined
-						: this.renderState.boundsCache?.get(element.id)) ??
+					this.renderState.boundsCache?.get(element.id) ??
 					calculateElementBounds(element, elementsMap, localBoundsCache);
 				// Same expansion the runtime cull uses: an extrude's solid reaches
 				// past the flat footprint, and culling on the flat bounds pops it
@@ -7837,14 +7786,8 @@ export class CanvasLayer {
 			// This is critical for text elements where calculateElementBounds uses
 			// a rough fontSize-based estimate that diverges from actual rendered width.
 			// When inside a Group, compose parent transform into bounds for culling.
-			// Skip the SpatialIndex entry while the element's geometry is
-			// overridden by a tool preview (staleWorldBoundsIds) — it still
-			// reflects the committed document, and offscreen compositing
-			// textures sized from it clip the preview at the pre-drag bbox.
 			let elementBounds =
-				(this.renderState.staleWorldBoundsIds?.has(element.id)
-					? undefined
-					: this.renderState.boundsCache?.get(element.id)) ??
+				this.renderState.boundsCache?.get(element.id) ??
 				calculateElementBounds(element, elementsMap, localBoundsCache);
 
 			const strokeOwner =

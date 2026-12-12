@@ -4,6 +4,9 @@
 
 ### 🛠️ Fixes / 不具合修正
 
+- 🛠️ Fix canceling Adjust Colors without moving a slider undoing the previous edit, and dragging its sliders sending unfinished color changes to other devices.
+  「色調補正」を開いてスライダーを動かさずにキャンセルすると直前の操作が取り消されてしまう問題と、スライダーを動かしている途中の色が他の端末へ送られてしまう問題を修正しました。
+
 - 🛠️ Fix filters being unable to move into another appearance or outside an appearance by dragging in the Appearance panel.
   アピアランスパネルでフィルターをドラッグしたとき、別のアピアランスの中やアピアランスの外へ移動できない問題を修正しました。
 

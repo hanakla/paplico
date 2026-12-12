@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultLayer } from "./document/factory";
+import type { ExportContext, IExporter } from "./io/export/types";
 import { serializeDocument } from "./io/papf/writer";
 import { Paplico } from "./Paplico";
 import type { Document } from "./schema";
@@ -33,6 +34,67 @@ describe("Paplico.exportDocument", () => {
 		});
 		expect("timelapse" in paplico.uiState.document).toBe(false);
 	});
+
+	it("should export and snapshot the authoring document without DocumentEvaluator patches or Valtio proxies", async () => {
+		const receivedDocs: Document[] = [];
+		const paplico = createTestPaplico({
+			serializeDocument: async (doc, appData) => {
+				receivedDocs.push(structuredClone(doc));
+				return serializeDocument(doc, appData);
+			},
+		});
+
+		const incoming = createDocumentWithTimelapse();
+		await paplico.importDocument(incoming);
+
+		paplico.addDocumentEvaluator({
+			evaluate: (doc) => ({
+				layerNodes: {
+					...doc.layerNodes,
+					"layer-1": {
+						...doc.layerNodes["layer-1"],
+						visible: false,
+					},
+				},
+				artboards: [
+					{
+						id: "virtual-ab",
+						name: "Stage",
+						x: 0,
+						y: 0,
+						width: 1920,
+						height: 1080,
+						backgroundColor: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
+					},
+				],
+			}),
+		});
+
+		expect(paplico.uiState.document.layerNodes["layer-1"].visible).toBe(false);
+		expect(paplico.uiState.document.artboards).toHaveLength(1);
+
+		const snap = paplico.getDocumentSnapshot();
+		expect(snap.layerNodes["layer-1"].visible).toBe(true);
+		expect(snap.artboards).toHaveLength(0);
+
+		await paplico.exportDocument();
+		expect(receivedDocs).toHaveLength(1);
+		expect(receivedDocs[0].layerNodes["layer-1"].visible).toBe(true);
+		expect(receivedDocs[0].artboards).toHaveLength(0);
+
+		let artboardExportContext: ExportContext | null = null;
+		const probeExporter: IExporter = {
+			export: async (ctx) => {
+				artboardExportContext = ctx;
+				return null;
+			},
+		};
+		await paplico.exportArtboard(probeExporter, "virtual-ab");
+		const captured = artboardExportContext as ExportContext | null;
+		expect(captured).not.toBeNull();
+		expect(captured?.document.layerNodes["layer-1"].visible).toBe(true);
+		expect(captured?.document.artboards).toHaveLength(0);
+	});
 });
 
 interface TestPaplicoInternals {
@@ -54,6 +116,8 @@ interface TestPaplicoInternals {
 		adoptObjectsRecord: ReturnType<typeof vi.fn>;
 		getElementBounds: ReturnType<typeof vi.fn>;
 		rebuild: ReturnType<typeof vi.fn>;
+		rebuildArtboardIndex: ReturnType<typeof vi.fn>;
+		syncLayerIndices: ReturnType<typeof vi.fn>;
 	};
 	refreshSelectionUIForCurrentTool: ReturnType<typeof vi.fn>;
 	createTool: ReturnType<typeof vi.fn>;
@@ -93,6 +157,8 @@ function createTestPaplico(overrides: Partial<PaplicoOptions> = {}): Paplico {
 		adoptObjectsRecord: vi.fn(),
 		getElementBounds: vi.fn(() => null),
 		rebuild: vi.fn(),
+		rebuildArtboardIndex: vi.fn(),
+		syncLayerIndices: vi.fn(),
 	};
 	internals.refreshSelectionUIForCurrentTool = vi.fn();
 	internals.createTool = vi.fn();
