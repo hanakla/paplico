@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	buildPayload,
+	Clipboard,
 	decodePayloadFromHTML,
 	encodePayloadToHTML,
 	PAPLICO_TEXT_MIME,
@@ -135,6 +136,58 @@ describe("Clipboard HTML encode/decode", () => {
 			expect(result).not.toBeNull();
 			expect(result!.mime).toBe(mime);
 			expect(Array.from(result!.data)).toEqual([1, 2, 3]);
+		});
+	});
+
+	describe("Clipboard.read (WebKit HTML fallback)", () => {
+		afterEach(() => {
+			vi.unstubAllGlobals();
+		});
+
+		it("should decode the PAPL custom payload from text/html without reading image/png", async () => {
+			const encodedBytes = new TextEncoder().encode('{"hello":"world"}');
+			const html = encodePayloadToHTML(
+				buildPayload(PAPLICO_TEXT_MIME, encodedBytes),
+			);
+			const getPng = vi.fn(
+				async () => new Blob(["png-bytes"], { type: "image/png" }),
+			);
+			const webkitItem = {
+				presentationStyle: "unspecified",
+				types: ["text/html", "image/png"],
+				async getType(type: string): Promise<Blob> {
+					if (type === "text/html") {
+						return new Blob([html], { type: "text/html" });
+					}
+					if (type === "image/png") {
+						return getPng();
+					}
+					throw new Error(`Unexpected type: ${type}`);
+				},
+			} as unknown as ClipboardItem;
+
+			vi.stubGlobal("navigator", {
+				clipboard: {
+					read: vi.fn(async () => [webkitItem]),
+				},
+			});
+
+			const items = await Clipboard.read();
+
+			expect(items).toHaveLength(1);
+			expect(items[0]!.types).toContain(PAPLICO_TEXT_MIME);
+			expect(getPng).not.toHaveBeenCalled();
+
+			const restored = await (
+				await items[0]!.getType(PAPLICO_TEXT_MIME)
+			).text();
+			expect(restored).toBe('{"hello":"world"}');
+			expect(getPng).not.toHaveBeenCalled();
+
+			// Sibling representations remain accessible on demand
+			const pngText = await (await items[0]!.getType("image/png")).text();
+			expect(pngText).toBe("png-bytes");
+			expect(getPng).toHaveBeenCalledOnce();
 		});
 	});
 });

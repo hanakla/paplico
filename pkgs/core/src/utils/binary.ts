@@ -14,3 +14,20 @@ export function uint8ToBase64(bytes: Uint8Array): string {
 	}
 	return btoa(parts.join(""));
 }
+
+/**
+ * Decode a base64 string into bytes, using the native engine decoder when
+ * available so large clipboard payloads avoid per-byte JS string loops.
+ */
+export function base64ToUint8(base64: string): Uint8Array {
+	if (typeof Uint8Array.fromBase64 === "function") {
+		return Uint8Array.fromBase64(base64);
+	}
+
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) {
+		bytes[i] = binary.charCodeAt(i);
+	}
+	return bytes;
+}

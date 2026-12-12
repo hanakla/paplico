@@ -7,6 +7,9 @@
 - 🛠️ Fix filters being unable to move into another appearance or outside an appearance by dragging in the Appearance panel.
   アピアランスパネルでフィルターをドラッグしたとき、別のアピアランスの中やアピアランスの外へ移動できない問題を修正しました。
 
+- 🛠️ Fix a brief freeze when pasting cut or copied objects on iPad.
+  iPadで切り取り・コピーしたオブジェクトをペーストするときに一瞬固まる問題を修正しました。
+
 ## [26.12.1] - 2026-12-12
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

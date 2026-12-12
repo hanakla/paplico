@@ -1515,17 +1515,21 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 	private async classifyClipboard(
 		clipboardData: DataTransfer,
 	): Promise<PaplicoUIEvents["paste"]["data"] | null> {
-		// 1. Paplico elements (highest priority) — Async Clipboard API
-		try {
-			const elements = await readClipboardElements(await Clipboard.read());
-			if (elements) return { type: "artobject", elements: elements.objects };
-		} catch {
-			// Async Clipboard API not available or permission denied
+		// 1. Paplico elements from synchronous paste event DataTransfer (avoids
+		// navigator.clipboard.read() IPC and pasteboard image sanitization).
+		const inlineElements = await readClipboardElements(
+			Clipboard.fromDataTransfer(clipboardData),
+		);
+		if (inlineElements) {
+			return { type: "artobject", elements: inlineElements.objects };
 		}
 
-		// 2. SVG via Async Clipboard API
+		// 2. Paplico elements / SVG via Async Clipboard API (single read)
 		try {
 			const items = await Clipboard.read();
+			const elements = await readClipboardElements(items);
+			if (elements) return { type: "artobject", elements: elements.objects };
+
 			for (const item of items) {
 				if (item.types.includes("image/svg+xml")) {
 					const blob = await item.getType("image/svg+xml");

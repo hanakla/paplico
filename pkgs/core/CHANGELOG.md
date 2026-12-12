@@ -44,6 +44,11 @@
   - Fix a clip group inside a mesh warp keeping its old clipped shape after its clip path or the mesh's inner cage points change within the mesh's bounds.
   - Fix a clip keeping the shape of a canceled drag when an export or thumbnail ran before the next canvas frame.
 
+### Performance
+
+- **Document**
+  - Pasting copied or cut elements no longer stalls on Safari and iPadOS, or slows down with many elements.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added

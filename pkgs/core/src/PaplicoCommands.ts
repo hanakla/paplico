@@ -5074,135 +5074,106 @@ export class PaplicoCommands {
 				maskStack.push(nested);
 			}
 		}
-		if (maskContentIds.size > 0) {
-			this.ctx.yjsProvider.transact(() => {
+		const newTopLevelIds: string[] = [];
+		const origin = this.getMutationOrigin();
+
+		this.ctx.yjsProvider.transact(() => {
+			if (maskContentIds.size > 0) {
 				for (const element of elements) {
 					if (!maskContentIds.has(element.id)) continue;
 					const clone = clonedById.get(element.id);
 					if (!clone) continue;
-					this.ctx.yjsProvider.addObjectOnly(clone, this.getMutationOrigin());
+					this.ctx.yjsProvider.addObjectOnly(clone, origin);
 				}
-			}, this.getMutationOrigin());
-		}
+			}
 
-		const newTopLevelIds: string[] = [];
+			for (const element of topLevelElements) {
+				const newId = idMap.get(element.id)!;
 
-		for (const element of topLevelElements) {
-			const newId = idMap.get(element.id)!;
+				if (element.type === "group") {
+					// The group carries the paste offset. Its children stay untranslated
+					// because their coordinates are group-local.
+					const clonedGroup = translate(clonedById.get(element.id)!) as Group;
+					const clonedChildren: AnyArtObject[] = [];
+					// Everything below a direct child (a nested group's members, a
+					// nested mesh's warped children) is absorbed: reachable only
+					// through its own container's childIds, never listed in a layer.
+					const nestedDescendants: AnyArtObject[] = [];
 
-			if (element.type === "group") {
-				// The group carries the paste offset. Its children stay untranslated
-				// because their coordinates are group-local.
-				const clonedGroup = translate(clonedById.get(element.id)!) as Group;
-				const clonedChildren: AnyArtObject[] = [];
-				// Everything below a direct child (a nested group's members, a
-				// nested mesh's warped children) is absorbed: reachable only
-				// through its own container's childIds, never listed in a layer.
-				const nestedDescendants: AnyArtObject[] = [];
-
-				// Clone children before transaction because `elements` is a Valtio proxy
-				// that may mutate during transact() via syncYjsToValtio.
-				for (const childId of element.childIds) {
-					const childClone = clonedById.get(childId);
-					if (!childClone) continue;
-					clonedChildren.push(childClone);
-					const original = byId.get(childId);
-					if (!original) continue;
-					nestedDescendants.push(
-						...collectClonedDescendants(
-							getContainerChildIds(original) ?? [],
-							byId,
-							clonedById,
-						),
-					);
-				}
-
-				this.ctx.yjsProvider.transact(() => {
-					for (const descendant of nestedDescendants) {
-						this.ctx.yjsProvider.addObjectOnly(
-							descendant,
-							this.getMutationOrigin(),
+					for (const childId of element.childIds) {
+						const childClone = clonedById.get(childId);
+						if (!childClone) continue;
+						clonedChildren.push(childClone);
+						const original = byId.get(childId);
+						if (!original) continue;
+						nestedDescendants.push(
+							...collectClonedDescendants(
+								getContainerChildIds(original) ?? [],
+								byId,
+								clonedById,
+							),
 						);
 					}
-					this.ctx.yjsProvider.addElement(
-						layerId,
-						clonedGroup,
-						this.getMutationOrigin(),
-					);
+
+					for (const descendant of nestedDescendants) {
+						this.ctx.yjsProvider.addObjectOnly(descendant, origin);
+					}
+					this.ctx.yjsProvider.addElement(layerId, clonedGroup, origin);
 
 					for (const clonedChild of clonedChildren) {
-						this.ctx.yjsProvider.addElement(
-							layerId,
-							clonedChild,
-							this.getMutationOrigin(),
-						);
+						this.ctx.yjsProvider.addElement(layerId, clonedChild, origin);
 						this.ctx.yjsProvider.addElementToGroup(
 							layerId,
 							newId,
 							clonedChild.id,
-							this.getMutationOrigin(),
+							origin,
 						);
 					}
 
 					// Move the pasted group into its container (after children are settled)
 					this.moveIntoContainer(layerId, clonedGroup, targetContainerId);
-				}, this.getMutationOrigin());
 
-				newTopLevelIds.push(newId);
-			} else if (element.type === "mesh") {
-				const clonedMesh = clonedById.get(element.id) as MeshArtObject;
-				// A mesh container's children (and everything under them) are
-				// absorbed: reachable only through childIds, never listed in a
-				// layer. Untranslated — their coordinates are container-local
-				// and the container carries the paste offset.
-				const descendants = collectClonedDescendants(
-					element.childIds,
-					byId,
-					clonedById,
-				);
-				this.ctx.yjsProvider.transact(() => {
-					for (const descendant of descendants) {
-						this.ctx.yjsProvider.addObjectOnly(
-							descendant,
-							this.getMutationOrigin(),
-						);
-					}
-					this.ctx.yjsProvider.addElement(
-						layerId,
-						clonedMesh,
-						this.getMutationOrigin(),
+					newTopLevelIds.push(newId);
+				} else if (element.type === "mesh") {
+					const clonedMesh = clonedById.get(element.id) as MeshArtObject;
+					// A mesh container's children (and everything under them) are
+					// absorbed: reachable only through childIds, never listed in a
+					// layer. Untranslated — their coordinates are container-local
+					// and the container carries the paste offset.
+					const descendants = collectClonedDescendants(
+						element.childIds,
+						byId,
+						clonedById,
 					);
+					for (const descendant of descendants) {
+						this.ctx.yjsProvider.addObjectOnly(descendant, origin);
+					}
+					this.ctx.yjsProvider.addElement(layerId, clonedMesh, origin);
 					this.moveIntoContainer(
 						layerId,
 						clonedMesh,
 						targetContainerId,
 						new Map(descendants.map((d) => [d.id, d])),
 					);
-				}, this.getMutationOrigin());
-				newTopLevelIds.push(newId);
-			} else if (element.type === "blend") {
-				const sourceIds = element.spineSourceId
-					? [...element.objectIds, element.spineSourceId]
-					: element.objectIds;
-				// Clone each source with a fresh id so the copy owns independent
-				// source objects; otherwise both blends reference the same sources
-				// and editing one is reflected in the other.
-				const clonedSources: AnyArtObject[] = [];
-				for (const srcId of sourceIds) {
-					const srcClone = clonedById.get(srcId);
-					if (!srcClone) continue;
-					clonedSources.push(translate(srcClone));
-				}
-				const clonedBlend = clonedById.get(element.id) as BlendObject;
-				this.ctx.yjsProvider.transact(() => {
+					newTopLevelIds.push(newId);
+				} else if (element.type === "blend") {
+					const sourceIds = element.spineSourceId
+						? [...element.objectIds, element.spineSourceId]
+						: element.objectIds;
+					// Clone each source with a fresh id so the copy owns independent
+					// source objects; otherwise both blends reference the same sources
+					// and editing one is reflected in the other.
+					const clonedSources: AnyArtObject[] = [];
+					for (const srcId of sourceIds) {
+						const srcClone = clonedById.get(srcId);
+						if (!srcClone) continue;
+						clonedSources.push(translate(srcClone));
+					}
+					const clonedBlend = clonedById.get(element.id) as BlendObject;
 					// Add the cloned sources, then createBlend absorbs them into the
 					// new blend (same absorption path as creation).
 					for (const clonedSource of clonedSources) {
-						this.ctx.yjsProvider.addElement(
-							layerId,
-							clonedSource,
-							this.getMutationOrigin(),
-						);
+						this.ctx.yjsProvider.addElement(layerId, clonedSource, origin);
 					}
 					this.ctx.yjsProvider.createBlend(layerId, clonedBlend);
 					this.moveIntoContainer(
@@ -5211,53 +5182,48 @@ export class PaplicoCommands {
 						targetContainerId,
 						new Map(clonedSources.map((source) => [source.id, source])),
 					);
-				}, this.getMutationOrigin());
-				newTopLevelIds.push(newId);
-			} else {
-				const clone = clonedById.get(element.id)!;
-				// A compound path's / repeat's sources are absorbed like a
-				// container's children: registered as objects, never listed in a
-				// layer, untranslated — the owner carries the paste offset.
-				const absorbed = collectClonedDescendants(
-					getContainerChildIds(element) ?? [],
-					byId,
-					clonedById,
-				);
-				this.ctx.yjsProvider.transact(() => {
+					newTopLevelIds.push(newId);
+				} else {
+					const clone = clonedById.get(element.id)!;
+					// A compound path's / repeat's sources are absorbed like a
+					// container's children: registered as objects, never listed in a
+					// layer, untranslated — the owner carries the paste offset.
+					const absorbed = collectClonedDescendants(
+						getContainerChildIds(element) ?? [],
+						byId,
+						clonedById,
+					);
 					for (const descendant of absorbed) {
-						this.ctx.yjsProvider.addObjectOnly(
-							descendant,
-							this.getMutationOrigin(),
-						);
+						this.ctx.yjsProvider.addObjectOnly(descendant, origin);
 					}
 					this.addElementInto(layerId, translate(clone), targetContainerId);
-				}, this.getMutationOrigin());
-				newTopLevelIds.push(newId);
+					newTopLevelIds.push(newId);
+				}
 			}
-		}
+
+			if (insertAt !== existingCount) {
+				for (let i = 0; i < newTopLevelIds.length; i++) {
+					if (landingContainerId === layerId) {
+						this.ctx.yjsProvider.reorderElements(
+							landingContainerId,
+							existingCount + i,
+							insertAt + i,
+							origin,
+						);
+					} else {
+						this.ctx.yjsProvider.reorderGroupChildren(
+							landingContainerId,
+							existingCount + i,
+							insertAt + i,
+						);
+					}
+				}
+			}
+		}, origin);
 
 		if (opt?.select !== false) {
 			if (this.ctx.selection) this.ctx.selection.selectMultiple(newTopLevelIds);
 			else this.ctx.store.selectedElementIds = newTopLevelIds;
-		}
-
-		if (insertAt !== existingCount) {
-			for (let i = 0; i < newTopLevelIds.length; i++) {
-				if (landingContainerId === layerId) {
-					this.ctx.yjsProvider.reorderElements(
-						landingContainerId,
-						existingCount + i,
-						insertAt + i,
-						this.getMutationOrigin(),
-					);
-				} else {
-					this.ctx.yjsProvider.reorderGroupChildren(
-						landingContainerId,
-						existingCount + i,
-						insertAt + i,
-					);
-				}
-			}
 		}
 
 		return newTopLevelIds;
@@ -5354,14 +5320,8 @@ export class PaplicoCommands {
 		element: AnyArtObject,
 		targetContainerId: string | null,
 	): void {
-		this.ctx.yjsProvider.transact(() => {
-			this.ctx.yjsProvider.addElement(
-				layerId,
-				element,
-				this.getMutationOrigin(),
-			);
-			this.moveIntoContainer(layerId, element, targetContainerId);
-		}, this.getMutationOrigin());
+		this.ctx.yjsProvider.addElement(layerId, element, this.getMutationOrigin());
+		this.moveIntoContainer(layerId, element, targetContainerId);
 	}
 
 	// --- Undo/Redo ---

@@ -1,4 +1,4 @@
-import { uint8ToBase64 } from "../utils/binary";
+import { base64ToUint8, uint8ToBase64 } from "../utils/binary";
 
 // "web " prefix enables custom MIME types via Chromium-based Clipboard API.
 // Safari and Firefox do not support "web " custom MIME types, so we encode
@@ -101,19 +101,40 @@ export const Clipboard = {
 				continue;
 			}
 
-			// Augment: add the original "web " custom type back
-			const augmentedData: Record<string, Blob> = {};
-			for (const type of item.types) {
-				augmentedData[type] = await item.getType(type);
-			}
-			augmentedData[decoded.mime] = new Blob([decoded.data.slice()], {
-				type: decoded.mime,
-			});
-
-			result.push(new ClipboardItem(augmentedData));
+			// Expose the decoded custom type lazily so sibling representations
+			// (such as image/png, which WebKit decodes and re-encodes on getType)
+			// are never read unless a caller explicitly requests them.
+			result.push(augmentClipboardItem(item, htmlBlob, decoded));
 		}
 
 		return result;
+	},
+
+	/**
+	 * Synchronously extract any PAPL-encoded custom MIME item from a paste
+	 * event's DataTransfer so callers can avoid an async navigator.clipboard.read()
+	 * round-trip when text/html is already in memory.
+	 */
+	fromDataTransfer(clipboardData: DataTransfer): ClipboardItem[] {
+		const html = clipboardData.getData("text/html");
+		if (!html) return [];
+		const decoded = decodeFromHTML(html);
+		if (!decoded) return [];
+		const decodedBlob = new Blob([decoded.data.slice()], {
+			type: decoded.mime,
+		});
+		return [
+			{
+				presentationStyle: "unspecified",
+				types: [decoded.mime],
+				getType(type: string): Promise<Blob> {
+					if (type === decoded.mime) return Promise.resolve(decodedBlob);
+					return Promise.reject(
+						new DOMException(`Type ${type} not found`, "NotFoundError"),
+					);
+				},
+			} as ClipboardItem,
+		];
 	},
 };
 
@@ -123,6 +144,30 @@ const WEB_PREFIX = "web ";
 const MAGIC = new Uint8Array([0x50, 0x41, 0x50, 0x4c]); // "PAPL"
 const MAGIC_SIZE = 4;
 const PAPL_ATTR = "data-papl";
+const PAPL_ATTR_PREFIX = `${PAPL_ATTR}="`;
+
+function augmentClipboardItem(
+	item: ClipboardItem,
+	htmlBlob: Blob,
+	decoded: { mime: string; data: Uint8Array },
+): ClipboardItem {
+	const decodedBlob = new Blob([decoded.data.slice()], {
+		type: decoded.mime,
+	});
+	const types = item.types.includes(decoded.mime)
+		? [...item.types]
+		: [...item.types, decoded.mime];
+
+	return {
+		presentationStyle: item.presentationStyle,
+		types,
+		getType(type: string): Promise<Blob> {
+			if (type === decoded.mime) return Promise.resolve(decodedBlob);
+			if (type === "text/html") return Promise.resolve(htmlBlob);
+			return item.getType(type);
+		},
+	} as ClipboardItem;
+}
 
 function hasWebCustomType(item: ClipboardItem): boolean {
 	return item.types.some((t) => t.startsWith(WEB_PREFIX));
@@ -231,22 +276,16 @@ export function decodePayloadFromHTML(
 function decodeFromHTML(
 	html: string,
 ): { mime: string; data: Uint8Array } | null {
-	const match = html.match(new RegExp(`${PAPL_ATTR}="([^"]+)"`));
-	if (!match) return null;
+	const attrStart = html.indexOf(PAPL_ATTR_PREFIX);
+	if (attrStart === -1) return null;
+	const valueStart = attrStart + PAPL_ATTR_PREFIX.length;
+	const valueEnd = html.indexOf('"', valueStart);
+	if (valueEnd === -1 || valueEnd === valueStart) return null;
 
 	try {
-		const raw = base64ToUint8(match[1]);
+		const raw = base64ToUint8(html.slice(valueStart, valueEnd));
 		return parsePayload(raw);
 	} catch {
 		return null;
 	}
-}
-
-function base64ToUint8(base64: string): Uint8Array {
-	const binary = atob(base64);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) {
-		bytes[i] = binary.charCodeAt(i);
-	}
-	return bytes;
 }
