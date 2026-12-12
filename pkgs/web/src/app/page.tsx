@@ -155,6 +155,7 @@ import {
 	detectMacOSTauri,
 	detectMobileDevice,
 	detectSafariBrowser,
+	detectWindowsTauri,
 	IS_TAURI_ENV,
 } from "@/utils/platform";
 import { twm } from "@/utils/tailwind";
@@ -261,6 +262,10 @@ export default function Page() {
 			detectFirefoxBrowser(),
 		);
 		document.documentElement.classList.toggle("tauri-mac", detectMacOSTauri());
+		document.documentElement.classList.toggle(
+			"tauri-win",
+			detectWindowsTauri(),
+		);
 	}, []);
 
 	useEffect(() => {

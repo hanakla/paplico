@@ -26,6 +26,17 @@ tauri-plugin-paplico-query-local-fonts = { path = "../../tauri-plugin-query-loca
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["devtools"] }
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 tauri-runtime-wry = "=3.0.0-alpha.6"
 

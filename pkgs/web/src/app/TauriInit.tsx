@@ -91,7 +91,7 @@ export const TauriInit = IS_TAURI_ENV
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: ok
 					dangerouslySetInnerHTML={{
-						__html: `((n=navigator)=>{document.documentElement.classList.toggle("tauri-mac",n.userAgent.includes("PaplicoDesktop")&&n.platform.startsWith("Mac")) })()`,
+						__html: `((n=navigator)=>{const d=document.documentElement.classList,t=n.userAgent.includes("PaplicoDesktop");d.toggle("tauri-mac",t&&n.platform.startsWith("Mac"));d.toggle("tauri-win",t&&n.platform.startsWith("Win"))})()`,
 					}}
 				/>
 			);
