@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @custom-variant tauri-mac (&:where(.tauri-mac *));
+@custom-variant tauri-win (&:where(.tauri-win *));
 
 @theme inline {
 	--color-background: var(--background);

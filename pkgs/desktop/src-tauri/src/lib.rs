@@ -4,6 +4,8 @@ mod automation_file_system;
 mod documents;
 mod launch_files;
 mod linked_files;
+#[cfg(windows)]
+mod windows_chrome;
 
 use app_quit::AppQuitState;
 use automation_file_system::AutomationFileSystemState;
@@ -71,8 +73,13 @@ pub fn run() {
                 tauri::async_runtime::block_on(documents::open(&app.path().app_data_dir()?))?;
             app.manage(documents_db);
 
-            #[cfg(desktop)]
+            #[cfg(all(desktop, not(target_os = "windows")))]
             setup_menu(app)?;
+
+            #[cfg(windows)]
+            for window in app.webview_windows().values() {
+                windows_chrome::install(window);
+            }
 
             launch_files::open_files(app.handle(), launch_files::command_line_documents());
 
@@ -99,7 +106,7 @@ pub fn run() {
         });
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(target_os = "windows")))]
 fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 
@@ -197,11 +204,18 @@ async fn open_new_window(app: tauri::AppHandle) -> tauri::Result<()> {
         "window-{}",
         NEXT_WINDOW_NUMBER.fetch_add(1, Ordering::Relaxed)
     );
-    tauri::WebviewWindowBuilder::from_config(&app, &config)?.build()?;
+    let window = tauri::WebviewWindowBuilder::from_config(&app, &config)?.build()?;
+    #[cfg(windows)]
+    {
+        let window_for_chrome = window.clone();
+        let _ = app.run_on_main_thread(move || windows_chrome::install(&window_for_chrome));
+    }
+    #[cfg(not(windows))]
+    let _ = window;
     Ok(())
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(target_os = "windows")))]
 fn focused_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     app.webview_windows()
         .into_values()

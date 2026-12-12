@@ -54,13 +54,18 @@ import { useMenuActions } from "@/hooks/useMenuActions";
 import { useShortcutBinding } from "@/hooks/useShortcutBinding";
 import { tauriRevealFileInFolder } from "@/infra/filesystem";
 import { tauriOpenNewWindow } from "@/infra/newWindow.tauri";
+import { tauriToggleMaximizeWindow } from "@/infra/windowControls.tauri";
 import { useTranslation } from "@/locales";
 import { RoomParticipants } from "@/organisms/RoomParticipants";
 import { UserMenu } from "@/organisms/UserMenu";
 import { documentSessionState } from "@/stores/documentSessionStore";
 import { useUIState } from "@/stores/uiStore";
 import { useEventCallback } from "@/utils/hooks";
-import { detectMacOSTauri, IS_TAURI_ENV } from "@/utils/platform";
+import {
+	detectMacOSTauri,
+	detectWindowsTauri,
+	IS_TAURI_ENV,
+} from "@/utils/platform";
 import { twm } from "@/utils/tailwind";
 
 export function DesktopMenuBar({
@@ -193,16 +198,25 @@ export function DesktopMenuBar({
 			console.error("Failed to reveal the document file", error);
 		});
 	});
+	const handleDragRegionDoubleClick = useEventCallback(
+		(e: React.MouseEvent<HTMLDivElement>) => {
+			if (e.target === e.currentTarget && detectWindowsTauri()) {
+				void tauriToggleMaximizeWindow();
+			}
+		},
+	);
 
 	if (layoutMode !== "desktop") return null;
 
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: Window drag region supports double-click to maximize on Windows
 		<div
 			ref={menuBarObstacleRef}
 			data-tauri-drag-region
+			onDoubleClick={handleDragRegionDoubleClick}
 			className={twm(
 				"relative min-h-10.5 flex items-center pl-1.25 pr-3 pointer-events-auto pt-safe-top",
-				"tauri-mac:pl-22",
+				"tauri-mac:pl-22 tauri-win:pr-36",
 			)}
 		>
 			<Menubar.Root>

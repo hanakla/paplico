@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { handleAuthDeepLink } from "@/feats/auth/tauriAuth";
+import { WindowsWindowControls } from "@/organisms/WindowsWindowControls";
 import { detectTauriMobile, IS_TAURI_ENV } from "@/utils/platform";
 
 export type TauriFileDropDetail = {
@@ -88,12 +89,15 @@ export const TauriInit = IS_TAURI_ENV
 			}, []);
 
 			return (
-				<script
-					// biome-ignore lint/security/noDangerouslySetInnerHtml: ok
-					dangerouslySetInnerHTML={{
-						__html: `((n=navigator)=>{document.documentElement.classList.toggle("tauri-mac",n.userAgent.includes("PaplicoDesktop")&&n.platform.startsWith("Mac")) })()`,
-					}}
-				/>
+				<>
+					<script
+						// biome-ignore lint/security/noDangerouslySetInnerHtml: ok
+						dangerouslySetInnerHTML={{
+							__html: `((n=navigator)=>{const d=document.documentElement.classList,t=n.userAgent.includes("PaplicoDesktop");d.toggle("tauri-mac",t&&n.platform.startsWith("Mac"));d.toggle("tauri-win",t&&n.platform.startsWith("Win"))})()`,
+						}}
+					/>
+					<WindowsWindowControls />
+				</>
 			);
 		}
 	: function NoTauriInit() {

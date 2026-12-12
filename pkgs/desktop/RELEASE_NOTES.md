@@ -2,18 +2,26 @@
 
 ## [Unreleased]
 
+## [26.12.1] - 2026-12-12
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### 💡 Improvements / 使い心地
+
+- ⚡️ **Windows title bar / Windowsのタイトルバー**
+  The Windows app now integrates the title bar into the menu bar.
+
+  Windows版でタイトルバーをなくし、メニューバーと一体化しました。
+
 ### 🛠️ Fixes / 不具合修正
 
-- Fix opening a document with a timelapse failing and leaving the home screen stuck open over the loaded canvas.
-
+- 🛠️ Fix opening a document with a timelapse failing and leaving the home screen stuck open over the loaded canvas.
   タイムラプス付きのドキュメントを開くとエラーになり、裏で開いたキャンバスの上にホーム画面が残って閉じられなくなる問題を修正しました。
 
-- Fix reconnecting in Connect Other Devices reporting reconnected even when the sharing device was gone, dropping edits made during a brief disconnect, or ending the session immediately on a short drop on the sharing device.
-
+- 🛠️ Fix reconnecting in Connect Other Devices reporting reconnected even when the sharing device was gone, dropping edits made during a brief disconnect, or ending the session immediately on a short drop on the sharing device.
   「他の端末とつなぐ」で再接続したとき、共有元の端末がすでに終了していても再接続できた表示のままになる問題、切断中の編集が共有元に反映されない問題、共有元の通信が一瞬切れただけで即座に切断されてしまう問題を修正しました。
 
-- Fix disconnecting from Connect Other Devices while signed in immediately starting a new sharing session instead of staying disconnected.
-
+- 🛠️ Fix disconnecting from Connect Other Devices while signed in immediately starting a new sharing session instead of staying disconnected.
   サインイン中に「他の端末とつなぐ」の接続をやめても、すぐに新しい共有が始まって切断できない問題を修正しました。
 
 ## [26.12.0] - 2026-12-11

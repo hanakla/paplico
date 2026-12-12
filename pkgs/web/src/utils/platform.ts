@@ -70,3 +70,10 @@ export function detectMacOSTauri(): boolean {
 		navigator.platform.startsWith("Mac")
 	);
 }
+
+export function detectWindowsTauri(): boolean {
+	return (
+		navigator.userAgent.includes("PaplicoDesktop") &&
+		navigator.platform.startsWith("Win")
+	);
+}
