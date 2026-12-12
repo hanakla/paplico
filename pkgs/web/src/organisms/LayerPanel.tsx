@@ -83,17 +83,15 @@ import {
 	memo,
 	type ReactNode,
 	useEffect,
-	useId,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { type Snapshot, useSnapshot } from "valtio";
 import { FakeInput } from "@/components/FakeInput";
+import { FakeSelect } from "@/components/FakeSelect";
 import { IconButton } from "@/components/IconButton";
 import { Menu } from "@/components/Menu";
-import { SimpleSelect } from "@/components/SimpleSelect";
-import { Slider } from "@/components/Slider";
 import { Tooltip } from "@/components/Tooltip";
 import { usePaplico } from "@/contexts/PaplicoContext";
 import { useArtObject } from "@/hooks/paplico/useArtObject";
@@ -111,7 +109,6 @@ export function LayerPanel() {
 
 	const snap = useSnapshot(store);
 	const t = useTranslation();
-	const opacityLabelId = useId();
 	const appSnap = useAppConfig();
 	const isSimpleMode = appSnap.layerPanelMode === "simple";
 
@@ -230,7 +227,22 @@ export function LayerPanel() {
 		return () => cancelAnimationFrame(raf);
 	}, [firstSelectedId]);
 
-	const layerBlendModeItems = useBlendModeItems();
+	const handleRenameBlendTarget = useEventCallback(
+		(name: string | undefined) => {
+			handleRenameLayer(name ?? "");
+		},
+	);
+
+	const handleBlendModeSelect = useEventCallback((value: string) => {
+		handleUpdateBlendMode(value as BlendMode);
+	});
+
+	const handleOpacityInput = useEventCallback((val: string | undefined) => {
+		if (val == null) return;
+		const parsed = Number.parseFloat(val.trim());
+		if (Number.isNaN(parsed)) return;
+		handleUpdateOpacity(Math.min(100, Math.max(0, parsed)) / 100);
+	});
 
 	const toggleGroup = useEventCallback((groupId: string) => {
 		autoOpenedRowIds.current.containerIds.delete(groupId);
@@ -666,47 +678,74 @@ export function LayerPanel() {
 				</div>
 
 				{blendTarget && (
-					<div className="border-t border-border p-2 space-y-1.5 shrink-0">
-						<FakeInput
-							value={blendTarget.name}
-							onChange={(n) => handleRenameLayer(n ?? "")}
-							$size="xs"
-							className="text-foreground cursor-text"
-						/>
-						<SimpleSelect
-							$size="sm"
-							items={layerBlendModeItems}
-							value={blendTarget.blendMode}
-							onValueChange={(value) =>
-								handleUpdateBlendMode(value as BlendMode)
-							}
-						/>
-						<div className="flex items-center justify-between gap-2">
-							<span
-								id={opacityLabelId}
-								className="type-label text-muted-foreground"
-							>
-								{t("layerPanel.opacity")}
-							</span>
-							<span className="type-value text-foreground font-mono tabular-nums">
-								{Math.round(blendTarget.opacity * 100)}%
-							</span>
-						</div>
-						<Slider
-							min={0}
-							max={1}
-							step={0.01}
-							value={blendTarget.opacity}
-							onValueChange={handleUpdateOpacity}
-							aria-labelledby={opacityLabelId}
-							format={{ style: "percent" }}
-						/>
-					</div>
+					<LayerBlendFooter
+						name={blendTarget.name}
+						opacity={blendTarget.opacity}
+						blendMode={blendTarget.blendMode}
+						isReadonly={isReadonly}
+						onRename={handleRenameBlendTarget}
+						onOpacityInput={handleOpacityInput}
+						onBlendModeChange={handleBlendModeSelect}
+					/>
 				)}
 			</div>
 		</DndContext>
 	);
 }
+
+const LayerBlendFooter = memo(function LayerBlendFooter({
+	name,
+	opacity,
+	blendMode,
+	isReadonly,
+	onRename,
+	onOpacityInput,
+	onBlendModeChange,
+}: {
+	name: string;
+	opacity: number;
+	blendMode: BlendMode;
+	isReadonly: boolean;
+	onRename: (name: string | undefined) => void;
+	onOpacityInput: (value: string | undefined) => void;
+	onBlendModeChange: (value: string) => void;
+}) {
+	const layerBlendModeItems = useBlendModeItems();
+
+	return (
+		<div className="border-t border-border px-3 py-1.5 space-y-0.5 shrink-0">
+			<FakeInput
+				value={name}
+				onChange={onRename}
+				disabled={isReadonly}
+				$size="xs"
+				className="max-w-full font-medium text-foreground cursor-text"
+			/>
+			<div className="flex h-5 items-center gap-2 text-muted-foreground">
+				<FakeInput
+					type="number"
+					step={1}
+					min={0}
+					max={100}
+					unit="%"
+					$side="end"
+					$size="xs"
+					disabled={isReadonly}
+					value={`${Math.round(opacity * 100)}`}
+					onChange={onOpacityInput}
+				/>
+				<FakeSelect
+					$size="xs"
+					className="min-w-0"
+					disabled={isReadonly}
+					items={layerBlendModeItems}
+					value={blendMode}
+					onValueChange={onBlendModeChange}
+				/>
+			</div>
+		</div>
+	);
+});
 
 interface SortableElementItemProps {
 	elementId: string;

@@ -329,6 +329,90 @@ describe("FakeInput", () => {
 			expect(onChange.mock.calls[0][0]).toBe("12*3");
 		});
 	});
+
+	describe("when the popup editor would overflow the viewport", () => {
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it("should shift a right-anchored editor inward when it overflows the left edge", () => {
+			mockViewport(1000, 800);
+			mockPopupSize(185, 32);
+			const view = render(
+				<FakeInput type="number" $side="end" value="100" onChange={vi.fn()} />,
+			);
+			const field = view.getByRole("spinbutton");
+			vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
+				domRect(68, 300, 32, 18),
+			);
+
+			fireEvent.doubleClick(field);
+
+			const input = view.getByRole("textbox") as HTMLInputElement;
+			// Unshifted left = 68 + 32 - 185 = -85 -> shifts right by +93px (`right: -93px`) to land at 8px
+			expect(input.style.right).toBe("-93px");
+		});
+
+		it("should shift a left-anchored editor inward when it overflows the right edge", () => {
+			mockViewport(1000, 800);
+			mockPopupSize(185, 32);
+			const view = render(
+				<FakeInput
+					type="number"
+					$side="start"
+					value="100"
+					onChange={vi.fn()}
+				/>,
+			);
+			const field = view.getByRole("spinbutton");
+			vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
+				domRect(870, 300, 40, 18),
+			);
+
+			fireEvent.doubleClick(field);
+
+			const input = view.getByRole("textbox") as HTMLInputElement;
+			// Unshifted right = 870 + 185 = 1055 > 992 -> shifts left by -63px (`left: -63px`)
+			expect(input.style.left).toBe("-63px");
+		});
+
+		it("should shift vertically when the popup overflows the top or bottom edge", () => {
+			mockViewport(1000, 400);
+			mockPopupSize(185, 32);
+			const view = render(
+				<FakeInput type="number" value="100" onChange={vi.fn()} />,
+			);
+			const field = view.getByRole("spinbutton");
+			vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
+				domRect(200, 380, 40, 18),
+			);
+
+			fireEvent.doubleClick(field);
+
+			const input = view.getByRole("textbox") as HTMLInputElement;
+			// baseTop = 380 - 8 = 372, baseBottom = 404 > 392 -> shiftY = -12px
+			expect(input.style.top).toBe("-12px");
+		});
+
+		it("should keep default side anchoring untouched when the popup fits inside the viewport", () => {
+			mockViewport(1000, 800);
+			mockPopupSize(185, 32);
+			const view = render(
+				<FakeInput type="number" $side="end" value="100" onChange={vi.fn()} />,
+			);
+			const field = view.getByRole("spinbutton");
+			vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
+				domRect(400, 300, 40, 18),
+			);
+
+			fireEvent.doubleClick(field);
+
+			const input = view.getByRole("textbox") as HTMLInputElement;
+			expect(input.style.right).toBe("");
+			expect(input.style.left).toBe("");
+			expect(input.style.top).toBe("");
+		});
+	});
 });
 
 function renderNumberField(props: Pick<FakeInput.Props, "value" | "onChange">) {
@@ -373,5 +457,36 @@ function mockPointerLock() {
 			held = requester;
 			fireEvent(document, new Event("pointerlockchange"));
 		},
+	};
+}
+
+function mockViewport(width: number, height: number) {
+	vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+	vi.spyOn(window, "innerHeight", "get").mockReturnValue(height);
+}
+
+function mockPopupSize(width: number, height: number) {
+	vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+	vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+		height,
+	);
+}
+
+function domRect(
+	left: number,
+	top: number,
+	width: number,
+	height: number,
+): DOMRect {
+	return {
+		x: left,
+		y: top,
+		left,
+		top,
+		width,
+		height,
+		right: left + width,
+		bottom: top + height,
+		toJSON: () => ({}),
 	};
 }

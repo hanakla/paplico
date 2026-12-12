@@ -1,6 +1,6 @@
 import { MoveHorizontal } from "lucide-react";
 import type React from "react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { tv } from "tailwind-variants";
 import { useEventCallback } from "@/utils/hooks";
 import { evaluateNumberExpression } from "@/utils/numberExpression";
@@ -49,6 +49,8 @@ const fakeInputStyles = tv({
 const SCRUB_PX_PER_STEP = 3;
 /** Scrub sensitivity + snap-resolution multiplier while Ctrl is held. */
 const SCRUB_FINE_MULTIPLIER = 0.1;
+/** Minimum distance kept between the popup editor and the viewport edges. */
+const OVERLAY_VIEWPORT_MARGIN = 8;
 
 type FakeInputProps = {
 	value?: string | null;
@@ -475,13 +477,50 @@ function FakeInputRoot({
 		e.stopPropagation();
 	});
 
+	const updateOverlayPosition = useEventCallback(() => {
+		const el = inputRef.current;
+		if (!el || !overlayRect) return;
+
+		const { shiftX, shiftY } = computeOverlayShift({
+			anchorRect: overlayRect,
+			inputWidth: el.offsetWidth,
+			inputHeight: el.offsetHeight,
+			side: $side,
+			viewportWidth: window.innerWidth,
+			viewportHeight: window.innerHeight,
+		});
+
+		if ($side === "end") {
+			el.style.right = shiftX !== 0 ? `${-shiftX}px` : "";
+			el.style.left = "";
+		} else {
+			el.style.left = shiftX !== 0 ? `${shiftX}px` : "";
+			el.style.right = "";
+		}
+		el.style.top = shiftY !== 0 ? `${shiftY}px` : "";
+	});
+
 	const onInputMount = useEventCallback((el: HTMLInputElement | null) => {
 		inputRef.current = el;
 
 		if (!el) return;
+		updateOverlayPosition();
 		el.focus();
 		el.select();
 	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: repositions whenever the anchor rect, side, or typed text width changes
+	useLayoutEffect(() => {
+		if (!isEditing) return;
+		updateOverlayPosition();
+	}, [isEditing, overlayRect, $side, editValue]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: updateOverlayPosition is stable (useEventCallback)
+	useEffect(() => {
+		if (!isEditing) return;
+		window.addEventListener("resize", updateOverlayPosition);
+		return () => window.removeEventListener("resize", updateOverlayPosition);
+	}, [isEditing]);
 
 	const isClickMode = $behaviour === "click";
 	const {
@@ -607,4 +646,63 @@ function stepNumber(
 /** `value` carried around the range 0..`size`, so leaving one edge enters the other. */
 function wrapWithin(value: number, size: number): number {
 	return ((value % size) + size) % size;
+}
+
+function computeOverlayShift({
+	anchorRect,
+	inputWidth,
+	inputHeight,
+	side,
+	viewportWidth,
+	viewportHeight,
+	margin = OVERLAY_VIEWPORT_MARGIN,
+}: {
+	anchorRect: { top: number; left: number; width: number; height: number };
+	inputWidth: number;
+	inputHeight: number;
+	side: FakeInputProps["$side"];
+	viewportWidth: number;
+	viewportHeight: number;
+	margin?: number;
+}): { shiftX: number; shiftY: number } {
+	if (
+		inputWidth <= 0 ||
+		inputHeight <= 0 ||
+		viewportWidth <= 0 ||
+		viewportHeight <= 0
+	) {
+		return { shiftX: 0, shiftY: 0 };
+	}
+
+	const baseLeft =
+		side === "end"
+			? anchorRect.left + anchorRect.width - inputWidth
+			: anchorRect.left;
+	const baseRight = baseLeft + inputWidth;
+
+	let shiftX = 0;
+	const maxRight = viewportWidth - margin;
+	if (inputWidth > viewportWidth - margin * 2) {
+		shiftX = margin - baseLeft;
+	} else if (baseLeft < margin) {
+		shiftX = margin - baseLeft;
+	} else if (baseRight > maxRight) {
+		shiftX = maxRight - baseRight;
+	}
+
+	// `-translate-y-1/4` shifts the input up by 25% of its own height.
+	const baseTop = anchorRect.top - inputHeight * 0.25;
+	const baseBottom = baseTop + inputHeight;
+
+	let shiftY = 0;
+	const maxBottom = viewportHeight - margin;
+	if (inputHeight > viewportHeight - margin * 2) {
+		shiftY = margin - baseTop;
+	} else if (baseTop < margin) {
+		shiftY = margin - baseTop;
+	} else if (baseBottom > maxBottom) {
+		shiftY = maxBottom - baseBottom;
+	}
+
+	return { shiftX, shiftY };
 }
