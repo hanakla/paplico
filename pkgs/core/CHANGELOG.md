@@ -46,6 +46,8 @@
   - Fix an image in a clip group keeping its old clipped shape after the clip path is reshaped within its bounds, as by a corner radius change, both while dragging and after the edit is committed.
   - Fix a clip group inside a mesh warp keeping its old clipped shape after its clip path or the mesh's inner cage points change within the mesh's bounds.
   - Fix a clip keeping the shape of a canceled drag when an export or thumbnail ran before the next canvas frame.
+- **Export**
+  - Fix image exports and artboard thumbnails hanging in Chromium browsers until the window is resized.
 
 ### Performance
 

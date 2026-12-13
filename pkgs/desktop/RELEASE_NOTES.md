@@ -13,6 +13,9 @@
 - 🛠️ Fix a brief freeze when pasting cut or copied objects on iPad.
   iPadで切り取り・コピーしたオブジェクトをペーストするときに一瞬固まる問題を修正しました。
 
+- 🛠️ Fix Export Image and its artboard previews getting stuck in Chrome and on Windows until the window is resized.
+  ChromeやWindows版で「画像に書き出し」のプレビュー表示や書き出しが、ウィンドウのサイズを変えるまで終わらなくなる問題を修正しました。
+
 ## [26.12.1] - 2026-12-12
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

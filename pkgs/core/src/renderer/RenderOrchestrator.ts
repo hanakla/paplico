@@ -33,6 +33,7 @@ import {
 } from "../utils/geometry/primitives/box";
 import { composeAncestorMatrix } from "../utils/geometry/space/coordinates";
 import {
+	awaitWithFramePump,
 	compileShaderModule,
 	type ShaderDataDefinitions,
 	type StructuredView,
@@ -313,6 +314,7 @@ export class RenderOrchestrator {
 
 	// Stored callbacks (applied to new targets)
 	private _onRequestRender: (() => void) | null = null;
+	private _onPumpFrame: (() => void) | null = null;
 	private _onRequestPartialRender: (() => void) | null = null;
 	private _onTextBoundsComputed:
 		| ((elementId: string, bounds: WorldBBox, localBounds: LocalBBox) => void)
@@ -590,6 +592,7 @@ export class RenderOrchestrator {
 		);
 		if (this._onRequestRender && !isolated)
 			canvasLayer.setOnRequestRender(this._onRequestRender);
+		if (this._onPumpFrame) canvasLayer.setOnPumpFrame(this._onPumpFrame);
 		if (this._onRequestPartialRender && !isolated)
 			canvasLayer.setOnRequestPartialRender(this._onRequestPartialRender);
 		if (this._onTextBoundsComputed && !isolated)
@@ -887,6 +890,13 @@ export class RenderOrchestrator {
 		for (const [id, td] of this.targets) {
 			if (this.isolatedTargets.has(id)) continue;
 			td.canvasLayer.setOnRequestRender(callback);
+		}
+	}
+
+	public setOnPumpFrame(callback: (() => void) | null): void {
+		this._onPumpFrame = callback;
+		for (const td of this.targets.values()) {
+			td.canvasLayer.setOnPumpFrame(callback);
 		}
 	}
 
@@ -1362,8 +1372,10 @@ export class RenderOrchestrator {
 		);
 		device.queue.submit([cmdEncoder.finish()]);
 
-		await device.queue.onSubmittedWorkDone();
-		await readBuffer.mapAsync(GPUMapMode.READ);
+		await awaitWithFramePump(
+			readBuffer.mapAsync(GPUMapMode.READ),
+			this._onPumpFrame,
+		);
 		const data = new Uint8ClampedArray(readBuffer.getMappedRange().slice(0));
 		readBuffer.unmap();
 
@@ -1420,8 +1432,10 @@ export class RenderOrchestrator {
 
 		let mapped = false;
 		try {
-			await device.queue.onSubmittedWorkDone();
-			await readBuffer.mapAsync(GPUMapMode.READ);
+			await awaitWithFramePump(
+				readBuffer.mapAsync(GPUMapMode.READ),
+				this._onPumpFrame,
+			);
 			mapped = true;
 
 			const floatsPerRow = width * 4;
@@ -1475,7 +1489,10 @@ export class RenderOrchestrator {
 	): Promise<RawRGBA | null> {
 		const td = this.targets.get(targetId);
 		if (!td || !this.device) return Promise.resolve(null);
-		return td.canvasLayer.readCompositeFramePixel(worldX, worldY);
+		return awaitWithFramePump(
+			td.canvasLayer.readCompositeFramePixel(worldX, worldY),
+			this._onPumpFrame,
+		);
 	}
 
 	/**

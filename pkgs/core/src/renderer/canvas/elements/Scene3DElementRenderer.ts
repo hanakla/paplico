@@ -20,6 +20,7 @@ import {
 	applyTransformToPoint,
 	composeAncestorTransform,
 } from "../../../utils/geometry/space/coordinates";
+import { awaitWithFramePump } from "../../../utils/wgpu-utils";
 import type {
 	AssetState,
 	BlitQuad,
@@ -349,7 +350,8 @@ export class Scene3DElementRenderer {
 
 		const promise = (async () => {
 			try {
-				const pixels = await service.renderScene({
+				const renderPromise = service.renderScene({
+					device: this.deps.device,
 					sceneId: def.id,
 					nodes: def.nodes,
 					camera: view.camera,
@@ -363,6 +365,10 @@ export class Scene3DElementRenderer {
 					getFileBytes: (fileUid) =>
 						files.find((file) => file.uid === fileUid)?.bin ?? null,
 				});
+				const pixels = await awaitWithFramePump(
+					renderPromise,
+					this.deps.assetState.onPumpFrame,
+				);
 				// The editor closed while its view was rendering.
 				if (cacheKey === EDITOR_VIEW_CACHE_KEY && !this.editorViewOpen) return;
 				const texture = this.deps.device.createTexture({

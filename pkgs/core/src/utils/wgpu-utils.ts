@@ -71,6 +71,37 @@ export function compileShaderModule(
 	return { module, definitions: defs, uniformViews, storageViews, info };
 }
 
+/**
+ * Wait for a GPU completion promise (`mapAsync`, `onSubmittedWorkDone`),
+ * calling `pumpFrame` on each animation frame until it settles.
+ *
+ * In Chrome, offscreen GPU readbacks on a visible tab can stall indefinitely
+ * while the DOM canvas swapchain is idle; presenting the cached canvas frame
+ * flushes the GPU channel so pending Dawn callbacks resolve promptly.
+ */
+export async function awaitWithFramePump<T>(
+	pending: Promise<T>,
+	pumpFrame: (() => void) | null | undefined,
+): Promise<T> {
+	if (!pumpFrame || typeof requestAnimationFrame === "undefined") {
+		return pending;
+	}
+	let settled = false;
+	let rafId: number | null = null;
+	const tick = () => {
+		if (settled) return;
+		pumpFrame();
+		rafId = requestAnimationFrame(tick);
+	};
+	rafId = requestAnimationFrame(tick);
+	try {
+		return await pending;
+	} finally {
+		settled = true;
+		if (rafId !== null) cancelAnimationFrame(rafId);
+	}
+}
+
 /** Full mip chain length for a texture of the given size. */
 export function mipLevelCountFor(width: number, height: number): number {
 	return Math.floor(Math.log2(Math.max(width, height))) + 1;

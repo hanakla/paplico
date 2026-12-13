@@ -1383,6 +1383,10 @@ export class CanvasLayer {
 		};
 	}
 
+	public setOnPumpFrame(callback: (() => void) | null): void {
+		this.assetState.onPumpFrame = callback ?? undefined;
+	}
+
 	/** Install the Scene3D subsystem accessor (null provider = scene3d skipped). */
 	public setScene3DContextProvider(
 		provider: () => Scene3DRenderContext | null,

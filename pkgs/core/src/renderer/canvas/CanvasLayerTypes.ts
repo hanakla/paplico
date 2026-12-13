@@ -116,6 +116,7 @@ export interface AssetState {
 	 * (called from RenderOrchestrator destroy / releaseGPUResources).
 	 */
 	scene3dTextureCache?: Map<string, Scene3DTextureCacheEntry>;
+	onPumpFrame?: () => void;
 }
 
 export interface CompositeState {

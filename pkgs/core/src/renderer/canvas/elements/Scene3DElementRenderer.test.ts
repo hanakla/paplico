@@ -51,6 +51,7 @@ describe("Scene3DElementRenderer", () => {
 			expect(request.height).toBe(300);
 			// Figure nodes resolve their VRM bytes through the request.
 			expect(typeof request.getFileBytes).toBe("function");
+			expect(request.device).toBe(deps.device);
 			// Async completion asks the scheduler for a follow-up frame.
 			expect(deps.assetState.onRequestRender).toHaveBeenCalled();
 

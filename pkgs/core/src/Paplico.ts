@@ -209,6 +209,7 @@ import {
 import { resolveSelectionFrame } from "./utils/geometry/space/selectionFrame";
 import { assertNonNull, deepClone } from "./utils/lang";
 import { transformPressure } from "./utils/pressureCurve";
+import { awaitWithFramePump } from "./utils/wgpu-utils";
 
 type PaplicoEventMap = {
 	sizeChange: { width: number; height: number };
@@ -1206,6 +1207,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.markDirty("render");
 		});
 		this.renderer.setOnRequestPartialRender(() => this.markDirty("render"));
+		this.renderer.setOnPumpFrame(() => this.markDirty("cursor"));
 		this.renderer.setOnDocumentRenderResumed(() => {
 			for (const { scheduler } of this.allTargetEntries()) {
 				scheduler.resumeDocumentRender();
@@ -1236,6 +1238,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	private stopRendering(): void {
+		this.renderer.setOnPumpFrame(null);
 		this.renderChangeSubscriber.stop();
 		for (const { scheduler } of this.allTargetEntries()) {
 			scheduler.destroy();
@@ -1260,7 +1263,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				scheduler.whenDrawn(),
 			),
 		);
-		await this.renderer.getDevice()?.queue.onSubmittedWorkDone();
+		const device = this.renderer.getDevice();
+		if (device) {
+			await awaitWithFramePump(device.queue.onSubmittedWorkDone(), () =>
+				this.markDirty("cursor"),
+			);
+		}
 	}
 
 	private markDirty(reason: DirtyReason, changes?: ChangedElements): void {

@@ -49,6 +49,7 @@ const CAMERA_FAR = 200;
  */
 export class Scene3DService implements Scene3DServiceApi {
 	private rendererPromise: Promise<THREE.WebGPURenderer> | null = null;
+	private rendererDevice: GPUDevice | undefined;
 	private contextEpoch = 0;
 	private assetsEpoch = 0;
 	private lineartPipeline: LineartPipeline | null = null;
@@ -86,7 +87,9 @@ export class Scene3DService implements Scene3DServiceApi {
 	public async renderScene(
 		request: Scene3DRenderRequest,
 	): Promise<Scene3DPixels> {
-		const renderer = await this.ensureRenderer();
+		const renderer = await this.ensureRenderer(
+			request.device ?? this.options.device,
+		);
 
 		this.adapter.setFileResolver(request.getFileBytes ?? null);
 		const scene = this.sceneStore.sync(request.sceneId, request.nodes);
@@ -204,16 +207,11 @@ export class Scene3DService implements Scene3DServiceApi {
 		this.sceneStore.disposeAll();
 		this.vrmManager.disposeAll();
 		this.glbCache.disposeAll();
-		this.lineartPipeline?.dispose();
-		this.lineartPipeline = null;
-		this.flatTarget?.dispose();
-		this.flatTarget = null;
 		if (this.shadowRig) {
 			disposeObject3D(this.shadowRig.group);
 			this.shadowRig = null;
 		}
-		void this.rendererPromise?.then((renderer) => renderer.dispose());
-		this.rendererPromise = null;
+		this.resetRenderer();
 	}
 
 	/** Free VRM instances for figure nodes removed from the scene. */
@@ -225,17 +223,37 @@ export class Scene3DService implements Scene3DServiceApi {
 		this.vrmManager.retainForScene(sceneId, liveIds);
 	}
 
-	private ensureRenderer(): Promise<THREE.WebGPURenderer> {
-		this.rendererPromise ??= this.createRenderer();
+	private resetRenderer(): void {
+		this.lineartPipeline?.dispose();
+		this.lineartPipeline = null;
+		this.flatTarget?.dispose();
+		this.flatTarget = null;
+		const prev = this.rendererPromise;
+		this.rendererPromise = null;
+		this.rendererDevice = undefined;
+		void prev?.then((renderer) => renderer.dispose()).catch(() => {});
+	}
+
+	private ensureRenderer(device?: GPUDevice): Promise<THREE.WebGPURenderer> {
+		if (this.rendererPromise && device && this.rendererDevice !== device) {
+			this.contextEpoch++;
+			this.resetRenderer();
+		}
+		if (!this.rendererPromise) {
+			this.rendererDevice = device;
+			this.rendererPromise = this.createRenderer(device);
+		}
 		return this.rendererPromise;
 	}
 
-	private async createRenderer(): Promise<THREE.WebGPURenderer> {
+	private async createRenderer(
+		device?: GPUDevice,
+	): Promise<THREE.WebGPURenderer> {
 		const renderer = new THREE.WebGPURenderer({
 			// Without one the renderer builds a canvas through the page's
 			// document, which a worker does not have.
 			canvas: new OffscreenCanvas(1, 1),
-			device: this.options.device,
+			device,
 			// Fixed byte output type keeps the renderer off navigator.gpu's
 			// preferred canvas format query (there is no canvas).
 			outputType: THREE.UnsignedByteType,
@@ -244,8 +262,11 @@ export class Scene3DService implements Scene3DServiceApi {
 			// Renders issued on the lost device produced blank output under the
 			// old epoch; the next request builds a fresh renderer and re-renders.
 			this.contextEpoch++;
-			this.rendererPromise = null;
-			renderer.dispose();
+			if (this.rendererDevice === device) {
+				this.resetRenderer();
+			} else {
+				renderer.dispose();
+			}
 		};
 		renderer.setPixelRatio(1);
 		renderer.setClearColor(0x000000, 0);

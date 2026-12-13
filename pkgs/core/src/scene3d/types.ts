@@ -41,6 +41,8 @@ export interface Scene3DRenderRequest {
 	rasterScale: number;
 	/** Byte access for figure node files; absent = figures render empty. */
 	getFileBytes?: Scene3DFileResolver;
+	/** GPU device to render with; absent falls back to the service's own device. */
+	device?: GPUDevice;
 }
 
 /** Rendered scene view: premultiplied RGBA8, rows top-down, no row padding. */
