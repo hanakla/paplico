@@ -191,11 +191,11 @@ export function localAppearances(
  * document under fixed uids, so they are portable.
  */
 export function collectDocumentLocalRefs(preset: AppearancePreset): {
-	fileUids: string[];
+	resourceUids: string[];
 	defIds: string[];
 } {
 	const builtin = new Set<string>(Object.values(BUILTIN_BRUSH_IDS));
-	const fileUids = new Set<string>();
+	const resourceUids = new Set<string>();
 	const defIds = new Set<string>();
 	const walk = (value: unknown): void => {
 		if (value == null || typeof value !== "object") return;
@@ -204,8 +204,8 @@ export function collectDocumentLocalRefs(preset: AppearancePreset): {
 			return;
 		}
 		for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-			if (key === "fileUid" && typeof v === "string") {
-				if (!builtin.has(v)) fileUids.add(v);
+			if (key === "resourceUid" && typeof v === "string") {
+				if (!builtin.has(v)) resourceUids.add(v);
 				continue;
 			}
 			if (key === "defId" && typeof v === "string") {
@@ -216,5 +216,5 @@ export function collectDocumentLocalRefs(preset: AppearancePreset): {
 		}
 	};
 	walk(preset.filters);
-	return { fileUids: [...fileUids], defIds: [...defIds] };
+	return { resourceUids: [...resourceUids], defIds: [...defIds] };
 }

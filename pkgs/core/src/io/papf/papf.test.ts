@@ -7,11 +7,15 @@ import {
 	type PaplicoErrorCode,
 } from "../../errors";
 import {
+	type BinaryDocumentResource,
 	type BrushPreset,
 	type BrushSettings,
 	type Document,
 	type EmbeddedFile,
+	type ExternalProvidedFile,
 	IDENTITY_TRANSFORM,
+	isBinaryResource,
+	type LinkedFile,
 	TRANSIENT_LAYER_KIND,
 	type Viewport,
 } from "../../schema";
@@ -35,7 +39,7 @@ function makeMinimalDoc(overrides: Partial<Document> = {}): Document {
 		objects: {},
 		...flatLayerList([]),
 		viewport: defaultViewport,
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [],
 		units: "px",
@@ -50,11 +54,26 @@ function makeFile(
 ): EmbeddedFile {
 	return {
 		uid,
+		type: "file",
 		name: `${uid}.bin`,
-		type: mime,
+		mimeType: mime,
 		hash: `sha256-${uid}`,
 		bin: data,
 	};
+}
+
+function requireBinaryResource(
+	doc: Document,
+	uidOrIndex: string | number,
+): BinaryDocumentResource {
+	const resource =
+		typeof uidOrIndex === "number"
+			? Object.values(doc.resources)[uidOrIndex]
+			: doc.resources[uidOrIndex];
+	if (!resource || !isBinaryResource(resource)) {
+		throw new Error(`Expected binary resource (${String(uidOrIndex)})`);
+	}
+	return resource;
 }
 
 function makeTimelapse(count: number): TimelapseData {
@@ -100,7 +119,7 @@ describe("PAPF format", () => {
 
 			expect(restored.id).toBe("test-doc-id");
 			expect(restored.layerNodes).toEqual({});
-			expect(restored.files).toEqual([]);
+			expect(restored.resources).toEqual({});
 			expect(restored.timelapse).toBeUndefined();
 		});
 
@@ -170,50 +189,86 @@ describe("PAPF format", () => {
 		});
 
 		it("should keep the source path of a linked file", async () => {
+			const linked: LinkedFile = {
+				...makeFile("linked", new Uint8Array([1, 2, 3])),
+				type: "linked",
+				sourcePath: "img/ref.png",
+			};
+			const embedded = makeFile("embedded", new Uint8Array([4, 5, 6]));
 			const blob = await serializeDocument(
 				makeMinimalDoc({
-					files: [
-						{
-							...makeFile("linked", new Uint8Array([1, 2, 3])),
-							sourcePath: "img/ref.png",
-						},
-						makeFile("embedded", new Uint8Array([4, 5, 6])),
-					],
+					resources: {
+						[linked.uid]: linked,
+						[embedded.uid]: embedded,
+					},
 				}),
 			);
 
-			const { files } = await (await openPapf(blob)).toDocument();
+			const { resources } = await (await openPapf(blob)).toDocument();
 
-			expect(files.map((file) => file.sourcePath)).toEqual([
-				"img/ref.png",
-				undefined,
-			]);
+			expect(
+				Object.values(resources).map((r) =>
+					r.type === "linked" ? r.sourcePath : undefined,
+				),
+			).toEqual(["img/ref.png", undefined]);
 		});
 
 		it("should ignore a source path that is not a string", async () => {
 			const blob = await serializeDocument(
 				makeMinimalDoc({
-					files: [
-						{
+					resources: {
+						linked: {
 							...makeFile("linked", new Uint8Array([1, 2, 3])),
+							type: "linked",
 							sourcePath: 42 as unknown as string,
 						},
-					],
+					},
 				}),
 			);
 
-			const { files } = await (await openPapf(blob)).toDocument();
+			const { resources } = await (await openPapf(blob)).toDocument();
 
-			expect(files[0].sourcePath).toBeUndefined();
+			expect(resources.linked?.type).toBe("file");
+			expect("sourcePath" in (resources.linked ?? {})).toBe(false);
+		});
+
+		it("should round-trip ExternalProvidedFile metadata without writing a FILE section", async () => {
+			const external: ExternalProvidedFile<{ clipId: string; fps: number }> = {
+				uid: "ext-video-1",
+				type: "external",
+				name: "intro.mp4",
+				providerId: "polka:video",
+				data: { clipId: "clip-42", fps: 60 },
+			};
+			const embedded = makeFile("embedded", new Uint8Array([9, 8, 7]));
+			const blob = await serializeDocument(
+				makeMinimalDoc({
+					resources: {
+						[external.uid]: external,
+						[embedded.uid]: embedded,
+					},
+				}),
+			);
+
+			const papf = await openPapf(blob);
+			expect(papf.toc.fileByUid.has("ext-video-1")).toBe(false);
+			expect(papf.toc.fileByUid.has("embedded")).toBe(true);
+
+			const restored = await papf.toDocument();
+			expect(restored.resources).toEqual({
+				[external.uid]: external,
+				[embedded.uid]: embedded,
+			});
 		});
 
 		// structuredClone / deepClone on a proxy breaks TypedArrays or throws DataCloneError.
 		// Paplico.exportDocument() uses snapshot() to unwrap the proxy first.
 		// This test verifies that path works end-to-end.
 		it("roundtrips a Valtio-proxied document via snapshot (matches exportDocument path)", async () => {
+			const proxyFile = makeFile("proxy-test", new Uint8Array([1, 2, 3]));
 			const store = proxy({
 				document: makeMinimalDoc({
-					files: [makeFile("proxy-test", new Uint8Array([1, 2, 3]))],
+					resources: { [proxyFile.uid]: proxyFile },
 				}),
 			});
 
@@ -226,25 +281,29 @@ describe("PAPF format", () => {
 			const restored = await papf.toDocument();
 
 			expect(restored.id).toBe("test-doc-id");
-			expect(restored.files).toHaveLength(1);
-			expect(restored.files[0].bin).toEqual(new Uint8Array([1, 2, 3]));
+			expect(Object.keys(restored.resources)).toHaveLength(1);
+			expect(requireBinaryResource(restored, "proxy-test").bin).toEqual(
+				new Uint8Array([1, 2, 3]),
+			);
 		});
 
 		it("serializes and deserializes a document with embedded files", async () => {
 			const fileA = makeFile("file-a", new Uint8Array([1, 2, 3, 4, 5]));
 			const fileB = makeFile("file-b", new Uint8Array([10, 20, 30]));
-			const doc = makeMinimalDoc({ files: [fileA, fileB] });
+			const doc = makeMinimalDoc({
+				resources: { [fileA.uid]: fileA, [fileB.uid]: fileB },
+			});
 
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
 			const restored = await papf.toDocument();
 
-			expect(restored.files).toHaveLength(2);
+			expect(Object.keys(restored.resources)).toHaveLength(2);
 
-			const restoredA = restored.files.find((f) => f.uid === "file-a")!;
+			const restoredA = requireBinaryResource(restored, "file-a");
 			expect(restoredA.bin).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
 
-			const restoredB = restored.files.find((f) => f.uid === "file-b")!;
+			const restoredB = requireBinaryResource(restored, "file-b");
 			expect(restoredB.bin).toEqual(new Uint8Array([10, 20, 30]));
 		});
 
@@ -487,8 +546,9 @@ describe("PAPF format", () => {
 		});
 
 		it("serializes and deserializes a document with files and timelapse", async () => {
+			const img = makeFile("img", new Uint8Array([0xff, 0xd8]));
 			const doc = makeMinimalDoc({
-				files: [makeFile("img", new Uint8Array([0xff, 0xd8]))],
+				resources: { [img.uid]: img },
 				timelapse: makeTimelapse(3),
 			});
 
@@ -496,24 +556,25 @@ describe("PAPF format", () => {
 			const papf = await openPapf(blob);
 			const restored = await papf.toDocument();
 
-			expect(restored.files).toHaveLength(1);
+			expect(Object.keys(restored.resources)).toHaveLength(1);
 			expect(restored.timelapse!.entries).toHaveLength(3);
 		});
 
-		it("preserves file metadata (name, type, hash) through roundtrip", async () => {
+		it("preserves file metadata (name, mimeType, hash) through roundtrip", async () => {
 			const file = makeFile("meta-test", new Uint8Array([42]), "image/png");
 			file.name = "screenshot.png";
 			file.hash = "sha256-deadbeef";
 
-			const doc = makeMinimalDoc({ files: [file] });
+			const doc = makeMinimalDoc({ resources: { [file.uid]: file } });
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
 			const restored = await papf.toDocument();
 
-			const rf = restored.files[0];
+			const rf = requireBinaryResource(restored, "meta-test");
 			expect(rf.uid).toBe("meta-test");
+			expect(rf.type).toBe("file");
 			expect(rf.name).toBe("screenshot.png");
-			expect(rf.type).toBe("image/png");
+			expect(rf.mimeType).toBe("image/png");
 			expect(rf.hash).toBe("sha256-deadbeef");
 		});
 	});
@@ -613,22 +674,22 @@ describe("PAPF format", () => {
 	describe("lazy loading", () => {
 		it("openPapf returns PapfFile without loading file binaries", async () => {
 			const doc = makeMinimalDoc({
-				files: [makeFile("lazy-test", new Uint8Array(1024))],
+				resources: { "lazy-test": makeFile("lazy-test", new Uint8Array(1024)) },
 			});
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
 
 			expect(papf).toBeInstanceOf(PapfFile);
-			expect(papf.meta.fileManifest).toHaveLength(1);
-			expect(papf.meta.fileManifest[0].uid).toBe("lazy-test");
+			expect(papf.meta.resourceManifest).toHaveLength(1);
+			expect(papf.meta.resourceManifest![0].uid).toBe("lazy-test");
 		});
 
 		it("getEmbeddedFile loads a specific file by UID", async () => {
 			const doc = makeMinimalDoc({
-				files: [
-					makeFile("a", new Uint8Array([1])),
-					makeFile("b", new Uint8Array([2])),
-				],
+				resources: {
+					a: makeFile("a", new Uint8Array([1])),
+					b: makeFile("b", new Uint8Array([2])),
+				},
 			});
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
@@ -660,13 +721,13 @@ describe("PAPF format", () => {
 
 		it("does not compress already-compressed file types (png, jpeg)", async () => {
 			const doc = makeMinimalDoc({
-				files: [
-					makeFile(
+				resources: {
+					img: makeFile(
 						"img",
 						new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
 						"image/png",
 					),
-				],
+				},
 			});
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
@@ -677,9 +738,9 @@ describe("PAPF format", () => {
 
 		it("compresses non-compressed file types with deflate", async () => {
 			const doc = makeMinimalDoc({
-				files: [
-					makeFile("data", new Uint8Array([1, 2, 3]), "application/json"),
-				],
+				resources: {
+					data: makeFile("data", new Uint8Array([1, 2, 3]), "application/json"),
+				},
 			});
 			const blob = await serializeDocument(doc);
 			const papf = await openPapf(blob);
@@ -800,7 +861,7 @@ describe("PAPF format", () => {
 						id: "owner",
 						opacity: 1,
 						blendMode: "normal",
-						fileUid: "file-1",
+						resourceUid: "file-1",
 						x: 0,
 						y: 0,
 						width: 100,
@@ -864,7 +925,7 @@ describe("PAPF format", () => {
 							{
 								id: "node-mesh",
 								kind: "mesh",
-								fileUid: "mesh-file",
+								resourceUid: "mesh-file",
 								transform: {
 									position: [0, 0, 0],
 									rotation: [0, 0, 0, 1],
@@ -1005,11 +1066,79 @@ describe("PAPF format", () => {
 			if (settings.tip?.kind !== "image") throw new Error("expected image tip");
 			expect(settings.tip.sources[0]).toEqual({
 				kind: "file",
-				fileUid: "builtin-brush-soft-circle",
+				resourceUid: "builtin-brush-soft-circle",
 			});
 			// The pre-v2 flat fields must not survive the migration.
 			expect("defaultSettings" in preset).toBe(false);
 			expect("textureFileUid" in preset).toBe(false);
+		});
+	});
+
+	describe("null-prototype ID maps", () => {
+		it("should restore Document ID-keyed maps with null prototypes and no Object.prototype collisions", async () => {
+			const resourceKey: string = "toString";
+			const objectKey: string = "constructor";
+			const file = makeFile(resourceKey, new Uint8Array([1, 2, 3]));
+			const doc = makeMinimalDoc({
+				resources: { [file.uid]: file },
+				objects: {
+					[objectKey]: {
+						id: objectKey,
+						type: "image",
+						resourceUid: resourceKey,
+						x: 0,
+						y: 0,
+						width: 10,
+						height: 10,
+						opacity: 1,
+						blendMode: "normal",
+						transform: IDENTITY_TRANSFORM,
+					},
+				},
+				...flatLayerList([
+					{
+						type: "layer",
+						id: "layer-1",
+						name: "Layer 1",
+						visible: true,
+						locked: false,
+						opacity: 1,
+						elementIds: [objectKey],
+					},
+				]),
+			});
+
+			const papf = await openPapf(await serializeDocument(doc));
+			const unmigrated = await papf.readUnmigratedDocument();
+			expect(Object.getPrototypeOf(unmigrated.objects)).toBeNull();
+			expect(Object.getPrototypeOf(unmigrated.layerNodes)).toBeNull();
+			expect(Object.getPrototypeOf(unmigrated.resources)).toBeNull();
+			expect(Object.getPrototypeOf(unmigrated.defs)).toBeNull();
+			expect(Object.getPrototypeOf(unmigrated.scenes3d)).toBeNull();
+
+			const restored = await papf.toDocument();
+			expect(Object.getPrototypeOf(restored.objects)).toBeNull();
+			expect(Object.getPrototypeOf(restored.layerNodes)).toBeNull();
+			expect(Object.getPrototypeOf(restored.resources)).toBeNull();
+			expect(Object.getPrototypeOf(restored.defs)).toBeNull();
+			expect(Object.getPrototypeOf(restored.scenes3d)).toBeNull();
+			expect("valueOf" in restored.objects).toBe(false);
+			expect("valueOf" in restored.resources).toBe(false);
+			expect(restored.objects[objectKey]?.id).toBe(objectKey);
+			expect(restored.resources[resourceKey]?.uid).toBe(resourceKey);
+		});
+
+		it("should reject getEmbeddedFile with PAPF_UNSUPPORTED_VERSION before toDocument on newer-schema files", async () => {
+			const file = makeFile("f1", new Uint8Array([1, 2, 3]));
+			const doc = makeMinimalDoc({
+				resources: { [file.uid]: file },
+				schemaVersion: LATEST_SCHEMA_VERSION + 1,
+			});
+
+			const papf = await openPapf(await serializeDocument(doc));
+			await expect(papf.getEmbeddedFile("f1")).rejects.toMatchObject({
+				code: "PAPF_UNSUPPORTED_VERSION",
+			});
 		});
 	});
 });

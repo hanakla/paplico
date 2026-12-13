@@ -580,7 +580,7 @@ describe("warpMeshChildren", () => {
 		const imageAt = (id: string): ImageObject => ({
 			id,
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,
@@ -686,7 +686,7 @@ describe("warpMeshChildren", () => {
 		const image: ImageObject = {
 			id: "img-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,
@@ -1134,7 +1134,7 @@ describe("warpMeshChildren across face boundaries", () => {
 		const image: ImageObject = {
 			id: "img-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,

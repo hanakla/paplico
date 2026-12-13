@@ -1,4 +1,8 @@
-import { localAppearances } from "../../../document/appearancePresets";
+import {
+	createAppearancePresetsMap,
+	localAppearances,
+	resolveElementAppearance,
+} from "../../../document/appearancePresets";
 import { buildClipPathStrokeElement } from "../../../document/clipPathStroke";
 import {
 	type GeometricStrokeShape,
@@ -162,9 +166,15 @@ function classifyElementInner(
 		}
 	}
 
-	const copies = splitAppearanceCopies(element);
+	const resolvedElement = opts.document.appearancePresets?.length
+		? resolveElementAppearance(
+				element,
+				createAppearancePresetsMap(opts.document),
+			)
+		: element;
+	const copies = splitAppearanceCopies(resolvedElement);
 	let needsBake = false;
-	for (const filter of localAppearances(element.filters)) {
+	for (const filter of localAppearances(resolvedElement.filters)) {
 		if (!isFilterEnabled(filter)) continue;
 
 		if (filter.processor === "fill") {
@@ -246,10 +256,16 @@ function classifyElementInner(
 			);
 			return needsBake || hasCorners ? "bake" : "pure";
 		}
-		case "image":
+		case "image": {
 			// Geometry filters deform the image quad into a perspective blit,
-			// which SVG cannot express — same as explicit corner warps.
-			return element.corners || needsBake ? "raster" : "pure";
+			// which SVG cannot express — same as explicit corner warps. External
+			// resources have no static byte payload to inline directly and render
+			// through the GPU raster chunk path instead.
+			const resource = opts.document.resources?.[element.resourceUid];
+			return element.corners || needsBake || resource?.type === "external"
+				? "raster"
+				: "pure";
+		}
 		case "text": {
 			// Geometry filters apply to the laid-out glyph outlines inside the
 			// renderer; the outline exporter does not reproduce that yet.
@@ -531,11 +547,36 @@ function isPatternTileVectorizable(
 		defs: new Set(visited.defs).add(defId),
 		masks: visited.masks,
 	};
-	return def.rootElementIds.every((id) => {
+	const visitedElements = new Set<string>();
+	const isTreeVectorizable = (
+		id: string,
+		ancestorTransform?: ElementTransform,
+	): boolean => {
+		if (visitedElements.has(id)) return true;
+		visitedElements.add(id);
 		const element = opts.document.objects[id];
 		if (!element) return true;
-		return classifyElementInner(element, opts, nextVisited) !== "raster";
-	});
+		const cls = classifyElementInner(
+			element,
+			opts,
+			nextVisited,
+			ancestorTransform,
+		);
+		if (cls === "raster") return false;
+		if (cls === "skip") return true;
+		if (element.type === "group") {
+			const composed = ancestorTransform
+				? composeTransforms(ancestorTransform, element.transform)
+				: element.transform;
+			return element.childIds.every(
+				(childId) =>
+					childId === element.clipPathId ||
+					isTreeVectorizable(childId, composed),
+			);
+		}
+		return true;
+	};
+	return def.rootElementIds.every((id) => isTreeVectorizable(id));
 }
 
 function isBackdropDependent(

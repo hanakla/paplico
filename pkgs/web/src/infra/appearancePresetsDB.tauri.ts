@@ -1,3 +1,4 @@
+import { normalizeFiltersResourceUids } from "@paplico/core/io";
 import type { Filter } from "@paplico/core/schema";
 import type {
 	AppearancePresetsRepo,
@@ -117,7 +118,9 @@ function fromAppearancePresetRow(
 	return {
 		uid: row.uid,
 		name: row.name,
-		filters: JSON.parse(row.filtersJson) as Filter[],
+		filters: normalizeFiltersResourceUids(
+			JSON.parse(row.filtersJson) as Filter[],
+		),
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
 	};

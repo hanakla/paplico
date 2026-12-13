@@ -1,9 +1,9 @@
 import { migrateBrushSettingsToV2 } from "@paplico/core/io";
-import { deepClone } from "@paplico/core/utils";
 import Dexie, { type EntityTable } from "dexie";
-import type {
-	BrushPresetsRepo,
-	PersistedBrushPreset,
+import {
+	type BrushPresetsRepo,
+	type PersistedBrushPreset,
+	snapshotPersistedBrushPreset,
 } from "@/repos/brushPresets";
 
 class BrushPresetsDB extends Dexie {
@@ -41,16 +41,16 @@ export const webBrushPresetsRepo: BrushPresetsRepo = {
 			.orderBy("updatedAt")
 			.reverse()
 			.toArray();
-		return presets.map(clonePersistedBrushPreset);
+		return presets.map(snapshotPersistedBrushPreset);
 	},
 
 	async get(uid) {
 		const preset = await brushPresetsDB.brushPresets.get(uid);
-		return preset ? clonePersistedBrushPreset(preset) : null;
+		return preset ? snapshotPersistedBrushPreset(preset) : null;
 	},
 
 	async save(preset) {
-		await brushPresetsDB.brushPresets.put(clonePersistedBrushPreset(preset));
+		await brushPresetsDB.brushPresets.put(snapshotPersistedBrushPreset(preset));
 	},
 
 	async rename(uid, name) {
@@ -64,13 +64,3 @@ export const webBrushPresetsRepo: BrushPresetsRepo = {
 		await brushPresetsDB.brushPresets.delete(uid);
 	},
 };
-
-function clonePersistedBrushPreset(
-	preset: PersistedBrushPreset,
-): PersistedBrushPreset {
-	return {
-		...preset,
-		defaultSettings: deepClone(preset.defaultSettings),
-		textureBin: new Uint8Array(preset.textureBin),
-	};
-}

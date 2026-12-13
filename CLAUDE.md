@@ -333,7 +333,7 @@ Key rendering strategies:
 
 Defined in `pkgs/core/src/schema.ts`.
 
-- `Document` contains layers, viewport, embedded files, and artboards
+- `Document` contains layers, viewport, resources (`Record<string, DocumentResource>`), and artboards
 - `Layer` contains elements array
 - `Element` = Path | Group | ImageObject | CompoundPath | TextElement
 - All Element types extend `ArtObject` (common base interface with id, opacity, blendMode, rotation, visible, locked, filters, strokeColor, fill, brushSettings)

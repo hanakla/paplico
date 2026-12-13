@@ -183,7 +183,7 @@ export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 			sources: [
 				{
 					kind: "file",
-					fileUid: "builtin-brush-soft-circle",
+					resourceUid: "builtin-brush-soft-circle",
 				},
 			],
 			selection: "random",
@@ -237,7 +237,7 @@ export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 			sources: [
 				{
 					kind: "file",
-					fileUid: "builtin-brush-pencil",
+					resourceUid: "builtin-brush-pencil",
 				},
 			],
 			selection: "random",
@@ -291,7 +291,7 @@ export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 			sources: [
 				{
 					kind: "file",
-					fileUid: "builtin-brush-airbrush",
+					resourceUid: "builtin-brush-airbrush",
 				},
 			],
 			selection: "random",
@@ -360,7 +360,7 @@ export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 			sources: [
 				{
 					kind: "file",
-					fileUid: "builtin-brush-bacon",
+					resourceUid: "builtin-brush-bacon",
 				},
 			],
 			selection: "random",
@@ -428,7 +428,7 @@ export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 			sources: [
 				{
 					kind: "file",
-					fileUid: "builtin-brush-grainy",
+					resourceUid: "builtin-brush-grainy",
 				},
 			],
 			selection: "random",
@@ -502,57 +502,65 @@ export async function createBuiltinBrushFiles(): Promise<EmbeddedFile[]> {
 	return [
 		{
 			uid: BUILTIN_BRUSH_IDS.hardCircle,
+			type: "file",
 			name: "Hard Circle Brush",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: hardHash,
 			bin: hardBin,
 		},
 		{
 			uid: BUILTIN_BRUSH_IDS.softCircle,
+			type: "file",
 			name: "Soft Brush",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: softHash,
 			bin: softBin,
 		},
 		{
 			uid: BUILTIN_BRUSH_IDS.pencil,
+			type: "file",
 			name: "Pencil Brush",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: pencilHash,
 			bin: pencilBin,
 		},
 		{
 			uid: BUILTIN_BRUSH_IDS.airbrush,
+			type: "file",
 			name: "Airbrush",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: airbrushHash,
 			bin: airbrushBin,
 		},
 		{
 			uid: BUILTIN_BRUSH_IDS.bacon,
+			type: "file",
 			name: "Bacon",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: baconHash,
 			bin: baconBin,
 		},
 		{
 			uid: BUILTIN_BRUSH_IDS.grainy,
+			type: "file",
 			name: "Grainy",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: grainyHash,
 			bin: grainyBin,
 		},
 		{
 			uid: BUILTIN_PAPER_IDS.finePaper,
+			type: "file",
 			name: "Fine Paper",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: finePaperHash,
 			bin: finePaperBin,
 		},
 		{
 			uid: BUILTIN_PAPER_IDS.coarsePaper,
+			type: "file",
 			name: "Coarse Paper",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: coarsePaperHash,
 			bin: coarsePaperBin,
 		},
@@ -697,7 +705,7 @@ export function createBuiltinBrushPresets(): BrushPreset[] {
 				sources: [
 					{
 						kind: "file",
-						fileUid: "builtin-brush-soft-circle",
+						resourceUid: "builtin-brush-soft-circle",
 					},
 				],
 				selection: "random",
@@ -815,7 +823,7 @@ export function createBuiltinBrushPresets(): BrushPreset[] {
 				sources: [
 					{
 						kind: "file",
-						fileUid: "builtin-brush-pencil",
+						resourceUid: "builtin-brush-pencil",
 					},
 				],
 				selection: "random",
@@ -933,7 +941,7 @@ export function createBuiltinBrushPresets(): BrushPreset[] {
 				sources: [
 					{
 						kind: "file",
-						fileUid: "builtin-brush-soft-circle",
+						resourceUid: "builtin-brush-soft-circle",
 					},
 				],
 				selection: "random",
@@ -1038,7 +1046,7 @@ export function createBuiltinBrushPresets(): BrushPreset[] {
 				sources: [
 					{
 						kind: "file",
-						fileUid: "builtin-brush-hard-circle",
+						resourceUid: "builtin-brush-hard-circle",
 					},
 				],
 				selection: "random",
@@ -1171,7 +1179,7 @@ export function createBuiltinBrushPresets(): BrushPreset[] {
 				sources: [
 					{
 						kind: "file",
-						fileUid: "builtin-brush-soft-circle",
+						resourceUid: "builtin-brush-soft-circle",
 					},
 				],
 				selection: "random",

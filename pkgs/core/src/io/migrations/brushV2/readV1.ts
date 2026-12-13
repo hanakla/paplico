@@ -81,7 +81,7 @@ export function readV1BrushSettings(raw: unknown): V1BrushSettings {
 		return {
 			...base,
 			type: "pattern",
-			source: { kind: "file", fileUid: textureFileUid },
+			source: { kind: "file", resourceUid: textureFileUid },
 			flow: num(r.flow, 1),
 			tileScale: 1 + num(r.ribbonStretch, 0),
 			tileSpacing: 0,
@@ -89,7 +89,7 @@ export function readV1BrushSettings(raw: unknown): V1BrushSettings {
 			fitMode: "none",
 		};
 	}
-	return buildScatter(r, base, { kind: "file", fileUid: textureFileUid });
+	return buildScatter(r, base, { kind: "file", resourceUid: textureFileUid });
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +159,12 @@ function normalizeSource(
 	v: unknown,
 	fallback: Record<string, unknown>,
 ): BrushArtSource {
-	const source = asSource(v);
+	const source = parseBrushArtSource(v);
 	if (source) return source;
 	const tex = fallback.textureFileUid;
 	return {
 		kind: "file",
-		fileUid: typeof tex === "string" ? tex : BUILTIN_BRUSH_IDS.softCircle,
+		resourceUid: typeof tex === "string" ? tex : BUILTIN_BRUSH_IDS.softCircle,
 	};
 }
 
@@ -174,14 +174,14 @@ function normalizeScatterSources(
 ): readonly BrushArtSource[] | undefined {
 	if (Array.isArray(r.scatterSources)) {
 		const out = r.scatterSources
-			.map(asSource)
+			.map(parseBrushArtSource)
 			.filter((s): s is BrushArtSource => s != null);
 		return out.length > 0 ? out : undefined;
 	}
 	if (Array.isArray(r.scatterTextureUids)) {
 		const out = r.scatterTextureUids
 			.filter((uid): uid is string => typeof uid === "string")
-			.map((fileUid): BrushArtSource => ({ kind: "file", fileUid }));
+			.map((resourceUid): BrushArtSource => ({ kind: "file", resourceUid }));
 		return out.length > 0 ? out : undefined;
 	}
 	return undefined;
@@ -192,18 +192,29 @@ function normalizeNamedSource(
 	source: unknown,
 	legacyUid: unknown,
 ): BrushArtSource | undefined {
-	const s = asSource(source);
+	const s = parseBrushArtSource(source);
 	if (s) return s;
 	if (typeof legacyUid === "string")
-		return { kind: "file", fileUid: legacyUid };
+		return { kind: "file", resourceUid: legacyUid };
 	return undefined;
 }
 
-function asSource(v: unknown): BrushArtSource | undefined {
+export function parseBrushArtSource(v: unknown): BrushArtSource | undefined {
 	if (v && typeof v === "object" && "kind" in v) {
-		const s = v as { kind?: unknown; fileUid?: unknown; defId?: unknown };
-		if (s.kind === "file" && typeof s.fileUid === "string") {
-			return { kind: "file", fileUid: s.fileUid };
+		const s = v as {
+			kind?: unknown;
+			resourceUid?: unknown;
+			fileUid?: unknown;
+			defId?: unknown;
+		};
+		if (s.kind === "file") {
+			const uid =
+				typeof s.resourceUid === "string"
+					? s.resourceUid
+					: typeof s.fileUid === "string"
+						? s.fileUid
+						: null;
+			if (uid !== null) return { kind: "file", resourceUid: uid };
 		}
 		if (s.kind === "def" && typeof s.defId === "string") {
 			return { kind: "def", defId: s.defId };

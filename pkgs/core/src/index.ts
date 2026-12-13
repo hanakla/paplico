@@ -16,6 +16,12 @@ export type {
 	ElementMutationInterceptor,
 } from "./document/DocumentEvaluatorStack";
 export type {
+	ExternalPixelSource,
+	ExternalSourceProvider,
+	ExternalSourceResolveContext,
+	ResolvedExternalSource,
+} from "./renderer/ExternalSourceProvider";
+export type {
 	DocumentPointerInput,
 	DocumentPointerPhase,
 	DocumentPointerSample,

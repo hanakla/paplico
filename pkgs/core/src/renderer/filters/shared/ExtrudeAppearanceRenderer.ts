@@ -200,7 +200,7 @@ interface ExtrudeRendererDeps {
 	resolvePatternTexture: (defId: string) => {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: number | string;
 	} | null;
 	/** Synchronous glyph-outline cache lookup for a Text element; null on a
 	 *  cache miss. From CanvasLayer.resolveTextOutline. */
@@ -209,8 +209,8 @@ interface ExtrudeRendererDeps {
 	) => { paths: Path[]; localBounds: BoundingBox } | null;
 	/** Fire-and-forget: warm the glyph-outline cache for a later frame. */
 	requestTextOutline: (element: TextElement) => void;
-	/** How much of an embedded image file is loaded. */
-	imageLoadState: (fileUid: string) => ImageLoadState;
+	/** How much of an image resource is loaded. */
+	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState;
 	/** Shared lit-mesh pass + baker (owned by the handler, injected here). */
 	meshPass: MeshPassRenderer;
 	baker: ExtrudeMeshBaker;

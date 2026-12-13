@@ -1,3 +1,4 @@
+import { normalizeDocumentMaps } from "../../document/resources";
 import type { Document } from "../../schema";
 import { migAppearanceFilters } from "./20260221_mig_appearance_filters";
 import { migBrushSettings } from "./20260224_mig_brush_settings";
@@ -25,6 +26,7 @@ import { migDropFontStyle } from "./20261115_mig_drop_font_style";
 import { migScene3DRename } from "./20261122_mig_scene3d_rename";
 import { migPathDistanceRange } from "./20261125_mig_path_distance_range";
 import { migLayerTree } from "./20261210_mig_layer_tree";
+import { migDocumentResources } from "./20261213_mig_document_resources";
 import type { MigrationContext } from "./context";
 
 export interface Migration {
@@ -70,6 +72,7 @@ const migrations: Migration[] = [
 	migScene3DRename,
 	migPathDistanceRange,
 	migLayerTree,
+	migDocumentResources,
 ];
 
 /** Schema version a document has once every migration ran. */
@@ -99,12 +102,14 @@ export function applyMigrations(
 	doc: Document,
 	context?: MigrationContext,
 ): void {
+	normalizeDocumentMaps(doc);
 	// The earlier migrations measure elements with helpers that know a 3D
 	// scene only by its current type, so the rename has to land before them.
 	if ((doc.schemaVersion ?? 0) < migScene3DRename.version) {
 		migScene3DRename.migrate(doc);
 	}
 	for (const mig of migrations) applyMigration(doc, mig, context);
+	normalizeDocumentMaps(doc);
 }
 
 /** Apply specified migration to a document (testing purpose mainly) */

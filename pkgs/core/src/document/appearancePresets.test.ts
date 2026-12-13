@@ -160,8 +160,8 @@ describe("collectDocumentLocalRefs", () => {
 						params: {
 							fill: { type: "pattern", defId: "def-1" },
 							brushSettings: {
-								tipSource: { kind: "file", fileUid: "file-custom" },
-								scatter: { fileUid: "builtin-brush-pencil" },
+								tipSource: { kind: "file", resourceUid: "file-custom" },
+								scatter: { resourceUid: "builtin-brush-pencil" },
 							},
 						},
 					},
@@ -170,7 +170,7 @@ describe("collectDocumentLocalRefs", () => {
 		});
 
 		expect(refs.defIds).toEqual(["def-1"]);
-		expect(refs.fileUids).toEqual(["file-custom"]);
+		expect(refs.resourceUids).toEqual(["file-custom"]);
 	});
 });
 

@@ -174,7 +174,7 @@ interface Document {
 	layerNodes: Record<string, LayerNode>; // レイヤーとフォルダの実体。id で引く
 	layerTree: LayerTreeNode[];  // 描画順とフォルダの入れ子。{ id, children? } を下から順に並べる
 	viewport: Viewport;          // プライマリキャンバスの保存値
-	files: EmbeddedFile[];       // 埋め込みファイル。画像とブラシテクスチャ
+	resources: Record<string, DocumentResource>; // uid をキーに持つリソースストア（EmbeddedFile | LinkedFile | ExternalProvidedFile）
 	artboards: Artboard[];
 	brushPresets: BrushPreset[];
 	appearancePresets?: AppearancePreset[]; // AppearancePresetRef が参照する
@@ -235,7 +235,7 @@ interface DefEntry {
 | `Path` | `"path"` | ベジエパス。 |
 | `Group` | `"group"` | 子要素をまとめるコンテナ。 |
 | `CompoundPath` | `"compound-path"` | 複数のパスをブーリアン演算で1つにする。 |
-| `ImageObject` | `"image"` | 埋め込み画像を置く。 |
+| `ImageObject` | `"image"` | 画像リソース（埋め込み・リンク・外部提供）を置く。 |
 | `TextElement` | `"text"` | テキスト。 |
 | `MeshArtObject` | `"mesh"` | ケージで中身を非破壊にゆがめるコンテナ。 |
 | `BlendObject` | `"blend"` | オブジェクトの間を補間した形を描く。 |
@@ -269,7 +269,7 @@ interface DefEntry {
 
 **ImageObject**
 
-- `fileUid`：EmbeddedFile を参照する。
+- `resourceUid`：`Document.resources` のエントリ（`EmbeddedFile` / `LinkedFile` / `ExternalProvidedFile`）を参照する。
 - 中心座標とサイズ。
 - `corners?`：自由変形した4隅。
 
@@ -574,7 +574,7 @@ interface BrushCurve { input: BrushInputId; points: [number, number][] } // 区�
 - `BUILTIN_BRUSH_IDS`：ビルトインブラシ。svg、hardCircle、softCircle、pencil、airbrush、calligraphy、bacon、grainy の8つ。
 - `BUILTIN_PAPER_IDS`：ビルトインの紙目テクスチャ。finePaper、coarsePaper の2つ。
 
-### Artboard / EmbeddedFile
+### Artboard / DocumentResource
 
 ```typescript
 interface Artboard {
@@ -586,12 +586,35 @@ interface Artboard {
 
 interface EmbeddedFile {
 	uid: string;
+	type: "file";
 	name: string;
-	type: string;      // MIME タイプ
+	mimeType: string;
 	hash: string;      // SHA-256。重複の排除に使う
 	bin: Uint8Array;
-	sourcePath?: string; // リンク元のパス。相対パスはドキュメントファイルのフォルダを起点にする。Y.Doc には入れず、共同編集の相手には送らない。パスからユーザーのフォルダ名が分かり、相手から受け取ると任意のパスを読むことになるため
 }
+
+interface LinkedFile {
+	uid: string;
+	type: "linked";
+	name: string;
+	mimeType: string;
+	hash: string;
+	bin: Uint8Array;
+	sourcePath: string; // リンク元のパス。相対パスはドキュメントファイルのフォルダを起点にする。Y.Doc には入れず、共同編集の相手には送らない。パスからユーザーのフォルダ名が分かり、相手から受け取ると任意のパスを読むことになるため
+}
+
+interface ExternalProvidedFile<T = unknown> {
+	uid: string;
+	type: "external";
+	name: string;
+	providerId: string; // ホスト側 ExternalSourceProvider.id に対応
+	data: T;            // シリアライズ可能な JSON データ
+}
+
+type DocumentResource<T = unknown> =
+	| EmbeddedFile
+	| LinkedFile
+	| ExternalProvidedFile<T>;
 ```
 
 ## WebGPU レンダリングアーキテクチャ
@@ -1144,7 +1167,7 @@ Y.Doc
 ├─ "objects"      (Y.Map<Y.Map>)    全 ArtObject のフラットマップ。id から要素の Y.Map を引く
 ├─ "meta"         (Y.Map)           ドキュメント ID、スキーマバージョン、HDR、カラープロファイル、ラスタライズ DPI、長さ単位
 ├─ "artboards"    (Y.Array)
-├─ "files"        (Y.Map)           EmbeddedFile
+├─ "resources"    (Y.Map)           DocumentResource（バイナリまたは外部リソース定義）
 ├─ "brushPresets" (Y.Map<Y.Map>)
 ├─ "appearancePresets" (Y.Map<Y.Map>)
 ├─ "defs"         (Y.Map<Y.Map>)
@@ -1295,7 +1318,7 @@ PAPF は、Paplico Packed Format v1 の略である。リトルエンディア�
 
 - 圧縮コーデックは、None と Deflate である。Deflate には、ブラウザの CompressionStream を使う。もともと圧縮済みの MIME タイプには、None を使う。
 - META、TMLH、TMLB のペイロードは CBOR である。FILE は生のバイト列である。TOC は固定のバイナリレイアウトである。
-- 保存時に GC を行う。レイヤーと defs から届かない ArtObject を取り除く。どこからも参照されない files も取り除く。
+- 保存時に GC を行う。レイヤーと defs から届かない ArtObject を取り除く。どこからも参照されない resources も取り除く。
 
 ### マイグレーション
 

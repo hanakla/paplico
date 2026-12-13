@@ -109,7 +109,7 @@ function makeDoc(): Document {
 		objects: {},
 		...flatLayerList([]),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files: [],
+		resources: {},
 		artboards: [
 			{ id: "ab-1", name: "Artboard 1", x: 0, y: 0, width: 200, height: 100 },
 		],

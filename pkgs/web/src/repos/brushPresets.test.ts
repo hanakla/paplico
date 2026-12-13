@@ -1,7 +1,7 @@
 import {
 	resolveBrushTextureUid,
 	withStoredBrushSize,
-	withTextureFileUid,
+	withTextureResourceUid,
 } from "@paplico/core/brush";
 import { createDefaultBrushSettings } from "@paplico/core/document";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ import {
 describe("brushPresets helpers", () => {
 	it("should reset randomSeed and keep settings reproducible", () => {
 		const defaults = createBrushPresetDefaults(
-			withTextureFileUid(
+			withTextureResourceUid(
 				{
 					...createDefaultBrushSettings(),
 					randomSeed: 12345,
@@ -48,8 +48,9 @@ describe("brushPresets helpers", () => {
 			defaultSettings: createBrushPresetDefaults(createDefaultBrushSettings()),
 			file: {
 				uid: "file-source",
+				type: "file",
 				name: "soft-grain.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "soft-grain-hash",
 				bin: Uint8Array.from([2, 4, 6, 8]),
 			},
@@ -89,7 +90,7 @@ describe("brushPresets helpers", () => {
 					},
 					tip: {
 						kind: "image",
-						sources: [{ kind: "file", fileUid: "builtin-brush-airbrush" }],
+						sources: [{ kind: "file", resourceUid: "builtin-brush-airbrush" }],
 						selection: "random",
 						angleMode: "fixed",
 					},
@@ -98,8 +99,9 @@ describe("brushPresets helpers", () => {
 			},
 			{
 				uid: "builtin-brush-airbrush",
+				type: "file",
 				name: "airbrush.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "builtin-airbrush-hash",
 				bin: Uint8Array.from([1, 2, 3]),
 			},
@@ -119,8 +121,9 @@ describe("brushPresets helpers", () => {
 			defaultSettings: createBrushPresetDefaults(createDefaultBrushSettings()),
 			file: {
 				uid: "source-file",
+				type: "file",
 				name: "preview.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "preview-hash",
 				bin: Uint8Array.from([9, 8, 7]),
 			},
@@ -155,8 +158,9 @@ describe("findMatchingBrushPresetUid", () => {
 	it("should match a persisted preset through the document file holding its texture", () => {
 		const textureFile = {
 			uid: "file-in-document",
+			type: "file" as const,
 			name: "grain.png",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: "grain-hash",
 			bin: Uint8Array.from([1, 2, 3]),
 		};
@@ -168,7 +172,7 @@ describe("findMatchingBrushPresetUid", () => {
 		});
 
 		const matched = findMatchingBrushPresetUid({
-			brushSettings: withTextureFileUid(
+			brushSettings: withTextureResourceUid(
 				preset.defaultSettings,
 				textureFile.uid,
 			),
@@ -209,8 +213,9 @@ describe("webBrushPresetsRepo", () => {
 			defaultSettings: createBrushPresetDefaults(createDefaultBrushSettings()),
 			file: {
 				uid: "file-source",
+				type: "file",
 				name: "texture-one.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "texture-one-hash",
 				bin: Uint8Array.from([10, 20, 30]),
 			},

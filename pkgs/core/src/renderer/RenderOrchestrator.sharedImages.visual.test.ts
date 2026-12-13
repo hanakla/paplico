@@ -120,19 +120,20 @@ function createImageDocument(
 		png.data.set([r, g, b, 255], i);
 	}
 	const doc = createDefaultDocument("doc-image");
-	doc.files = [
-		{
+	doc.resources = {
+		"picture-file": {
 			uid: "picture-file",
+			type: "file",
 			name: "picture.png",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: `${r},${g},${b}`,
 			bin: new Uint8Array(PNG.sync.write(png)),
 		},
-	];
+	};
 	doc.objects.picture = {
 		type: "image",
 		id: "picture",
-		fileUid: "picture-file",
+		resourceUid: "picture-file",
 		x: 0,
 		y: 0,
 		width: 100,

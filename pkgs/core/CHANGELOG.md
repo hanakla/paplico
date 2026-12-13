@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- `Document.resources` holds `Record<string, DocumentResource>` (`EmbeddedFile | LinkedFile | ExternalProvidedFile`) keyed by `uid` instead of `Document.files` (`EmbeddedFile[]`).
+- `EmbeddedFile` has `type: "file"` and `mimeType: string`, and linked files are typed as `LinkedFile` (`type: "linked"`, `mimeType: string`, `sourcePath: string`) instead of `EmbeddedFile` holding the MIME type in `type` and an optional `sourcePath`.
+- `ImageObject`, figure and mesh `Scene3DNode` variants, `{ kind: "file" }` `BrushArtSource`, and `{ kind: "embedded" }` `ProofProfileRef` reference resources by `resourceUid` instead of `fileUid`.
+- `createImageObject` takes `resourceUid` instead of `fileUid`.
+- `BUILTIN_TEXTURE_RESOURCE_UIDS` in `@paplico/core/schema` replaces `BUILTIN_TEXTURE_FILE_UIDS`, and `withTextureResourceUid` in `@paplico/core/brush` replaces `withTextureFileUid`.
+- `PapfFile.meta` exposes `resourceManifest` instead of `fileManifest`, and `PapfFile.getEmbeddedFile` returns `Promise<BinaryDocumentResource>` (throwing `PAPF_MISSING_FILE_ENTRY` for external resources) instead of `Promise<EmbeddedFile>`.
+- `collectDocumentLocalRefs` returns `{ resourceUids, defIds }` instead of `{ fileUids, defIds }`, `findUnusedResourceUids` replaces `findUnusedFileUids`, and `GcResult` exposes `deletedResourceUids` instead of `deletedFileUids`.
+
 ### Features
 
 - **Document**
@@ -13,10 +23,13 @@
   - The bleed edge of each artboard is drawn as a red outline, and moved elements snap to it.
   - An element lying in an artboard's bleed area counts as on that artboard, so it moves and is copied with it.
   - `paplico.addDocumentEvaluator` stacks a `DocumentEvaluator` that computes non-persistent `Document` patches in priority order, with an optional `mutationInterceptor` that transforms or consumes element writes before they reach the document.
+  - `Document.resources` supports `ExternalProvidedFile` entries (`{ uid, type: "external", name, providerId, data }`) alongside `EmbeddedFile` and `LinkedFile`, added via `PaplicoCommands.addResource` and replaced via `PaplicoCommands.replaceResource`.
+    - Earlier versions cannot open a document saved by this one.
 - **Export**
   - `Paplico.exportArtboard` takes `includeBleed` to export an artboard together with its bleed margin.
 - **Package**
   - `worldToUnit` is exported from `@paplico/core/document`.
+  - `externalSourceProviders` in `Paplico.create`, `paplico.registerExternalSourceProvider` and `paplico.unregisterExternalSourceProvider` register and remove pull-based `ExternalSourceProvider` instances that resolve `ExternalProvidedFile` image elements to `VideoFrame`, `HTMLVideoElement`, `HTMLCanvasElement`, `OffscreenCanvas` or `ImageBitmap` frames per element, rendering empty when unregistered or unresolved.
 - **Tools**
   - `Paplico` emits `layerLockedDrawAttempt` when the pen, path, shape, text, eraser, bucket fill or 3D scene tool refuses a stroke because the current layer is locked.
   - The eyedropper's pixel pick and the pen tool's long-press pick read the color the canvas shows instead of rendering the viewport again, so they also pick 3D scenes and the artboard paper.

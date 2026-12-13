@@ -6,8 +6,8 @@ import type {
 } from "../schema";
 import type { IKRigData } from "./vrm/ikSolver";
 
-/** Resolves an EmbeddedFile's bytes for figure nodes (VRM binaries). */
-export type Scene3DFileResolver = (fileUid: string) => Uint8Array | null;
+/** Resolves a binary DocumentResource's bytes for 3D nodes (VRM/GLB). */
+export type Scene3DFileResolver = (resourceUid: string) => Uint8Array | null;
 
 /**
  * The part of a camera's view to render, in the NDC of the full view (-1..1,
@@ -108,7 +108,7 @@ export interface Scene3DServiceApi {
 	 * Normalized rest-rig of a loaded VRM figure (for pose handles / IK).
 	 * Null until the figure's first render has loaded it.
 	 */
-	getFigureRig(fileUid: string): IKRigData | null;
+	getFigureRig(resourceUid: string): IKRigData | null;
 	/** Drop the runtime scene instance for a scene definition. */
 	disposeScene(sceneId: string): void;
 	destroy(): void;

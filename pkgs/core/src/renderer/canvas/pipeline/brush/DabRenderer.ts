@@ -104,7 +104,7 @@ interface MixedDabStrokeDrawState {
  *  to draw time so the pooled fallback binds — and, when it must regenerate,
  *  regenerates — with EXACTLY the resident path's parameters. */
 interface ResolvedStampTextureSetup {
-	effectiveTextureFileUid: string;
+	effectiveTextureResourceUid: string;
 	textureArrayResult: TextureArrayResult | null;
 	usesTextureArray: boolean;
 	variantCount: number;
@@ -611,7 +611,7 @@ export class DabRenderer {
 
 		const setup = this.resolveScatterTextureSetup(settings);
 		const textureAspectRatio = this.textureManager.getTextureAspectRatio(
-			setup.effectiveTextureFileUid,
+			setup.effectiveTextureResourceUid,
 		);
 		let tipMode: DabTipMode;
 		let textureView: GPUTextureView;
@@ -622,7 +622,7 @@ export class DabRenderer {
 			});
 		} else {
 			tipMode = "image";
-			const uid = this.resolveTextureUid(setup.effectiveTextureFileUid);
+			const uid = this.resolveTextureUid(setup.effectiveTextureResourceUid);
 			const texture = this.textureManager.getTexture(uid);
 			if (!texture) return null;
 			textureView = this.textureViewOf(texture);
@@ -648,7 +648,7 @@ export class DabRenderer {
 		settings: BrushSettings,
 	): ResolvedStampTextureSetup {
 		const tip = settings.tip?.kind === "image" ? settings.tip : null;
-		const effectiveTextureFileUid =
+		const effectiveTextureResourceUid =
 			resolveBrushTextureUid(settings, this.textureManager) ??
 			BUILTIN_BRUSH_IDS.softCircle;
 
@@ -667,7 +667,7 @@ export class DabRenderer {
 		let startLayerIndex = -1;
 		let endLayerIndex = -1;
 		if (usesTextureArray) {
-			const allUids = [effectiveTextureFileUid, ...scatterUids];
+			const allUids = [effectiveTextureResourceUid, ...scatterUids];
 			if (startUid) allUids.push(startUid);
 			if (endUid) allUids.push(endUid);
 			textureArrayResult = this.ensureTextureArrayBuilder().build(allUids);
@@ -683,7 +683,7 @@ export class DabRenderer {
 			}
 		}
 		return {
-			effectiveTextureFileUid,
+			effectiveTextureResourceUid,
 			textureArrayResult,
 			usesTextureArray,
 			variantCount,
@@ -973,7 +973,7 @@ export class DabRenderer {
 		if (!grain) return this.ensureBlankGrainView();
 		const uid =
 			grain.source.kind === "file"
-				? grain.source.fileUid
+				? grain.source.resourceUid
 				: this.textureManager.resolveDefTextureUid(grain.source.defId);
 		const texture = uid != null ? this.textureManager.getTexture(uid) : null;
 		return texture ? this.textureViewOf(texture) : this.ensureBlankGrainView();

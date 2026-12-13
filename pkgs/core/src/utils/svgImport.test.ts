@@ -967,7 +967,10 @@ describe("parseSvgToArtObjects – <image> element", () => {
 		expect(imageObj.height).toBeGreaterThan(0);
 		// Embedded file should be registered
 		expect(result.files).toHaveLength(1);
-		expect(result.files[0].type).toBe("image/png");
+		expect(result.files[0]).toMatchObject({
+			type: "file",
+			mimeType: "image/png",
+		});
 	});
 
 	it("<image> with transform → world center is shifted", async () => {

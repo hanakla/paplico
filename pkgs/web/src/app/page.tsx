@@ -427,11 +427,11 @@ export default function Page() {
 
 			if (imageFile && size) {
 				const embeddedFile = await createEmbeddedImageFile(imageFile);
-				const fileUid = p.commands.addEmbeddedFile(embeddedFile);
+				const resourceUid = p.commands.addEmbeddedFile(embeddedFile);
 
 				p.commands.addImage(
 					createImageObject({
-						fileUid,
+						resourceUid,
 						x: 0,
 						y: 0,
 						width: size.width,

@@ -464,7 +464,7 @@ describe("InMemoryCollaboration", () => {
 			p2.addElement("layer-2", {
 				id: "img-1",
 				type: "image" as const,
-				fileUid: "file-abc",
+				resourceUid: "file-abc",
 				x: 10,
 				y: 20,
 				width: 300,
@@ -585,7 +585,7 @@ describe("InMemoryCollaboration", () => {
 			p2.addElement("layer-2", {
 				id: "img-2",
 				type: "image" as const,
-				fileUid: "file-xyz",
+				resourceUid: "file-xyz",
 				x: 0,
 				y: 0,
 				width: 500,

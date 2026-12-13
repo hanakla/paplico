@@ -5,29 +5,29 @@ import {
 	resolveBrushTextureUid,
 	resolveOptionalSourceUid,
 	resolveScatterSourceUids,
-	withTextureFileUid,
+	withTextureResourceUid,
 } from "./brushSource";
 
-describe("withTextureFileUid", () => {
+describe("withTextureResourceUid", () => {
 	it("should re-point the source of an image tip", () => {
-		const result = withTextureFileUid(imageTipBrush("old"), "new");
+		const result = withTextureResourceUid(imageTipBrush("old"), "new");
 		if (result.tip?.kind !== "image") throw new Error("expected an image tip");
-		expect(result.tip.sources[0]).toEqual({ kind: "file", fileUid: "new" });
+		expect(result.tip.sources[0]).toEqual({ kind: "file", resourceUid: "new" });
 	});
 
 	it("should re-point the source of a ribbon brush", () => {
-		const result = withTextureFileUid(ribbonBrush("old"), "new");
-		expect(result.ribbon?.source).toEqual({ kind: "file", fileUid: "new" });
+		const result = withTextureResourceUid(ribbonBrush("old"), "new");
+		expect(result.ribbon?.source).toEqual({ kind: "file", resourceUid: "new" });
 	});
 
 	it("should return a geometric brush unchanged (it samples no texture)", () => {
 		const settings = geometricBrush();
-		expect(withTextureFileUid(settings, "new")).toBe(settings);
+		expect(withTextureResourceUid(settings, "new")).toBe(settings);
 	});
 
 	it("should return a procedural tip unchanged (it samples no texture)", () => {
 		const settings = proceduralTipBrush();
-		expect(withTextureFileUid(settings, "new")).toBe(settings);
+		expect(withTextureResourceUid(settings, "new")).toBe(settings);
 	});
 });
 
@@ -36,11 +36,11 @@ describe("resolveBrushTextureUid", () => {
 		expect(resolveBrushTextureUid(geometricBrush())).toBeNull();
 	});
 
-	it("should return the file uid of an image tip", () => {
+	it("should return the resource uid of an image tip", () => {
 		expect(resolveBrushTextureUid(imageTipBrush("tex-tip"))).toBe("tex-tip");
 	});
 
-	it("should return the file uid of a ribbon source", () => {
+	it("should return the resource uid of a ribbon source", () => {
 		expect(resolveBrushTextureUid(ribbonBrush("tex-ribbon"))).toBe(
 			"tex-ribbon",
 		);
@@ -81,8 +81,8 @@ describe("resolveBrushTextureUid", () => {
 describe("resolveScatterSourceUids", () => {
 	it("should resolve each source to a texture uid", () => {
 		const result = resolveScatterSourceUids([
-			{ kind: "file", fileUid: "a" },
-			{ kind: "file", fileUid: "b" },
+			{ kind: "file", resourceUid: "a" },
+			{ kind: "file", resourceUid: "b" },
 		]);
 		expect(result).toEqual(["a", "b"]);
 	});
@@ -94,7 +94,9 @@ describe("resolveScatterSourceUids", () => {
 
 describe("resolveOptionalSourceUid", () => {
 	it("should resolve a source to a texture uid", () => {
-		expect(resolveOptionalSourceUid({ kind: "file", fileUid: "a" })).toBe("a");
+		expect(resolveOptionalSourceUid({ kind: "file", resourceUid: "a" })).toBe(
+			"a",
+		);
 	});
 
 	it("should return undefined when source is undefined", () => {
@@ -114,10 +116,10 @@ function dabBrush(tip: BrushSettings["tip"]): BrushSettings {
 	};
 }
 
-function imageTipBrush(fileUid: string): BrushSettings {
+function imageTipBrush(resourceUid: string): BrushSettings {
 	return dabBrush({
 		kind: "image",
-		sources: [{ kind: "file", fileUid }],
+		sources: [{ kind: "file", resourceUid }],
 		selection: "random",
 		angleMode: "fixed",
 	});
@@ -136,7 +138,7 @@ function proceduralTipBrush(): BrushSettings {
 	return dabBrush({ kind: "procedural", hardness: 1, angleMode: "fixed" });
 }
 
-function ribbonBrush(fileUid: string): BrushSettings {
+function ribbonBrush(resourceUid: string): BrushSettings {
 	return {
 		version: 2,
 		engine: "ribbon",
@@ -144,7 +146,7 @@ function ribbonBrush(fileUid: string): BrushSettings {
 		paintMode: "buildup",
 		properties: { size: { base: 10 } },
 		ribbon: {
-			source: { kind: "file", fileUid },
+			source: { kind: "file", resourceUid },
 			uvMode: "repeat",
 			tileScale: 1,
 			tileSpacing: 0,

@@ -10,7 +10,15 @@
  * caching, invalidation, and resolution banding so that the GPU plumbing
  * (uniform scope, viewport overrides) stays where it is.
  */
+import {
+	type AnyArtObject,
+	type DefEntry,
+	getContainerChildIds,
+} from "../../../../schema";
 import { clamp } from "../../../../utils/math";
+import type { ImageLoadState } from "../ImageTextureStore";
+
+export type DefRevision = number | string;
 
 interface DefRasterizerOptions {
 	/**
@@ -96,7 +104,7 @@ export class DefRasterizer {
 	public static textureUidFor(
 		scope: string,
 		defId: string,
-		revision: number,
+		revision: DefRevision,
 		width: number,
 		height: number,
 	): string {
@@ -162,7 +170,7 @@ export class DefRasterizer {
 	 */
 	public ensureRasterized(
 		defId: string,
-		revision: number,
+		revision: DefRevision,
 		width: number,
 		height: number,
 		renderFn: DefRasterRenderFn,
@@ -246,6 +254,46 @@ export class DefRasterizer {
 		this.onEvicted?.(entry.textureUid);
 		this.retireTexture(entry.texture);
 	}
+}
+
+/**
+ * Folds the current `ImageLoadState` of every `ImageObject` reachable inside
+ * `entry` into `baseRevision`, so pull-only `ExternalSourceProvider` frames
+ * (without `subscribe`) and async image arrivals invalidate cached def tiles
+ * and brush textures automatically. Returns the plain `number` when `entry`
+ * contains no images.
+ */
+export function composeDefContentRevision(
+	baseRevision: number,
+	entry: DefEntry,
+	objects: Readonly<Record<string, AnyArtObject>>,
+	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState,
+): DefRevision {
+	const visited = new Set<string>();
+	const stack = [...entry.rootElementIds];
+	let imageStates: string[] | null = null;
+
+	for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+		if (visited.has(id)) continue;
+		visited.add(id);
+		const el = objects[id];
+		if (!el) continue;
+		if (el.type === "image") {
+			imageStates ??= [];
+			imageStates.push(`${el.id}=${imageLoadState(el.resourceUid, el.id)}`);
+		}
+		const childIds = getContainerChildIds(el);
+		if (childIds) {
+			for (const cid of childIds) stack.push(cid);
+		}
+		if (el.mask) {
+			for (const mid of el.mask.elementIds) stack.push(mid);
+		}
+	}
+
+	return imageStates
+		? `${baseRevision}|${imageStates.join(",")}`
+		: baseRevision;
 }
 
 // Helpers

@@ -108,7 +108,7 @@ describe("GuideOverlay", () => {
 	it("should outline a guide image by its rectangle", () => {
 		const image = {
 			...createImageObject({
-				fileUid: "file",
+				resourceUid: "file",
 				x: 0,
 				y: 0,
 				width: 20,

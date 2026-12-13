@@ -52,7 +52,7 @@ describe("PSDExporter", () => {
 				locked: false,
 			},
 		] as Layer[]),
-		files: [],
+		resources: {},
 		artboards: [
 			{
 				id: "artboard1",

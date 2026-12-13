@@ -10,7 +10,13 @@ import {
 } from "../PaplicoShortcuts";
 import { UI_THEME } from "../renderer/ui/theme";
 import type { EraserToolUIData, ToolCursorUIData } from "../renderer/ui/types";
-import type { AnyArtObject, BoundingBox, RawRGBA, Viewport } from "../schema";
+import type {
+	AnyArtObject,
+	BoundingBox,
+	ExternalProvidedFile,
+	RawRGBA,
+	Viewport,
+} from "../schema";
 import { PenTool } from "../tools/PenTool";
 import type { PointerEventData, Tool } from "../tools/Tool";
 import { Emitter } from "../utils/emitter";
@@ -89,7 +95,11 @@ type PaplicoUIEvents = {
 			| { type: "text"; text: string }
 			| { type: "imagefile"; file: File }
 			| { type: "svg"; svg: string; fallbackImageFile?: File }
-			| { type: "artobject"; elements: AnyArtObject[] };
+			| {
+					type: "artobject";
+					elements: AnyArtObject[];
+					externalResources?: ExternalProvidedFile[];
+			  };
 	};
 };
 
@@ -1521,14 +1531,28 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			Clipboard.fromDataTransfer(clipboardData),
 		);
 		if (inlineElements) {
-			return { type: "artobject", elements: inlineElements.objects };
+			return {
+				type: "artobject",
+				elements: inlineElements.objects,
+				...(inlineElements.externalResources
+					? { externalResources: inlineElements.externalResources }
+					: {}),
+			};
 		}
 
 		// 2. Paplico elements / SVG via Async Clipboard API (single read)
 		try {
 			const items = await Clipboard.read();
 			const elements = await readClipboardElements(items);
-			if (elements) return { type: "artobject", elements: elements.objects };
+			if (elements) {
+				return {
+					type: "artobject",
+					elements: elements.objects,
+					...(elements.externalResources
+						? { externalResources: elements.externalResources }
+						: {}),
+				};
+			}
 
 			for (const item of items) {
 				if (item.types.includes("image/svg+xml")) {

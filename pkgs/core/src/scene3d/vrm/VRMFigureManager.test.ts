@@ -6,7 +6,7 @@ import { VRMFigureManager } from "./VRMFigureManager";
 const BYTES = new Uint8Array([1, 2, 3]);
 
 describe("VRMFigureManager (per-figure-node instances)", () => {
-	it("should parse a separate instance per figure node even for the same fileUid", async () => {
+	it("should parse a separate instance per figure node even for the same resourceUid", async () => {
 		const { manager, parser } = createManager();
 
 		manager.requestLoad("node-a", "vrm-1", BYTES);
@@ -36,7 +36,7 @@ describe("VRMFigureManager (per-figure-node instances)", () => {
 		expect(manager.getLoaded("node-b")).toBe(surviving);
 	});
 
-	it("should not re-parse for the same fileUid, but re-parse when it changes", async () => {
+	it("should not re-parse for the same resourceUid, but re-parse when it changes", async () => {
 		const { manager, parser } = createManager();
 		manager.requestLoad("node-a", "vrm-1", BYTES);
 		await flush();

@@ -15,27 +15,30 @@ export interface DefSourceResolver {
 }
 
 /**
- * Return a copy of `settings` whose primary texture source points at `fileUid`.
+ * Return a copy of `settings` whose primary texture source points at `resourceUid`.
  * Image tips and ribbons get their source re-pointed; procedural tips and the
  * geometric engine sample no texture and come back unchanged.
  */
-export function withTextureFileUid(
+export function withTextureResourceUid(
 	settings: BrushSettings,
-	fileUid: string,
+	resourceUid: string,
 ): BrushSettings {
 	if (settings.tip?.kind === "image") {
 		return {
 			...settings,
 			tip: {
 				...settings.tip,
-				sources: [{ kind: "file", fileUid }, ...settings.tip.sources.slice(1)],
+				sources: [
+					{ kind: "file", resourceUid },
+					...settings.tip.sources.slice(1),
+				],
 			},
 		};
 	}
 	if (settings.ribbon) {
 		return {
 			...settings,
-			ribbon: { ...settings.ribbon, source: { kind: "file", fileUid } },
+			ribbon: { ...settings.ribbon, source: { kind: "file", resourceUid } },
 		};
 	}
 	return settings;
@@ -81,7 +84,7 @@ function resolveSourceUid(
 	source: BrushArtSource,
 	defResolver?: DefSourceResolver,
 ): string {
-	if (source.kind === "file") return source.fileUid;
+	if (source.kind === "file") return source.resourceUid;
 	// `def` source: route through the supplied resolver (DefRasterizer-backed).
 	// When the caller did not pass a resolver, or the resolver could not
 	// resolve the def (missing entry, circular reference, render failure),

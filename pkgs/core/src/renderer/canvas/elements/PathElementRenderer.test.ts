@@ -285,7 +285,7 @@ function createProbe({ pageHoldsGrownRect = true } = {}) {
 		getRasterFrame: () => frame,
 		getGpuTransform: () => transform,
 		renderState: { currentTransformIndex: 0 },
-		assetState: { currentFiles: [] },
+		assetState: { currentResources: [] },
 		filterRenderer: { getHandler: () => undefined },
 		brushRenderer: {
 			render: vi.fn(() => calls.push("textured")),

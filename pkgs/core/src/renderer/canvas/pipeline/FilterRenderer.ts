@@ -75,7 +75,7 @@ export interface FilterGeometryContext {
 	resolvePatternTexture: (defId: string) => {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: number | string;
 	} | null;
 	/**
 	 * Rasterize a temp element (a fill-only path, or a group wrapping the real
@@ -103,9 +103,9 @@ export interface FilterGeometryContext {
 	/** Fire-and-forget: ensure a Text element's glyph paths are loaded and
 	 *  cached (async font loading) for a subsequent frame. */
 	requestTextOutline: (element: TextElement) => void;
-	/** How much of an embedded image file is loaded. A cached bake is taken
-	 *  again each time more of an image child arrives. */
-	imageLoadState: (fileUid: string) => ImageLoadState;
+	/** How much of an image resource is loaded. A cached bake is taken again
+	 *  each time more of an image child arrives or an external revision advances. */
+	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState;
 }
 
 /**
@@ -447,14 +447,14 @@ export interface BackdropEffectCanvasResources {
 	resolvePatternTexture: (defId: string) => {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: number | string;
 	} | null;
 	resolveTextOutline: (
 		element: TextElement,
 	) => { paths: Path[]; localBounds: BoundingBox } | null;
 	requestTextOutline: (element: TextElement) => void;
-	/** How much of an embedded image file is loaded. */
-	imageLoadState: (fileUid: string) => ImageLoadState;
+	/** How much of an image resource is loaded. */
+	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState;
 	/** Defer a frame-local texture's destruction to a GPU-safe point. */
 	deferDestroy: (texture: GPUTexture) => void;
 	/** Canvas color format (for the driver's own compositor pipelines). */

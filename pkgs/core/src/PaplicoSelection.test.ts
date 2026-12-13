@@ -207,7 +207,7 @@ describe("PaplicoSelection: selecting one element", () => {
 			child: {
 				type: "image",
 				id: "child",
-				fileUid: "file-1",
+				resourceUid: "file-1",
 				x: 0,
 				y: 0,
 				width: 100,

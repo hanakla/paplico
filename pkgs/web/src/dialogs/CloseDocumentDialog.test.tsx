@@ -243,6 +243,6 @@ function createPaplico(): Paplico {
 	return {
 		exportDocument: async () => new Blob(),
 		exportDocumentFile: async () => new Blob(),
-		uiState: { document: { files: [] } },
+		uiState: { document: { resources: {} } },
 	} as unknown as Paplico;
 }

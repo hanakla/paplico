@@ -20,8 +20,9 @@ function createSvgTexture({
 
 	return {
 		uid,
+		type: "file",
 		name,
-		type: "image/svg+xml",
+		mimeType: "image/svg+xml",
 		hash: `hash-${uid}`,
 		bin: new TextEncoder().encode(svg),
 	};

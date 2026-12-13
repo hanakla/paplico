@@ -44,8 +44,9 @@ export async function createBrushTextureFile(
 
 	return {
 		uid: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+		type: "file",
 		name: file.name || "brush-texture",
-		type: "image/png",
+		mimeType: "image/png",
 		hash,
 		bin,
 	};

@@ -1020,7 +1020,7 @@ function makeDocumentOf(elements: Path[]): Document {
 			},
 		]),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [],
 	} as unknown as Document;

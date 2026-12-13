@@ -41,6 +41,7 @@ import {
 	type LayerListView,
 	listLayers,
 } from "./document/layerTree";
+import { normalizeDocumentMaps } from "./document/resources";
 import { SpatialIndex } from "./document/SpatialIndex";
 import { TextDependencyIndex } from "./document/TextDependencyIndex";
 import { PaplicoMaskEdit } from "./editSessions/PaplicoMaskEdit";
@@ -66,6 +67,7 @@ import { PaplicoTools } from "./PaplicoTools";
 import { CanvasTarget, type RenderCanvas } from "./renderer/CanvasTarget";
 import type { Scene3DRenderContext } from "./renderer/canvas/elements/Scene3DElementRenderer";
 import { DocumentChangeSubscriber } from "./renderer/DocumentChangeSubscriber";
+import type { ExternalSourceProvider } from "./renderer/ExternalSourceProvider";
 import {
 	RenderOrchestrator,
 	RenderStrategy,
@@ -121,7 +123,7 @@ import {
 	cloneAppearance,
 	colorToRawRGBA,
 	type Document,
-	type EmbeddedFile,
+	type DocumentResource,
 	expandArtboardToBleed,
 	type FillAppearance,
 	type FillColor,
@@ -130,6 +132,7 @@ import {
 	getArtboardBounds,
 	getTransform,
 	isAppearancePresetRef,
+	isBinaryResource,
 	isScene3D,
 	type Layer,
 	type Path,
@@ -207,7 +210,7 @@ import {
 	screenToWorld,
 } from "./utils/geometry/space/coordinates";
 import { resolveSelectionFrame } from "./utils/geometry/space/selectionFrame";
-import { assertNonNull, deepClone } from "./utils/lang";
+import { assertNonNull, createNullProtoRecord, deepClone } from "./utils/lang";
 import { transformPressure } from "./utils/pressureCurve";
 import { awaitWithFramePump } from "./utils/wgpu-utils";
 
@@ -262,6 +265,13 @@ interface PaplicoOptions {
 	 * object it receives.
 	 */
 	serializeDocument?: typeof serializeDocument;
+	/**
+	 * Pull-based external pixel source providers keyed by `provider.id` (for
+	 * example video or procedural frame providers). Additional providers may be
+	 * registered later via {@link Paplico.registerExternalSourceProvider} and
+	 * removed via {@link Paplico.unregisterExternalSourceProvider}.
+	 */
+	externalSourceProviders?: ExternalSourceProvider[];
 	/**
 	 * GPU memory the renderer's caches may keep across frames, shared equally
 	 * by the open canvases. Textures a frame is drawing with are not counted.
@@ -364,6 +374,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public readonly shortcuts!: PaplicoShortcuts;
 
 	private renderer: RenderOrchestrator;
+	private readonly externalSourceProviders = new Map<
+		string,
+		{ provider: ExternalSourceProvider; unsubscribe: (() => void) | null }
+	>();
+	private readonly pendingInvalidatedProviderIds = new Set<string>();
+	private isExternalProviderFlushQueued = false;
 	private canvasTargets = new Map<string, CanvasTargetEntry>();
 	private renderOutputTargets = new Map<string, RenderOutputTargetEntry>();
 	private primaryTargetId: string | null = null;
@@ -487,7 +503,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.rendererStore = createRendererState();
 		this.uiState = this.rendererStore;
 		this.evaluatorStack = new DocumentEvaluatorStack(
-			structuredClone(snapshot(this.rendererStore.document)) as Document,
+			normalizeDocumentMaps(
+				structuredClone(snapshot(this.rendererStore.document)) as Document,
+			),
 			{
 				onEvaluatedChange: (event) => this.handleEvaluatedChange(event),
 			},
@@ -531,6 +549,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.rendererStore.scene3dEditorCamera = camera;
 			this.markDirty("selection");
 		};
+		this.renderer.setExternalSourceProviderLookup(
+			(id) => this.externalSourceProviders.get(id)?.provider,
+		);
+		if (options.externalSourceProviders) {
+			for (const provider of options.externalSourceProviders) {
+				this.registerExternalSourceProvider(provider);
+			}
+		}
 		this.textToolController = options?.textToolController ?? null;
 		this.textToolController?.setOnTextEditUIChange((data) => {
 			this.setUIOverlay(
@@ -1138,6 +1164,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.gpuCacheBudgetBytes,
 				this.panMarginPx,
 				this.documentResolutionScale,
+			);
+			this.renderer.setExternalSourceProviderLookup(
+				(id) => this.externalSourceProviders.get(id)?.provider,
 			);
 			this.wireTextDocumentResolver();
 
@@ -1772,7 +1801,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			const viewport = { x: worldX, y: worldY };
 			switch (data.type) {
 				case "artobject":
-					this.commands.pasteElements(data.elements, { viewport });
+					this.commands.pasteElements(data.elements, {
+						viewport,
+						externalResources: data.externalResources,
+					});
 					this.tool?.onSelectionHandedOver?.();
 					break;
 				case "svg":
@@ -2107,7 +2139,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		const proofProfileBytes = await resolveProofProfileBytes(
 			doc.colorProfile?.proofProfile,
-			doc.files,
+			doc.resources,
 			this.getBuiltinProfileBytes,
 		);
 		if (!proofProfileBytes) return "unavailable";
@@ -2439,8 +2471,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		}
 		if (event.previousLayerNodes !== null) {
 			const previousStoreLayers = this.rendererStore.document.layerNodes;
-			this.rendererStore.document.layerNodes = structuredClone(
-				evaluatedDoc.layerNodes,
+			this.rendererStore.document.layerNodes = createNullProtoRecord(
+				structuredClone(evaluatedDoc.layerNodes),
 			);
 			this.renderChangeSubscriber.syncLayersOnly(previousStoreLayers);
 			this.refreshGuideOverlay();
@@ -2520,7 +2552,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		);
 
 		const replacedObjects = this.rendererStore.document.objects;
-		this.rendererStore.document.objects = ref({ ...replacedObjects });
+		this.rendererStore.document.objects = ref(
+			createNullProtoRecord(replacedObjects),
+		);
 		this.spatialIndex.adoptObjectsRecord(
 			replacedObjects,
 			this.rendererStore.document.objects,
@@ -2759,7 +2793,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 * the live evaluated view.
 	 */
 	public getDocumentSnapshot(): Document {
-		return structuredClone(this.evaluatorStack.getAuthoringDocument());
+		return normalizeDocumentMaps(
+			structuredClone(this.evaluatorStack.getAuthoringDocument()),
+		);
 	}
 
 	/**
@@ -2770,6 +2806,108 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		evaluator: DocumentEvaluator,
 	): DocumentEvaluatorHandle {
 		return this.evaluatorStack.addEvaluator(evaluator);
+	}
+
+	/**
+	 * Register a pull-based `ExternalSourceProvider` for `ExternalProvidedFile`
+	 * entries whose `providerId` matches `provider.id`. Returns an unregister
+	 * function that unsubscribes, evicts cached GPU textures for this provider,
+	 * and redraws referencing image elements as empty.
+	 */
+	public registerExternalSourceProvider(
+		provider: ExternalSourceProvider,
+	): () => void {
+		const existing = this.externalSourceProviders.get(provider.id);
+		if (existing) {
+			safeInvokeUnsubscribe(existing.unsubscribe);
+			this.externalSourceProviders.delete(provider.id);
+			this.renderer.evictExternalSourceProvider(provider.id);
+		}
+		let unsubscribe: (() => void) | null = null;
+		try {
+			unsubscribe =
+				provider.subscribe?.(() =>
+					this.invalidateExternalSourceProvider(provider.id),
+				) ?? null;
+		} catch {
+			unsubscribe = null;
+		}
+		const entry = {
+			provider,
+			unsubscribe,
+		};
+		this.externalSourceProviders.set(provider.id, entry);
+		this.invalidateExternalSourceProvider(provider.id);
+
+		return () => {
+			if (this.externalSourceProviders.get(provider.id) !== entry) return;
+			this.unregisterExternalSourceProvider(provider.id);
+		};
+	}
+
+	/**
+	 * Unregister a previously registered `ExternalSourceProvider` by ID
+	 * (including providers supplied via `Paplico.create({ externalSourceProviders })`),
+	 * evict its cached GPU textures, and redraw referencing image elements as empty.
+	 */
+	public unregisterExternalSourceProvider(providerId: string): boolean {
+		const entry = this.externalSourceProviders.get(providerId);
+		if (!entry) return false;
+		safeInvokeUnsubscribe(entry.unsubscribe);
+		this.externalSourceProviders.delete(providerId);
+		this.renderer.evictExternalSourceProvider(providerId);
+		this.invalidateExternalSourceProvider(providerId);
+		return true;
+	}
+
+	private invalidateExternalSourceProvider(providerId: string): void {
+		this.pendingInvalidatedProviderIds.add(providerId);
+		if (this.isExternalProviderFlushQueued) return;
+		this.isExternalProviderFlushQueued = true;
+		queueMicrotask(() => {
+			this.isExternalProviderFlushQueued = false;
+			this.flushExternalSourceProviderInvalidations();
+		});
+	}
+
+	private flushExternalSourceProviderInvalidations(): void {
+		if (this.pendingInvalidatedProviderIds.size === 0) return;
+		const providerIds = new Set(this.pendingInvalidatedProviderIds);
+		this.pendingInvalidatedProviderIds.clear();
+
+		const doc = this.rendererStore.document;
+		const matchingResourceUids = new Set<string>();
+		for (const resource of Object.values(doc.resources)) {
+			if (
+				resource.type === "external" &&
+				providerIds.has(resource.providerId)
+			) {
+				matchingResourceUids.add(resource.uid);
+			}
+		}
+		if (matchingResourceUids.size === 0) return;
+
+		const updatedImages = new Map<string, AnyArtObject>();
+		for (const el of Object.values(doc.objects)) {
+			if (el.type === "image" && matchingResourceUids.has(el.resourceUid)) {
+				updatedImages.set(el.id, el);
+			}
+		}
+		if (updatedImages.size === 0) return;
+
+		const touchedDefs = this.defIndex.notifyDelta({
+			added: new Map(),
+			updated: updatedImages,
+			deleted: new Set(),
+		});
+		if (touchedDefs.size > 0) {
+			this.markDirty("render");
+			return;
+		}
+		this.markDirty("elementMove", {
+			upserted: new Set(updatedImages.keys()),
+			deleted: new Set(),
+		});
 	}
 
 	// ===== Collaboration (Dynamic) =====
@@ -2862,10 +3000,16 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.serializeDocument(
 			{
 				...gcedDoc,
-				files: gcedDoc.files.map((file) =>
-					file.sourcePath
-						? { ...file, sourcePath: rewriteSourcePath(file.sourcePath) }
-						: file,
+				resources: createNullProtoRecord<DocumentResource>(
+					Object.entries(gcedDoc.resources).map(([uid, resource]) => {
+						if (resource.type !== "linked") return [uid, resource];
+						const nextPath = rewriteSourcePath(resource.sourcePath);
+						if (nextPath === undefined) {
+							const { sourcePath: _, ...rest } = resource;
+							return [uid, { ...rest, type: "file" as const }];
+						}
+						return [uid, { ...resource, sourcePath: nextPath }];
+					}),
 				),
 			},
 			appData,
@@ -3359,8 +3503,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			scene3dSetGuideSource: (elementId) =>
 				this.setPerspectiveGuideSource(elementId),
 			getPerspectiveGuides: () => this.perspectiveGuides,
-			scene3dGetFigureRig: (fileUid) =>
-				getScene3DServiceSync()?.getFigureRig(fileUid) ?? null,
+			scene3dGetFigureRig: (resourceUid) =>
+				getScene3DServiceSync()?.getFigureRig(resourceUid) ?? null,
 			snapElements: (movingIds, originalBounds, dx, dy, zoom) =>
 				this.spatialIndex.snapElements(movingIds, originalBounds, dx, dy, zoom),
 
@@ -4834,6 +4978,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.removeRenderOutputTarget(id);
 		}
 
+		for (const entry of this.externalSourceProviders.values()) {
+			safeInvokeUnsubscribe(entry.unsubscribe);
+		}
+		this.externalSourceProviders.clear();
+		this.pendingInvalidatedProviderIds.clear();
+
 		this.renderer.destroy();
 		this.collaboration?.destroy();
 		this.collaboration = null;
@@ -4865,14 +5015,15 @@ export function filterPickableLayersTopmostFirst(
  */
 export async function resolveProofProfileBytes(
 	proofProfile: ProofProfileRef | undefined,
-	files: readonly EmbeddedFile[],
+	resources: Readonly<Record<string, DocumentResource>>,
 	loadBuiltinProfile: (id: BuiltinIccProfileId) => Promise<Uint8Array>,
 ): Promise<Uint8Array | null> {
 	if (proofProfile?.kind === "builtin") {
 		return loadBuiltinProfile(proofProfile.id);
 	}
 	if (proofProfile?.kind === "embedded") {
-		return files.find((f) => f.uid === proofProfile.fileUid)?.bin ?? null;
+		const resource = resources[proofProfile.resourceUid];
+		return resource && isBinaryResource(resource) ? resource.bin : null;
 	}
 	return null;
 }
@@ -4971,16 +5122,56 @@ async function readDocumentFile(
  * `rendererStore.document`. Valtio mutates nested plain objects and arrays in
  * place when wrapping them in proxies, so sharing references with
  * `DocumentEvaluatorStack` would leak Valtio proxies into `authoringDoc`.
- * `objects` stays wrapped in `ref(...)` and `files[].bin` are `Uint8Array`s,
- * so neither element payloads nor binary blobs are copied.
+ * `objects` stays wrapped in `ref(...)` and `BinaryDocumentResource.bin` are
+ * `Uint8Array`s, so neither element payloads nor binary blobs are copied.
  */
 function cloneDocumentForRendererStore(doc: Document): Document {
-	const { objects, files, ...rest } = doc;
+	const { objects, resources, ...rest } = doc;
+	const clonedRest = structuredClone(rest);
 	return {
-		...structuredClone(rest),
-		objects: ref({ ...objects }),
-		files: files.map((file) => ({ ...file })),
+		...clonedRest,
+		layerNodes: createNullProtoRecord(clonedRest.layerNodes),
+		...(clonedRest.defs
+			? { defs: createNullProtoRecord(clonedRest.defs) }
+			: {}),
+		...(clonedRest.scenes3d
+			? { scenes3d: createNullProtoRecord(clonedRest.scenes3d) }
+			: {}),
+		objects: ref(createNullProtoRecord(objects)),
+		resources: createNullProtoRecord<DocumentResource>(
+			Object.entries(resources).map(([uid, resource]) => {
+				if (isBinaryResource(resource)) return [uid, { ...resource }];
+				const clonedData = safeCloneExternalData(resource.data);
+				return [
+					uid,
+					{
+						...resource,
+						data:
+							clonedData !== null && typeof clonedData === "object"
+								? ref(clonedData)
+								: clonedData,
+					},
+				];
+			}),
+		),
 	};
+}
+
+function safeCloneExternalData<T>(data: T): T | null {
+	try {
+		return structuredClone(data);
+	} catch {
+		return null;
+	}
+}
+
+function safeInvokeUnsubscribe(unsubscribe: (() => void) | null): void {
+	if (!unsubscribe) return;
+	try {
+		unsubscribe();
+	} catch {
+		// Host unsubscribe failure must not block GPU eviction or engine teardown.
+	}
 }
 
 /**

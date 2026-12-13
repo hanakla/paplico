@@ -11,8 +11,8 @@ import type {
 	BlendMode,
 	BoundingBox,
 	CompositionMode,
+	DocumentResource,
 	ElementTransform,
-	EmbeddedFile,
 	Filter,
 	Group,
 	Scene3DCamera,
@@ -107,7 +107,7 @@ export interface Scene3DTextureCacheEntry {
 
 export interface AssetState {
 	textureCache: Map<string, GPUTexture>;
-	currentFiles: EmbeddedFile[];
+	currentResources: Readonly<Record<string, DocumentResource>>;
 	pendingBrushTextureLoads: Set<string>;
 	onRequestRender?: () => void;
 	/**

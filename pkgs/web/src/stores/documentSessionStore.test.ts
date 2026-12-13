@@ -244,7 +244,7 @@ describe("overwriteDocumentFile", () => {
 function createPaplico(): Paplico {
 	return {
 		exportDocumentFile: vi.fn(async () => new Blob()),
-		uiState: { document: { files: [] } },
+		uiState: { document: { resources: {} } },
 	} as unknown as Paplico;
 }
 

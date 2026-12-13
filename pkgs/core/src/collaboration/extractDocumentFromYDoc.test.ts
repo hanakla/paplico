@@ -169,9 +169,12 @@ describe("extractDocumentFromYDoc", () => {
 			});
 
 			const doc = extractDocumentFromYDoc(ydoc);
-			expect(doc.files).toHaveLength(1);
-			expect(doc.files[0].bin).toBeInstanceOf(Uint8Array);
-			expect(Array.from(doc.files[0].bin)).toEqual([1, 2, 3, 4]);
+			expect(Object.keys(doc.resources)).toEqual(["file-legacy"]);
+			const first = doc.resources["file-legacy"];
+			if (!first || first.type === "external")
+				throw new Error("expected binary resource");
+			expect(first.bin).toBeInstanceOf(Uint8Array);
+			expect(Array.from(first.bin)).toEqual([1, 2, 3, 4]);
 		});
 
 		it("Uint8Array bin は再変換せずに利用する", () => {
@@ -188,9 +191,12 @@ describe("extractDocumentFromYDoc", () => {
 
 			const stored = yFiles.get("file-typed") as { bin: Uint8Array };
 			const doc = extractDocumentFromYDoc(ydoc);
-			expect(doc.files).toHaveLength(1);
-			expect(doc.files[0].bin).toBe(stored.bin);
-			expect(Array.from(doc.files[0].bin)).toEqual([10, 20, 30]);
+			expect(Object.keys(doc.resources)).toEqual(["file-typed"]);
+			const first = doc.resources["file-typed"];
+			if (!first || first.type === "external")
+				throw new Error("expected binary resource");
+			expect(first.bin).toBe(stored.bin);
+			expect(Array.from(first.bin)).toEqual([10, 20, 30]);
 		});
 	});
 });
@@ -393,7 +399,7 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 			id: "img-masked",
 			opacity: 1,
 			blendMode: "normal",
-			fileUid: "file-abc",
+			resourceUid: "file-abc",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -419,7 +425,7 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 			id: "img-plain",
 			opacity: 1,
 			blendMode: "normal",
-			fileUid: "file-abc",
+			resourceUid: "file-abc",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -440,7 +446,7 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 			id: "img-1",
 			opacity: 1,
 			blendMode: "normal",
-			fileUid: "file-abc",
+			resourceUid: "file-abc",
 			x: 100,
 			y: 200,
 			width: 300,
@@ -702,7 +708,7 @@ function populateFullDocument(ydoc: Y.Doc) {
 		yImg.set("id", "img-1");
 		yImg.set("opacity", 0.9);
 		yImg.set("blendMode", "normal");
-		yImg.set("fileUid", "file-1");
+		yImg.set("resourceUid", "file-1");
 		yImg.set("x", 10);
 		yImg.set("y", 20);
 		yImg.set("width", 100);
@@ -775,7 +781,7 @@ function populateFullDocument(ydoc: Y.Doc) {
 				properties: { size: { base: 10 }, spacing: { base: 0.2 } },
 				tip: {
 					kind: "image",
-					sources: [{ kind: "file", fileUid: "file-1" }],
+					sources: [{ kind: "file", resourceUid: "file-1" }],
 					selection: "random",
 					angleMode: "fixed",
 				},
@@ -826,7 +832,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		expect(doc.objects["text-1"].type).toBe("text");
 
 		const img = doc.objects["img-1"] as ImageObject;
-		expect(img.fileUid).toBe("file-1");
+		expect(img.resourceUid).toBe("file-1");
 		expect(img.x).toBe(10);
 		expect(img.width).toBe(100);
 
@@ -842,10 +848,13 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 			height: 1080,
 		});
 
-		// Files
-		expect(doc.files).toHaveLength(1);
-		expect(doc.files[0].uid).toBe("file-1");
-		expect(doc.files[0].bin).toBeInstanceOf(Uint8Array);
+		// Resources
+		expect(Object.keys(doc.resources)).toEqual(["file-1"]);
+		const file1 = doc.resources["file-1"];
+		if (!file1 || file1.type === "external")
+			throw new Error("expected binary resource");
+		expect(file1.uid).toBe("file-1");
+		expect(file1.bin).toBeInstanceOf(Uint8Array);
 
 		expect(doc.brushPresets).toHaveLength(1);
 		expect(doc.brushPresets[0]).toMatchObject({
@@ -861,7 +870,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 			throw new Error("expected an image tip");
 		expect(presetSettings.tip.sources[0]).toEqual({
 			kind: "file",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 		});
 
 		ydoc.destroy();
@@ -875,7 +884,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		expect(doc.layerNodes).toEqual({});
 		expect(doc.objects).toEqual({});
 		expect(doc.artboards).toEqual([]);
-		expect(doc.files).toEqual([]);
+		expect(doc.resources).toEqual({});
 		expect(doc.brushPresets).toEqual([]);
 		expect(doc.appearancePresets).toEqual([]);
 
@@ -1061,7 +1070,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 				"colorProfile",
 				JSON.stringify({
 					workingSpace: "srgb",
-					proofProfile: { kind: "embedded", fileUid: "file-icc-1" },
+					proofProfile: { kind: "embedded", resourceUid: "file-icc-1" },
 					proofIntent: "absolute-colorimetric",
 				}),
 			);
@@ -1070,7 +1079,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		const doc = extractDocumentFromYDoc(ydoc);
 		expect(doc.colorProfile).toEqual({
 			workingSpace: "srgb",
-			proofProfile: { kind: "embedded", fileUid: "file-icc-1" },
+			proofProfile: { kind: "embedded", resourceUid: "file-icc-1" },
 			proofIntent: "absolute-colorimetric",
 		});
 
@@ -1194,6 +1203,79 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		// no yDefs writes — emulate a legacy doc
 		const doc = extractDocumentFromYDoc(ydoc);
 		expect(doc.defs).toEqual({});
+		ydoc.destroy();
+	});
+
+	it("should extract ID-keyed Document maps with null prototypes", () => {
+		const ydoc = new Y.Doc();
+		ydoc.getMap("resources").set("toString", {
+			uid: "toString",
+			type: "external",
+			name: "clip.mp4",
+			providerId: "polka:video",
+			dataJson: "{}",
+		});
+
+		const doc = extractDocumentFromYDoc(ydoc);
+		expect(Object.getPrototypeOf(doc.objects)).toBeNull();
+		expect(Object.getPrototypeOf(doc.layerNodes)).toBeNull();
+		expect(Object.getPrototypeOf(doc.resources)).toBeNull();
+		expect(Object.getPrototypeOf(doc.defs)).toBeNull();
+		expect(Object.getPrototypeOf(doc.scenes3d)).toBeNull();
+		expect("valueOf" in doc.objects).toBe(false);
+		expect("valueOf" in doc.resources).toBe(false);
+		const key: string = "toString";
+		expect(doc.resources[key]).toMatchObject({
+			uid: "toString",
+			type: "external",
+			providerId: "polka:video",
+		});
+
+		ydoc.destroy();
+	});
+
+	it("should ignore raw non-JSON data objects on Yjs external resources and strip leftover fileUid on Scene3DNode", () => {
+		const ydoc = new Y.Doc();
+		const rawNested = new Y.Map();
+		ydoc.getMap("resources").set("ext-raw", {
+			uid: "ext-raw",
+			type: "external",
+			name: "raw.mp4",
+			providerId: "polka:video",
+			data: rawNested,
+		});
+		const yScene = new Y.Map<unknown>();
+		ydoc.getMap("scenes3d").set("scene-1", yScene);
+		yScene.set("id", "scene-1");
+		yScene.set(
+			"nodes",
+			JSON.stringify([
+				{
+					id: "node-1",
+					kind: "mesh",
+					name: "Mesh",
+					visible: true,
+					position: [0, 0, 0],
+					rotation: [0, 0, 0],
+					scale: [1, 1, 1],
+					resourceUid: "res-1",
+					fileUid: "legacy-1",
+				},
+			]),
+		);
+
+		const doc = extractDocumentFromYDoc(ydoc);
+		expect(doc.resources["ext-raw"]).toEqual({
+			uid: "ext-raw",
+			type: "external",
+			name: "raw.mp4",
+			providerId: "polka:video",
+			data: null,
+		});
+		const node = doc.scenes3d?.["scene-1"]?.nodes[0];
+		expect(node).toMatchObject({ kind: "mesh", resourceUid: "res-1" });
+		expect("fileUid" in (node ?? {})).toBe(false);
+
 		ydoc.destroy();
 	});
 });

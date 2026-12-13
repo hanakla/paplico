@@ -1100,7 +1100,7 @@ function signedWidthPatternSettings(): BrushSettings {
 		paintMode: "buildup",
 		properties: { size: { base: 20 }, flow: { base: 1 } },
 		ribbon: {
-			source: { kind: "file", fileUid: "builtin-brush-soft-circle" },
+			source: { kind: "file", resourceUid: "builtin-brush-soft-circle" },
 			uvMode: "repeat",
 			tileScale: 1,
 			tileSpacing: 0,

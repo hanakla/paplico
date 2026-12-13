@@ -25,7 +25,7 @@ Every element extends `ArtObject`:
 
 - **Path** — Bezier segments + width. Stroke and/or fill via Appearances
 - **Group** — `childIds: string[]` referencing other elements. Optional `clipPathId` for clipping mask. Optional `isolated` keeps the children's blend modes from what is under the group
-- **ImageObject** — `fileUid` referencing `Document.files[]`, position + dimensions in world space
+- **ImageObject** — `resourceUid` referencing `Document.resources[uid]`, position + dimensions in world space
 - **CompoundPath** — `sources: CompoundPathSource[]` with per-source `BooleanOperation`. Non-destructive boolean ops applied sequentially
 - **TextElement** — Rich text content with `TextContent` / `TextStyle` / `TextLayout`. Optional `axisBinding` for text-on-path
 - **MeshArtObject** (`type: "mesh"`) — Warp/deformation mesh: `vertices` + `faces` over a `width`×`height` region (edited by MeshDeformTool)
@@ -72,8 +72,8 @@ its content comes from a **document-level shared scene**, not an embedded image:
   **own** `camera` (`Scene3DCamera`), so one scene appears in multiple panels
   from different angles (copying an element keeps the same `sceneId`).
 - `Scene3DDef = { id, name?, nodes: Scene3DNode[] }`; a `Scene3DNode` is a
-  `primitive`, a `figure` (VRM `fileUid` + `VRMPoseData`), or a static `mesh`
-  (glTF `fileUid`) — each with a `Transform3D` (meters).
+  `primitive`, a `figure` (VRM `resourceUid` + `VRMPoseData`), or a static `mesh`
+  (glTF `resourceUid`) — each with a `Transform3D` (meters).
 - `displayMode: "lineart" | "flat"`, optional `Lineart3DParams`, `lightDir`.
 
 Yjs: scenes live under a `scenes3d` Y.Map (node arrays as JSON, like
@@ -81,6 +81,6 @@ Yjs: scenes live under a `scenes3d` Y.Map (node arrays as JSON, like
 reference scenes, three.js) — full detail in `references/scene3d.md`. It is
 **unrelated to the extrude3d appearance**.
 
-## EmbeddedFile
+## DocumentResource (`Document.resources`)
 
-Binary assets stored in `Document.files[]`, referenced by `fileUid` from `ImageObject`, brush textures, and Scene3D `figure`/`mesh` nodes (VRM / glTF binaries). Included in CBOR export. This avoids external file dependencies — documents are self-contained.
+`Document.resources` (`Record<string, DocumentResource>` keyed by `uid`, null-prototype) holds `EmbeddedFile` (`type: "file"`), `LinkedFile` (`type: "linked"`), and `ExternalProvidedFile` (`type: "external"`). Referenced by `resourceUid` from `ImageObject`, `BrushArtSource` (`{ kind: "file", resourceUid }`), Scene3D `figure`/`mesh` nodes, and `{ kind: "embedded", resourceUid }` `ProofProfileRef`. Binary resources (`EmbeddedFile` / `LinkedFile`) store `FILE` sections in `.papf`; `ExternalProvidedFile` stores only JSON metadata (`providerId`, `data`) resolved at render time by a host `ExternalSourceProvider`.

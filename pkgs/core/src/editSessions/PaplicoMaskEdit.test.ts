@@ -386,7 +386,7 @@ function setup(
 			]),
 			objects: { ...(options.objects ?? {}) },
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-			files: [],
+			resources: {},
 			artboards: [],
 			brushPresets: [],
 		},

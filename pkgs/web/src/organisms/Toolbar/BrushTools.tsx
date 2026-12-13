@@ -9,6 +9,7 @@ import {
 } from "@paplico/core/brush";
 import { createStrokeBrushSettings } from "@paplico/core/document";
 import {
+	type BinaryDocumentResource,
 	type BrushArtSource,
 	type BrushColorMode,
 	type BrushPreset,
@@ -17,7 +18,7 @@ import {
 	type BrushStroking,
 	BUILTIN_BRUSH_IDS,
 	type Color,
-	type EmbeddedFile,
+	isBinaryResource,
 	isGeometricBrush,
 	type LineCap,
 	type LineJoin,
@@ -433,11 +434,11 @@ export const BrushDesignerPanel = memo(function BrushDesignerPanel({
 		if (!handle) return;
 
 		const embeddedFile = await createBrushTextureFile(handle.file);
-		const textureFileUid = commands.addEmbeddedFile(embeddedFile);
+		const textureResourceUid = commands.addEmbeddedFile(embeddedFile);
 		const current = brushSettings.scatterTextureUids ?? [];
 
 		updateBrushSettings({
-			scatterTextureUids: [...current, textureFileUid],
+			scatterTextureUids: [...current, textureResourceUid],
 		});
 	});
 
@@ -476,11 +477,11 @@ export const BrushDesignerPanel = memo(function BrushDesignerPanel({
 				? brushSettings.settings.tip.sources[0]
 				: brushSettings.settings.ribbon?.source;
 		if (source?.kind === "def") return `def:${source.defId}`;
-		return brushSettings.textureFileUid || "__none__";
+		return brushSettings.textureResourceUid || "__none__";
 	}, [
 		brushSettings.isGeometric,
 		brushSettings.settings,
-		brushSettings.textureFileUid,
+		brushSettings.textureResourceUid,
 	]);
 
 	const currentTextureFile = useMemo(() => {
@@ -540,7 +541,7 @@ export const BrushDesignerPanel = memo(function BrushDesignerPanel({
 			setSelectedBrushPresetUid(null);
 		} else {
 			tools.setBrushSettings({
-				tipSource: { kind: "file", fileUid: value },
+				tipSource: { kind: "file", resourceUid: value },
 			});
 			setSelectedBrushPresetUid(null);
 		}
@@ -634,7 +635,7 @@ export const BrushDesignerPanel = memo(function BrushDesignerPanel({
 						textureFile={
 							brushPresets.currentCustomTextureFile ??
 							brushPresets.builtinFiles.find(
-								(f) => f.uid === brushSettings.textureFileUid,
+								(f) => f.uid === brushSettings.textureResourceUid,
 							) ??
 							null
 						}
@@ -916,13 +917,15 @@ export const BrushDesignerPanel = memo(function BrushDesignerPanel({
 													0 ? (
 														<div className="flex flex-wrap gap-1">
 															{brushSettings.scatterTextureUids!.map((uid) => {
+																const docResource =
+																	store.document.resources[uid];
 																const file =
 																	brushPresets.builtinFiles.find(
 																		(f) => f.uid === uid,
 																	) ??
-																	store.document.files.find(
-																		(f) => f.uid === uid,
-																	);
+																	(docResource && isBinaryResource(docResource)
+																		? (docResource as BinaryDocumentResource)
+																		: undefined);
 
 																return (
 																	<div key={uid} className="group relative">
@@ -1370,7 +1373,7 @@ export function BrushThumbnail({
 	size = 24,
 	className,
 }: {
-	file: EmbeddedFile | undefined;
+	file: BinaryDocumentResource | undefined;
 	size?: number;
 	className?: string;
 }) {
@@ -1387,7 +1390,7 @@ export function BrushThumbnail({
 			return;
 		}
 		const blob = new Blob([new Uint8Array(file.bin)], {
-			type: file.type || "image/png",
+			type: file.mimeType || "image/png",
 		});
 		const url = URL.createObjectURL(blob);
 		prevUrlRef.current = url;
@@ -1429,7 +1432,7 @@ export function BrushStrokePreview({
 	className,
 }: {
 	brushSettings: BrushSettings;
-	textureFile: EmbeddedFile | null;
+	textureFile: BinaryDocumentResource | null;
 	width: number;
 	height: number;
 	className?: string;
@@ -1660,7 +1663,7 @@ type FlatBrushView = {
 	isGeometric: boolean;
 	size: number;
 	colorMode: BrushColorMode | undefined;
-	textureFileUid: string;
+	textureResourceUid: string;
 	stampRotation: StampRotation;
 	scatterTextureUids: string[] | undefined;
 	startTextureUid: string | undefined;
@@ -1700,7 +1703,7 @@ function toFlatBrushView(raw: BrushSettings | undefined): FlatBrushView {
 		isGeometric: settings.engine === "geometric",
 		size: settings.properties.size?.base ?? 10,
 		colorMode: settings.colorMode,
-		textureFileUid: resolveBrushTextureUid(settings) ?? "",
+		textureResourceUid: resolveBrushTextureUid(settings) ?? "",
 		stampRotation: tip?.angleMode === "tangent" ? "tangent" : "none",
 		// The first source is the tip itself; the rest are its variants.
 		scatterTextureUids: tip
@@ -1734,7 +1737,7 @@ function applyFlatPatch(
 			engine: "ribbon",
 			tip: undefined,
 			ribbon: next.ribbon ?? {
-				source: tipSourceOf(current) ?? { kind: "file", fileUid: "" },
+				source: tipSourceOf(current) ?? { kind: "file", resourceUid: "" },
 				uvMode: "repeat",
 				tileScale: 1,
 				tileSpacing: 0,
@@ -1750,7 +1753,7 @@ function applyFlatPatch(
 				sources: [
 					next.ribbon?.source ?? {
 						kind: "file",
-						fileUid: BUILTIN_BRUSH_IDS.softCircle,
+						resourceUid: BUILTIN_BRUSH_IDS.softCircle,
 					},
 				],
 				selection: "random",
@@ -1820,8 +1823,8 @@ function tipSourceOf(settings: BrushSettings): BrushArtSource | undefined {
 	return settings.tip?.kind === "image" ? settings.tip.sources[0] : undefined;
 }
 
-function toFileSource(fileUid: string): BrushArtSource {
-	return { kind: "file", fileUid };
+function toFileSource(resourceUid: string): BrushArtSource {
+	return { kind: "file", resourceUid };
 }
 
 const BRUSH_CATEGORY_LABEL_KEYS: Record<

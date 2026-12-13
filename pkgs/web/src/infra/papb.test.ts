@@ -12,8 +12,9 @@ describe("papb codec", () => {
 			defaultSettings: graphiteBrush(),
 			file: {
 				uid: "file-source",
+				type: "file",
 				name: "graphite.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "texture-hash",
 				bin: Uint8Array.from([1, 4, 9, 16]),
 			},
@@ -69,6 +70,56 @@ describe("papb codec", () => {
 		).toBeGreaterThan(0);
 	});
 
+	it("should migrate a schemaVersion 2 brush file's fileUid sources to resourceUid on read", () => {
+		const payload = encode({
+			schemaVersion: 2,
+			brushPreset: {
+				uid: "brush-preset-v2",
+				name: "V2",
+				defaultSettings: {
+					version: 2,
+					engine: "dab",
+					strokeOpacity: 1,
+					paintMode: "buildup",
+					properties: { spacing: { base: 0.1 }, flow: { base: 1 } },
+					tip: {
+						kind: "image",
+						sources: [{ kind: "file", fileUid: "builtin-brush-soft-circle" }],
+						selection: "random",
+						angleMode: "fixed",
+					},
+					grain: {
+						source: { kind: "file", fileUid: "paper-1" },
+						scale: 1,
+						depth: 0.5,
+					},
+					randomSeed: 0,
+				},
+				textureName: "v2.png",
+				textureMime: "image/png",
+				textureHash: "texture-hash",
+				textureBin: Uint8Array.from([1]),
+				createdAt: 1,
+				updatedAt: 1,
+			},
+		}) as Uint8Array;
+
+		const parsed = parsePapb(payload);
+
+		expect(parsed.schemaVersion).toBe(3);
+		if (parsed.brushPreset.defaultSettings.tip?.kind !== "image") {
+			throw new Error("expected image tip");
+		}
+		expect(parsed.brushPreset.defaultSettings.tip.sources[0]).toEqual({
+			kind: "file",
+			resourceUid: "builtin-brush-soft-circle",
+		});
+		expect(parsed.brushPreset.defaultSettings.grain?.source).toEqual({
+			kind: "file",
+			resourceUid: "paper-1",
+		});
+	});
+
 	it("should reject unsupported schema versions", () => {
 		const invalidPayload = encode({
 			schemaVersion: PAPB_SCHEMA_VERSION + 1,
@@ -77,8 +128,9 @@ describe("papb codec", () => {
 				defaultSettings: graphiteBrush(),
 				file: {
 					uid: "file-source",
+					type: "file",
 					name: "broken.png",
-					type: "image/png",
+					mimeType: "image/png",
 					hash: "broken-hash",
 					bin: Uint8Array.from([0]),
 				},
@@ -104,7 +156,7 @@ function graphiteBrush(): BrushSettings {
 		},
 		tip: {
 			kind: "image",
-			sources: [{ kind: "file", fileUid: "builtin-brush-soft-circle" }],
+			sources: [{ kind: "file", resourceUid: "builtin-brush-soft-circle" }],
 			selection: "random",
 			angleMode: "fixed",
 		},

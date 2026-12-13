@@ -7,12 +7,12 @@ import { parsePapb, serializePapb } from "./papb";
 describe("papb schemaVersion 1 migration", () => {
 	it("should convert a version-1 file once and preserve it across a save/reload cycle", () => {
 		const parsedOnce = parsePapb(v1Payload());
-		expect(parsedOnce.schemaVersion).toBe(2);
+		expect(parsedOnce.schemaVersion).toBe(3);
 		expect(parsedOnce.brushPreset.uid).toBe("preset-v1");
 		expect(parsedOnce.brushPreset.defaultSettings.version).toBe(2);
 		expect(parsedOnce.brushPreset.defaultSettings.engine).toBe("dab");
 
-		// Saving the migrated preset writes version 2, which reads back as is.
+		// Saving the migrated preset writes version 3, which reads back as is.
 		const parsedTwice = parsePapb(serializePapb(parsedOnce.brushPreset));
 		expect(parsedTwice.brushPreset).toEqual(parsedOnce.brushPreset);
 	});
@@ -83,7 +83,7 @@ function makeV2Preset(): PersistedBrushPreset {
 		},
 		tip: {
 			kind: "image",
-			sources: [{ kind: "file", fileUid: "tex-1" }],
+			sources: [{ kind: "file", resourceUid: "tex-1" }],
 			selection: "random",
 			angleMode: "fixed",
 		},

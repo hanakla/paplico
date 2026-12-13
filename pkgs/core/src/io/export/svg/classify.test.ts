@@ -419,7 +419,7 @@ describe("classifyElement", () => {
 			opacity: 1,
 			blendMode: "normal",
 			transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-			fileUid: "f",
+			resourceUid: "f",
 			x: 0,
 			y: 0,
 			width: 10,
@@ -464,6 +464,78 @@ describe("classifyElement", () => {
 		expect(
 			classifyElement(imageClipGroup, makeOptions([imageClipGroup, image])),
 		).toBe("raster");
+
+		const externalImage = {
+			...image,
+			id: "img-ext",
+			resourceUid: "ext-res",
+		};
+		const optsWithExternal = makeOptions([externalImage]);
+		optsWithExternal.document.resources = {
+			"ext-res": {
+				uid: "ext-res",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: null,
+			},
+		};
+		expect(classifyElement(externalImage, optsWithExternal)).toBe("raster");
+
+		const nestedPatternGroup = group({
+			id: "pat-group",
+			childIds: [externalImage.id],
+		});
+		const directPatternPath = basePath({
+			filters: [
+				appearance("fill", {
+					fill: {
+						type: "pattern",
+						defId: "def-nested-ext",
+						scaleX: 1,
+						scaleY: 1,
+						rotation: 0,
+						offsetX: 0,
+						offsetY: 0,
+					},
+				}),
+			],
+		});
+		const presetPatternPath = basePath({
+			filters: [
+				{
+					type: "preset",
+					uid: "ref-1",
+					presetUid: "ap-ext-pat",
+					enabled: true,
+				},
+			],
+		});
+		const patternOpts = makeOptions([
+			externalImage,
+			nestedPatternGroup,
+			directPatternPath,
+			presetPatternPath,
+		]);
+		patternOpts.document.resources = optsWithExternal.document.resources;
+		patternOpts.document.defs = {
+			"def-nested-ext": {
+				id: "def-nested-ext",
+				kind: "pattern",
+				name: "Ext Tile",
+				tile: { width: 20, height: 20 },
+				rootElementIds: [nestedPatternGroup.id],
+			},
+		};
+		patternOpts.document.appearancePresets = [
+			{
+				uid: "ap-ext-pat",
+				name: "Ext Pat Preset",
+				filters: directPatternPath.filters as Filter[],
+			},
+		];
+		expect(classifyElement(directPatternPath, patternOpts)).toBe("raster");
+		expect(classifyElement(presetPatternPath, patternOpts)).toBe("raster");
 	});
 
 	it("should rasterize a clip group whose clip path stroke has no SVG form", () => {

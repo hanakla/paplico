@@ -110,7 +110,7 @@ describe("YjsProvider", () => {
 					},
 				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -1205,7 +1205,7 @@ describe("YjsProvider", () => {
 					},
 				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -2604,8 +2604,9 @@ describe("YjsProvider", () => {
 
 			provider.addFile({
 				uid: "file-1",
+				type: "file",
 				name: "brush-1",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "hash-1",
 				bin: new Uint8Array([1, 2, 3]),
 			});
@@ -2712,21 +2713,25 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 			provider.addFile({
 				uid: "file-typed",
+				type: "file",
 				name: "typed",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "hash-typed",
 				bin: new Uint8Array([10, 20, 30]),
 			});
 
-			const yFiles = provider.ydoc.getMap("files");
-			const stored = yFiles.get("file-typed") as { bin?: unknown } | undefined;
+			const yResources = provider.ydoc.getMap("resources");
+			const stored = yResources.get("file-typed") as
+				| { bin?: unknown }
+				| undefined;
 			expect(stored?.bin).toBeInstanceOf(Uint8Array);
 		});
 
 		const linkedFile = {
 			uid: "file-linked",
+			type: "linked" as const,
 			name: "ref.png",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: "hash-linked",
 			bin: new Uint8Array([1, 2, 3]),
 			sourcePath: "/Users/me/ref.png",
@@ -2736,7 +2741,9 @@ describe("YjsProvider", () => {
 			const provider = new YjsProvider({ callbacks });
 			provider.addFile(linkedFile);
 
-			expect(mockOnDocumentUpdate.mock.lastCall?.[0].files[0].sourcePath).toBe(
+			const first =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
+			expect(first?.type === "linked" ? first.sourcePath : undefined).toBe(
 				"/Users/me/ref.png",
 			);
 		});
@@ -2748,7 +2755,9 @@ describe("YjsProvider", () => {
 			const received = new Y.Doc();
 			Y.applyUpdate(received, Y.encodeStateAsUpdate(provider.ydoc));
 
-			expect(extractDocumentFromYDoc(received).files).toHaveLength(1);
+			expect(
+				Object.keys(extractDocumentFromYDoc(received).resources),
+			).toHaveLength(1);
 			expect(JSON.stringify(received.toJSON())).not.toContain(
 				"/Users/me/ref.png",
 			);
@@ -2759,14 +2768,17 @@ describe("YjsProvider", () => {
 			provider.addFile(linkedFile);
 
 			provider.setFileSourcePath("file-linked", "img/ref.png");
-			expect(mockOnDocumentUpdate.mock.lastCall?.[0].files[0].sourcePath).toBe(
+			const updated =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
+			expect(updated?.type === "linked" ? updated.sourcePath : undefined).toBe(
 				"img/ref.png",
 			);
 
 			provider.setFileSourcePath("file-linked", null);
-			expect(
-				mockOnDocumentUpdate.mock.lastCall?.[0].files[0].sourcePath,
-			).toBeUndefined();
+			const unlinked =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
+			expect(unlinked?.type).toBe("file");
+			expect("sourcePath" in (unlinked ?? {})).toBe(false);
 		});
 
 		it("should keep the source paths of a document it is given", () => {
@@ -2776,7 +2788,7 @@ describe("YjsProvider", () => {
 				objects: {},
 				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [linkedFile],
+				resources: { [linkedFile.uid]: linkedFile },
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -2784,7 +2796,9 @@ describe("YjsProvider", () => {
 
 			provider.setFileSourcePath("file-linked", "img/ref.png");
 
-			expect(mockOnDocumentUpdate.mock.lastCall?.[0].files[0].sourcePath).toBe(
+			const first =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
+			expect(first?.type === "linked" ? first.sourcePath : undefined).toBe(
 				"img/ref.png",
 			);
 		});
@@ -2795,29 +2809,31 @@ describe("YjsProvider", () => {
 
 			provider.clearFileSourcePaths();
 
-			expect(
-				mockOnDocumentUpdate.mock.lastCall?.[0].files[0].sourcePath,
-			).toBeUndefined();
+			const first =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
+			expect(first?.type).toBe("file");
+			expect("sourcePath" in (first ?? {})).toBe(false);
 		});
 
 		it("should keep a linked file apart from an embedded file with the same bytes", () => {
 			const provider = new YjsProvider({ callbacks });
+			const { sourcePath: _, ...embeddedBase } = linkedFile;
 			provider.addFile({
-				...linkedFile,
+				...embeddedBase,
 				uid: "file-embedded",
-				sourcePath: undefined,
+				type: "file",
 			});
 
 			const uid = provider.addFile(linkedFile);
 
 			expect(uid).toBe("file-linked");
+			const lastResources: Document["resources"] =
+				mockOnDocumentUpdate.mock.lastCall?.[0].resources ?? {};
 			expect(
-				mockOnDocumentUpdate.mock.lastCall?.[0].files.map(
-					(file: { uid: string; sourcePath?: string }) => [
-						file.uid,
-						file.sourcePath,
-					],
-				),
+				Object.values(lastResources).map((r) => [
+					r.uid,
+					r.type === "linked" ? r.sourcePath : undefined,
+				]),
 			).toEqual([
 				["file-embedded", undefined],
 				["file-linked", "/Users/me/ref.png"],
@@ -2855,7 +2871,7 @@ describe("YjsProvider", () => {
 				objects: {},
 				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -2897,7 +2913,7 @@ describe("YjsProvider", () => {
 				objects: {},
 				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -3172,7 +3188,7 @@ describe("YjsProvider", () => {
 					{
 						id: "node-mesh",
 						kind: "mesh",
-						fileUid: "mesh-file",
+						resourceUid: "mesh-file",
 						transform: {
 							position: [0, 0, 0],
 							rotation: [0, 0, 0, 1],
@@ -3279,7 +3295,7 @@ describe("YjsProvider", () => {
 				objects: {},
 				...flatLayerList([]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -3333,7 +3349,7 @@ describe("YjsProvider", () => {
 					},
 				]),
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-				files: [],
+				resources: {},
 				artboards: [],
 				brushPresets: [],
 				units: "px",
@@ -3659,6 +3675,113 @@ describe("YjsProvider", () => {
 				.toArray()
 				.map((yLayer) => yLayer.get("id"));
 			expect(ids).toEqual(["first"]);
+		});
+	});
+
+	describe("ExternalProvidedFile and legacy resources migration", () => {
+		it("should sync ExternalProvidedFile entries across peers via Yjs", () => {
+			const provider = new YjsProvider({ callbacks });
+			const uid = provider.addResource({
+				uid: "ext-video-1",
+				type: "external",
+				name: "clip.mp4",
+				providerId: "polka:video",
+				data: { clipId: "c-1", track: 2 },
+			});
+
+			expect(uid).toBe("ext-video-1");
+
+			const peer = new Y.Doc();
+			Y.applyUpdate(peer, Y.encodeStateAsUpdate(provider.ydoc));
+			const peerDoc = extractDocumentFromYDoc(peer);
+
+			expect(peerDoc.resources).toEqual({
+				"ext-video-1": {
+					uid: "ext-video-1",
+					type: "external",
+					name: "clip.mp4",
+					providerId: "polka:video",
+					data: { clipId: "c-1", track: 2 },
+				},
+			});
+
+			peer.destroy();
+			provider.destroy();
+		});
+
+		it("should migrate a legacy room's files map and fileUid references to resources and resourceUid", async () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.ydoc.transact(() => {
+				provider.ydoc.getMap("meta").set("schemaVersion", 20261202);
+				provider.ydoc.getMap("files").set("legacy-file-1", {
+					uid: "legacy-file-1",
+					name: "legacy.png",
+					type: "image/png",
+					hash: "hash-legacy",
+					bin: new Uint8Array([7, 8, 9]),
+				});
+				const yImg = new Y.Map<unknown>();
+				yImg.set("id", "img-1");
+				yImg.set("type", "image");
+				yImg.set("fileUid", "legacy-file-1");
+				yImg.set("x", 0);
+				yImg.set("y", 0);
+				yImg.set("width", 64);
+				yImg.set("height", 64);
+				yImg.set("opacity", 1);
+				yImg.set("blendMode", "normal");
+				yImg.set("transform", JSON.stringify(createIdentityTransform()));
+				provider.ydoc.getMap("objects").set("img-1", yImg);
+			});
+
+			expect(await provider.migrateRoomSchema()).toBe("migrated");
+
+			expect(provider.ydoc.getMap("files").size).toBe(0);
+			expect(provider.ydoc.getMap("resources").has("legacy-file-1")).toBe(true);
+			const yImg = provider.ydoc.getMap<Y.Map<unknown>>("objects").get("img-1");
+			expect(yImg?.has("fileUid")).toBe(false);
+			expect(yImg?.get("resourceUid")).toBe("legacy-file-1");
+
+			const extracted = extractDocumentFromYDoc(provider.ydoc);
+			expect(extracted.resources).toMatchObject({
+				"legacy-file-1": {
+					uid: "legacy-file-1",
+					type: "file",
+					name: "legacy.png",
+					mimeType: "image/png",
+				},
+			});
+			expect(extracted.objects["img-1"]).toMatchObject({
+				type: "image",
+				resourceUid: "legacy-file-1",
+			});
+
+			provider.destroy();
+		});
+
+		it("should not conflate unserializable external resource data with null data in addResource", () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.addResource({
+				uid: "ext-1",
+				type: "external",
+				name: "orig.mp4",
+				providerId: "polka:video",
+				data: null,
+			});
+			mockOnDocumentUpdate.mockClear();
+
+			const circular: Record<string, unknown> = {};
+			circular.self = circular;
+			provider.addResource({
+				uid: "ext-1",
+				type: "external",
+				name: "orig.mp4",
+				providerId: "polka:video",
+				data: circular,
+			});
+
+			expect(mockOnDocumentUpdate).toHaveBeenCalledTimes(1);
+			provider.destroy();
 		});
 	});
 });

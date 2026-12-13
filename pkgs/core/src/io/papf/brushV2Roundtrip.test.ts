@@ -69,7 +69,7 @@ function makeV1BrushDoc(): Document {
 		} as unknown as Document["objects"],
 		...flatLayerList([]),
 		viewport: defaultViewport,
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [
 			{

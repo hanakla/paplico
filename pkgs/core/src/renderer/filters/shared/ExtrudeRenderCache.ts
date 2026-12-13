@@ -26,9 +26,11 @@ import type { ImageLoadState } from "../../canvas/pipeline/ImageTextureStore";
  * outline/albedo actually render.
  */
 interface PaintHashContext {
-	resolvePatternTexture: (defId: string) => { revision: number } | null;
+	resolvePatternTexture: (
+		defId: string,
+	) => { revision: number | string } | null;
 	resolveTextOutline: (element: TextElement) => unknown | null;
-	imageLoadState: (fileUid: string) => ImageLoadState;
+	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState;
 	filterRenderer: Pick<FilterRenderer, "getHandler">;
 }
 
@@ -42,7 +44,7 @@ interface PaintHashContext {
 export function hashRenderParams(
 	params: Solid3DBaseParams,
 	zoom: number,
-	patternRevision: number | null,
+	patternRevision: number | string | null,
 ): string {
 	return [
 		params.rotationDeg.join(","),
@@ -127,14 +129,14 @@ function hashGroupPaintContent(
 	const hasPreFilter = ownFilters.some((f) =>
 		isGeometryFilter(f, ctx.filterRenderer),
 	);
-	if (hasGroupAppearances(group) || hasPreFilter) {
-		return `combined:${hashLeafPaintContent(ownFilters, ctx.resolvePatternTexture)}:${group.clipPathId ?? ""}`;
-	}
 	const parts: string[] = [group.clipPathId ?? ""];
 	for (const id of group.childIds) {
 		if (id === group.clipPathId) continue;
 		const child = elementsMap.get(id);
 		parts.push(child ? computePaintHash(child, elementsMap, ctx) : "missing");
+	}
+	if (hasGroupAppearances(group) || hasPreFilter) {
+		return `combined:${hashLeafPaintContent(ownFilters, ctx.resolvePatternTexture)}:${parts.join(";")}`;
 	}
 	return `plain:${parts.join(";")}`;
 }
@@ -158,13 +160,23 @@ export function computePaintHash(
 		case "text":
 			return `${hashLeafPaintContent(localAppearances(element.filters), ctx.resolvePatternTexture)}:${ctx.resolveTextOutline(element) !== null}`;
 		case "image":
-			return `${element.fileUid}:${ctx.imageLoadState(element.fileUid)}`;
-		case "repeat":
-			// Repeat is not extruded and contributes no paint of its own to
-			// an extruded ancestor, so its hash never needs to vary.
-			return "repeat";
+			return `${element.resourceUid}:${ctx.imageLoadState(element.resourceUid, element.id)}`;
+		case "mesh": {
+			const childParts = element.childIds.map((id) => {
+				const child = elementsMap.get(id);
+				return child ? computePaintHash(child, elementsMap, ctx) : "missing";
+			});
+			return `mesh:${hashLeafPaintContent(localAppearances(element.filters), ctx.resolvePatternTexture)}:${childParts.join(";")}`;
+		}
+		case "repeat": {
+			const sourceParts = element.sourceIds.map((id) => {
+				const src = elementsMap.get(id);
+				return src ? computePaintHash(src, elementsMap, ctx) : "missing";
+			});
+			return `repeat:${sourceParts.join(";")}`;
+		}
 		default:
-			// path / compound-path / mesh / scene3d: own fill/stroke filters only.
+			// path / compound-path / scene3d: own fill/stroke filters only.
 			return hashLeafPaintContent(
 				localAppearances(element.filters),
 				ctx.resolvePatternTexture,

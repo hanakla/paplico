@@ -189,7 +189,7 @@ hardnessは実行時パラメータであり、任意サイズでシャープな
 - ビルトインは`BUILTIN_BRUSH_IDS`の7種: `svg` / `hardCircle` / `softCircle` / `pencil` / `airbrush` / `calligraphy` / `bacon`。pencil / airbrush / baconはbase64 PNGから、円形2種はプログラム生成（`BUILTIN_TEXTURE_SIZE = 128`）
 - 紙目用に`BUILTIN_PAPER_IDS`（`finePaper` / `coarsePaper`）が別枠である
 - アップロード時に**ミップマップを生成**する。縮小サンプル時のシマリングを防ぐ
-- ユーザー定義テクスチャはドキュメントの`EmbeddedFile`から`BrushArtSource`（`{kind:"file", fileUid}`）参照で読み込む
+- ユーザー定義テクスチャはドキュメントのバイナリリソース（`EmbeddedFile` / `LinkedFile`）から`BrushArtSource`（`{kind:"file", resourceUid}`）参照で読み込む
 
 ### defテクスチャ（ベクター先端）
 

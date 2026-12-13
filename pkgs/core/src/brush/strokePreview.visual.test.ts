@@ -389,8 +389,9 @@ async function createBitmapPreviewFile(): Promise<EmbeddedFile> {
 
 	return {
 		uid: BUILTIN_BRUSH_IDS.airbrush,
+		type: "file",
 		name: "Airbrush",
-		type: "image/png",
+		mimeType: "image/png",
 		hash,
 		bin,
 	};
@@ -401,7 +402,7 @@ function base64ToUint8Array(base64: string): Uint8Array {
 	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-function imageTipBrush(fileUid: string): BrushSettings {
+function imageTipBrush(resourceUid: string): BrushSettings {
 	return {
 		version: 2,
 		engine: "dab",
@@ -410,7 +411,7 @@ function imageTipBrush(fileUid: string): BrushSettings {
 		properties: { size: { base: 24 }, flow: { base: 1 } },
 		tip: {
 			kind: "image",
-			sources: [{ kind: "file", fileUid }],
+			sources: [{ kind: "file", resourceUid }],
 			selection: "random",
 			angleMode: "fixed",
 		},

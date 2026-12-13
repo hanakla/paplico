@@ -25,6 +25,7 @@ import {
 	type TextElement,
 	toRGBColor,
 } from "../../schema";
+import { createNullProtoRecord } from "../../utils/lang";
 import { isPaintAppearance } from "./svg/appearanceCopies";
 import { type ClassifyOptions, collectTextAxisPathIds } from "./svg/classify";
 import { colorToSvgPaint } from "./svg/paintServer";
@@ -257,7 +258,7 @@ async function prepareDocument(
 	if (options.disableIncompatibleFilters) {
 		disableIncompatibleFilters(elements, renderer);
 	}
-	const objects = Object.fromEntries(elements);
+	const objects = createNullProtoRecord(elements);
 	if (options.outlineStrokes) {
 		// Texts are laid out from the live document, whose flow chains and
 		// axis bindings the copy is still rewriting.

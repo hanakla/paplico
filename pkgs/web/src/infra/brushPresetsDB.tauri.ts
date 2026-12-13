@@ -1,8 +1,11 @@
-import { migrateBrushSettingsToV2 } from "@paplico/core/io";
-import { deepClone } from "@paplico/core/utils";
-import type {
-	BrushPresetsRepo,
-	PersistedBrushPreset,
+import {
+	migrateBrushSettingsToV2,
+	normalizeBrushSettingsResourceUids,
+} from "@paplico/core/io";
+import {
+	type BrushPresetsRepo,
+	type PersistedBrushPreset,
+	snapshotPersistedBrushPreset,
 } from "@/repos/brushPresets";
 
 type TauriDatabase = {
@@ -187,7 +190,7 @@ async function migrateBrushPresetRows(database: TauriDatabase): Promise<void> {
 const BRUSH_PRESETS_USER_VERSION = 1;
 
 function toBrushPresetRow(preset: PersistedBrushPreset): BrushPresetRow {
-	const snapshot = clonePersistedBrushPreset(preset);
+	const snapshot = snapshotPersistedBrushPreset(preset);
 	return {
 		uid: snapshot.uid,
 		name: snapshot.name,
@@ -206,7 +209,9 @@ function fromBrushPresetRow(row: BrushPresetRow): PersistedBrushPreset {
 	return {
 		uid: row.uid,
 		name: row.name,
-		defaultSettings: JSON.parse(row.defaultSettingsJson),
+		defaultSettings: normalizeBrushSettingsResourceUids(
+			JSON.parse(row.defaultSettingsJson),
+		),
 		textureName: row.textureName,
 		textureMime: row.textureMime,
 		textureHash: row.textureHash,
@@ -214,16 +219,6 @@ function fromBrushPresetRow(row: BrushPresetRow): PersistedBrushPreset {
 		...(row.sourceBuiltinUid ? { sourceBuiltinUid: row.sourceBuiltinUid } : {}),
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
-	};
-}
-
-function clonePersistedBrushPreset(
-	preset: PersistedBrushPreset,
-): PersistedBrushPreset {
-	return {
-		...preset,
-		defaultSettings: deepClone(preset.defaultSettings),
-		textureBin: new Uint8Array(preset.textureBin),
 	};
 }
 

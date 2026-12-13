@@ -57,7 +57,7 @@ describe("MeshElementRenderer", () => {
 		const image: ImageObject = {
 			id: "img-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,
@@ -117,7 +117,7 @@ describe("MeshElementRenderer", () => {
 		const image: ImageObject = {
 			id: "image-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,

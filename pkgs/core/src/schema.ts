@@ -645,7 +645,7 @@ export interface Document {
 	layerTree: LayerTreeNode[];
 	/** Main viewport state (saved from primary canvas) */
 	viewport: Viewport;
-	files: EmbeddedFile[];
+	resources: Record<string, DocumentResource>;
 	artboards: Artboard[];
 	/** Brush presets (built-in + user-uploaded) */
 	brushPresets: BrushPreset[];
@@ -1350,8 +1350,8 @@ export interface RepeatObject extends ArtObject {
 
 export interface ImageObject extends ArtObject {
 	type: "image";
-	/** Reference to an EmbeddedFile.uid */
-	fileUid: string;
+	/** Reference to a DocumentResource.uid */
+	resourceUid: string;
 	/** World coordinate (center X) */
 	x: number;
 	/** World coordinate (center Y) */
@@ -1676,16 +1676,16 @@ export type Scene3DNode =
 	| {
 			id: string;
 			kind: "figure";
-			/** EmbeddedFile.uid referencing a VRM binary. */
-			fileUid: string;
+			/** DocumentResource.uid referencing a VRM binary. */
+			resourceUid: string;
 			transform: Transform3D;
 			pose: VRMPoseData;
 	  }
 	| {
 			id: string;
 			kind: "mesh";
-			/** EmbeddedFile.uid referencing a static glTF binary (.glb). */
-			fileUid: string;
+			/** DocumentResource.uid referencing a static glTF binary (.glb). */
+			resourceUid: string;
 			transform: Transform3D;
 	  };
 
@@ -1750,12 +1750,22 @@ export interface Scene3DElement extends ArtObject {
 	includeInExport?: boolean;
 }
 
-// --- Embedded File Types ---
+// --- Document Resource Types ---
 
 export interface EmbeddedFile {
 	uid: string;
+	type: "file";
 	name: string;
-	type: string; // MIME type (e.g., "image/png")
+	mimeType: string;
+	hash: string; // SHA-256 hash (used for deduplication)
+	bin: Uint8Array;
+}
+
+export interface LinkedFile {
+	uid: string;
+	type: "linked";
+	name: string;
+	mimeType: string;
 	hash: string; // SHA-256 hash (used for deduplication)
 	bin: Uint8Array;
 	/**
@@ -1763,13 +1773,35 @@ export interface EmbeddedFile {
 	 * to its origin. Relative paths start at the folder of the document file
 	 * and use `/` separators.
 	 */
-	sourcePath?: string;
+	sourcePath: string;
+}
+
+export interface ExternalProvidedFile<T = unknown> {
+	uid: string;
+	type: "external";
+	name: string;
+	providerId: string;
+	data: T;
+}
+
+export type BinaryDocumentResource = EmbeddedFile | LinkedFile;
+
+export type DocumentResource<T = unknown> =
+	| EmbeddedFile
+	| LinkedFile
+	| ExternalProvidedFile<T>;
+
+export function isBinaryResource<T extends { readonly type: string }>(
+	resource: T,
+): resource is Extract<T, { readonly type: "file" | "linked" }> {
+	return resource.type === "file" || resource.type === "linked";
 }
 
 // --- Brush Types ---
-// Stamp-based brush rendering settings. All brushes reference an EmbeddedFile
-// in document.files via textureFileUid. Built-in brushes use fixed UIDs and
-// are auto-initialized on project creation.
+// Brush rendering settings. Image tips, ribbons, and paper grain reference
+// binary entries in Document.resources via BrushArtSource ({ kind: "file", resourceUid })
+// or vector entries in Document.defs ({ kind: "def", defId }). Built-in brush and
+// paper textures use fixed UIDs and are auto-initialized on project creation.
 
 /** Fixed UIDs for built-in brush textures */
 export const BUILTIN_BRUSH_IDS = {
@@ -1797,7 +1829,7 @@ export const BUILTIN_PAPER_IDS = {
  * Uids of the built-in brush and paper textures. Every document holds them,
  * so brush settings can pick them whether or not anything uses them yet.
  */
-export const BUILTIN_TEXTURE_FILE_UIDS: readonly string[] = [
+export const BUILTIN_TEXTURE_RESOURCE_UIDS: readonly string[] = [
 	...Object.values(BUILTIN_BRUSH_IDS).filter(
 		(id) => id !== BUILTIN_BRUSH_IDS.svg,
 	),
@@ -1824,9 +1856,9 @@ export type LineJoin = "miter" | "round" | "bevel";
 export type StrokeAlign = "center" | "inside" | "outside";
 
 /**
- * SVG stroke geometry settings.
- * Only effective when the brush is SVG (textureFileUid === BUILTIN_BRUSH_IDS.svg).
- * Ignored for stamp-based brushes.
+ * Geometric stroke expansion settings.
+ * Only effective when the brush engine is geometric (`engine === "geometric"`).
+ * Ignored for dab and ribbon brushes.
  */
 export interface BrushStroking {
 	lineCap: LineCap;
@@ -1842,9 +1874,9 @@ export interface BrushStroking {
 	dashOffset?: number;
 }
 
-/** Brush art source: raster (EmbeddedFile UID) or vector (defs entry, wired in a later step). */
+/** Brush art source: raster (DocumentResource UID) or vector (defs entry). */
 export type BrushArtSource =
-	| { kind: "file"; fileUid: string }
+	| { kind: "file"; resourceUid: string }
 	| { kind: "def"; defId: string };
 
 /**

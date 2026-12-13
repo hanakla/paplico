@@ -1009,16 +1009,17 @@ async function buildImageObject(
 			.join("");
 		// Reuse an already-embedded file when the same image is referenced twice.
 		const existingFile = state.files.find((f) => f.hash === hash);
-		let fileUid: string;
+		let resourceUid: string;
 		if (existingFile) {
-			fileUid = existingFile.uid;
+			resourceUid = existingFile.uid;
 		} else {
 			const ext = mimeType.split("/")[1] ?? "png";
-			fileUid = `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+			resourceUid = `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 			state.files.push({
-				uid: fileUid,
+				uid: resourceUid,
+				type: "file",
 				name: `svg-image-${hash.slice(0, 8)}.${ext}`,
-				type: mimeType,
+				mimeType,
 				hash,
 				bin,
 			});
@@ -1026,7 +1027,7 @@ async function buildImageObject(
 		const imageObject: ImageObject = {
 			type: "image",
 			id: generateUid("obj"),
-			fileUid,
+			resourceUid,
 			x: centerX,
 			y: centerY,
 			width: worldWidth,

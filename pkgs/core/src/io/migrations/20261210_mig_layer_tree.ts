@@ -1,4 +1,5 @@
 import type { BlendMode, Document, Layer } from "../../schema";
+import { createNullProtoRecord } from "../../utils/lang";
 import type { Migration } from "./index";
 
 /** A layer as documents stored it in their list of layers. */
@@ -24,7 +25,7 @@ export const migLayerTree: Migration = {
 		const layers: LegacyLayer[] = doc.layerNodes;
 
 		doc.layerTree = layers.map(({ id }) => ({ id }));
-		doc.layerNodes = Object.fromEntries(
+		doc.layerNodes = createNullProtoRecord(
 			layers.map((layer): [string, Layer] => [
 				layer.id,
 				{ ...layer, type: "layer" },

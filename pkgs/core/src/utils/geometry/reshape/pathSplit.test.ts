@@ -501,7 +501,10 @@ describe("splitPathByEraser", () => {
 		const path = straightPath({
 			filters: [
 				{
+					uid: "stroke-1",
 					processor: "stroke",
+					opacity: 1,
+					blendMode: "normal",
 					paramData: {
 						version: "1",
 						params: {
@@ -510,19 +513,28 @@ describe("splitPathByEraser", () => {
 								color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
 							},
 							brushSettings: {
-								textureFileUid: "builtin-brush-pencil",
-								size: 10,
-								sizeByPressure: 0.3,
-								opacity: 0.8,
-								opacityByPressure: 0.5,
-								spacing: 0.08,
-								flow: 0.8,
-								stampRotation: "none",
+								version: 2,
+								engine: "dab",
+								strokeOpacity: 0.8,
+								paintMode: "buildup",
+								properties: {
+									size: { base: 10 },
+									spacing: { base: 0.08 },
+									flow: { base: 0.8 },
+								},
+								tip: {
+									kind: "image",
+									sources: [
+										{ kind: "file", resourceUid: "builtin-brush-pencil" },
+									],
+									selection: "random",
+									angleMode: "fixed",
+								},
 								randomSeed: 42,
 							},
 						},
 					},
-				} as unknown as StrokeAppearance,
+				} satisfies StrokeAppearance,
 			],
 		});
 		const eraserStroke = [

@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import type { ProofProfileRef, RenderingIntent } from "../color/types";
+import type { RenderingIntent } from "../color/types";
 import { createIdentityTransform } from "../document/factory";
 import { resolveLayerTree } from "../document/layerTree";
 import { DEFAULT_LENGTH_UNIT, isLengthUnit } from "../document/units";
@@ -11,6 +11,14 @@ import {
 	distanceRangeFromLegacy,
 	LEGACY_PATH_RANGE_KEYS,
 } from "../io/migrations/20261125_mig_path_distance_range";
+import {
+	LEGACY_FILES_KEY,
+	normalizeBrushSettingsResourceUids,
+	normalizeFiltersResourceUids,
+	normalizeLegacyResourceEntry,
+	normalizeProofProfileResourceUid,
+	normalizeScene3DNodesResourceUids,
+} from "../io/migrations/20261213_mig_document_resources";
 import {
 	type AnyArtObject,
 	type AppearancePreset,
@@ -25,8 +33,8 @@ import {
 	type DefEntry,
 	type DefKind,
 	type Document,
+	type DocumentResource,
 	type ElementTransform,
-	type EmbeddedFile,
 	type Filter,
 	type Group,
 	type ImageObject,
@@ -43,16 +51,38 @@ import {
 	type Scene3DElement,
 	type TextElement,
 } from "../schema";
-import { safeJSONParse } from "../utils/lang";
+import { createNullProtoRecord, safeJSONParse } from "../utils/lang";
 import { decodeSegments, decodeStrokeWidths } from "./pathFieldCodec";
 
-interface SerializedEmbeddedFile {
-	uid: string;
-	name: string;
-	type: string;
-	hash: string;
-	bin: Uint8Array | number[];
-}
+/** Serializable representation of `DocumentResource` in Yjs storage. */
+export type SerializedResource =
+	| {
+			uid: string;
+			type: "file";
+			name: string;
+			mimeType: string;
+			hash: string;
+			bin: Uint8Array | number[];
+	  }
+	| {
+			uid: string;
+			type: "external";
+			name: string;
+			providerId: string;
+			dataJson: string;
+	  };
+
+type SerializedResourceEntry =
+	| SerializedResource
+	| {
+			/** Legacy pre-20261213 entry stored in `ydoc.getMap("files")`. */
+			uid: string;
+			name: string;
+			type: string;
+			mimeType?: undefined;
+			hash: string;
+			bin: Uint8Array | number[];
+	  };
 
 /**
  * Convert a Y.Map<unknown> to an AnyArtObject, deserializing by its `type`.
@@ -73,9 +103,11 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 		locked: yMap.get("locked") as boolean | undefined,
 		isGuide: yMap.get("isGuide") as boolean | undefined,
 		filters: yMap.has("filters")
-			? (normalizeAppearanceFields(
-					JSON.parse(yMap.get("filters") as string),
-				) as Filter[])
+			? normalizeFiltersResourceUids(
+					normalizeAppearanceFields(
+						JSON.parse(yMap.get("filters") as string),
+					) as Filter[],
+				)
 			: undefined,
 		transform: (yMap.has("transform")
 			? JSON.parse(yMap.get("transform") as string)
@@ -118,7 +150,7 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 			return {
 				...base,
 				type: "image",
-				fileUid: yMap.get("fileUid") as string,
+				resourceUid: (yMap.get("resourceUid") ?? yMap.get("fileUid")) as string,
 				x: yMap.get("x") as number,
 				y: yMap.get("y") as number,
 				width: yMap.get("width") as number,
@@ -230,7 +262,7 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
  * @param options.skipUnreadableObjects Leave out objects that fail to decode
  *   instead of throwing. A replayed update stream can carry objects that were
  *   never whole in the live document.
- * @param options.sourcePaths EmbeddedFile.sourcePath by file uid. The Y.Doc
+ * @param options.sourcePaths LinkedFile.sourcePath by resource uid. The Y.Doc
  *   does not hold them.
  *
  * Returns `Omit<Document, "timelapse">` because timelapse history is owned by
@@ -250,14 +282,15 @@ export function extractDocumentFromYDoc(
 	const yObjects = ydoc.getMap<Y.Map<unknown>>("objects");
 	const yMeta = ydoc.getMap("meta");
 	const yArtboards = ydoc.getArray<Artboard>("artboards");
-	const yFiles = ydoc.getMap<SerializedEmbeddedFile>("files");
+	const yLegacyFiles = ydoc.getMap<SerializedResourceEntry>(LEGACY_FILES_KEY);
+	const yResources = ydoc.getMap<SerializedResourceEntry>("resources");
 	const yBrushPresets = ydoc.getMap<Y.Map<unknown>>("brushPresets");
 	const yAppearancePresets = ydoc.getMap<Y.Map<unknown>>("appearancePresets");
 	const yDefs = ydoc.getMap<Y.Map<unknown>>("defs");
 	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
 
 	// objects: Y.Map<Y.Map<unknown>> → Record<string, AnyArtObject>
-	const objects: Record<string, AnyArtObject> = {};
+	const objects = createNullProtoRecord<AnyArtObject>();
 	for (const [id, yMap] of yObjects.entries()) {
 		try {
 			objects[id] = yMapToObject(yMap as Y.Map<unknown>);
@@ -271,29 +304,35 @@ export function extractDocumentFromYDoc(
 	// artboards
 	const artboards: Artboard[] = yArtboards.toArray();
 
-	// files: Y.Map<SerializedEmbeddedFile> → EmbeddedFile[]
-	const files: EmbeddedFile[] = [];
-	for (const [uid, serialized] of yFiles.entries()) {
-		const sourcePath = sourcePaths?.get(uid);
-		files.push({
-			uid: serialized.uid,
-			name: serialized.name,
-			type: serialized.type,
-			hash: serialized.hash,
-			bin: normalizeEmbeddedBin(serialized.bin),
-			...(sourcePath ? { sourcePath } : {}),
-		});
+	// resources: legacy `files` + `resources` Y.Maps → Record<string, DocumentResource>
+	const resources = createNullProtoRecord<DocumentResource>();
+	for (const [uid, serialized] of [
+		...yLegacyFiles.entries(),
+		...yResources.entries(),
+	]) {
+		if (serialized == null || typeof serialized !== "object") continue;
+		if (serialized.type !== "external" && !("bin" in serialized)) continue;
+		const normalized = normalizeLegacyResourceEntry(
+			serialized,
+			uid,
+			sourcePaths?.get(uid) ?? "",
+			{ allowDirectData: false },
+		);
+		if (normalized) {
+			resources[normalized.uid] = normalized;
+		}
 	}
 
 	// brushPresets: Y.Map<Y.Map<unknown>> → BrushPreset[]
 	const brushPresets: BrushPreset[] = [];
 	for (const [_uid, yPreset] of yBrushPresets.entries()) {
 		const rawSettings = yPreset.get("settings");
+		const parsedSettings =
+			typeof rawSettings === "string" ? JSON.parse(rawSettings) : rawSettings;
 		brushPresets.push({
 			uid: String(yPreset.get("uid")),
 			name: String(yPreset.get("name")),
-			settings:
-				typeof rawSettings === "string" ? JSON.parse(rawSettings) : rawSettings,
+			settings: normalizeBrushSettingsResourceUids(parsedSettings),
 		});
 	}
 
@@ -305,14 +344,14 @@ export function extractDocumentFromYDoc(
 	}
 
 	// defs: Y.Map<Y.Map<unknown>> → Record<string, DefEntry>
-	const defs: Record<string, DefEntry> = {};
+	const defs = createNullProtoRecord<DefEntry>();
 	for (const [defId, yDef] of yDefs.entries()) {
 		const entry = yMapToDefEntry(yDef);
 		if (entry) defs[defId] = entry;
 	}
 
 	// scenes3d: Y.Map<Y.Map<unknown>> → Record<string, Scene3DDef>
-	const scenes3d: Record<string, Scene3DDef> = {};
+	const scenes3d = createNullProtoRecord<Scene3DDef>();
 	// A room or a timelapse recorded before the rename keeps its scenes under
 	// the former root map.
 	const yLegacyScenes3d = ydoc.getMap<Y.Map<unknown>>(LEGACY_SCENES3D_KEY);
@@ -352,9 +391,10 @@ export function extractDocumentFromYDoc(
 					parsed.result as ColorProfileSettings;
 				if (workingSpace !== "srgb" && workingSpace !== "display-p3")
 					return undefined;
+				const normalizedProof = normalizeProofProfileResourceUid(proofProfile);
 				return {
 					workingSpace,
-					...(isValidProofProfile(proofProfile) ? { proofProfile } : {}),
+					...(normalizedProof ? { proofProfile: normalizedProof } : {}),
 					...(isValidProofIntent(proofIntent) ? { proofIntent } : {}),
 				} satisfies ColorProfileSettings;
 			})()
@@ -388,7 +428,7 @@ export function extractDocumentFromYDoc(
 		layerNodes,
 		layerTree,
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files,
+		resources,
 		artboards,
 		brushPresets,
 		appearancePresets,
@@ -410,7 +450,7 @@ export function extractDocumentFromYDoc(
 export function extractLayersFromYDoc(
 	ydoc: Y.Doc,
 ): Pick<Document, "layerNodes" | "layerTree"> {
-	const layerNodes: Document["layerNodes"] = {};
+	const layerNodes: Document["layerNodes"] = createNullProtoRecord();
 	for (const yLayer of ydoc.getArray<Y.Map<unknown>>("layers")) {
 		const node = yMapToLayerNode(yLayer);
 		// Two clients that add the same layer leave it in the list twice; the
@@ -465,14 +505,6 @@ function storedDistanceRange(
 	});
 }
 
-function normalizeEmbeddedBin(bin: Uint8Array | number[]): Uint8Array {
-	return bin instanceof Uint8Array ? bin : new Uint8Array(bin);
-}
-
-/**
- * Validate a proof rendering intent coming from untrusted remote JSON.
- * An unknown intent would crash ColorEngine's toEngineIntent (no default case).
- */
 function isValidProofIntent(value: unknown): value is RenderingIntent {
 	return (
 		value === "perceptual" ||
@@ -559,7 +591,9 @@ function yMapToAppearancePreset(
 	return {
 		uid,
 		name,
-		filters: normalizeAppearanceFields(parsed.result as Filter[]),
+		filters: normalizeFiltersResourceUids(
+			normalizeAppearanceFields(parsed.result as Filter[]),
+		),
 	};
 }
 
@@ -578,19 +612,11 @@ function yMapToScene3DDef(yScene: Y.Map<unknown>): Scene3DDef | null {
 	const parsed = safeJSONParse(nodesRaw);
 	if (!parsed.ok || !Array.isArray(parsed.result)) return null;
 	const name = yScene.get("name");
+	const nodes = parsed.result as Scene3DDef["nodes"];
+	normalizeScene3DNodesResourceUids(nodes);
 	return {
 		id,
-		nodes: parsed.result,
+		nodes,
 		...(typeof name === "string" ? { name } : {}),
 	};
-}
-
-/** Validate a proof profile reference coming from untrusted remote JSON. */
-function isValidProofProfile(value: unknown): value is ProofProfileRef {
-	if (typeof value !== "object" || value === null) return false;
-	const ref = value as Record<string, unknown>;
-	if (ref.kind === "builtin")
-		return ref.id === "srgb" || ref.id === "display-p3";
-	if (ref.kind === "embedded") return typeof ref.fileUid === "string";
-	return false;
 }

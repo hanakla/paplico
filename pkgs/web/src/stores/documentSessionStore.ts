@@ -184,17 +184,17 @@ function rebaseLinkedFilePaths(
 ): boolean {
 	let rebased = false;
 
-	for (const file of paplico.uiState.document.files) {
-		if (!file.sourcePath) continue;
+	for (const resource of Object.values(paplico.uiState.document.resources)) {
+		if (resource.type !== "linked") continue;
 
 		const sourcePath = rebasedSourcePath(
-			file.sourcePath,
+			resource.sourcePath,
 			previousDocumentPath,
 			nextDocumentPath,
 		);
-		if (sourcePath === file.sourcePath) continue;
+		if (sourcePath === resource.sourcePath) continue;
 
-		paplico.commands.setEmbeddedFileSourcePath(file.uid, sourcePath);
+		paplico.commands.setEmbeddedFileSourcePath(resource.uid, sourcePath);
 		rebased = true;
 	}
 

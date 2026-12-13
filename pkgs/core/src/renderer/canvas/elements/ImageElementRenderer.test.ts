@@ -1,9 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { createIdentityTransform } from "../../../document/factory";
-import type { EmbeddedFile, ImageObject } from "../../../schema";
+import {
+	createDefaultDocument,
+	createIdentityTransform,
+} from "../../../document/factory";
+import type {
+	EmbeddedFile,
+	ExternalProvidedFile,
+	ImageObject,
+} from "../../../schema";
 import { Rotate3DFilterHandler } from "../../filters/Rotate3DFilter/Rotate3DFilter";
 import type { FilterRenderer } from "../pipeline/FilterRenderer";
 import type { ImageTextures } from "../pipeline/ImageTextureStore";
+import { ElementRenderer } from "./ElementRenderer";
 import { ImageElementRenderer } from "./ImageElementRenderer";
 
 describe("ImageElementRenderer", () => {
@@ -17,7 +25,12 @@ describe("ImageElementRenderer", () => {
 				perspective: 45,
 			});
 
-			renderer.renderImage(makePassEncoder(), image, [makeFile()], new Map());
+			renderer.renderImage(
+				makePassEncoder(),
+				image,
+				{ "file-1": makeFile() },
+				new Map(),
+			);
 
 			expect(deps.blitTextureToCanvas).toHaveBeenCalledOnce();
 			expect(deps.blitQuadToCanvas).not.toHaveBeenCalled();
@@ -32,12 +45,151 @@ describe("ImageElementRenderer", () => {
 				perspective: 45,
 			});
 
-			renderer.renderImage(makePassEncoder(), image, [makeFile()], new Map());
+			renderer.renderImage(
+				makePassEncoder(),
+				image,
+				{ "file-1": makeFile() },
+				new Map(),
+			);
 
 			expect(deps.blitQuadToCanvas).toHaveBeenCalledOnce();
 			const corners = deps.blitQuadToCanvas.mock.calls[0][2];
 			expect(corners[0].y).toBeGreaterThan(corners[3].y);
 			expect(corners[1].y).toBeGreaterThan(corners[2].y);
+		});
+
+		it("should draw nothing without warning when an external resource resolves to null", () => {
+			const { renderer, deps } = createRenderer();
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+			try {
+				const externalResource: ExternalProvidedFile = {
+					uid: "ext-1",
+					type: "external",
+					name: "clip.mp4",
+					providerId: "unregistered",
+					data: null,
+				};
+				const image: ImageObject = {
+					...makeImage({
+						rotateX: 0,
+						rotateY: 0,
+						rotateZ: 0,
+						perspective: 45,
+					}),
+					resourceUid: "ext-1",
+				};
+
+				renderer.renderImage(
+					makePassEncoder(),
+					image,
+					{ [externalResource.uid]: externalResource },
+					new Map(),
+				);
+
+				expect(deps.blitTextureToCanvas).not.toHaveBeenCalled();
+				expect(deps.blitQuadToCanvas).not.toHaveBeenCalled();
+				expect(warnSpy).not.toHaveBeenCalled();
+			} finally {
+				warnSpy.mockRestore();
+			}
+		});
+	});
+
+	describe("ElementRenderer.ensureImageTextures", () => {
+		it("should pre-warm external images inside defs referenced via AppearancePresetRef when elementFilter is set", async () => {
+			const ensure = vi.fn(async () => null);
+			const elementRenderer = Object.create(
+				ElementRenderer.prototype,
+			) as ElementRenderer;
+			(
+				elementRenderer as unknown as {
+					deps: { images: Pick<ImageTextures, "ensure"> };
+				}
+			).deps = { images: { ensure } };
+
+			const doc = createDefaultDocument("doc-preset-def");
+			const extResource: ExternalProvidedFile = {
+				uid: "ext-in-def",
+				type: "external",
+				name: "tile.mp4",
+				providerId: "polka:video",
+				data: { frame: 7 },
+			};
+			doc.resources = { [extResource.uid]: extResource };
+			doc.objects = {
+				"def-img": {
+					id: "def-img",
+					type: "image",
+					resourceUid: "ext-in-def",
+					x: 0,
+					y: 0,
+					width: 20,
+					height: 20,
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+				},
+				"selected-path": {
+					id: "selected-path",
+					type: "path",
+					segments: [],
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+					filters: [
+						{
+							type: "preset",
+							uid: "ref-1",
+							presetUid: "ap-pattern",
+							enabled: true,
+						},
+					],
+				},
+			};
+			doc.defs = {
+				"pat-1": {
+					id: "pat-1",
+					kind: "pattern",
+					name: "Pat",
+					tile: { width: 20, height: 20 },
+					rootElementIds: ["def-img"],
+				},
+			};
+			doc.appearancePresets = [
+				{
+					uid: "ap-pattern",
+					name: "Pattern Preset",
+					filters: [
+						{
+							uid: "f-pat",
+							processor: "fill",
+							opacity: 1,
+							blendMode: "normal",
+							paramData: {
+								version: "1",
+								params: {
+									fill: {
+										type: "pattern",
+										defId: "pat-1",
+										scaleX: 1,
+										scaleY: 1,
+										rotation: 0,
+										offsetX: 0,
+										offsetY: 0,
+									},
+								},
+							},
+						},
+					],
+				},
+			];
+
+			await elementRenderer.ensureImageTextures(
+				doc,
+				new Set(["selected-path"]),
+			);
+
+			expect(ensure).toHaveBeenCalledWith(extResource, "def-img");
 		});
 	});
 });
@@ -98,7 +250,7 @@ function makeImage(params: {
 	return {
 		id: "image-1",
 		type: "image",
-		fileUid: "file-1",
+		resourceUid: "file-1",
 		x: 0,
 		y: 0,
 		width: 100,
@@ -124,8 +276,9 @@ function makeImage(params: {
 function makeFile(): EmbeddedFile {
 	return {
 		uid: "file-1",
+		type: "file",
 		name: "image.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: "hash",
 		bin: new Uint8Array(),
 	};

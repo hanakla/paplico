@@ -24,7 +24,7 @@ export {
 	worldToScreen,
 } from "./geometry/space/coordinates";
 export { sampleGradientColorAt } from "./gradientSampling";
-export { type Brand, deepClone } from "./lang";
+export { type Brand, createNullProtoRecord, deepClone } from "./lang";
 export { clamp } from "./math";
 export {
 	DEFAULT_PRESSURE_CURVE,

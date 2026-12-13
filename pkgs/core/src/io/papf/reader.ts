@@ -7,11 +7,17 @@
  */
 
 import { decode } from "cbor-x";
+import {
+	buildBinaryDocumentResource,
+	parseExternalProvidedResource,
+} from "../../document/resources";
 import { DEFAULT_LENGTH_UNIT } from "../../document/units";
 import { PaplicoError } from "../../errors";
 import {
+	type BinaryDocumentResource,
 	type Document,
-	type EmbeddedFile,
+	type DocumentResource,
+	isBinaryResource,
 	isBleedMargins,
 	normalizeAppearanceFields,
 } from "../../schema";
@@ -20,6 +26,7 @@ import type {
 	TimelapseEntry,
 	TimelapsePackedBlock,
 } from "../../timelapse/types";
+import { createNullProtoRecord } from "../../utils/lang";
 import { crc32, decompressDeflate } from "../binaryUtils";
 import { applyMigrations, LATEST_SCHEMA_VERSION } from "../migrations";
 import { LEGACY_SCENES3D_KEY } from "../migrations/20261122_mig_scene3d_rename";
@@ -35,6 +42,7 @@ import {
 	type MetaPayload,
 	type ParsedToc,
 	type ParsedTocEntry,
+	type ResourceManifestEntry,
 	SECTION_HEADER_BYTES,
 	SectionType,
 	type TimelapseManifestPayload,
@@ -390,28 +398,79 @@ export class PapfFile {
 		return this._toc;
 	}
 
+	private getResourceManifest(): ResourceManifestEntry[] {
+		if (this._meta.resourceManifest) return this._meta.resourceManifest;
+		return (this._meta.fileManifest ?? []).map(
+			(entry): ResourceManifestEntry =>
+				typeof entry.sourcePath === "string" && entry.sourcePath.length > 0
+					? {
+							uid: entry.uid,
+							type: "linked",
+							name: entry.name,
+							mimeType: entry.type,
+							hash: entry.hash,
+							byteLength: entry.byteLength,
+							sourcePath: entry.sourcePath,
+						}
+					: {
+							uid: entry.uid,
+							type: "file",
+							name: entry.name,
+							mimeType: entry.type,
+							hash: entry.hash,
+							byteLength: entry.byteLength,
+						},
+		);
+	}
+
+	private assertSupportedSchemaVersion(): void {
+		const { document: docMeta } = this._meta;
+		if ((docMeta.schemaVersion ?? 0) > LATEST_SCHEMA_VERSION) {
+			throw new PaplicoError(
+				"PAPF_UNSUPPORTED_VERSION",
+				`PAPF: document schema version ${docMeta.schemaVersion} is newer than the supported ${LATEST_SCHEMA_VERSION}`,
+			);
+		}
+	}
+
 	/**
-	 * Lazy-load a single embedded file by UID.
-	 * Reads and decompresses only the requested FILE section payload.
+	 * Lazy-load a single resource by UID.
+	 * External resources resolve from META without a FILE section; binary
+	 * resources read and decompress their requested FILE section payload.
 	 */
-	public async getEmbeddedFile(uid: string): Promise<EmbeddedFile> {
+	private async getResource(uid: string): Promise<DocumentResource> {
+		this.assertSupportedSchemaVersion();
+		const entries = this.getResourceManifest();
+		const manifest = entries.find((r) => r.uid === uid);
+		if (manifest?.type === "external") {
+			const parsed = parseExternalProvidedResource(manifest, {
+				requireName: true,
+			});
+			if (!parsed) {
+				throw new PaplicoError(
+					"PAPF_CORRUPTED",
+					`PAPF: malformed external resource manifest entry for uid "${uid}"`,
+				);
+			}
+			return parsed;
+		}
+
 		const tocEntry = this._toc.fileByUid.get(uid);
 		if (!tocEntry) {
-			const inManifest = this._meta.fileManifest.some((f) => f.uid === uid);
+			const inManifest = manifest !== undefined;
 			const detail = inManifest
-				? "uid exists in META fileManifest but has no corresponding FILE section in TOC (possible corruption)"
-				: "uid not found in either TOC or META fileManifest";
+				? "uid exists in META manifest but has no corresponding FILE section in TOC (possible corruption)"
+				: "uid not found in either TOC or META manifest";
 			throw new PaplicoError(
 				"PAPF_MISSING_FILE_ENTRY",
 				`PAPF: no FILE section for uid "${uid}": ${detail}`,
 			);
 		}
 
-		const manifest = this._meta.fileManifest.find((f) => f.uid === uid);
 		if (!manifest) {
 			throw new PaplicoError(
 				"PAPF_MISSING_FILE_ENTRY",
-				`PAPF: no file manifest entry found for uid "${uid}"`,
+				`PAPF: no resource manifest entry found for uid "${uid}"`,
 			);
 		}
 
@@ -437,17 +496,32 @@ export class PapfFile {
 			);
 		}
 
-		return {
-			uid: manifest.uid,
+		const resolvedUid =
+			typeof manifest.uid === "string" && manifest.uid.length > 0
+				? manifest.uid
+				: uid;
+		return buildBinaryDocumentResource({
+			uid: resolvedUid,
 			name: manifest.name,
-			type: manifest.type,
+			mimeType: manifest.mimeType,
 			hash: manifest.hash,
 			bin,
-			// The manifest comes from a file anyone could have written
-			...(typeof manifest.sourcePath === "string" && manifest.sourcePath
-				? { sourcePath: manifest.sourcePath }
-				: {}),
-		};
+			sourcePath: manifest.type === "linked" ? manifest.sourcePath : undefined,
+		});
+	}
+
+	/**
+	 * Lazy-load a single binary resource (`file` or `linked`) by UID.
+	 */
+	public async getEmbeddedFile(uid: string): Promise<BinaryDocumentResource> {
+		const res = await this.getResource(uid);
+		if (!isBinaryResource(res)) {
+			throw new PaplicoError(
+				"PAPF_MISSING_FILE_ENTRY",
+				`PAPF: resource "${uid}" is external and has no binary FILE section`,
+			);
+		}
+		return res;
 	}
 
 	/**
@@ -530,33 +604,39 @@ export class PapfFile {
 
 		// A newer build may have changed what the stored values mean; reading
 		// them with this build's rules would silently misplace content.
-		if ((docMeta.schemaVersion ?? 0) > LATEST_SCHEMA_VERSION) {
-			throw new PaplicoError(
-				"PAPF_UNSUPPORTED_VERSION",
-				`PAPF: document schema version ${docMeta.schemaVersion} is newer than the supported ${LATEST_SCHEMA_VERSION}`,
-			);
-		}
+		this.assertSupportedSchemaVersion();
 
-		// Load all embedded files
-		const files: EmbeddedFile[] = await Promise.all(
-			this._meta.fileManifest.map((entry) => this.getEmbeddedFile(entry.uid)),
+		// Load all resources
+		const manifestEntries = this.getResourceManifest();
+		const loadedResources = await Promise.all(
+			manifestEntries.map((entry) => this.getResource(entry.uid)),
+		);
+		const resources: Record<string, DocumentResource> = createNullProtoRecord(
+			loadedResources.map((resource) => [resource.uid, resource] as const),
 		);
 
 		// Load timelapse
 		const timelapse = await this.getTimelapseData();
 
+		const rawLayerNodes = docMeta.layerNodes ?? docMeta.layers;
+		const layerNodes = (
+			Array.isArray(rawLayerNodes)
+				? rawLayerNodes
+				: createNullProtoRecord(
+						rawLayerNodes as Document["layerNodes"] | undefined,
+					)
+		) as Document["layerNodes"];
+
 		return {
 			id: docMeta.id,
 			schemaVersion: docMeta.schemaVersion ?? 0,
-			objects: docMeta.objects,
+			objects: createNullProtoRecord(docMeta.objects),
 			// A file written before layerNodes hands over its list of layers; the
 			// migrations key it by id and build the tree from its order.
-			layerNodes: (docMeta.layerNodes ??
-				docMeta.layers ??
-				{}) as Document["layerNodes"],
+			layerNodes,
 			layerTree: docMeta.layerTree as Document["layerTree"],
 			viewport: docMeta.viewport,
-			files,
+			resources,
 			artboards: docMeta.artboards,
 			brushPresets: docMeta.brushPresets,
 			appearancePresets: docMeta.appearancePresets ?? [],
@@ -566,8 +646,10 @@ export class PapfFile {
 			rasterizationDpi: docMeta.rasterizationDpi,
 			units: docMeta.units ?? DEFAULT_LENGTH_UNIT,
 			...(isBleedMargins(docMeta.bleed) && { bleed: docMeta.bleed }),
-			defs: docMeta.defs ?? {},
-			scenes3d: docMeta.scenes3d ?? docMeta[LEGACY_SCENES3D_KEY] ?? {},
+			defs: createNullProtoRecord(docMeta.defs),
+			scenes3d: createNullProtoRecord(
+				docMeta.scenes3d ?? docMeta[LEGACY_SCENES3D_KEY],
+			),
 		};
 	}
 

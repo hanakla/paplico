@@ -2,8 +2,9 @@ import type { Paplico } from "@paplico/core";
 import { createEmbeddedImageFile } from "@paplico/core/document";
 import type {
 	AnyArtObject,
+	BinaryDocumentResource,
 	Document,
-	EmbeddedFile,
+	LinkedFile,
 } from "@paplico/core/schema";
 import { proxy, type Snapshot, snapshot } from "valtio";
 import { FileSystem, nativePathOf } from "@/infra/filesystem";
@@ -77,7 +78,7 @@ export async function placeDroppedImages(
  */
 export async function checkLinkedFiles(
 	paplico: Paplico,
-): Promise<Array<{ file: EmbeddedFile; sourceHash: string }>> {
+): Promise<Array<{ file: LinkedFile; sourceHash: string }>> {
 	const { identity } = documentSessionState;
 	if (seenIdentity !== identity) {
 		seenSources.clear();
@@ -85,17 +86,20 @@ export async function checkLinkedFiles(
 	}
 
 	const { document } = snapshot(paplico.uiState);
-	const used = collectAssetFileUids(document);
+	const used = collectAssetResourceUids(document);
 	const fromPath = documentPath();
-	const linked = document.files
-		.filter((file) => file.sourcePath && used.has(file.uid))
+	const linked = Object.values(document.resources)
+		.filter(
+			(resource): resource is Snapshot<LinkedFile> =>
+				resource.type === "linked" && used.has(resource.uid),
+		)
 		.map((file) => ({ file, path: readablePath(file, fromPath) }));
 	const stats = await statLinkedImages(
 		linked.flatMap(({ path }) => (path === null ? [] : [path])),
 	);
 
 	const status: Record<string, LinkedFileStatus> = {};
-	const changed: Array<{ file: EmbeddedFile; sourceHash: string }> = [];
+	const changed: Array<{ file: LinkedFile; sourceHash: string }> = [];
 	let statIndex = 0;
 
 	for (const { file, path } of linked) {
@@ -108,7 +112,7 @@ export async function checkLinkedFiles(
 		if (hash === file.hash) continue;
 
 		status[file.uid] = "changed";
-		changed.push({ file: file as EmbeddedFile, sourceHash: hash });
+		changed.push({ file: file as LinkedFile, sourceHash: hash });
 	}
 
 	if (documentSessionState.identity !== identity) return [];
@@ -120,15 +124,17 @@ export async function checkLinkedFiles(
 /** Shows the current bytes of the source in every image that uses the file. */
 export async function updateLinkedFile(
 	paplico: Paplico,
-	file: EmbeddedFile,
+	file: LinkedFile,
 ): Promise<void> {
 	const path = readablePath(file, documentPath());
 	const source =
-		path && (await readLinkedImage(path, { name: file.name, type: file.type }));
+		path &&
+		(await readLinkedImage(path, { name: file.name, type: file.mimeType }));
 	if (!source) return;
 
 	replaceFile(paplico, file.uid, {
 		...(await createEmbeddedImageFile(source)),
+		type: "linked",
 		sourcePath: file.sourcePath,
 	});
 }
@@ -139,7 +145,7 @@ export async function updateLinkedFile(
  */
 export async function replaceAssetFile(
 	paplico: Paplico,
-	file: EmbeddedFile,
+	file: Snapshot<BinaryDocumentResource>,
 ): Promise<void> {
 	const picked = await FileSystem.openFileDialog({
 		id: "asset-replace",
@@ -158,31 +164,37 @@ export async function replaceAssetFile(
 
 	const path = nativePathOf(picked);
 	const image = new File([picked.file], picked.file.name, {
-		type: picked.file.type || linkedImageType(picked.file.name) || file.type,
+		type:
+			picked.file.type || linkedImageType(picked.file.name) || file.mimeType,
 	});
-	replaceFile(paplico, file.uid, {
-		...(await createEmbeddedImageFile(image)),
-		sourcePath:
-			file.sourcePath && path
-				? toLinkedSourcePath(path, documentPath())
-				: undefined,
-	});
+	const embedded = await createEmbeddedImageFile(image);
+	replaceFile(
+		paplico,
+		file.uid,
+		file.type === "linked" && path
+			? {
+					...embedded,
+					type: "linked",
+					sourcePath: toLinkedSourcePath(path, documentPath()),
+				}
+			: embedded,
+	);
 }
 
 /**
- * Uids of the files the elements of a document show: images and the models
+ * Uids of the resources the elements of a document show: images and the models
  * of 3D scenes. Brush textures are left out.
  */
-export function collectAssetFileUids(document: AssetSource): Set<string> {
+export function collectAssetResourceUids(document: AssetSource): Set<string> {
 	return new Set(
 		Object.values(document.objects).flatMap((element) =>
-			assetFileUidsOf(element, document),
+			assetResourceUidsOf(element, document),
 		),
 	);
 }
 
 /**
- * Ids of the elements that show the file `uid`: its images and the 3D
+ * Ids of the elements that show the resource `uid`: its images and the 3D
  * elements whose scene holds it as a model.
  */
 export function collectAssetElementIds(
@@ -190,20 +202,20 @@ export function collectAssetElementIds(
 	uid: string,
 ): string[] {
 	return Object.values(document.objects)
-		.filter((element) => assetFileUidsOf(element, document).includes(uid))
+		.filter((element) => assetResourceUidsOf(element, document).includes(uid))
 		.map((element) => element.id);
 }
 
-/** Uids of the files one element shows. */
-function assetFileUidsOf(
+/** Uids of the resources one element shows. */
+function assetResourceUidsOf(
 	element: Snapshot<AnyArtObject>,
 	document: AssetSource,
 ): string[] {
-	if (element.type === "image") return [element.fileUid];
+	if (element.type === "image") return [element.resourceUid];
 	if (element.type !== "scene3d") return [];
 
 	return (document.scenes3d?.[element.sceneId]?.nodes ?? []).flatMap((node) =>
-		node.kind === "primitive" ? [] : [node.fileUid],
+		node.kind === "primitive" ? [] : [node.resourceUid],
 	);
 }
 
@@ -214,7 +226,7 @@ function assetFileUidsOf(
  * it. A relative path from a document on a shared folder is still read.
  */
 function readablePath(
-	file: Pick<EmbeddedFile, "sourcePath">,
+	file: Pick<LinkedFile, "sourcePath">,
 	fromPath: string | null,
 ): string | null {
 	if (!file.sourcePath || !isLocalPath(file.sourcePath)) return null;
@@ -226,7 +238,7 @@ function readablePath(
  * source changed since the last check. `null` when it cannot be read.
  */
 async function sourceHash(
-	file: Pick<EmbeddedFile, "uid" | "name" | "type">,
+	file: Pick<LinkedFile, "uid" | "name" | "mimeType">,
 	path: string,
 	stat: LinkedImageStat,
 ): Promise<string | null> {
@@ -241,7 +253,7 @@ async function sourceHash(
 
 	const source = await readLinkedImage(path, {
 		name: file.name,
-		type: file.type,
+		type: file.mimeType,
 	});
 	if (!source) return null;
 
@@ -258,9 +270,11 @@ async function sourceHash(
 function replaceFile(
 	paplico: Paplico,
 	uid: string,
-	replacement: EmbeddedFile,
+	replacement: BinaryDocumentResource,
 ): void {
-	if (!paplico.uiState.document.files.some((file) => file.uid === uid)) return;
+	if (!(uid in paplico.uiState.document.resources)) {
+		return;
+	}
 
 	paplico.commands.replaceEmbeddedFile(uid, replacement);
 

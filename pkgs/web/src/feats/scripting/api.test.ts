@@ -195,7 +195,7 @@ describe("registerPaplicoScriptingApi", () => {
 				"filters",
 				"segments",
 				"childIds",
-				"fileUid",
+				"resourceUid",
 				"sources",
 				"content",
 				"vertices",

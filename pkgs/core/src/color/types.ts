@@ -11,7 +11,7 @@ export type RenderingIntent =
 /** Reference to a proof profile: bundled builtin or document-embedded ICC file. */
 export type ProofProfileRef =
 	| { kind: "builtin"; id: BuiltinIccProfileId }
-	| { kind: "embedded"; fileUid: string };
+	| { kind: "embedded"; resourceUid: string };
 
 /** RGBA 3D LUT baked from an RGB->CMYK->RGB roundtrip, size^3 entries. */
 export interface SoftProofLutResult {

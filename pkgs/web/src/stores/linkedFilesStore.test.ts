@@ -11,7 +11,7 @@ import {
 import {
 	checkLinkedFiles,
 	collectAssetElementIds,
-	collectAssetFileUids,
+	collectAssetResourceUids,
 	linkedFilesState,
 } from "./linkedFilesStore";
 
@@ -21,17 +21,17 @@ vi.mock("@/infra/linkedFiles.tauri", async (importOriginal) => ({
 	statLinkedImages: vi.fn(),
 }));
 
-describe("collectAssetFileUids", () => {
+describe("collectAssetResourceUids", () => {
 	it("should collect the files of images and 3D models, and leave brush textures out", () => {
 		const document = {
 			objects: {
-				image: { id: "image", type: "image", fileUid: "file-image" },
+				image: { id: "image", type: "image", resourceUid: "file-image" },
 				view: { id: "view", type: "scene3d", sceneId: "scene" },
 				stroke: {
 					id: "stroke",
 					type: "path",
 					brushSettings: {
-						tipSource: { kind: "file", fileUid: "file-brush" },
+						tipSource: { kind: "file", resourceUid: "file-brush" },
 					},
 				},
 			},
@@ -40,14 +40,14 @@ describe("collectAssetFileUids", () => {
 					id: "scene",
 					nodes: [
 						{ id: "box", kind: "primitive", shape: "box" },
-						{ id: "figure", kind: "figure", fileUid: "file-vrm" },
-						{ id: "mesh", kind: "mesh", fileUid: "file-glb" },
+						{ id: "figure", kind: "figure", resourceUid: "file-vrm" },
+						{ id: "mesh", kind: "mesh", resourceUid: "file-glb" },
 					],
 				},
 			},
 		} as unknown as Document;
 
-		expect([...collectAssetFileUids(document)].sort()).toEqual([
+		expect([...collectAssetResourceUids(document)].sort()).toEqual([
 			"file-glb",
 			"file-image",
 			"file-vrm",
@@ -60,27 +60,27 @@ describe("collectAssetFileUids", () => {
 			scenes3d: {
 				scene: {
 					id: "scene",
-					nodes: [{ id: "figure", kind: "figure", fileUid: "file-vrm" }],
+					nodes: [{ id: "figure", kind: "figure", resourceUid: "file-vrm" }],
 				},
 			},
 		} as unknown as Document;
 
-		expect([...collectAssetFileUids(document)]).toEqual([]);
+		expect([...collectAssetResourceUids(document)]).toEqual([]);
 	});
 });
 
 describe("collectAssetElementIds", () => {
 	const document = {
 		objects: {
-			a: { id: "a", type: "image", fileUid: "file-image" },
-			b: { id: "b", type: "image", fileUid: "file-other" },
-			c: { id: "c", type: "image", fileUid: "file-image" },
+			a: { id: "a", type: "image", resourceUid: "file-image" },
+			b: { id: "b", type: "image", resourceUid: "file-other" },
+			c: { id: "c", type: "image", resourceUid: "file-image" },
 			view: { id: "view", type: "scene3d", sceneId: "scene" },
 		},
 		scenes3d: {
 			scene: {
 				id: "scene",
-				nodes: [{ id: "figure", kind: "figure", fileUid: "file-vrm" }],
+				nodes: [{ id: "figure", kind: "figure", resourceUid: "file-vrm" }],
 			},
 		},
 	} as unknown as Document;
@@ -97,25 +97,26 @@ describe("collectAssetElementIds", () => {
 describe("checkLinkedFiles", () => {
 	const linkedFile = {
 		uid: "file-linked",
+		type: "linked" as const,
 		name: "ref.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: "hash-old",
 		bin: new Uint8Array([1]),
 		sourcePath: "/Users/me/ref.png",
 	};
 
 	function createPaplico(
-		files: Array<typeof linkedFile>,
-		imageFileUids: string[],
+		resources: Array<typeof linkedFile>,
+		imageResourceUids: string[],
 	): Paplico {
 		return {
 			uiState: proxy({
 				document: {
-					files,
+					resources: Object.fromEntries(resources.map((r) => [r.uid, r])),
 					objects: Object.fromEntries(
-						imageFileUids.map((fileUid, index) => [
+						imageResourceUids.map((resourceUid, index) => [
 							`image-${index}`,
-							{ id: `image-${index}`, type: "image", fileUid },
+							{ id: `image-${index}`, type: "image", resourceUid },
 						]),
 					),
 				},

@@ -21,6 +21,7 @@ import {
 } from "../schema";
 import type { WarpGeometry } from "../utils/geometry/generate/meshWarpShape";
 import { createWarpCageFromRect } from "../utils/geometry/reshape/meshWarp";
+import { createNullProtoRecord } from "../utils/lang";
 
 export async function createEmbeddedImageFile(
 	file: File,
@@ -34,7 +35,7 @@ export async function createEmbeddedImageFile(
 export async function createEmbeddedFileFromBytes(
 	bin: Uint8Array<ArrayBuffer>,
 	name: string,
-	type: string,
+	mimeType: string,
 ): Promise<EmbeddedFile> {
 	const hashBuffer = await crypto.subtle.digest("SHA-256", bin);
 	const hash = Array.from(new Uint8Array(hashBuffer))
@@ -43,8 +44,9 @@ export async function createEmbeddedFileFromBytes(
 
 	return {
 		uid: generateUid("file"),
+		type: "file",
 		name,
-		type,
+		mimeType,
 		hash,
 		bin,
 	};
@@ -171,15 +173,17 @@ export function createDefaultLayerFolder(
 export function createDefaultDocument(id: string): Document {
 	return {
 		id,
-		objects: {},
-		layerNodes: { "layer-0": createDefaultLayer("layer-0", "Layer 1") },
+		objects: createNullProtoRecord(),
+		layerNodes: createNullProtoRecord({
+			"layer-0": createDefaultLayer("layer-0", "Layer 1"),
+		}),
 		layerTree: [{ id: "layer-0" }],
 		viewport: createDefaultViewport(),
-		files: [],
+		resources: createNullProtoRecord(),
 		artboards: [],
 		brushPresets: [],
 		appearancePresets: [],
-		defs: {},
+		defs: createNullProtoRecord(),
 		units: "px",
 	};
 }
@@ -204,7 +208,7 @@ export function createArtboard(
 
 export function createImageObject(
 	params: {
-		fileUid: string;
+		resourceUid: string;
 		x: number;
 		y: number;
 		width: number;
@@ -212,7 +216,7 @@ export function createImageObject(
 	} & Partial<
 		Omit<
 			ImageObject,
-			"type" | "id" | "fileUid" | "x" | "y" | "width" | "height"
+			"type" | "id" | "resourceUid" | "x" | "y" | "width" | "height"
 		>
 	>,
 ): ImageObject {
@@ -295,7 +299,7 @@ export function createDefaultBrushSettings(): BrushSettings {
 		},
 		tip: {
 			kind: "image",
-			sources: [{ kind: "file", fileUid: BUILTIN_BRUSH_IDS.softCircle }],
+			sources: [{ kind: "file", resourceUid: BUILTIN_BRUSH_IDS.softCircle }],
 			selection: "random",
 			angleMode: "fixed",
 		},

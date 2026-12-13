@@ -73,6 +73,7 @@ import {
 	type DocumentRenderScope,
 	DocumentScopeRegistry,
 } from "./DocumentScopeRegistry";
+import type { ExternalSourceProvider } from "./ExternalSourceProvider";
 import { AppearanceFilterHandler } from "./filters/AppearanceFilter/AppearanceFilter";
 import { BlurFilterHandler } from "./filters/BlurFilter/BlurFilter";
 import { ClipToShapeFilterHandler } from "./filters/ClipToShapeFilter/ClipToShapeFilter";
@@ -211,9 +212,9 @@ interface TargetData {
 	uiLayer: UILayer;
 	backdropCaptureManager: BackdropCaptureManager;
 	cacheManager: RenderCacheManager;
-	/** The document files whose image previews were last queued for this
+	/** The document resources whose image previews were last queued for this
 	 *  target. */
-	prefetchedFiles?: Document["files"];
+	prefetchedResources?: Document["resources"];
 }
 
 interface Pipelines {
@@ -321,6 +322,9 @@ export class RenderOrchestrator {
 		| null = null;
 	private _scene3dContextProvider: (() => Scene3DRenderContext | null) | null =
 		null;
+	private externalSourceProviderLookup:
+		| ((providerId: string) => ExternalSourceProvider | undefined)
+		| null = null;
 
 	// Pending device re-initialization (HDR switch, device recovery)
 	#pendingDeviceReInit: Promise<boolean> | null = null;
@@ -773,9 +777,12 @@ export class RenderOrchestrator {
 			this.documentScopeOf(target.id, request.document.id),
 		);
 
-		if (request.document.files !== td.prefetchedFiles) {
-			td.prefetchedFiles = request.document.files;
-			this.imageTextures?.prefetchPreviews(request.document.files, target.id);
+		if (request.document.resources !== td.prefetchedResources) {
+			td.prefetchedResources = request.document.resources;
+			this.imageTextures?.prefetchPreviews(
+				Object.values(request.document.resources),
+				target.id,
+			);
 		}
 
 		const frame = td.canvasLayer.render(
@@ -924,6 +931,18 @@ export class RenderOrchestrator {
 		}
 	}
 
+	/** Install the lookup callback for pull-based external source providers. */
+	public setExternalSourceProviderLookup(
+		lookup: ((providerId: string) => ExternalSourceProvider | undefined) | null,
+	): void {
+		this.externalSourceProviderLookup = lookup;
+	}
+
+	/** Evict GPU textures cached for a disconnected external source provider. */
+	public evictExternalSourceProvider(providerId: string): void {
+		this.imageTextures?.evictExternalProvider(providerId);
+	}
+
 	public holdImageLoads(): void {
 		this.imageTextures?.holdLoads();
 	}
@@ -1049,204 +1068,208 @@ export class RenderOrchestrator {
 		const restoreTextDocumentResolver = this.ensureTextDocumentResolver(
 			opts.document,
 		);
-		const documentScope = this.documentScopeOf(targetId, opts.document.id);
-		td.canvasLayer.useDocumentScope(documentScope);
-
-		// 1. Pre-warm text paths (renderText is synchronous and skips uncached)
-		const textElements = Object.values(opts.document.objects).filter(
-			(el): el is TextElement => el.type === "text",
-		);
-		await Promise.all(
-			textElements.map((el) => td.canvasLayer.elements.ensureTextPaths(el)),
-		);
-		await td.canvasLayer.elements.ensureScene3DTextures(
-			opts.document,
-			opts.elementFilter,
-		);
-		// From here to the render below, no frame may free an image this
-		// export is loading or has loaded and not drawn yet.
-		this.imageTextures?.beginExport();
-		await td.canvasLayer.elements.ensureImageTextures(
-			opts.document,
-			opts.elementFilter,
-		);
-		// The device can be lost during the awaits above, which also destroys
-		// the target's layer.
-		if (this.device !== device) {
-			restoreTextDocumentResolver();
-			return null;
-		}
-
-		// 2. Isolate deferred destroys from the main canvas frame
-		const savedDeferredList =
-			td.canvasLayer.offscreen.saveAndClearDeferredList();
-
-		// 3. Save viewport
-		const savedVp = td.canvasLayer.getViewportSnapshot();
-		const savedPools =
-			opts.releasePools && !opts.targetId
-				? td.canvasLayer.snapshotExportPools()
-				: null;
-		// The export sizes the composite textures to its own output, and the
-		// editor's canvas would allocate all of them again on its next frame.
-		// A target given by the caller only ever renders exports, so it keeps
-		// them for the next one.
-		const canvasCompositeTextures = opts.targetId
-			? null
-			: td.canvasLayer.detachCompositeTextures();
-
-		let intermediateTexture: GPUTexture | null = null;
-		let outputTexture: GPUTexture | null = null;
-		let frame: CanvasFrameTransaction | null = null;
+		let heldImageTextures: ImageTextureStore | null = null;
 		try {
-			// 4. Set export viewport
-			const exportViewport: Viewport = {
-				x: opts.centerX,
-				y: opts.centerY,
-				zoom: opts.scale,
-				rotation: opts.rotation ?? 0,
-			};
-			td.canvasLayer.updateViewport(exportViewport, width, height);
-
-			const renderIntermediate = () => {
-				const canvasFormat = td.canvasLayer.getCanvasFormat();
-				const texture = device.createTexture({
-					label: `${opts.label} Intermediate`,
-					size: { width, height },
-					format: canvasFormat,
-					usage:
-						GPUTextureUsage.RENDER_ATTACHMENT |
-						GPUTextureUsage.TEXTURE_BINDING |
-						GPUTextureUsage.COPY_SRC |
-						GPUTextureUsage.COPY_DST,
-				});
-				intermediateTexture = texture;
-
-				// 6. Render via CanvasLayer.render()
-				const encoder = device.createCommandEncoder({
-					label: `${opts.label} Encoder`,
-				});
-				const frame = td.canvasLayer.render(
-					encoder,
-					texture.createView(),
-					texture,
-					{
-						viewport: exportViewport,
-						document: opts.document,
-						strategy: "full",
-						disableViewportCulling: opts.disableViewportCulling ?? true,
-						isExport: true,
-						excludeDrafts: true,
-						preservesTargetCaches: !opts.targetId,
-						changedElements: opts.changedElements,
-						transientElements: opts.transientElements,
-						interacting: opts.interacting,
-						elementFilter: opts.elementFilter,
-						clearColorOverride: opts.backgroundColor,
-						paintArtboardBackgrounds: opts.paintArtboardBackgrounds,
-						hdrExposure:
-							opts.document.hdr?.enabled && !opts.withoutHdrExposure
-								? (opts.document.hdr.exposure ?? 0)
-								: undefined,
-					},
-				);
-				return { encoder, texture, frame };
-			};
-
-			// 5. Render after export resources are ready. Use a dedicated export
-			// clip-mask atlas so this render never destroys the interactive
-			// atlas's textures (shared-atlas use-after-destroy on document switch).
-			// A render through the active target is not one of its frames, so
-			// it leaves the shared clock to the frames that are.
-			if (opts.targetId) this.beginTargetFrame(opts.targetId);
-			// The target may have drawn its own document while the resources
-			// above loaded, so point it back at the scope they were loaded for.
+			const documentScope = this.documentScopeOf(targetId, opts.document.id);
 			td.canvasLayer.useDocumentScope(documentScope);
-			const rendered = td.canvasLayer.withExportClipMaskAtlas(() =>
-				renderIntermediate(),
-			);
-			const { encoder, texture } = rendered;
-			frame = rendered.frame;
 
-			// 6. Convert canvasFormat → output format
-			const format = opts.outputFormat ?? "rgba8unorm";
-			if (format !== "none") {
-				outputTexture = device.createTexture({
-					label: `${opts.label} Output (${format})`,
-					size: { width, height },
-					format,
-					usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-				});
-				if (format === "rgba32float") {
-					td.canvasLayer.convertToRgba32Float(
+			// 1. Pre-warm text paths (renderText is synchronous and skips uncached)
+			const textElements = Object.values(opts.document.objects).filter(
+				(el): el is TextElement => el.type === "text",
+			);
+			await Promise.all(
+				textElements.map((el) => td.canvasLayer.elements.ensureTextPaths(el)),
+			);
+			await td.canvasLayer.elements.ensureScene3DTextures(
+				opts.document,
+				opts.elementFilter,
+			);
+			// From here to the render below, no frame may free an image this
+			// export is loading or has loaded and not drawn yet.
+			heldImageTextures = this.imageTextures;
+			heldImageTextures?.beginExport();
+			await td.canvasLayer.elements.ensureImageTextures(
+				opts.document,
+				opts.elementFilter,
+			);
+			// The device can be lost during the awaits above, which also destroys
+			// the target's layer.
+			if (this.device !== device) {
+				return null;
+			}
+
+			// 2. Isolate deferred destroys from the main canvas frame
+			const savedDeferredList =
+				td.canvasLayer.offscreen.saveAndClearDeferredList();
+
+			// 3. Save viewport
+			const savedVp = td.canvasLayer.getViewportSnapshot();
+			const savedPools =
+				opts.releasePools && !opts.targetId
+					? td.canvasLayer.snapshotExportPools()
+					: null;
+			// The export sizes the composite textures to its own output, and the
+			// editor's canvas would allocate all of them again on its next frame.
+			// A target given by the caller only ever renders exports, so it keeps
+			// them for the next one.
+			const canvasCompositeTextures = opts.targetId
+				? null
+				: td.canvasLayer.detachCompositeTextures();
+
+			let intermediateTexture: GPUTexture | null = null;
+			let outputTexture: GPUTexture | null = null;
+			let frame: CanvasFrameTransaction | null = null;
+			try {
+				// 4. Set export viewport
+				const exportViewport: Viewport = {
+					x: opts.centerX,
+					y: opts.centerY,
+					zoom: opts.scale,
+					rotation: opts.rotation ?? 0,
+				};
+				td.canvasLayer.updateViewport(exportViewport, width, height);
+
+				const renderIntermediate = () => {
+					const canvasFormat = td.canvasLayer.getCanvasFormat();
+					const texture = device.createTexture({
+						label: `${opts.label} Intermediate`,
+						size: { width, height },
+						format: canvasFormat,
+						usage:
+							GPUTextureUsage.RENDER_ATTACHMENT |
+							GPUTextureUsage.TEXTURE_BINDING |
+							GPUTextureUsage.COPY_SRC |
+							GPUTextureUsage.COPY_DST,
+					});
+					intermediateTexture = texture;
+
+					// 6. Render via CanvasLayer.render()
+					const encoder = device.createCommandEncoder({
+						label: `${opts.label} Encoder`,
+					});
+					const frame = td.canvasLayer.render(
 						encoder,
+						texture.createView(),
 						texture,
-						outputTexture,
-						opts.centerX,
-						opts.centerY,
-						opts.worldWidth,
-						opts.worldHeight,
+						{
+							viewport: exportViewport,
+							document: opts.document,
+							strategy: "full",
+							disableViewportCulling: opts.disableViewportCulling ?? true,
+							isExport: true,
+							excludeDrafts: true,
+							preservesTargetCaches: !opts.targetId,
+							changedElements: opts.changedElements,
+							transientElements: opts.transientElements,
+							interacting: opts.interacting,
+							elementFilter: opts.elementFilter,
+							clearColorOverride: opts.backgroundColor,
+							paintArtboardBackgrounds: opts.paintArtboardBackgrounds,
+							hdrExposure:
+								opts.document.hdr?.enabled && !opts.withoutHdrExposure
+									? (opts.document.hdr.exposure ?? 0)
+									: undefined,
+						},
 					);
-				} else {
-					td.canvasLayer.convertToRgba8unorm(
+					return { encoder, texture, frame };
+				};
+
+				// 5. Render after export resources are ready. Use a dedicated export
+				// clip-mask atlas so this render never destroys the interactive
+				// atlas's textures (shared-atlas use-after-destroy on document switch).
+				// A render through the active target is not one of its frames, so
+				// it leaves the shared clock to the frames that are.
+				if (opts.targetId) this.beginTargetFrame(opts.targetId);
+				// The target may have drawn its own document while the resources
+				// above loaded, so point it back at the scope they were loaded for.
+				td.canvasLayer.useDocumentScope(documentScope);
+				const rendered = td.canvasLayer.withExportClipMaskAtlas(() =>
+					renderIntermediate(),
+				);
+				const { encoder, texture } = rendered;
+				frame = rendered.frame;
+
+				// 6. Convert canvasFormat → output format
+				const format = opts.outputFormat ?? "rgba8unorm";
+				if (format !== "none") {
+					outputTexture = device.createTexture({
+						label: `${opts.label} Output (${format})`,
+						size: { width, height },
+						format,
+						usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+					});
+					if (format === "rgba32float") {
+						td.canvasLayer.convertToRgba32Float(
+							encoder,
+							texture,
+							outputTexture,
+							opts.centerX,
+							opts.centerY,
+							opts.worldWidth,
+							opts.worldHeight,
+						);
+					} else {
+						td.canvasLayer.convertToRgba8unorm(
+							encoder,
+							texture,
+							outputTexture,
+							opts.centerX,
+							opts.centerY,
+							opts.worldWidth,
+							opts.worldHeight,
+						);
+					}
+				}
+
+				if (opts.presentToCanvas) {
+					td.canvasLayer.presentExportFrame(
 						encoder,
 						texture,
-						outputTexture,
+						td.context.getCurrentTexture(),
+						opts.backgroundColor,
 						opts.centerX,
 						opts.centerY,
 						opts.worldWidth,
 						opts.worldHeight,
 					);
 				}
-			}
 
-			if (opts.presentToCanvas) {
-				td.canvasLayer.presentExportFrame(
-					encoder,
-					texture,
-					td.context.getCurrentTexture(),
-					opts.backgroundColor,
-					opts.centerX,
-					opts.centerY,
-					opts.worldWidth,
-					opts.worldHeight,
-				);
-			}
+				// 7. Submit and flush
+				try {
+					device.queue.submit([encoder.finish()]);
+					frame?.commit();
+				} catch (error) {
+					frame?.abort();
+					throw error;
+				}
+				if (savedPools) td.canvasLayer.releaseExportResources(savedPools);
+				td.canvasLayer.flushDeferredDestroys();
 
-			// 7. Submit and flush
-			try {
-				device.queue.submit([encoder.finish()]);
-				frame?.commit();
-			} catch (error) {
+				return outputTexture ? { texture: outputTexture, width, height } : null;
+			} catch (e) {
 				frame?.abort();
-				throw error;
+				outputTexture?.destroy();
+				throw e;
+			} finally {
+				// 9. Restore viewport and deferred list
+				if (savedVp.viewport) {
+					td.canvasLayer.updateViewport(
+						savedVp.viewport,
+						savedVp.width,
+						savedVp.height,
+					);
+				}
+				td.canvasLayer.markTransformsDirty();
+				if (canvasCompositeTextures) {
+					td.canvasLayer.restoreCompositeTextures(canvasCompositeTextures);
+				}
+				td.canvasLayer.offscreen.restoreDeferredList(savedDeferredList);
+				const textureToDestroy = intermediateTexture as GPUTexture | null;
+				textureToDestroy?.destroy();
 			}
-			if (savedPools) td.canvasLayer.releaseExportResources(savedPools);
-			td.canvasLayer.flushDeferredDestroys();
-
-			return outputTexture ? { texture: outputTexture, width, height } : null;
-		} catch (e) {
-			frame?.abort();
-			outputTexture?.destroy();
-			throw e;
 		} finally {
-			// 9. Restore viewport and deferred list
-			if (savedVp.viewport) {
-				td.canvasLayer.updateViewport(
-					savedVp.viewport,
-					savedVp.width,
-					savedVp.height,
-				);
-			}
-			td.canvasLayer.markTransformsDirty();
-			if (canvasCompositeTextures) {
-				td.canvasLayer.restoreCompositeTextures(canvasCompositeTextures);
-			}
-			td.canvasLayer.offscreen.restoreDeferredList(savedDeferredList);
-			const textureToDestroy = intermediateTexture as GPUTexture | null;
-			textureToDestroy?.destroy();
+			heldImageTextures?.endExport();
 			restoreTextDocumentResolver();
-			this.imageTextures?.endExport();
 		}
 	}
 
@@ -3018,6 +3041,7 @@ export class RenderOrchestrator {
 			// An arrived image is redrawn over the cached composite where it lies.
 			() => (this._onRequestPartialRender ?? this._onRequestRender)?.(),
 			imageTextureBudgetBytes(this.gpuCacheBudgetBytes),
+			(providerId) => this.externalSourceProviderLookup?.(providerId),
 		);
 	}
 }

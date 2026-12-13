@@ -1,3 +1,4 @@
+import { normalizeFiltersResourceUids } from "@paplico/core/io";
 import {
 	type AppearancePreset,
 	type Filter,
@@ -5,7 +6,12 @@ import {
 } from "@paplico/core/schema";
 
 export const APPEARANCE_PRESET_JSON_FORMAT = "paplico-appearance-preset";
-export const APPEARANCE_PRESET_JSON_VERSION = 1;
+export const APPEARANCE_PRESET_JSON_VERSION = 2;
+
+const READABLE_APPEARANCE_PRESET_JSON_VERSIONS = new Set([
+	1,
+	APPEARANCE_PRESET_JSON_VERSION,
+]);
 
 interface AppearancePresetJson {
 	format: typeof APPEARANCE_PRESET_JSON_FORMAT;
@@ -38,7 +44,10 @@ export function parseAppearancePresetJson(text: string): AppearancePreset {
 	if (decoded.format !== APPEARANCE_PRESET_JSON_FORMAT) {
 		throw new Error("Invalid appearance preset JSON: unknown format");
 	}
-	if (decoded.version !== APPEARANCE_PRESET_JSON_VERSION) {
+	if (
+		typeof decoded.version !== "number" ||
+		!READABLE_APPEARANCE_PRESET_JSON_VERSIONS.has(decoded.version)
+	) {
 		throw new Error(
 			`Unsupported appearance preset version: ${String(decoded.version)}`,
 		);
@@ -56,7 +65,9 @@ export function parseAppearancePresetJson(text: string): AppearancePreset {
 	return {
 		uid: preset.uid,
 		name: preset.name,
-		filters: normalizeAppearanceFields(preset.filters as Filter[]),
+		filters: normalizeFiltersResourceUids(
+			normalizeAppearanceFields(preset.filters as Filter[]),
+		),
 	};
 }
 

@@ -1,4 +1,5 @@
 import type { Document } from "../../schema";
+import { createNullProtoRecord } from "../../utils/lang";
 import type { Migration } from "./index";
 
 /**
@@ -10,6 +11,6 @@ import type { Migration } from "./index";
 export const migDefs: Migration = {
 	version: 20260617,
 	migrate(doc: Document): void {
-		doc.defs ??= {};
+		doc.defs = createNullProtoRecord(doc.defs);
 	},
 };

@@ -15,9 +15,10 @@ import {
 	unitToWorld,
 } from "@paplico/core/document";
 import {
+	type BinaryDocumentResource,
 	BLEED_SIDES,
 	type BleedMargins,
-	type EmbeddedFile,
+	isBinaryResource,
 	NO_BLEED,
 } from "@paplico/core/schema";
 import { Info, Upload, X } from "lucide-react";
@@ -61,14 +62,15 @@ const ICC_FILE_PICKER_TYPES: FilePickerAcceptType[] = [
  * so they would fail the soft-proof transform.
  */
 function listIccProfiles(
-	files: readonly EmbeddedFile[],
+	resources: PublicUIState["document"]["resources"],
 ): { uid: string; name: string }[] {
-	return files
-		.filter((f) => {
-			const colorSpace = inspectIccProfile(f.bin)?.colorSpace;
+	return Object.values(resources)
+		.filter((r): r is BinaryDocumentResource => {
+			if (!isBinaryResource(r) || !(r.bin instanceof Uint8Array)) return false;
+			const colorSpace = inspectIccProfile(r.bin)?.colorSpace;
 			return colorSpace != null && colorSpace !== "other";
 		})
-		.map((f) => ({ uid: f.uid, name: f.name }));
+		.map((r) => ({ uid: r.uid, name: r.name }));
 }
 
 /** Typed stand-in while no Paplico instance is mounted: a pristine
@@ -107,12 +109,12 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 	const rasterizationDpi = snap.document.rasterizationDpi ?? 72;
 	const units = snap.document.units;
 	const bleed = snap.document.bleed ?? NO_BLEED;
-	const iccProfiles = listIccProfiles(snap.document.files);
+	const iccProfiles = listIccProfiles(snap.document.resources);
 	const selectedProofUid =
 		proofProfile?.kind === "builtin"
 			? proofProfile.id
 			: proofProfile?.kind === "embedded"
-				? proofProfile.fileUid
+				? proofProfile.resourceUid
 				: "";
 	const { profiles: systemProfiles, loading: systemProfilesLoading } =
 		useSystemIccProfiles();
@@ -259,9 +261,9 @@ export const DocumentSettingsDialog = memo(function DocumentSettingsDialog({
 				"application/vnd.iccprofile",
 			);
 			const uid = paplico.commands.addEmbeddedFile(embeddedFile);
-			ref = { kind: "embedded", fileUid: uid };
+			ref = { kind: "embedded", resourceUid: uid };
 		} else {
-			ref = { kind: "embedded", fileUid: value };
+			ref = { kind: "embedded", resourceUid: value };
 		}
 
 		// Selecting a profile also turns proofing on (this picker replaced the

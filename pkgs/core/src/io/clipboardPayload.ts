@@ -1,5 +1,7 @@
+import { parseExternalProvidedResource } from "../document/resources";
 import { DEFAULT_LENGTH_UNIT } from "../document/units";
-import type { AnyArtObject, Document } from "../schema";
+import type { AnyArtObject, Document, ExternalProvidedFile } from "../schema";
+import { createNullProtoRecord } from "../utils/lang";
 import {
 	applyMigrations,
 	LATEST_SCHEMA_VERSION,
@@ -15,8 +17,13 @@ export const LEGACY_PAPLICO_ELEMENTS_MIME =
 	"web application/x-paplico-elements";
 
 /** What a Paplico clipboard entry carries once read. */
-interface ClipboardElements {
+export interface ClipboardElements {
 	objects: AnyArtObject[];
+	/**
+	 * Pure-JSON external resource descriptors referenced by `objects`, carried
+	 * so cross-document paste preserves external image sources.
+	 */
+	externalResources?: ExternalProvidedFile[];
 	/** World-space top-left corner of the artboard the copied elements ride
 	 *  on. Paste in front / back keeps the elements at the same spot relative
 	 *  to the focused artboard's corner. Absent when they ride on none. */
@@ -31,10 +38,14 @@ interface ElementsPayload extends ClipboardElements {
 export function encodeElementsPayload(
 	objects: AnyArtObject[],
 	artboardOrigin?: ClipboardElements["artboardOrigin"],
+	externalResources?: ExternalProvidedFile[],
 ): string {
 	return JSON.stringify({
 		version: LATEST_SCHEMA_VERSION,
 		objects,
+		...(externalResources && externalResources.length > 0
+			? { externalResources }
+			: {}),
 		artboardOrigin,
 	} satisfies ElementsPayload);
 }
@@ -55,29 +66,54 @@ export function decodeElementsPayload(
 			: JSON.parse(json);
 	if (payload.version > LATEST_SCHEMA_VERSION) return null;
 	const { artboardOrigin } = payload;
+	const externalResources = sanitizeExternalResources(
+		payload.externalResources,
+	);
 	if (payload.version === LATEST_SCHEMA_VERSION) {
-		return { objects: payload.objects, artboardOrigin };
+		return {
+			objects: payload.objects,
+			...(externalResources ? { externalResources } : {}),
+			artboardOrigin,
+		};
 	}
 
 	// Migrations walk a document, so the elements travel through one holding
 	// only them. An element a migration drops leaves the paste with it.
 	const doc: Document = {
 		id: "",
-		objects: Object.fromEntries(payload.objects.map((obj) => [obj.id, obj])),
-		layerNodes: {},
+		objects: createNullProtoRecord(
+			payload.objects.map((obj) => [obj.id, obj] as const),
+		),
+		layerNodes: createNullProtoRecord(),
 		layerTree: [],
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files: [],
+		resources: createNullProtoRecord(),
 		artboards: [],
 		brushPresets: [],
 		units: DEFAULT_LENGTH_UNIT,
 		schemaVersion: payload.version,
 	};
 	applyMigrations(doc);
+	const migratedObjects = payload.objects.flatMap(
+		(obj) => doc.objects[obj.id] ?? [],
+	);
 	return {
-		objects: payload.objects.flatMap((obj) => doc.objects[obj.id] ?? []),
+		objects: migratedObjects,
+		...(externalResources ? { externalResources } : {}),
 		artboardOrigin,
 	};
+}
+
+function sanitizeExternalResources(
+	raw: unknown,
+): ExternalProvidedFile[] | undefined {
+	if (!Array.isArray(raw) || raw.length === 0) return undefined;
+	const valid: ExternalProvidedFile[] = [];
+	for (const item of raw) {
+		const parsed = parseExternalProvidedResource(item, { requireName: true });
+		if (parsed) valid.push(parsed);
+	}
+	return valid.length > 0 ? valid : undefined;
 }
 
 /**

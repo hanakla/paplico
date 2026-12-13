@@ -165,10 +165,10 @@ export function useMenuActions(
 		bitmap.close();
 
 		const embeddedFile = await createEmbeddedImageFile(handle.file);
-		const fileUid = p.commands.addEmbeddedFile(embeddedFile);
+		const resourceUid = p.commands.addEmbeddedFile(embeddedFile);
 
 		p.commands.addImage(
-			createImageObject({ fileUid, x: 0, y: 0, width, height }),
+			createImageObject({ resourceUid, x: 0, y: 0, width, height }),
 		);
 	});
 

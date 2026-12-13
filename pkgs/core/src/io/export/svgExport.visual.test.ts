@@ -551,7 +551,7 @@ function buildSolid3DDocument(): { doc: Document; artboard: Artboard } {
 		},
 	];
 
-	doc.files.push(file);
+	doc.resources[file.uid] = file;
 	for (const el of [extruded, rotated, image] as AnyArtObject[]) {
 		doc.objects[el.id] = el;
 	}
@@ -703,8 +703,9 @@ function checkerImage(
 	const bin = new Uint8Array(PNG.sync.write(png));
 	const file: EmbeddedFile = {
 		uid: `${id}-file`,
+		type: "file",
 		name: "checker.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: `${id}-hash`,
 		bin,
 	};
@@ -714,7 +715,7 @@ function checkerImage(
 		opacity: 1,
 		blendMode: "normal",
 		transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-		fileUid: file.uid,
+		resourceUid: file.uid,
 		x: center.x,
 		y: center.y,
 		width: 80,

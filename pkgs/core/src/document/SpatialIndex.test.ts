@@ -53,7 +53,7 @@ function makeStore(
 			...flatLayerList(layers),
 			objects,
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-			files: [],
+			resources: {},
 			artboards,
 			brushPresets: [],
 		},
@@ -88,7 +88,7 @@ function makeImage(
 	return {
 		type: "image",
 		id,
-		fileUid: "file-1",
+		resourceUid: "file-1",
 		x: cx,
 		y: cy,
 		width: w,

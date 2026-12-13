@@ -13,6 +13,10 @@ import {
 	resolveLayerTree,
 } from "../document/layerTree";
 import type { ObjectsChangeDelta } from "../document/objectsChangeDelta";
+import {
+	isSameExternalResource,
+	trySerializeExternalResourceData,
+} from "../document/resources";
 import type { LengthUnit } from "../document/units";
 import {
 	applyMigrations,
@@ -24,12 +28,14 @@ import {
 	LEGACY_SCENES3D_KEY,
 } from "../io/migrations/20261122_mig_scene3d_rename";
 import { LEGACY_PATH_RANGE_KEYS } from "../io/migrations/20261125_mig_path_distance_range";
+import { LEGACY_FILES_KEY } from "../io/migrations/20261213_mig_document_resources";
 import type { MigrationContext } from "../io/migrations/context";
 import {
 	type AnyArtObject,
 	type AppearancePreset,
 	type Artboard,
 	type ArtObject,
+	type BinaryDocumentResource,
 	type BleedMargins,
 	type BlendObject,
 	type BrushPreset,
@@ -38,8 +44,8 @@ import {
 	createDefaultContentAppearance,
 	type DefEntry,
 	type Document,
+	type DocumentResource,
 	type ElementTransform,
-	type EmbeddedFile,
 	type Group,
 	getContainerChildIds,
 	isIdentityTransform,
@@ -62,10 +68,11 @@ import {
 	splitPathAtAnchor,
 } from "../utils/geometry/reshape/pathSplit";
 import { composeTransforms } from "../utils/geometry/space/coordinates";
-import { neverReached } from "../utils/lang";
+import { createNullProtoRecord, neverReached } from "../utils/lang";
 import {
 	extractDocumentFromYDoc,
 	extractLayersFromYDoc,
+	type SerializedResource,
 	yMapToObject,
 } from "./extractDocumentFromYDoc";
 import { encodeSegments, encodeStrokeWidths } from "./pathFieldCodec";
@@ -102,7 +109,7 @@ export const SCALAR_FIELDS = new Set([
 	"x",
 	"y",
 	"name",
-	"fileUid",
+	"resourceUid",
 	"operation",
 	"collapsed",
 	"clipPathId",
@@ -160,15 +167,6 @@ const BINARY_FIELD_ENCODERS = {
 export const BINARY_FIELDS: ReadonlySet<string> = new Set(
 	Object.keys(BINARY_FIELD_ENCODERS),
 );
-
-// Serializable version of EmbeddedFile in Yjs storage.
-interface SerializedEmbeddedFile {
-	uid: string;
-	name: string;
-	type: string;
-	hash: string;
-	bin: Uint8Array | number[];
-}
 
 type YLayerValue = string | number | boolean | Y.Array<string>;
 type YLayerMap = Y.Map<YLayerValue>;
@@ -238,6 +236,12 @@ export interface YjsProviderCallbacks {
 interface UndoStackMeta {
 	/** Path-edit anchor handle keys destroyed by a vertex deletion. */
 	pathEditSelection?: string[];
+	/** Local LinkedFile.sourcePath transitions tied to a resource replacement. */
+	fileSourcePathChanges?: Array<{
+		uid: string;
+		before: string | null;
+		after: string | null;
+	}>;
 }
 
 /** Single stack-item meta key under which the UndoStackMeta object is stored. */
@@ -309,9 +313,10 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	private yObjects!: Y.Map<YObjectMap>;
 	private yMeta!: YDocumentMetaMap;
 	private yArtboards!: Y.Array<Artboard>;
-	private yFiles!: Y.Map<SerializedEmbeddedFile>;
+	private yResources!: Y.Map<SerializedResource>;
+	private yLegacyFiles!: Y.Map<Record<string, unknown>>;
 	/**
-	 * EmbeddedFile.sourcePath by file uid. Held outside the Y.Doc: a path names
+	 * LinkedFile.sourcePath by resource uid. Held outside the Y.Doc: a path names
 	 * a place on this device, so sharing it would hand collaborators the user's
 	 * folder names, and accepting one from them would make this device read
 	 * whatever path they chose.
@@ -412,7 +417,10 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		this.yArtboards.observe(() => {
 			this.needsArtboardSync = true;
 		});
-		this.yFiles.observe(() => {
+		this.yResources.observe(() => {
+			this.needsFullSync = true;
+		});
+		this.yLegacyFiles.observe(() => {
 			this.needsFullSync = true;
 		});
 		this.yBrushPresets.observe(() => {
@@ -481,16 +489,27 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		);
 
 		// The mutation may merge into the previous stack item (captureTimeout),
-		// in which case only "stack-item-updated" fires.
+		// in which case only "stack-item-updated" fires. When undo/redo moves an
+		// item to the opposite stack, carry its existing meta forward.
 		const attachPendingMeta = (event: {
 			stackItem: { meta: Map<unknown, unknown> };
 		}) => {
-			if (!this.pendingUndoMeta) return;
+			const popped = (
+				undoManager as unknown as {
+					currStackItem?: { meta: Map<unknown, unknown> } | null;
+				}
+			).currStackItem;
+			const carried =
+				popped && popped !== event.stackItem
+					? (popped.meta.get(UNDO_META_KEY) as UndoStackMeta | undefined)
+					: undefined;
+			if (!this.pendingUndoMeta && !carried) return;
 			const existing = event.stackItem.meta.get(UNDO_META_KEY) as
 				| UndoStackMeta
 				| undefined;
 			event.stackItem.meta.set(UNDO_META_KEY, {
 				...existing,
+				...carried,
 				...this.pendingUndoMeta,
 			});
 			this.pendingUndoMeta = null;
@@ -505,6 +524,23 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			const stored = event.stackItem.meta.get(UNDO_META_KEY) as
 				| UndoStackMeta
 				| undefined;
+			if (stored?.fileSourcePathChanges) {
+				const changes =
+					event.type === "undo"
+						? [...stored.fileSourcePathChanges].reverse()
+						: stored.fileSourcePathChanges;
+				let mutated = false;
+				for (const change of changes) {
+					const target = event.type === "undo" ? change.before : change.after;
+					if ((this.fileSourcePaths.get(change.uid) ?? null) === target) {
+						continue;
+					}
+					if (target === null) this.fileSourcePaths.delete(change.uid);
+					else this.fileSourcePaths.set(change.uid, target);
+					mutated = true;
+				}
+				if (mutated) this.syncFileSourcePaths();
+			}
 			if (stored) {
 				this.callbacks.onUndoStackMetaPopped?.(stored, event.type);
 			}
@@ -904,8 +940,10 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		populateYDocFromDocument(this.ydoc, doc);
 
 		this.fileSourcePaths.clear();
-		for (const file of doc.files) {
-			if (file.sourcePath) this.fileSourcePaths.set(file.uid, file.sourcePath);
+		for (const resource of Object.values(doc.resources)) {
+			if (resource.type === "linked") {
+				this.fileSourcePaths.set(resource.uid, resource.sourcePath);
+			}
 		}
 	}
 
@@ -2399,30 +2437,62 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	// --- File Operations ---
 
 	/**
-	 * Add an embedded file. Returns the uid of a file already holding the same
-	 * bytes with the same link, or the new uid. A linked file and an embedded
-	 * one stay apart even when their bytes match, so adding one never changes
-	 * what the other is linked to.
+	 * Add a document resource (`file`, `linked`, or `external`). For binary
+	 * resources, returns the uid of a resource already holding the same bytes
+	 * with the same link, or the new uid. A linked file and an embedded one
+	 * stay apart even when their bytes match, so adding one never changes what
+	 * the other is linked to.
 	 */
-	public addFile(file: EmbeddedFile): string {
-		for (const [uid, existing] of this.yFiles.entries()) {
+	public addResource(resource: DocumentResource): string {
+		if (resource.type === "external") {
+			const existing = this.yResources.get(resource.uid);
 			if (
-				existing.hash === file.hash &&
-				this.fileSourcePaths.get(uid) === (file.sourcePath || undefined)
+				existing &&
+				typeof existing === "object" &&
+				isSameExternalResource(existing, resource)
+			) {
+				return resource.uid;
+			}
+			if (this.fileSourcePaths.delete(resource.uid)) {
+				this.syncFileSourcePaths();
+			}
+			writeDocumentResource(this.yResources, resource);
+			return resource.uid;
+		}
+
+		const sourcePath =
+			resource.type === "linked" ? resource.sourcePath : undefined;
+		for (const [uid, existing] of this.yResources.entries()) {
+			if (
+				existing &&
+				typeof existing === "object" &&
+				existing.type === "file" &&
+				existing.hash === resource.hash &&
+				this.fileSourcePaths.get(uid) === sourcePath
 			) {
 				return uid;
 			}
 		}
 
-		writeEmbeddedFile(this.yFiles, file);
-		if (file.sourcePath) {
-			this.fileSourcePaths.set(file.uid, file.sourcePath);
+		writeDocumentResource(this.yResources, resource);
+		if (sourcePath) {
+			this.fileSourcePaths.set(resource.uid, sourcePath);
 			this.syncFileSourcePaths();
 		}
-		return file.uid;
+		return resource.uid;
 	}
 
-	/** Sets where an embedded file is linked from. `null` unlinks it. */
+	/** Add a binary (`file` or `linked`) resource. */
+	public addFile(file: BinaryDocumentResource): string {
+		return this.addResource(file);
+	}
+
+	/** Where a binary resource is linked from on this device, or `null`. */
+	public getFileSourcePath(uid: string): string | null {
+		return this.fileSourcePaths.get(uid) ?? null;
+	}
+
+	/** Sets where a binary resource is linked from. `null` unlinks it. */
 	public setFileSourcePath(uid: string, sourcePath: string | null): void {
 		if ((this.fileSourcePaths.get(uid) ?? null) === sourcePath) return;
 
@@ -2431,14 +2501,17 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		this.syncFileSourcePaths();
 	}
 
-	/** Removes embedded files along with their links. */
+	/** Removes resources along with their links. */
 	public removeFiles(uids: readonly string[]): void {
 		if (uids.length === 0) return;
 
-		// The sync the file removal triggers reads the links, so they go first.
+		// The sync the resource removal triggers reads the links, so they go first.
 		for (const uid of uids) this.fileSourcePaths.delete(uid);
 		this.ydoc.transact(() => {
-			for (const uid of uids) this.yFiles.delete(uid);
+			for (const uid of uids) {
+				this.yResources.delete(uid);
+				this.yLegacyFiles.delete(uid);
+			}
 		});
 	}
 
@@ -2471,13 +2544,13 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	public addSvgImport(
 		layerId: string,
 		objects: Map<string, AnyArtObject>,
-		files: EmbeddedFile[],
+		files: BinaryDocumentResource[],
 		topLevelIds: string[],
 		defs: DefEntry[],
 	): void {
 		if (topLevelIds.length === 0) return;
 		this.ydoc.transact(() => {
-			for (const file of files) writeEmbeddedFile(this.yFiles, file);
+			for (const file of files) writeDocumentResource(this.yResources, file);
 			for (const [, obj] of objects) {
 				this.yObjects.set(obj.id, this.objectToYMap(obj));
 			}
@@ -2540,7 +2613,8 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		this.yObjects = this.ydoc.getMap("objects");
 		this.yMeta = this.ydoc.getMap("meta");
 		this.yArtboards = this.ydoc.getArray("artboards");
-		this.yFiles = this.ydoc.getMap("files");
+		this.yResources = this.ydoc.getMap("resources");
+		this.yLegacyFiles = this.ydoc.getMap(LEGACY_FILES_KEY);
 		this.yBrushPresets = this.ydoc.getMap("brushPresets");
 		this.yAppearancePresets = this.ydoc.getMap("appearancePresets");
 		this.yDefs = this.ydoc.getMap("defs");
@@ -2618,7 +2692,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			const document = extractDocumentFromYDoc(this.ydoc);
 			return {
 				...document,
-				objects: Object.fromEntries(
+				objects: createNullProtoRecord(
 					Object.entries(document.objects).filter(([id]) => !keep.has(id)),
 				),
 				schemaVersion: version,
@@ -2657,6 +2731,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			renameLegacyScene3DStorage(this.ydoc);
 			rewriteLegacyPathRanges(this.ydoc);
 			writeLegacyLayerTree(this.ydoc);
+			rewriteLegacyResourcesStorage(this.ydoc, after);
 			this.yMeta.set("schemaVersion", LATEST_SCHEMA_VERSION);
 		}, ROOM_SCHEMA_MIGRATION_ORIGIN);
 		return "migrated";
@@ -2866,7 +2941,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	/**
 	 * Delete a scene definition. Scene3DElements referencing the id are left
 	 * untouched (they render nothing until repointed or deleted), and figure
-	 * VRM binaries stay in document.files — EmbeddedFiles are shared assets.
+	 * VRM binaries stay in `Document.resources` — binary resources are shared assets.
 	 */
 	public deleteScene3D(sceneId: string, origin?: unknown): void {
 		this.ydoc.transact(() => {
@@ -2965,8 +3040,10 @@ function populateYDocFromDocument(ydoc: Y.Doc, doc: Document): void {
 	const yArtboards = ydoc.getArray<Artboard>("artboards");
 	for (const artboard of doc.artboards) yArtboards.push([artboard]);
 
-	const yFiles = ydoc.getMap<SerializedEmbeddedFile>("files");
-	for (const file of doc.files) writeEmbeddedFile(yFiles, file);
+	const yResources = ydoc.getMap<SerializedResource>("resources");
+	for (const resource of Object.values(doc.resources)) {
+		writeDocumentResource(yResources, resource);
+	}
 
 	const yBrushPresets = ydoc.getMap<Y.Map<unknown>>("brushPresets");
 	for (const preset of doc.brushPresets) {
@@ -3129,6 +3206,78 @@ function renameLegacyScene3DStorage(ydoc: Y.Doc): void {
 	}
 }
 
+/**
+ * Migrate a room's legacy `files` map and `fileUid` references across objects,
+ * presets, 3D scenes, and color profile into `resources` / `resourceUid`.
+ */
+function rewriteLegacyResourcesStorage(ydoc: Y.Doc, migrated: Document): void {
+	for (const [id, yObj] of ydoc.getMap<Y.Map<unknown>>("objects").entries()) {
+		if (yObj.get("type") === "image" && yObj.has("fileUid")) {
+			const fileUid = yObj.get("fileUid");
+			if (!yObj.has("resourceUid") && typeof fileUid === "string") {
+				yObj.set("resourceUid", fileUid);
+			}
+			yObj.delete("fileUid");
+		}
+		const migratedObj = migrated.objects[id];
+		if (migratedObj?.filters && yObj.has("filters")) {
+			const nextFiltersJson = JSON.stringify(migratedObj.filters);
+			if (yObj.get("filters") !== nextFiltersJson) {
+				yObj.set("filters", nextFiltersJson);
+			}
+		}
+	}
+
+	const yLegacyFiles = ydoc.getMap<Record<string, unknown>>(LEGACY_FILES_KEY);
+	const yResources = ydoc.getMap<SerializedResource>("resources");
+	for (const [uid] of [...yLegacyFiles.entries()]) {
+		yLegacyFiles.delete(uid);
+	}
+	for (const resource of Object.values(migrated.resources)) {
+		if (!yResources.has(resource.uid)) {
+			writeDocumentResource(yResources, resource);
+		}
+	}
+
+	const yBrushPresets = ydoc.getMap<Y.Map<unknown>>("brushPresets");
+	for (const preset of migrated.brushPresets) {
+		const yPreset = yBrushPresets.get(preset.uid);
+		if (!yPreset) continue;
+		const nextJson = JSON.stringify(preset.settings);
+		if (yPreset.get("settings") !== nextJson) {
+			yPreset.set("settings", nextJson);
+		}
+	}
+
+	const yAppearancePresets = ydoc.getMap<Y.Map<unknown>>("appearancePresets");
+	for (const preset of migrated.appearancePresets ?? []) {
+		const yPreset = yAppearancePresets.get(preset.uid);
+		if (!yPreset) continue;
+		const nextJson = JSON.stringify(preset.filters);
+		if (yPreset.get("filters") !== nextJson) {
+			yPreset.set("filters", nextJson);
+		}
+	}
+
+	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
+	for (const [sceneId, def] of Object.entries(migrated.scenes3d ?? {})) {
+		const yScene = yScenes3d.get(sceneId);
+		if (!yScene) continue;
+		const nextJson = JSON.stringify(def.nodes);
+		if (yScene.get("nodes") !== nextJson) {
+			yScene.set("nodes", nextJson);
+		}
+	}
+
+	const yMeta = ydoc.getMap<YDocumentMetaValue>("meta");
+	if (migrated.colorProfile) {
+		const nextJson = JSON.stringify(migrated.colorProfile);
+		if (yMeta.get("colorProfile") !== nextJson) {
+			yMeta.set("colorProfile", nextJson);
+		}
+	}
+}
+
 function appearancePresetToYMap(preset: AppearancePreset): Y.Map<unknown> {
 	const yPreset = new Y.Map<unknown>();
 	yPreset.set("uid", preset.uid);
@@ -3288,7 +3437,7 @@ export function objectToStoredFields(
 			if (element.isolated !== undefined) fields.isolated = element.isolated;
 			break;
 		case "image":
-			fields.fileUid = element.fileUid;
+			fields.resourceUid = element.resourceUid;
 			fields.x = element.x;
 			fields.y = element.y;
 			fields.width = element.width;
@@ -3523,18 +3672,33 @@ function readContainerChildIdsAround(
 	};
 }
 
-/** Writes one embedded file into the shared `files` map. */
-function writeEmbeddedFile(
-	yFiles: Y.Map<SerializedEmbeddedFile>,
-	file: EmbeddedFile,
+/** Writes one resource into the shared `resources` map. */
+function writeDocumentResource(
+	yResources: Y.Map<SerializedResource>,
+	resource: DocumentResource,
 ): void {
-	yFiles.set(file.uid, {
-		uid: file.uid,
-		name: file.name,
-		type: file.type,
-		hash: file.hash,
+	if (resource.type === "external") {
+		yResources.set(resource.uid, {
+			uid: resource.uid,
+			type: "external",
+			name: resource.name,
+			providerId: resource.providerId,
+			dataJson: safeJsonStringifyData(resource.data),
+		});
+		return;
+	}
+	yResources.set(resource.uid, {
+		uid: resource.uid,
+		type: "file",
+		name: resource.name,
+		mimeType: resource.mimeType,
+		hash: resource.hash,
 		// A detached copy, so later mutation of the caller's bytes cannot reach
 		// the Yjs payload
-		bin: new Uint8Array(file.bin),
+		bin: new Uint8Array(resource.bin),
 	});
+}
+
+function safeJsonStringifyData(data: unknown): string {
+	return trySerializeExternalResourceData(data) ?? "null";
 }

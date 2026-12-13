@@ -7,24 +7,25 @@
 
 import { encode } from "cbor-x";
 import { resolveLayerTree } from "../../document/layerTree";
-import type { Document, EmbeddedFile } from "../../schema";
-import { isLayer } from "../../schema";
+import type { Document, DocumentResource } from "../../schema";
+import { isBinaryResource, isLayer } from "../../schema";
 import type {
 	TimelapseData,
 	TimelapseEntry,
 	TimelapsePackedBlock,
 } from "../../timelapse/types";
+import { createNullProtoRecord } from "../../utils/lang";
 import { compressDeflate, crc32 } from "../binaryUtils";
 import { LATEST_SCHEMA_VERSION } from "../migrations";
 import {
 	Codec,
 	FILE_HEADER_BYTES,
-	type FileManifestEntry,
 	FOOTER_BYTES,
 	MAGIC_FOOTER,
 	MAGIC_HEADER,
 	MAGIC_SECTION,
 	type MetaPayload,
+	type ResourceManifestEntry,
 	SECTION_HEADER_BYTES,
 	SectionType,
 	type TimelapseManifestPayload,
@@ -56,8 +57,9 @@ export async function serializeDocument(
 	sink.write(encodeFileHeader(Date.now()));
 
 	// 2. META section
-	const fileManifest = buildFileManifest(doc.files);
-	const metaPayload = buildMetaPayload(doc, fileManifest, appData);
+	const resourceList = Object.values(doc.resources);
+	const resourceManifest = buildResourceManifest(resourceList);
+	const metaPayload = buildMetaPayload(doc, resourceManifest, appData);
 	const metaCbor = encode(metaPayload);
 	const {
 		sectionOffset: metaOffset,
@@ -77,21 +79,22 @@ export async function serializeDocument(
 		flags: 0,
 	});
 
-	// 3. FILE sections (one per embedded file)
-	for (const file of doc.files) {
-		const codec = chooseCodecForFile(file.type);
+	// 3. FILE sections (one per binary resource; external resources live in META only)
+	for (const resource of resourceList) {
+		if (!isBinaryResource(resource)) continue;
+		const codec = chooseCodecForFile(resource.mimeType);
 		const { sectionOffset, storedBytes, rawBytes } = await writeSection(
 			sink,
 			SectionType.FILE,
 			codec,
-			file.bin,
+			resource.bin,
 		);
 
 		tocEntries.push({
 			sectionOffset,
 			storedBytes,
 			rawBytes,
-			key: file.uid,
+			key: resource.uid,
 			aux0: 0,
 			aux1: 0,
 			sectionType: SectionType.FILE,
@@ -434,13 +437,13 @@ function buildTocPayload(entries: TocEntryRecord[]): Uint8Array {
 
 function buildMetaPayload(
 	doc: Document,
-	fileManifest: FileManifestEntry[],
+	resourceManifest: ResourceManifestEntry[],
 	appData: Record<string, unknown> | undefined,
 ): MetaPayload {
 	// Exclude transient layers (e.g. pattern-edit working layers) from persisted
 	// output. They are session-local state owned by a single peer and must not
 	// be baked into the saved document.
-	const persistedLayerNodes = Object.fromEntries(
+	const persistedLayerNodes = createNullProtoRecord(
 		Object.entries(doc.layerNodes).filter(
 			([, l]) => !isLayer(l) || l.transientKind === undefined,
 		),
@@ -475,7 +478,7 @@ function buildMetaPayload(
 			defs: doc.defs,
 			scenes3d: doc.scenes3d,
 		},
-		fileManifest,
+		resourceManifest,
 		...(appData ? { appData } : {}),
 	};
 
@@ -490,15 +493,39 @@ function buildMetaPayload(
 	return meta;
 }
 
-function buildFileManifest(files: EmbeddedFile[]): FileManifestEntry[] {
-	return files.map((f) => ({
-		uid: f.uid,
-		name: f.name,
-		type: f.type,
-		hash: f.hash,
-		byteLength: f.bin.byteLength,
-		...(f.sourcePath ? { sourcePath: f.sourcePath } : {}),
-	}));
+function buildResourceManifest(
+	resources: DocumentResource[],
+): ResourceManifestEntry[] {
+	return resources.map((r): ResourceManifestEntry => {
+		if (r.type === "external") {
+			return {
+				uid: r.uid,
+				type: "external",
+				name: r.name,
+				providerId: r.providerId,
+				data: r.data,
+			};
+		}
+		if (r.type === "linked") {
+			return {
+				uid: r.uid,
+				type: "linked",
+				name: r.name,
+				mimeType: r.mimeType,
+				hash: r.hash,
+				byteLength: r.bin.byteLength,
+				sourcePath: r.sourcePath,
+			};
+		}
+		return {
+			uid: r.uid,
+			type: "file",
+			name: r.name,
+			mimeType: r.mimeType,
+			hash: r.hash,
+			byteLength: r.bin.byteLength,
+		};
+	});
 }
 
 // ---------------------------------------------------------------------------

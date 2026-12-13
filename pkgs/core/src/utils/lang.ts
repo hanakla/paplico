@@ -22,6 +22,27 @@ export function neverReached(_v: never, message?: string): never {
 
 export { deepClone } from "valtio/utils";
 
+/**
+ * Creates a null-prototype dictionary (`Object.create(null)`), optionally
+ * populated from an existing record or `[key, value]` iterable so arbitrary
+ * string IDs (`"constructor"`, `"toString"`, `"__proto__"`) never collide with
+ * `Object.prototype`.
+ */
+export function createNullProtoRecord<T>(
+	source?: Readonly<Record<string, T>> | Iterable<readonly [string, T]> | null,
+): Record<string, T> {
+	const record: Record<string, T> = Object.create(null);
+	if (!source) return record;
+	const iterator = (source as Iterable<readonly [string, T]>)[Symbol.iterator];
+	if (typeof iterator === "function") {
+		for (const [key, value] of source as Iterable<readonly [string, T]>) {
+			record[key] = value;
+		}
+		return record;
+	}
+	return Object.assign(record, source);
+}
+
 export function safeJSONParse(text: string) {
 	return rescue(() => JSON.parse(text));
 }

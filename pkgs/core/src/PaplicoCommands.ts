@@ -48,6 +48,7 @@ import {
 	listLayers,
 	moveLayerTreeNode,
 } from "./document/layerTree";
+import { isSameExternalResource } from "./document/resources";
 import type { SpatialIndex } from "./document/SpatialIndex";
 import { isLengthUnit, type LengthUnit } from "./document/units";
 import { Clipboard } from "./infra/Clipboard";
@@ -56,7 +57,7 @@ import {
 	PAPLICO_ELEMENTS_MIME,
 	readClipboardElements,
 } from "./io/clipboardPayload";
-import { findUnusedFileUids } from "./io/papf/gc";
+import { findUnusedResourceUids } from "./io/papf/gc";
 import type { PaplicoSelection } from "./PaplicoSelection";
 import type { FilterRenderer } from "./renderer/canvas/pipeline/FilterRenderer";
 import {
@@ -76,6 +77,7 @@ import {
 	type AppearancePreset,
 	type AppearancePresetRef,
 	type Artboard,
+	type BinaryDocumentResource,
 	type BleedMargins,
 	type BlendEasing,
 	type BlendMode,
@@ -85,7 +87,7 @@ import {
 	type BoundingBox,
 	type BrushPreset,
 	type BrushSettings,
-	BUILTIN_TEXTURE_FILE_UIDS,
+	BUILTIN_TEXTURE_RESOURCE_UIDS,
 	type Color,
 	type ColorProfileSettings,
 	type CompoundPath,
@@ -94,8 +96,10 @@ import {
 	type DefEntry,
 	type DefKind,
 	type Document,
+	type DocumentResource,
 	type ElementTransform,
 	type EmbeddedFile,
+	type ExternalProvidedFile,
 	type FillAppearance,
 	type FillColor,
 	type Filter,
@@ -108,6 +112,7 @@ import {
 	type HdrSettings,
 	type ImageObject,
 	isAppearancePresetRef,
+	isBinaryResource,
 	isBleedMargins,
 	isBlend,
 	isCompoundPath,
@@ -256,7 +261,7 @@ import {
 	toWorldPath,
 	translateSegments,
 } from "./utils/geometry/space/worldSegments";
-import { deepClone, neverReached } from "./utils/lang";
+import { createNullProtoRecord, deepClone, neverReached } from "./utils/lang";
 import { parseSvgToArtObjects, type SvgImportResult } from "./utils/svgImport";
 
 /**
@@ -4173,33 +4178,39 @@ export class PaplicoCommands {
 		return defId;
 	}
 
-	// --- File Operations ---
+	// --- Resource & File Operations ---
 
-	public addEmbeddedFile(file: EmbeddedFile): string {
+	public addResource(resource: DocumentResource): string {
 		if (this.cannotMutate()) return "";
-		return this.ctx.yjsProvider.addFile(file);
+		return this.ctx.yjsProvider.addResource(resource);
 	}
 
-	/** Sets where an embedded file is linked from. `null` unlinks it. */
+	public addEmbeddedFile(file: BinaryDocumentResource): string {
+		return this.addResource(file);
+	}
+
+	/** Sets where a binary resource is linked from. `null` unlinks it. */
 	public setEmbeddedFileSourcePath(
 		uid: string,
 		sourcePath: string | null,
 	): void {
 		if (this.cannotMutate()) return;
+		const current = this.getAuthoringDoc().resources[uid];
+		if (!current || !isBinaryResource(current)) return;
 		this.ctx.yjsProvider.setFileSourcePath(uid, sourcePath);
 	}
 
 	/**
-	 * Removes the files `findUnusedFileUids` names, and returns how many it
-	 * removed. The undo history goes with them: undoing back to an element
-	 * that showed one of them would restore the element without its file.
+	 * Removes the resources `findUnusedResourceUids` names, and returns how many
+	 * it removed. The undo history goes with them: undoing back to an element
+	 * that showed one of them would restore the element without its resource.
 	 */
 	public removeUnusedFiles(): number {
 		if (this.cannotMutate()) return 0;
 
 		const authoringDoc =
 			this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
-		const uids = findUnusedFileUids(authoringDoc);
+		const uids = findUnusedResourceUids(authoringDoc);
 		if (uids.length === 0) return 0;
 
 		this.ctx.yjsProvider.removeFiles(uids);
@@ -4208,35 +4219,77 @@ export class PaplicoCommands {
 	}
 
 	/**
-	 * Points every image that shows the file `uid` at `replacement`, which
-	 * takes over the link to the source. The images keep the size they were
-	 * placed at. Undo puts the images back on the former file. A replacement
-	 * holding the same bytes only hands its link to the file.
+	 * Points every image that shows the resource `uid` at `replacement`,
+	 * which takes over the link to the source when binary. The images keep the
+	 * size they were placed at. Undo puts the images back on the former resource.
 	 */
-	public replaceEmbeddedFile(uid: string, replacement: EmbeddedFile): void {
+	public replaceResource(uid: string, replacement: DocumentResource): void {
 		if (this.cannotMutate()) return;
 
-		const current = this.ctx.store.document.files.find(
-			(file) => file.uid === uid,
-		);
+		const authoringDoc = this.getAuthoringDoc();
+		const current = authoringDoc.resources[uid];
 		if (!current) return;
-		if (current.hash === replacement.hash) {
-			if (replacement.sourcePath) {
-				this.ctx.yjsProvider.setFileSourcePath(uid, replacement.sourcePath);
-			}
+		if (
+			isBinaryResource(current) &&
+			isBinaryResource(replacement) &&
+			current.hash === replacement.hash
+		) {
+			this.ctx.yjsProvider.setFileSourcePath(
+				uid,
+				replacement.type === "linked" ? replacement.sourcePath : null,
+			);
 			return;
+		}
+
+		const nextResource =
+			replacement.uid === uid
+				? { ...replacement, uid: generateUid("res") }
+				: replacement;
+		const prevOldPath =
+			this.ctx.yjsProvider.getFileSourcePath?.(uid) ??
+			(current.type === "linked" ? current.sourcePath : null);
+		const imageIds: string[] = [];
+		for (const element of Object.values(authoringDoc.objects)) {
+			if (element.type === "image" && element.resourceUid === uid) {
+				imageIds.push(element.id);
+			}
 		}
 
 		const origin = this.getMutationOrigin();
 		this.ctx.yjsProvider.transact(() => {
-			const fileUid = this.ctx.yjsProvider.addFile(replacement);
+			const resourceUid = this.ctx.yjsProvider.addResource(nextResource);
+			const nextPath =
+				nextResource.type === "linked" ? nextResource.sourcePath : null;
 
-			this.ctx.yjsProvider.setFileSourcePath(uid, null);
-			for (const element of Object.values(this.ctx.store.document.objects)) {
-				if (element.type !== "image" || element.fileUid !== uid) continue;
-				this.ctx.yjsProvider.updateElement("", element.id, { fileUid }, origin);
+			if (resourceUid !== uid) {
+				this.ctx.yjsProvider.setFileSourcePath(uid, null);
+			}
+			if (imageIds.length > 0 && (prevOldPath !== null || nextPath !== null)) {
+				const changes = [
+					{
+						uid,
+						before: prevOldPath,
+						after: resourceUid === uid ? nextPath : null,
+					},
+					...(resourceUid !== uid && nextPath !== null
+						? [{ uid: resourceUid, before: null, after: nextPath }]
+						: []),
+				];
+				this.ctx.yjsProvider.stashUndoMeta("fileSourcePathChanges", changes);
+			}
+			for (const id of imageIds) {
+				this.ctx.yjsProvider.updateElement("", id, { resourceUid }, origin);
 			}
 		}, origin);
+	}
+
+	public replaceEmbeddedFile(
+		uid: string,
+		replacement: BinaryDocumentResource,
+	): void {
+		const current = this.getAuthoringDoc().resources[uid];
+		if (!current || !isBinaryResource(current)) return;
+		this.replaceResource(uid, replacement);
 	}
 
 	// --- Brush Preset Operations ---
@@ -4386,15 +4439,15 @@ export class PaplicoCommands {
 	 */
 	public async ensureBuiltinBrushes(): Promise<void> {
 		if (this.cannotMutate()) return;
-		const hasAllFiles = BUILTIN_TEXTURE_FILE_UIDS.every((id) =>
-			this.ctx.store.document.files.some((file) => file.uid === id),
+		const hasAllResources = BUILTIN_TEXTURE_RESOURCE_UIDS.every(
+			(id) => id in this.ctx.store.document.resources,
 		);
 
-		if (hasAllFiles) return;
+		if (hasAllResources) return;
 
 		const files = await createBuiltinBrushFiles();
 		for (const file of files) {
-			this.ctx.yjsProvider.addFile(file);
+			this.ctx.yjsProvider.addResource(file);
 		}
 	}
 
@@ -4540,6 +4593,7 @@ export class PaplicoCommands {
 			if (elements) {
 				return this.pasteElements(elements.objects, {
 					...opt,
+					externalResources: elements.externalResources,
 					offset: viewport
 						? undefined
 						: this.focusedArtboardOffset(elements.artboardOrigin),
@@ -4714,14 +4768,14 @@ export class PaplicoCommands {
 		const worldY = viewport?.y ?? 0;
 
 		try {
-			const fileUid = this.addEmbeddedFile({
-				...(await createEmbeddedFileFromBytes(
-					new Uint8Array(await file.arrayBuffer()),
-					file.name || "pasted-image.png",
-					file.type,
-				)),
-				sourcePath,
-			});
+			const embedded = await createEmbeddedFileFromBytes(
+				new Uint8Array(await file.arrayBuffer()),
+				file.name || "pasted-image.png",
+				file.type,
+			);
+			const resourceUid = this.addResource(
+				sourcePath ? { ...embedded, type: "linked", sourcePath } : embedded,
+			);
 
 			const imageBitmap = await createImageBitmap(file);
 			const imageWidth = imageBitmap.width;
@@ -4731,7 +4785,7 @@ export class PaplicoCommands {
 			const imageObject: ImageObject = {
 				type: "image",
 				id: `image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-				fileUid,
+				resourceUid,
 				x: worldX,
 				y: worldY,
 				width: imageWidth,
@@ -4957,11 +5011,17 @@ export class PaplicoCommands {
 			}
 
 			if (artObjects.length > 0) {
+				const authoringDoc =
+					this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
 				itemData[PAPLICO_ELEMENTS_MIME] = new Blob(
 					[
 						encodeElementsPayload(
 							artObjects,
 							this.findArtboardOriginOf(elementIds),
+							collectExternalResourcesForElements(
+								artObjects,
+								authoringDoc.resources,
+							),
 						),
 					],
 					{ type: PAPLICO_ELEMENTS_MIME },
@@ -5008,6 +5068,7 @@ export class PaplicoCommands {
 			offset?: { x: number; y: number };
 			layerRoot?: string;
 			select?: boolean;
+			externalResources?: readonly ExternalProvidedFile[];
 		},
 	): string[] {
 		if (this.cannotMutate()) return [];
@@ -5069,11 +5130,17 @@ export class PaplicoCommands {
 		});
 		// A ref to a preset this document does not have (cross-document paste)
 		// has nothing to draw, so it is dropped.
-		const presets = createAppearancePresetsMap(this.ctx.store.document);
+		const authoringDoc = this.getAuthoringDoc();
+		const presets = createAppearancePresetsMap(authoringDoc);
 		for (const element of cloned) {
 			const filters = dropDanglingPresetRefs(element.filters, presets);
 			if (filters) element.filters = filters;
 		}
+		const resourcesToRegister = preparePastedExternalResources(
+			authoringDoc.resources,
+			opt?.externalResources,
+			cloned,
+		);
 		const clonedById = new Map<string, AnyArtObject>();
 		for (let i = 0; i < elements.length; i++) {
 			clonedById.set(elements[i]!.id, cloned[i]!);
@@ -5104,6 +5171,9 @@ export class PaplicoCommands {
 		const origin = this.getMutationOrigin();
 
 		this.ctx.yjsProvider.transact(() => {
+			for (const ext of resourcesToRegister) {
+				this.ctx.yjsProvider.addResource(ext);
+			}
 			if (maskContentIds.size > 0) {
 				for (const element of elements) {
 					if (!maskContentIds.has(element.id)) continue;
@@ -5595,10 +5665,10 @@ export class PaplicoCommands {
 		sceneId: string,
 		file: EmbeddedFile,
 	): Scene3DNode | null {
-		return this.scene3dAppendFileNode(sceneId, file, (fileUid) => ({
+		return this.scene3dAppendFileNode(sceneId, file, (resourceUid) => ({
 			id: generateUid("node"),
 			kind: "figure",
-			fileUid,
+			resourceUid,
 			transform: {
 				position: [0, 0, 0],
 				rotation: [0, 0, 0, 1],
@@ -5616,10 +5686,10 @@ export class PaplicoCommands {
 		sceneId: string,
 		file: EmbeddedFile,
 	): Scene3DNode | null {
-		return this.scene3dAppendFileNode(sceneId, file, (fileUid) => ({
+		return this.scene3dAppendFileNode(sceneId, file, (resourceUid) => ({
 			id: generateUid("node"),
 			kind: "mesh",
-			fileUid,
+			resourceUid,
 			transform: {
 				position: [0, 0, 0],
 				rotation: [0, 0, 0, 1],
@@ -5631,7 +5701,7 @@ export class PaplicoCommands {
 	private scene3dAppendFileNode(
 		sceneId: string,
 		file: EmbeddedFile,
-		buildNode: (fileUid: string) => Scene3DNode,
+		buildNode: (resourceUid: string) => Scene3DNode,
 	): Scene3DNode | null {
 		if (this.cannotMutate()) return null;
 		const def = this.ctx.store.document.scenes3d?.[sceneId];
@@ -5639,7 +5709,7 @@ export class PaplicoCommands {
 
 		let node: Scene3DNode | null = null;
 		this.ctx.yjsProvider.transact(() => {
-			node = buildNode(this.ctx.yjsProvider.addFile(file));
+			node = buildNode(this.ctx.yjsProvider.addResource(file));
 			this.ctx.yjsProvider.updateScene3DNodes(
 				sceneId,
 				[...def.nodes, node],
@@ -6271,4 +6341,57 @@ function scaledExtent(
 	return nextWorldExtent === undefined || worldExtent === 0
 		? extent
 		: (extent * nextWorldExtent) / worldExtent;
+}
+
+function collectExternalResourcesForElements(
+	elements: readonly AnyArtObject[],
+	resources: Readonly<Record<string, DocumentResource>>,
+): ExternalProvidedFile[] {
+	const neededUids = new Set<string>();
+	for (const el of elements) {
+		if (el.type === "image") neededUids.add(el.resourceUid);
+	}
+	if (neededUids.size === 0) return [];
+	const out: ExternalProvidedFile[] = [];
+	for (const uid of neededUids) {
+		const resource = resources[uid];
+		if (resource?.type === "external") out.push(resource);
+	}
+	return out;
+}
+
+function preparePastedExternalResources(
+	existingResources: Readonly<Record<string, DocumentResource>>,
+	externalResources: readonly ExternalProvidedFile[] | undefined,
+	cloned: AnyArtObject[],
+): ExternalProvidedFile[] {
+	if (!externalResources || externalResources.length === 0) return [];
+	const existingByUid = createNullProtoRecord(existingResources);
+	const remappedResourceUids = new Map<string, string>();
+	const toAdd: ExternalProvidedFile[] = [];
+
+	for (const ext of externalResources) {
+		const existing = existingByUid[ext.uid];
+		if (!existing) {
+			toAdd.push(ext);
+			existingByUid[ext.uid] = ext;
+			continue;
+		}
+		if (isSameExternalResource(existing, ext)) continue;
+		const freshUid = generateUid("res");
+		const remapped = { ...ext, uid: freshUid };
+		toAdd.push(remapped);
+		existingByUid[freshUid] = remapped;
+		remappedResourceUids.set(ext.uid, freshUid);
+	}
+
+	if (remappedResourceUids.size > 0) {
+		for (const clone of cloned) {
+			if (clone.type === "image") {
+				const nextUid = remappedResourceUids.get(clone.resourceUid);
+				if (nextUid) clone.resourceUid = nextUid;
+			}
+		}
+	}
+	return toAdd;
 }

@@ -22,7 +22,7 @@ import type {
 	WetEdgeConfig,
 } from "../../../schema";
 import { clamp } from "../../../utils/math";
-import { readV1BrushSettings } from "./readV1";
+import { parseBrushArtSource, readV1BrushSettings } from "./readV1";
 import {
 	DEFAULT_CALLIGRAPHY_SPACING,
 	DEFAULT_WET_INK_DIFFUSION,
@@ -448,7 +448,9 @@ function sanitizeTip(raw: unknown): BrushTipConfig | undefined {
 	}
 	if (raw.kind === "image") {
 		const sources = Array.isArray(raw.sources)
-			? raw.sources.filter(isArtSource)
+			? raw.sources
+					.map(parseBrushArtSource)
+					.filter((s): s is BrushArtSource => s !== undefined)
 			: [];
 		if (sources.length === 0) return undefined;
 		const tip: BrushTipConfig = {
@@ -457,8 +459,10 @@ function sanitizeTip(raw: unknown): BrushTipConfig | undefined {
 			selection: raw.selection === "sequence" ? "sequence" : "random",
 			angleMode,
 		};
-		if (isArtSource(raw.startSource)) tip.startSource = raw.startSource;
-		if (isArtSource(raw.endSource)) tip.endSource = raw.endSource;
+		const startSource = parseBrushArtSource(raw.startSource);
+		if (startSource) tip.startSource = startSource;
+		const endSource = parseBrushArtSource(raw.endSource);
+		if (endSource) tip.endSource = endSource;
 		return tip;
 	}
 	return undefined;
@@ -469,9 +473,10 @@ function sanitizeRibbon(raw: unknown): RibbonConfig | undefined {
 	const ribbon: RibbonConfig = {
 		// A ribbon without a source still draws — the renderer falls back to a
 		// built-in texture, the way the legacy view's empty uid did.
-		source: isArtSource(raw.source)
-			? raw.source
-			: { kind: "file", fileUid: "" },
+		source: parseBrushArtSource(raw.source) ?? {
+			kind: "file",
+			resourceUid: "",
+		},
 		uvMode: raw.uvMode === "stretch" ? "stretch" : "repeat",
 		tileScale: Math.max(num(raw.tileScale, 1), 0.1),
 		tileSpacing: Math.max(num(raw.tileSpacing, 0), 0),
@@ -510,9 +515,11 @@ function sanitizeStroking(raw: unknown): BrushSettings["stroking"] {
 }
 
 function sanitizeGrain(raw: unknown): GrainConfig | undefined {
-	if (!isRecord(raw) || !isArtSource(raw.source)) return undefined;
+	if (!isRecord(raw)) return undefined;
+	const source = parseBrushArtSource(raw.source);
+	if (!source) return undefined;
 	return {
-		source: raw.source,
+		source,
 		scale: clamp(num(raw.scale, 1), 0.05, 1000),
 		mode: raw.mode === "subtract" ? "subtract" : "multiply",
 		randomOffsetPerStroke: raw.randomOffsetPerStroke === true,
@@ -592,13 +599,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isEngineKind(value: unknown): value is BrushEngineKind {
 	return value === "dab" || value === "ribbon" || value === "geometric";
-}
-
-function isArtSource(value: unknown): value is BrushArtSource {
-	if (!isRecord(value)) return false;
-	if (value.kind === "file") return typeof value.fileUid === "string";
-	if (value.kind === "def") return typeof value.defId === "string";
-	return false;
 }
 
 function num(value: unknown, fallback: number): number {

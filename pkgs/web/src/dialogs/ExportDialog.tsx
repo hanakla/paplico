@@ -21,8 +21,9 @@ import {
 } from "@paplico/core/export";
 import {
 	type Artboard,
-	type EmbeddedFile,
+	type BinaryDocumentResource,
 	expandArtboardToBleed,
+	isBinaryResource,
 } from "@paplico/core/schema";
 import { Download, ImageIcon, Info, Upload, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -102,7 +103,9 @@ export const ExportDialog = memo(function ExportDialog({
 		(artboard) => expandArtboardToBleed(artboard, document?.bleed) !== artboard,
 	);
 	const workingSpace = document?.colorProfile?.workingSpace ?? "display-p3";
-	const embeddedFiles = (document?.files ?? []) as readonly EmbeddedFile[];
+	const embeddedFiles = Object.values(document?.resources ?? {}).filter(
+		isBinaryResource,
+	) as readonly BinaryDocumentResource[];
 	const rgbEmbeddedProfiles = embeddedFiles.filter(
 		(f) => inspectIccProfile(f.bin)?.colorSpace === "rgb",
 	);
@@ -118,8 +121,8 @@ export const ExportDialog = memo(function ExportDialog({
 		proofProfile?.kind === "builtin"
 			? proofProfile.id
 			: proofProfile?.kind === "embedded" &&
-					tiffEmbeddedProfiles.some((p) => p.uid === proofProfile.fileUid)
-				? proofProfile.fileUid
+					tiffEmbeddedProfiles.some((p) => p.uid === proofProfile.resourceUid)
+				? proofProfile.resourceUid
 				: "";
 
 	// RGB profile selection for PNG / JPEG. "" = no embedded profile.
@@ -1011,9 +1014,9 @@ async function resolveIccProfile(
 		return { data, name: info?.label ?? choice.id };
 	}
 
-	const file = paplico.uiState.document.files.find((f) => f.uid === choice.uid);
-	if (!file) return undefined;
-	return { data: file.bin, name: file.name };
+	const resource = paplico.uiState.document.resources[choice.uid];
+	if (!resource || !isBinaryResource(resource)) return undefined;
+	return { data: resource.bin, name: resource.name };
 }
 
 /**
@@ -1053,5 +1056,6 @@ async function resolveTiffProfileBytes(
 	if (!value) return undefined;
 	const builtin = BUILTIN_ICC_PROFILES.find((p) => p.id === value);
 	if (builtin) return getBuiltinProfileBytes(builtin.id);
-	return paplico.uiState.document.files.find((f) => f.uid === value)?.bin;
+	const resource = paplico.uiState.document.resources[value];
+	return resource && isBinaryResource(resource) ? resource.bin : undefined;
 }

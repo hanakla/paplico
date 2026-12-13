@@ -1,14 +1,16 @@
 import { Menu as BUIMenu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
-import { findUnusedFileUids } from "@paplico/core/io";
+import { findUnusedResourceUids } from "@paplico/core/io";
 import {
 	type Artboard,
 	type BoundingBox,
 	type Document,
 	getArtboardBounds,
+	isBinaryResource,
 } from "@paplico/core/schema";
 import {
 	Ellipsis,
+	ExternalLink,
 	Link2,
 	Package,
 	Replace,
@@ -28,7 +30,7 @@ import { useTranslation } from "@/locales";
 import { ArtboardList } from "@/organisms/ArtboardList";
 import {
 	collectAssetElementIds,
-	collectAssetFileUids,
+	collectAssetResourceUids,
 	linkedFilesState,
 	replaceAssetFile,
 } from "@/stores/linkedFilesStore";
@@ -46,11 +48,11 @@ export function AssetPanel() {
 	const t = useTranslation();
 	const paplico = usePaplico();
 	const { document: doc, selectedElementIds } = useSnapshot(paplico.uiState);
-	const { objects, scenes3d, files } = doc;
-	const selectedFileUids = new Set(
+	const { objects, scenes3d, resources } = doc;
+	const selectedResourceUids = new Set(
 		selectedElementIds.flatMap((id) => {
 			const element = objects[id];
-			return element?.type === "image" ? [element.fileUid] : [];
+			return element?.type === "image" ? [element.resourceUid] : [];
 		}),
 	);
 	const { status } = useSnapshot(linkedFilesState);
@@ -102,21 +104,23 @@ export function AssetPanel() {
 	const [hasUnusedFiles, setHasUnusedFiles] = useState(false);
 	useEffect(() => {
 		const timer = setTimeout(() => {
-			setHasUnusedFiles(findUnusedFileUids(doc as Document).length > 0);
+			setHasUnusedFiles(findUnusedResourceUids(doc as Document).length > 0);
 		}, UNUSED_FILES_CHECK_DELAY_MS);
 		return () => clearTimeout(timer);
 	}, [doc]);
 
-	const assetFiles = useMemo(() => {
-		const assetUids = collectAssetFileUids({ objects, scenes3d });
-		return files.filter((file) => assetUids.has(file.uid));
-	}, [objects, scenes3d, files]);
-	const firstSelectedFileUid = assetFiles.find((file) =>
-		selectedFileUids.has(file.uid),
+	const assetResources = useMemo(() => {
+		const assetUids = collectAssetResourceUids({ objects, scenes3d });
+		return Object.values(resources).filter((resource) =>
+			assetUids.has(resource.uid),
+		);
+	}, [objects, scenes3d, resources]);
+	const firstSelectedResourceUid = assetResources.find((resource) =>
+		selectedResourceUids.has(resource.uid),
 	)?.uid;
 
 	useEffect(() => {
-		if (tab !== "assets" || !firstSelectedFileUid) return;
+		if (tab !== "assets" || !firstSelectedResourceUid) return;
 		const list = assetListRef.current;
 		const selected = list?.querySelector<HTMLElement>("[data-selected]");
 		if (!list || !selected) return;
@@ -128,7 +132,7 @@ export function AssetPanel() {
 		} else if (selectedBounds.bottom > listBounds.bottom) {
 			list.scrollTop += selectedBounds.bottom - listBounds.bottom;
 		}
-	}, [firstSelectedFileUid, tab]);
+	}, [firstSelectedResourceUid, tab]);
 
 	return (
 		<Tabs.Root
@@ -186,7 +190,7 @@ export function AssetPanel() {
 			</Tabs.List>
 
 			<Tabs.Panel value="assets" className="min-h-0 flex-1 flex flex-col">
-				{assetFiles.length === 0 ? (
+				{assetResources.length === 0 ? (
 					<p className="px-3 py-2 text-xs text-muted-foreground">
 						{t("assetPanel.noAssets")}
 					</p>
@@ -195,20 +199,30 @@ export function AssetPanel() {
 						ref={assetListRef}
 						className="min-h-0 flex-1 divide-y divide-border overflow-y-auto"
 					>
-						{assetFiles.map((file) => (
+						{assetResources.map((resource) => (
 							<li
-								key={file.uid}
-								data-selected={selectedFileUids.has(file.uid) || undefined}
+								key={resource.uid}
+								data-selected={
+									selectedResourceUids.has(resource.uid) || undefined
+								}
 								className="flex items-center gap-1.5 py-0.5 pl-3 pr-1 data-selected:bg-accent/30"
 							>
-								{file.sourcePath ? (
+								{resource.type === "linked" ? (
 									<Link2
 										className="shrink-0 text-muted-foreground"
 										size={14}
 										aria-label={t("assetPanel.linked")}
 									>
-										<title>{file.sourcePath}</title>
+										<title>{resource.sourcePath}</title>
 									</Link2>
+								) : resource.type === "external" ? (
+									<ExternalLink
+										className="shrink-0 text-muted-foreground"
+										size={14}
+										aria-label={t("assetPanel.external")}
+									>
+										<title>{t("assetPanel.external")}</title>
+									</ExternalLink>
 								) : (
 									<Package
 										className="shrink-0 text-muted-foreground"
@@ -219,9 +233,9 @@ export function AssetPanel() {
 									</Package>
 								)}
 								<span className="min-w-0 flex-1 truncate text-xs">
-									{file.name}
+									{resource.name}
 								</span>
-								{status[file.uid] === "missing" && (
+								{status[resource.uid] === "missing" && (
 									<TriangleAlert
 										className="shrink-0 text-yellow-500"
 										size={14}
@@ -246,14 +260,21 @@ export function AssetPanel() {
 										<Menu.Positioner side="bottom" align="end" sideOffset={4}>
 											<Menu.Popup>
 												<Menu.Item
-													onClick={() => handleSelectElements(file.uid)}
+													onClick={() => handleSelectElements(resource.uid)}
 												>
 													<SquareDashedMousePointer size={14} />
 													{t("assetPanel.selectElements")}
 												</Menu.Item>
 												<Menu.Item
-													disabled={!file.type.startsWith("image/")}
-													onClick={() => void replaceAssetFile(paplico, file)}
+													disabled={
+														!isBinaryResource(resource) ||
+														!resource.mimeType.startsWith("image/")
+													}
+													onClick={() => {
+														if (isBinaryResource(resource)) {
+															void replaceAssetFile(paplico, resource);
+														}
+													}}
 												>
 													<Replace size={14} />
 													{t("assetPanel.replace")}

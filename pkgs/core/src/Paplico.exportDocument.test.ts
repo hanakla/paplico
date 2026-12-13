@@ -95,6 +95,103 @@ describe("Paplico.exportDocument", () => {
 		expect(captured?.document.layerNodes["layer-1"].visible).toBe(true);
 		expect(captured?.document.artboards).toHaveLength(0);
 	});
+
+	it("should preserve null-prototype maps on getDocumentSnapshot and coalesce external provider invalidations without untracked document wipes", async () => {
+		let notifyProvider = null as (() => void) | null;
+		const unsubscribe = vi.fn();
+		const paplico = createTestPaplico();
+		const internals = paplico as unknown as TestPaplicoInternals & {
+			markDirty: (reason: string, changes?: unknown) => void;
+			renderer: TestPaplicoInternals["renderer"] & {
+				evictExternalSourceProvider: ReturnType<typeof vi.fn>;
+			};
+		};
+		internals.renderer.evictExternalSourceProvider = vi.fn();
+
+		const doc = createDocumentWithTimelapse();
+		doc.resources = {
+			"ext-def": {
+				uid: "ext-def",
+				type: "external",
+				name: "tile.mp4",
+				providerId: "polka:video",
+				data: { clip: 1 },
+			},
+		};
+		doc.objects = {
+			"img-in-def": {
+				id: "img-in-def",
+				type: "image",
+				resourceUid: "ext-def",
+				x: 0,
+				y: 0,
+				width: 32,
+				height: 32,
+				opacity: 1,
+				blendMode: "normal",
+				transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+			},
+		};
+		doc.defs = {
+			"pat-1": {
+				id: "pat-1",
+				kind: "pattern",
+				name: "Tile",
+				tile: { width: 32, height: 32 },
+				rootElementIds: ["img-in-def"],
+			},
+		};
+		await paplico.importDocument(doc);
+
+		const snap = paplico.getDocumentSnapshot();
+		expect(Object.getPrototypeOf(snap.objects)).toBeNull();
+		expect(Object.getPrototypeOf(snap.layerNodes)).toBeNull();
+		expect(Object.getPrototypeOf(snap.resources)).toBeNull();
+		expect(Object.getPrototypeOf(snap.defs)).toBeNull();
+
+		paplico.registerExternalSourceProvider({
+			id: "polka:video",
+			resolve: () => null,
+			subscribe: (listener) => {
+				notifyProvider = listener;
+				return unsubscribe;
+			},
+		});
+		await Promise.resolve();
+
+		const dirtySpy = vi.spyOn(internals, "markDirty");
+		notifyProvider?.();
+		notifyProvider?.();
+		notifyProvider?.();
+		await Promise.resolve();
+
+		expect(dirtySpy).toHaveBeenCalledTimes(1);
+		expect(dirtySpy.mock.calls[0]?.[0]).toBe("render");
+
+		expect(paplico.unregisterExternalSourceProvider("polka:video")).toBe(true);
+		expect(paplico.unregisterExternalSourceProvider("polka:video")).toBe(false);
+		expect(unsubscribe).toHaveBeenCalledOnce();
+		expect(internals.renderer.evictExternalSourceProvider).toHaveBeenCalledWith(
+			"polka:video",
+		);
+
+		const docWithUncloneable = createDocumentWithTimelapse();
+		docWithUncloneable.resources = {
+			"ext-uncloneable": {
+				uid: "ext-uncloneable",
+				type: "external",
+				name: "bad.mp4",
+				providerId: "polka:video",
+				data: () => "live-closure",
+			},
+		};
+		await paplico.importDocument(docWithUncloneable);
+		const evaluatedBad = paplico.uiState.document.resources["ext-uncloneable"];
+		expect(evaluatedBad?.type).toBe("external");
+		if (evaluatedBad?.type === "external") {
+			expect(evaluatedBad.data).toBeNull();
+		}
+	});
 });
 
 interface TestPaplicoInternals {
@@ -115,6 +212,7 @@ interface TestPaplicoInternals {
 		applyObjectsDelta: ReturnType<typeof vi.fn>;
 		adoptObjectsRecord: ReturnType<typeof vi.fn>;
 		getElementBounds: ReturnType<typeof vi.fn>;
+		getWorldBounds: ReturnType<typeof vi.fn>;
 		rebuild: ReturnType<typeof vi.fn>;
 		rebuildArtboardIndex: ReturnType<typeof vi.fn>;
 		syncLayerIndices: ReturnType<typeof vi.fn>;
@@ -156,6 +254,7 @@ function createTestPaplico(overrides: Partial<PaplicoOptions> = {}): Paplico {
 		applyObjectsDelta: vi.fn(),
 		adoptObjectsRecord: vi.fn(),
 		getElementBounds: vi.fn(() => null),
+		getWorldBounds: vi.fn(() => null),
 		rebuild: vi.fn(),
 		rebuildArtboardIndex: vi.fn(),
 		syncLayerIndices: vi.fn(),
@@ -195,7 +294,7 @@ function createDocumentWithTimelapse(): Document {
 		layerNodes: { [layer.id]: layer },
 		layerTree: [{ id: layer.id }],
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [],
 		appearancePresets: [],

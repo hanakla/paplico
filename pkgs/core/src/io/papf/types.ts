@@ -14,9 +14,12 @@ import type {
 	BrushPreset,
 	ColorProfileSettings,
 	DefEntry,
+	EmbeddedFile,
+	ExternalProvidedFile,
 	HdrSettings,
 	LayerNode,
 	LayerTreeNode,
+	LinkedFile,
 	Scene3DDef,
 	Viewport,
 } from "../../schema";
@@ -127,7 +130,7 @@ export type ParsedToc = {
 // File manifest (stored inside MetaPayload)
 // ---------------------------------------------------------------------------
 
-export type FileManifestEntry = {
+type FileManifestEntry = {
 	/** Unique identifier. Matches the TOC FILE entry key. */
 	uid: string;
 	/** Original file name. */
@@ -138,9 +141,14 @@ export type FileManifestEntry = {
 	hash: string;
 	/** Uncompressed file size in bytes. */
 	byteLength: number;
-	/** EmbeddedFile.sourcePath, for files linked to their origin. */
+	/** LinkedFile.sourcePath, for files linked to their origin. */
 	sourcePath?: string;
 };
+
+export type ResourceManifestEntry =
+	| (Omit<EmbeddedFile, "bin"> & { byteLength: number })
+	| (Omit<LinkedFile, "bin"> & { byteLength: number })
+	| ExternalProvidedFile;
 
 // ---------------------------------------------------------------------------
 // META payload (CBOR-encoded section body)
@@ -194,7 +202,9 @@ export type MetaPayload = {
 		/** Former name of `scenes3d`, found in files older than the rename. */
 		references3d?: Record<string, Scene3DDef>;
 	};
-	fileManifest: FileManifestEntry[];
+	resourceManifest?: ResourceManifestEntry[];
+	/** Former binary-only manifest, found in files written before Document.resources. */
+	fileManifest?: FileManifestEntry[];
 	/**
 	 * Data the host app keeps with the file. The engine writes it and hands it
 	 * back on import without reading it.

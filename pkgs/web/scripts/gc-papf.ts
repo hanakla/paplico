@@ -7,9 +7,10 @@
  *    through container/reference edges (Group.childIds/clipPathId,
  *    BlendObject.objectIds/spineSourceId, CompoundPath.sources[].id,
  *    TextElement.axisBinding.pathObjectId/clipPathId/flow.nextTextElementId).
- *  - Orphaned embedded files: `doc.files` entries whose `uid` is not
- *    referenced by any `fileUid` field reachable from the surviving objects,
- *    `doc.brushPresets`, `doc.colorProfile`, or `doc.scenes3d`.
+ *  - Orphaned resources: `doc.resources` entries whose `uid` is not
+ *    referenced by any `resourceUid` field reachable from the surviving
+ *    objects, `doc.brushPresets`, `doc.appearancePresets`, `doc.colorProfile`,
+ *    or `doc.scenes3d`.
  *
  * Optionally clears all timelapse data with `--clear-timelapse`.
  *
@@ -42,8 +43,12 @@ async function main() {
 	const papf = await openPapfContainer(new Blob([await readFile(filePath)]));
 	const doc = await papf.toDocument();
 
-	// 1 & 2. Sweep unreachable ArtObjects and unreferenced embedded files.
-	const { document: gced, deletedObjectIds, deletedFileUids } = gcDocument(doc);
+	// 1 & 2. Sweep unreachable ArtObjects and unreferenced resources.
+	const {
+		document: gced,
+		deletedObjectIds,
+		deletedResourceUids,
+	} = gcDocument(doc);
 
 	const deletedByType = new Map<string, number>();
 	for (const id of deletedObjectIds) {
@@ -51,7 +56,7 @@ async function main() {
 		deletedByType.set(type, (deletedByType.get(type) ?? 0) + 1);
 	}
 	const deletedObjectCount = deletedObjectIds.length;
-	const deletedFileCount = deletedFileUids.length;
+	const deletedResourceCount = deletedResourceUids.length;
 
 	// 3. Optionally clear timelapse data.
 	const timelapseEntryCount = doc.timelapse?.entries.length ?? 0;
@@ -65,7 +70,7 @@ async function main() {
 	)) {
 		console.log(`    ${type}: ${count}`);
 	}
-	console.log(`  Deleted embedded files: ${deletedFileCount}`);
+	console.log(`  Deleted resources: ${deletedResourceCount}`);
 	if (clearTimelapse) {
 		console.log(
 			timelapseCleared
@@ -78,7 +83,11 @@ async function main() {
 		);
 	}
 
-	if (deletedObjectCount === 0 && deletedFileCount === 0 && !timelapseCleared) {
+	if (
+		deletedObjectCount === 0 &&
+		deletedResourceCount === 0 &&
+		!timelapseCleared
+	) {
 		console.log("No orphaned data found. File not modified.");
 		return;
 	}

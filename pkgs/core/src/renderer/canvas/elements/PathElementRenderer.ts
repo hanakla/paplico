@@ -25,7 +25,7 @@ import {
 	type Color,
 	type CompoundPath,
 	colorToRawRGBA,
-	type EmbeddedFile,
+	type DocumentResource,
 	type FillAppearance,
 	type FillColor,
 	type Filter,
@@ -128,15 +128,15 @@ interface PathElementRendererDeps {
 	resolvePatternTexture?: (defId: string) => {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: number | string;
 	} | null;
 	/**
 	 * Ensure a brush texture is loaded. Owned by ElementRenderer (external
 	 * callers also invoke it); returns true if ready, false if still loading.
 	 */
 	ensureBrushTexture: (
-		textureFileUid: string,
-		files: EmbeddedFile[],
+		textureResourceUid: string,
+		resources: Readonly<Record<string, DocumentResource>>,
 	) => boolean;
 }
 
@@ -268,7 +268,7 @@ export class PathElementRenderer {
 						if (
 							!this.deps.ensureBrushTexture(
 								textureUid,
-								this.deps.assetState.currentFiles,
+								this.deps.assetState.currentResources,
 							)
 						) {
 							continue;

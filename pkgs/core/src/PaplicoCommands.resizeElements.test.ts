@@ -845,7 +845,7 @@ function makeImage(id: string, rotation: number): ImageObject {
 	return {
 		type: "image",
 		id,
-		fileUid: "file",
+		resourceUid: "file",
 		x: 0,
 		y: 0,
 		width: 80,

@@ -7,13 +7,13 @@ describe("resolveProofProfileBytes", () => {
 	it("should return the embedded bytes when the ref points to a CMYK profile", async () => {
 		const loader = createLoader();
 		const cmyk = buildIccHeader("CMYK");
-		const files = [
-			createFile("other-file", buildIccHeader("RGB ")),
-			createFile("proof-icc", cmyk),
-		];
+		const files = {
+			"other-file": createFile("other-file", buildIccHeader("RGB ")),
+			"proof-icc": createFile("proof-icc", cmyk),
+		};
 
 		const bytes = await resolveProofProfileBytes(
-			{ kind: "embedded", fileUid: "proof-icc" },
+			{ kind: "embedded", resourceUid: "proof-icc" },
 			files,
 			loader,
 		);
@@ -25,10 +25,10 @@ describe("resolveProofProfileBytes", () => {
 	it("should return the embedded bytes regardless of color space", async () => {
 		const loader = createLoader();
 		const rgb = buildIccHeader("RGB ");
-		const files = [createFile("proof-icc", rgb)];
+		const files = { "proof-icc": createFile("proof-icc", rgb) };
 
 		const bytes = await resolveProofProfileBytes(
-			{ kind: "embedded", fileUid: "proof-icc" },
+			{ kind: "embedded", resourceUid: "proof-icc" },
 			files,
 			loader,
 		);
@@ -41,8 +41,8 @@ describe("resolveProofProfileBytes", () => {
 		const loader = createLoader();
 
 		const bytes = await resolveProofProfileBytes(
-			{ kind: "embedded", fileUid: "missing-file" },
-			[createFile("other-file", buildIccHeader("RGB "))],
+			{ kind: "embedded", resourceUid: "missing-file" },
+			{ "other-file": createFile("other-file", buildIccHeader("RGB ")) },
 			loader,
 		);
 
@@ -52,7 +52,7 @@ describe("resolveProofProfileBytes", () => {
 	it("should return null when no proof profile is set", async () => {
 		const loader = createLoader();
 
-		const bytes = await resolveProofProfileBytes(undefined, [], loader);
+		const bytes = await resolveProofProfileBytes(undefined, {}, loader);
 
 		expect(bytes).toBeNull();
 	});
@@ -63,7 +63,7 @@ describe("resolveProofProfileBytes", () => {
 
 		const bytes = await resolveProofProfileBytes(
 			{ kind: "builtin", id: "display-p3" },
-			[],
+			{},
 			loader,
 		);
 
@@ -79,8 +79,9 @@ function createLoader() {
 function createFile(uid: string, bin: Uint8Array): EmbeddedFile {
 	return {
 		uid,
+		type: "file",
 		name: `${uid}.icc`,
-		type: "application/vnd.iccprofile",
+		mimeType: "application/vnd.iccprofile",
 		hash: "",
 		bin,
 	};

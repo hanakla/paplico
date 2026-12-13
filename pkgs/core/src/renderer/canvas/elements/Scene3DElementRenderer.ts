@@ -9,7 +9,8 @@ import type {
 import {
 	type AnyArtObject,
 	type Document,
-	type EmbeddedFile,
+	type DocumentResource,
+	isBinaryResource,
 	isIdentityTransform,
 	type Point,
 	type Scene3DCamera,
@@ -118,7 +119,7 @@ export class Scene3DElementRenderer {
 				def,
 				element,
 				view,
-				this.deps.assetState.currentFiles,
+				this.deps.assetState.currentResources,
 			);
 		}
 		// While the (re-)render is in flight, blit the stale texture if any.
@@ -249,7 +250,7 @@ export class Scene3DElementRenderer {
 				def,
 				element,
 				view,
-				this.deps.assetState.currentFiles,
+				this.deps.assetState.currentResources,
 				() => {
 					this.editorViewQuad = quad;
 				},
@@ -304,7 +305,7 @@ export class Scene3DElementRenderer {
 					def,
 					element,
 					this.elementView(element),
-					document.files,
+					document.resources,
 				);
 			}),
 		);
@@ -337,7 +338,7 @@ export class Scene3DElementRenderer {
 		def: Scene3DDef,
 		element: Scene3DElement,
 		view: Scene3DView,
-		files: readonly EmbeddedFile[],
+		resources: Readonly<Record<string, DocumentResource>>,
 		onTextureReady?: () => void,
 	): Promise<void> {
 		const { cacheKey, width, height, rasterScale } = view;
@@ -362,8 +363,10 @@ export class Scene3DElementRenderer {
 					height,
 					window: view.window,
 					rasterScale,
-					getFileBytes: (fileUid) =>
-						files.find((file) => file.uid === fileUid)?.bin ?? null,
+					getFileBytes: (resourceUid) => {
+						const resource = resources[resourceUid];
+						return resource && isBinaryResource(resource) ? resource.bin : null;
+					},
 				});
 				const pixels = await awaitWithFramePump(
 					renderPromise,

@@ -240,7 +240,7 @@ export type ToolContextOptions = {
 	/** Perspective ruler guides derived from the active guide source, if any. */
 	getPerspectiveGuides: () => PerspectiveGuideData | null;
 	/** Normalized rest rig of a loaded VRM figure; null until it has loaded. */
-	scene3dGetFigureRig: (fileUid: string) => IKRigData | null;
+	scene3dGetFigureRig: (resourceUid: string) => IKRigData | null;
 
 	snapElements: (
 		movingElementIds: string[],

@@ -57,8 +57,9 @@ describe("BrushStrokePreview", () => {
 				brushSettings={createDefaultBrushSettings()}
 				textureFile={{
 					uid: "preview-file",
+					type: "file",
 					name: "preview.png",
-					type: "image/png",
+					mimeType: "image/png",
 					hash: "preview-hash",
 					bin: Uint8Array.from([1, 2, 3]),
 				}}
@@ -91,8 +92,9 @@ describe("BrushStrokePreview", () => {
 				brushSettings={createDefaultBrushSettings()}
 				textureFile={{
 					uid: "preview-file",
+					type: "file",
 					name: "preview.png",
-					type: "image/png",
+					mimeType: "image/png",
 					hash: "preview-hash",
 					bin: Uint8Array.from([1, 2, 3]),
 				}}

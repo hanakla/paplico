@@ -20,8 +20,8 @@ It is the engine's only three.js user.
   One scene, many `Scene3DElement`s → the same scene appears in multiple panels
   from different camera angles. `Scene3DDef = { id, name?, nodes: Scene3DNode[] }`.
 - `Scene3DNode` union: `primitive` (shape + `Transform3D` + params), `figure`
-  (VRM `fileUid` + `Transform3D` + `VRMPoseData`), `mesh` (static glTF `fileUid` +
-  `Transform3D`). VRM/glTF binaries live in `Document.files[]` (EmbeddedFile).
+  (VRM `resourceUid` + `Transform3D` + `VRMPoseData`), `mesh` (static glTF `resourceUid` +
+  `Transform3D`). VRM/glTF binaries live in `Document.resources` (`EmbeddedFile` / `LinkedFile`).
 - Guard: `isScene3D`. Units are meters (VRM/glTF convention).
 
 ## three.js boundary (`core/scene3d/`)

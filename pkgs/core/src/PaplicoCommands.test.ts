@@ -27,7 +27,6 @@ import type {
 	CompoundPath,
 	Document,
 	ElementTransform,
-	EmbeddedFile,
 	FillAppearance,
 	Filter,
 	FilterEntry,
@@ -3168,7 +3167,7 @@ describe("PaplicoCommands", () => {
 								{
 									id: "node-mesh",
 									kind: "mesh",
-									fileUid: "mesh-file",
+									resourceUid: "mesh-file",
 									transform: {
 										position: [0, 0, 0],
 										rotation: [0, 0, 0, 1],
@@ -3191,13 +3190,13 @@ describe("PaplicoCommands", () => {
 				},
 			} as unknown as RendererState;
 
-			const addFile = vi.fn(() => "file-dedup-uid");
+			const addResource = vi.fn(() => "file-dedup-uid");
 			const commands = new PaplicoCommands({
 				store,
 				yjsProvider: {
 					setScene3D,
 					addElement,
-					addFile,
+					addResource,
 					updateScene3DNodes,
 					transact: vi.fn((fn: () => void) => fn()),
 				} as unknown as YjsProvider,
@@ -3212,7 +3211,7 @@ describe("PaplicoCommands", () => {
 				commands,
 				setScene3D,
 				addElement,
-				addFile,
+				addResource,
 				updateScene3DNodes,
 			};
 		}
@@ -3335,43 +3334,47 @@ describe("PaplicoCommands", () => {
 		});
 
 		it("should store a GLB file and append a static mesh node", () => {
-			const { commands, addFile, updateScene3DNodes } = createScene3DCommands();
+			const { commands, addResource, updateScene3DNodes } =
+				createScene3DCommands();
 
 			const node = commands.scene3dAddMesh("scene-1", {
 				uid: "file-original-uid",
+				type: "file",
 				name: "prop.glb",
-				type: "model/gltf-binary",
+				mimeType: "model/gltf-binary",
 				hash: "sha256-prop",
 				bin: new Uint8Array([1, 2, 3]),
 			});
 
 			expect(node).not.toBeNull();
-			expect(addFile).toHaveBeenCalledOnce();
+			expect(addResource).toHaveBeenCalledOnce();
 			expect(node).toMatchObject({
 				kind: "mesh",
-				fileUid: "file-dedup-uid",
+				resourceUid: "file-dedup-uid",
 			});
 			const [, nodes] = updateScene3DNodes.mock.calls[0];
 			expect(nodes.at(-1)).toBe(node);
 		});
 
 		it("should store the VRM file (hash-deduplicated) and append a rest-pose figure node", () => {
-			const { commands, addFile, updateScene3DNodes } = createScene3DCommands();
+			const { commands, addResource, updateScene3DNodes } =
+				createScene3DCommands();
 
 			const node = commands.scene3dAddFigure("scene-1", {
 				uid: "file-original-uid",
+				type: "file",
 				name: "model.vrm",
-				type: "model/gltf-binary",
+				mimeType: "model/gltf-binary",
 				hash: "sha256-model",
 				bin: new Uint8Array([1, 2, 3]),
 			});
 
 			expect(node).not.toBeNull();
-			expect(addFile).toHaveBeenCalledOnce();
-			// The node references the deduplicated uid returned by addFile.
+			expect(addResource).toHaveBeenCalledOnce();
+			// The node references the deduplicated uid returned by addResource.
 			expect(node).toMatchObject({
 				kind: "figure",
-				fileUid: "file-dedup-uid",
+				resourceUid: "file-dedup-uid",
 				pose: { bones: {} },
 			});
 			const [, nodes] = updateScene3DNodes.mock.calls[0];
@@ -4284,8 +4287,9 @@ describe("PaplicoCommands", () => {
 describe("PaplicoCommands.replaceEmbeddedFile", () => {
 	const linkedFile = {
 		uid: "file-old",
+		type: "linked" as const,
 		name: "ref.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: "hash-old",
 		bin: new Uint8Array([1, 2, 3]),
 		sourcePath: "img/ref.png",
@@ -4303,7 +4307,7 @@ describe("PaplicoCommands.replaceEmbeddedFile", () => {
 		context.provider.addElement("layer", {
 			id: "image",
 			type: "image",
-			fileUid: "file-old",
+			resourceUid: "file-old",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -4324,7 +4328,7 @@ describe("PaplicoCommands.replaceEmbeddedFile", () => {
 		sync();
 
 		expect(store.document.objects.image).toMatchObject({
-			fileUid: "file-new",
+			resourceUid: "file-new",
 			width: 100,
 			height: 50,
 		});
@@ -4337,7 +4341,10 @@ describe("PaplicoCommands.replaceEmbeddedFile", () => {
 
 		expect(
 			Object.fromEntries(
-				store.document.files.map((file) => [file.uid, file.sourcePath]),
+				Object.values(store.document.resources).map((r) => [
+					r.uid,
+					r.type === "linked" ? r.sourcePath : undefined,
+				]),
 			),
 		).toEqual({ "file-old": undefined, "file-new": "img/ref.png" });
 	});
@@ -4352,45 +4359,200 @@ describe("PaplicoCommands.replaceEmbeddedFile", () => {
 		});
 
 		expect(
-			store.document.files.map((file) => [file.uid, file.sourcePath]),
+			Object.values(store.document.resources).map((r) => [
+				r.uid,
+				r.type === "linked" ? r.sourcePath : undefined,
+			]),
 		).toEqual([["file-old", "other/ref.png"]]);
 	});
 
-	it("should put the image back on the former file on undo", () => {
-		const { store, commands, sync } = createImageCommands();
+	it("should put the image back on the former file and restore its sourcePath link on undo and redo", () => {
+		const { store, commands } = createImageCommands();
 		commands.replaceEmbeddedFile("file-old", replacement);
 
 		commands.undo();
-		sync();
 
-		expect(store.document.objects.image).toMatchObject({ fileUid: "file-old" });
+		expect(store.document.objects.image).toMatchObject({
+			resourceUid: "file-old",
+		});
+		expect(store.document.resources["file-old"]).toMatchObject({
+			type: "linked",
+			sourcePath: "img/ref.png",
+		});
+		expect(store.document.resources["file-new"]).toMatchObject({
+			type: "file",
+		});
+
+		commands.redo();
+
+		expect(store.document.objects.image).toMatchObject({
+			resourceUid: "file-new",
+		});
+		expect(store.document.resources["file-old"]).toMatchObject({
+			type: "file",
+		});
+		expect(store.document.resources["file-new"]).toMatchObject({
+			type: "linked",
+			sourcePath: "img/ref.png",
+		});
+	});
+
+	it("should unlink a linked file when replaced with an embedded file holding the same bytes", () => {
+		const { store, commands } = createImageCommands();
+
+		commands.replaceResource("file-old", {
+			uid: "file-old",
+			type: "file",
+			name: linkedFile.name,
+			mimeType: linkedFile.mimeType,
+			hash: linkedFile.hash,
+			bin: linkedFile.bin,
+		});
+
+		expect(store.document.resources["file-old"]).toMatchObject({
+			type: "file",
+		});
+		expect("sourcePath" in store.document.resources["file-old"]!).toBe(false);
+	});
+
+	it("should resolve replaceResource targets from authoringDocument when store.document is evaluator-patched", () => {
+		const context = createImageCommands();
+		const authoringDoc = structuredClone(context.store.document);
+		(context.store.document.objects.image as ImageObject).resourceUid =
+			"evaluator-override-uid";
+		const commandsWithAuthoring = new PaplicoCommands({
+			store: context.store,
+			yjsProvider: context.provider,
+			spatial: indexOf(context.store),
+			isReadonly: () => false,
+			getAuthoringDocument: () => authoringDoc,
+		});
+
+		commandsWithAuthoring.replaceResource("file-old", replacement);
+		context.sync();
+
+		expect(context.store.document.objects.image).toMatchObject({
+			resourceUid: "file-new",
+		});
+	});
+
+	it("should preserve Object.prototype-named external resource UIDs and emit a single Yjs transaction on pasteElements", () => {
+		const context = createProviderCommands();
+		let yjsUpdates = 0;
+		context.provider.ydoc.on("update", () => {
+			yjsUpdates++;
+		});
+		const protoUid: string = "toString";
+		const pastedImage: ImageObject = {
+			id: "img-proto",
+			type: "image",
+			resourceUid: protoUid,
+			x: 0,
+			y: 0,
+			width: 40,
+			height: 40,
+			opacity: 1,
+			blendMode: "normal",
+			transform: createIdentityTransform(),
+		};
+
+		const pastedIds = context.commands.pasteElements([pastedImage], {
+			externalResources: [
+				{
+					uid: protoUid,
+					type: "external",
+					name: "proto.mp4",
+					providerId: "polka:video",
+					data: { clip: 1 },
+				},
+			],
+		});
+		context.sync();
+
+		expect(yjsUpdates).toBe(1);
+		const pasted = context.store.document.objects[pastedIds[0]!] as ImageObject;
+		expect(pasted.resourceUid).toBe("toString");
+		expect(context.store.document.resources[protoUid]).toMatchObject({
+			uid: "toString",
+			type: "external",
+			providerId: "polka:video",
+		});
+	});
+
+	it("should replace an external resource and restore the former resource on undo via replaceResource", () => {
+		const context = createProviderCommands();
+		context.commands.addResource({
+			uid: "ext-1",
+			type: "external",
+			name: "clip-1.mp4",
+			providerId: "polka:video",
+			data: { clipId: "c1" },
+		});
+		context.provider.addElement("layer", {
+			id: "ext-image",
+			type: "image",
+			resourceUid: "ext-1",
+			x: 0,
+			y: 0,
+			width: 120,
+			height: 80,
+			opacity: 1,
+			blendMode: "normal",
+			transform: createIdentityTransform(),
+		} as ImageObject);
+		context.provider.undoManager.stopCapturing();
+		context.sync();
+
+		context.commands.replaceResource("ext-1", {
+			uid: "ext-2",
+			type: "external",
+			name: "clip-2.mp4",
+			providerId: "polka:video",
+			data: { clipId: "c2" },
+		});
+		context.sync();
+
+		expect(context.store.document.objects["ext-image"]).toMatchObject({
+			resourceUid: "ext-2",
+		});
+
+		context.commands.undo();
+		context.sync();
+
+		expect(context.store.document.objects["ext-image"]).toMatchObject({
+			resourceUid: "ext-1",
+		});
 	});
 });
 
 describe("PaplicoCommands.removeUnusedFiles", () => {
 	const shownFile = {
 		uid: "file-shown",
+		type: "file" as const,
 		name: "shown.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: "hash-shown",
 		bin: new Uint8Array([1, 2, 3]),
 	};
 	const unusedFile = {
 		uid: "file-unused",
+		type: "linked" as const,
 		name: "unused.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: "hash-unused",
 		bin: new Uint8Array([4, 5, 6]),
 		sourcePath: "img/unused.png",
 	};
 
-	function createCommandsWithFiles(files: EmbeddedFile[]) {
+	function createCommandsWithFiles(
+		files: Array<typeof shownFile | typeof unusedFile>,
+	) {
 		const context = createProviderCommands();
 		for (const file of files) context.commands.addEmbeddedFile(file);
 		context.provider.addElement("layer", {
 			id: "image",
 			type: "image",
-			fileUid: "file-shown",
+			resourceUid: "file-shown",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -4411,7 +4573,7 @@ describe("PaplicoCommands.removeUnusedFiles", () => {
 
 		const removedCount = commands.removeUnusedFiles();
 
-		const uids = store.document.files.map((file) => file.uid);
+		const uids = Object.keys(store.document.resources);
 		expect(removedCount).toBe(1);
 		expect(uids).toContain("file-shown");
 		expect(uids).not.toContain("file-unused");
@@ -4421,15 +4583,15 @@ describe("PaplicoCommands.removeUnusedFiles", () => {
 		const { store, commands } = createCommandsWithFiles([
 			shownFile,
 			{
-				...unusedFile,
+				...shownFile,
 				uid: BUILTIN_PAPER_IDS.finePaper,
-				sourcePath: undefined,
+				hash: "hash-paper",
 			},
 		]);
 
 		commands.removeUnusedFiles();
 
-		expect(store.document.files.map((file) => file.uid)).toContain(
+		expect(Object.keys(store.document.resources)).toContain(
 			BUILTIN_PAPER_IDS.finePaper,
 		);
 	});
@@ -5756,7 +5918,7 @@ describe("computePerspectiveWarpUpdates (vertex bake)", () => {
 		const image = {
 			type: "image",
 			id: "img-1",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,
@@ -5788,7 +5950,7 @@ describe("computePerspectiveWarpUpdates (vertex bake)", () => {
 		const image = {
 			type: "image",
 			id: "img-1",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 50,
 			y: 50,
 			width: 100,

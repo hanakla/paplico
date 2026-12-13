@@ -150,8 +150,8 @@ flowchart TD
 
 ### レンダリングフロー
 
-1. **ファイル検索**: `EmbeddedFile` 配列から `image.fileUid` に一致するファイルを検索
-2. **テクスチャ取得**: `AssetState.imageTextureCache` からキャッシュ済みテクスチャを同期的に取得。未ロードの場合は非同期ロードを開始し、次フレームで描画
+1. **リソース検索**: `Document.resources` マップから `image.resourceUid` をキーにリソースを取得
+2. **テクスチャ取得**: `ImageTextureStore` からバイナリ画像（`EmbeddedFile` / `LinkedFile`）のデコード済みテクスチャ、または `ExternalSourceProvider` が解決した `ExternalProvidedFile` のフレームテクスチャを同期的に取得。未ロードのバイナリ画像は非同期ロードを開始して次フレームで描画し、プロバイダー未登録または `null` 解決時は空描画とする
 3. **祖先トランスフォーム合成**: `composeAncestorTransform` が `parentGroupMap` を辿って祖先グループのトランスフォームを合成する
 4. **blit描画**: 算出したワールド空間バウンズとテクスチャを `blitTextureToCanvas` に渡して描画。画像が変形した4隅（`corners`）を持つ場合と、ジオメトリフィルターが四辺形を変形した場合は、`blitQuadToCanvas` で四辺形へ射影 blit する
 

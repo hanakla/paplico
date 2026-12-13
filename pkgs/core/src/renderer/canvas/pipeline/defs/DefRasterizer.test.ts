@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DefRasterizer } from "./DefRasterizer";
+import { createIdentityTransform } from "../../../../document/factory";
+import type { AnyArtObject, DefEntry } from "../../../../schema";
+import { composeDefContentRevision, DefRasterizer } from "./DefRasterizer";
 
 describe("DefRasterizer", () => {
 	describe("textureUidFor", () => {
@@ -13,6 +15,75 @@ describe("DefRasterizer", () => {
 			const a = DefRasterizer.textureUidFor("c1", "d1", 1, 128, 128);
 			const b = DefRasterizer.textureUidFor("c1", "d1", 2, 128, 128);
 			expect(a).not.toBe(b);
+		});
+
+		it("invalidates cached def textures when a pull-only external image's revision advances", () => {
+			const rasterizer = new DefRasterizer({ scope: "c1" });
+			const entry: DefEntry = {
+				id: "d1",
+				kind: "pattern",
+				name: "Video Tile",
+				tile: { width: 32, height: 32 },
+				rootElementIds: ["grp-1"],
+			};
+			const objects: Record<string, AnyArtObject> = {
+				"grp-1": {
+					id: "grp-1",
+					type: "group",
+					childIds: ["img-1"],
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+				},
+				"img-1": {
+					id: "img-1",
+					type: "image",
+					resourceUid: "ext-1",
+					x: 0,
+					y: 0,
+					width: 32,
+					height: 32,
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+				},
+			};
+
+			let externalRevision = 1;
+			const stateOf = () =>
+				`external:polka:video\x00slot\x0032x32\x00${externalRevision}` as const;
+			let renders = 0;
+			const renderFn = () => {
+				renders++;
+				return { destroy: () => {} } as unknown as GPUTexture;
+			};
+
+			const rev1 = composeDefContentRevision(1, entry, objects, stateOf);
+			const first = rasterizer.ensureRasterized("d1", rev1, 64, 64, renderFn);
+			expect(renders).toBe(1);
+
+			// Same pull revision -> cache hit
+			const second = rasterizer.ensureRasterized(
+				"d1",
+				composeDefContentRevision(1, entry, objects, stateOf),
+				64,
+				64,
+				renderFn,
+			);
+			expect(second?.textureUid).toBe(first?.textureUid);
+			expect(renders).toBe(1);
+
+			// Pull-only provider advances revision without DefIndex bump -> cache miss & re-render
+			externalRevision = 2;
+			const third = rasterizer.ensureRasterized(
+				"d1",
+				composeDefContentRevision(1, entry, objects, stateOf),
+				64,
+				64,
+				renderFn,
+			);
+			expect(third?.textureUid).not.toBe(first?.textureUid);
+			expect(renders).toBe(2);
 		});
 	});
 

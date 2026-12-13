@@ -24,7 +24,7 @@ describe("readV1BrushSettings", () => {
 
 			expect(result.type).toBe("pattern");
 			if (result.type !== "pattern") throw new Error("expected pattern");
-			expect(result.source).toEqual({ kind: "file", fileUid: "tex-a" });
+			expect(result.source).toEqual({ kind: "file", resourceUid: "tex-a" });
 			// tileScale = 1 + ribbonStretch
 			expect(result.tileScale).toBe(1.5);
 			expect(result.uvOffset).toBe(0.25);
@@ -38,7 +38,7 @@ describe("readV1BrushSettings", () => {
 
 			expect(result.type).toBe("scatter");
 			if (result.type !== "scatter") throw new Error("expected scatter");
-			expect(result.source).toEqual({ kind: "file", fileUid: "tex-b" });
+			expect(result.source).toEqual({ kind: "file", resourceUid: "tex-b" });
 			expect(result.spacing).toBe(0.3);
 		});
 
@@ -52,14 +52,17 @@ describe("readV1BrushSettings", () => {
 
 			if (result.type !== "scatter") throw new Error("expected scatter");
 			expect(result.scatterSources).toEqual([
-				{ kind: "file", fileUid: "tex-1" },
-				{ kind: "file", fileUid: "tex-2" },
+				{ kind: "file", resourceUid: "tex-1" },
+				{ kind: "file", resourceUid: "tex-2" },
 			]);
 			expect(result.startSource).toEqual({
 				kind: "file",
-				fileUid: "tex-start",
+				resourceUid: "tex-start",
 			});
-			expect(result.endSource).toEqual({ kind: "file", fileUid: "tex-end" });
+			expect(result.endSource).toEqual({
+				kind: "file",
+				resourceUid: "tex-end",
+			});
 		});
 
 		it("should discard the removed vectorBrushSourceId field", () => {
@@ -83,7 +86,7 @@ describe("readV1BrushSettings", () => {
 
 			expect(result.type).toBe("scatter");
 			if (result.type !== "scatter") throw new Error("expected scatter");
-			expect(result.source).toEqual({ kind: "file", fileUid: "tex-d" });
+			expect(result.source).toEqual({ kind: "file", resourceUid: "tex-d" });
 			expect(result.size).toBe(12);
 		});
 
@@ -97,7 +100,7 @@ describe("readV1BrushSettings", () => {
 
 			expect(result.type).toBe("art");
 			if (result.type !== "art") throw new Error("expected art");
-			expect(result.source).toEqual({ kind: "file", fileUid: "tex-art" });
+			expect(result.source).toEqual({ kind: "file", resourceUid: "tex-art" });
 			expect(result.flow).toBe(0.8);
 			expect(result.flip).toBe(true);
 		});
@@ -112,7 +115,10 @@ describe("readV1BrushSettings", () => {
 
 			expect(result.type).toBe("pattern");
 			if (result.type !== "pattern") throw new Error("expected pattern");
-			expect(result.source).toEqual({ kind: "file", fileUid: "tex-pattern" });
+			expect(result.source).toEqual({
+				kind: "file",
+				resourceUid: "tex-pattern",
+			});
 			expect(result.tileScale).toBe(1.5);
 			expect(result.tileSpacing).toBe(0.2);
 		});
@@ -152,7 +158,7 @@ describe("readV1BrushSettings", () => {
 			if (result.type !== "scatter") throw new Error("expected scatter");
 			expect(result.source).toEqual({
 				kind: "file",
-				fileUid: BUILTIN_BRUSH_IDS.softCircle,
+				resourceUid: BUILTIN_BRUSH_IDS.softCircle,
 			});
 		});
 	});

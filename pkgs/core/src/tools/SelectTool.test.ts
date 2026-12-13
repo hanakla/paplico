@@ -2081,7 +2081,7 @@ describe("SelectTool repeat grid gizmo", () => {
 		return {
 			id: "src-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -2175,7 +2175,7 @@ describe("SelectTool repeat grid gizmo", () => {
 		const source: ImageObject = {
 			id: "src-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -2235,7 +2235,7 @@ describe("SelectTool repeat radial gizmo", () => {
 		return {
 			id: "src-1",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -2374,7 +2374,7 @@ describe("SelectTool guides", () => {
 		const image: ImageObject = {
 			id: "guide",
 			type: "image",
-			fileUid: "file-1",
+			resourceUid: "file-1",
 			x: 0,
 			y: 0,
 			width: 100,
@@ -2701,7 +2701,7 @@ function setupGuideScene(
 			...flatLayerList([layer]),
 			objects,
 			viewport: testViewport,
-			files: [],
+			resources: {},
 			artboards: [],
 			brushPresets: [],
 		},

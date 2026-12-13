@@ -8,9 +8,10 @@
  *    BlendObject.objectIds/spineSourceId, CompoundPath.sources[].id,
  *    RepeatObject.sourceIds,
  *    TextElement.axisBinding.pathObjectId/clipPathId/flow.nextTextElementId).
- *  - Orphaned embedded files: `doc.files` entries whose `uid` is not
- *    referenced by any `fileUid` field reachable from the surviving objects,
- *    `doc.brushPresets`, `doc.colorProfile`, or `doc.scenes3d`.
+ *  - Orphaned resources: `doc.resources` entries whose `uid` is not
+ *    referenced by any `resourceUid` field reachable from the surviving
+ *    objects, `doc.brushPresets`, `doc.appearancePresets`, `doc.colorProfile`,
+ *    or `doc.scenes3d`.
  *
  * Never reads or writes `doc.timelapse` — timelapse entries are raw Yjs CRDT
  * updates that don't reference `doc.objects`, so they pass through untouched.
@@ -18,22 +19,23 @@
 import { listLayers } from "../../document/layerTree";
 import {
 	type AnyArtObject,
-	BUILTIN_TEXTURE_FILE_UIDS,
+	BUILTIN_TEXTURE_RESOURCE_UIDS,
 	type Document,
+	type DocumentResource,
 	getContainerChildIds,
 } from "../../schema";
-import { neverReached } from "../../utils/lang";
+import { createNullProtoRecord, neverReached } from "../../utils/lang";
 
 interface GcResult {
 	document: Document;
 	deletedObjectIds: string[];
-	deletedFileUids: string[];
+	deletedResourceUids: string[];
 }
 
 export function gcDocument(doc: Document): GcResult {
 	// 1. Sweep unreachable ArtObjects.
 	const reachableIds = collectReachableObjectIds(doc);
-	const survivingObjects: Record<string, AnyArtObject> = {};
+	const survivingObjects = createNullProtoRecord<AnyArtObject>();
 	const deletedObjectIds: string[] = [];
 
 	for (const [id, obj] of Object.entries(doc.objects)) {
@@ -44,27 +46,36 @@ export function gcDocument(doc: Document): GcResult {
 		}
 	}
 
-	// 2. Sweep unreferenced embedded files.
-	const usedFileUids = collectUsedFileUids(doc, survivingObjects);
-	const survivingFiles = doc.files.filter((f) => usedFileUids.has(f.uid));
-	const deletedFileUids = doc.files
-		.filter((f) => !usedFileUids.has(f.uid))
-		.map((f) => f.uid);
+	// 2. Sweep unreferenced resources.
+	const usedResourceUids = collectUsedResourceUids(doc, survivingObjects);
+	const survivingResources = createNullProtoRecord<DocumentResource>();
+	const deletedResourceUids: string[] = [];
+	for (const [uid, resource] of Object.entries(doc.resources)) {
+		if (usedResourceUids.has(uid)) {
+			survivingResources[uid] = resource;
+		} else {
+			deletedResourceUids.push(uid);
+		}
+	}
 
 	return {
-		document: { ...doc, objects: survivingObjects, files: survivingFiles },
+		document: {
+			...doc,
+			objects: survivingObjects,
+			resources: survivingResources,
+		},
 		deletedObjectIds,
-		deletedFileUids,
+		deletedResourceUids,
 	};
 }
 
 /**
- * Uids of the embedded files a save leaves out, except the built-in textures
+ * Uids of the resources a save leaves out, except the built-in textures
  * every document holds.
  */
-export function findUnusedFileUids(doc: Document): string[] {
-	return gcDocument(doc).deletedFileUids.filter(
-		(uid) => !BUILTIN_TEXTURE_FILE_UIDS.includes(uid),
+export function findUnusedResourceUids(doc: Document): string[] {
+	return gcDocument(doc).deletedResourceUids.filter(
+		(uid) => !BUILTIN_TEXTURE_RESOURCE_UIDS.includes(uid),
 	);
 }
 
@@ -135,11 +146,11 @@ function getObjectEdges(obj: AnyArtObject): string[] {
 }
 
 /**
- * Recursively collects every string value stored under a `fileUid` key,
+ * Recursively collects every string value stored under a `resourceUid` key,
  * scanning the surviving objects plus brushPresets/appearancePresets/colorProfile/scenes3d.
  * Binary payloads (typed arrays / ArrayBuffers) are not descended into.
  */
-function collectUsedFileUids(
+function collectUsedResourceUids(
 	doc: Document,
 	survivingObjects: Record<string, AnyArtObject>,
 ): Set<string> {
@@ -151,27 +162,27 @@ function collectUsedFileUids(
 		doc.colorProfile,
 		doc.scenes3d,
 	]) {
-		collectFileUids(source, used);
+		collectResourceUids(source, used);
 	}
 	return used;
 }
 
-function collectFileUids(value: unknown, used: Set<string>): void {
+function collectResourceUids(value: unknown, used: Set<string>): void {
 	if (value == null) return;
 	if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
 
 	if (Array.isArray(value)) {
-		for (const item of value) collectFileUids(item, used);
+		for (const item of value) collectResourceUids(item, used);
 		return;
 	}
 
 	if (typeof value === "object") {
 		for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-			if (key === "fileUid" && typeof v === "string") {
+			if (key === "resourceUid" && typeof v === "string") {
 				used.add(v);
 				continue;
 			}
-			collectFileUids(v, used);
+			collectResourceUids(v, used);
 		}
 	}
 }

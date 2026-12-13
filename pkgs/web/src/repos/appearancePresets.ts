@@ -1,4 +1,5 @@
 import { collectDocumentLocalRefs } from "@paplico/core/document";
+import { normalizeFiltersResourceUids } from "@paplico/core/io";
 import type { AppearancePreset } from "@paplico/core/schema";
 import { deepClone } from "@paplico/core/utils";
 import { tauriAppearancePresetsRepo } from "@/infra/appearancePresetsDB.tauri";
@@ -28,7 +29,7 @@ export const appearancePresetsRepo: AppearancePresetsRepo = IS_TAURI_ENV
  */
 export function isPortableAppearancePreset(preset: AppearancePreset): boolean {
 	const refs = collectDocumentLocalRefs(preset);
-	return refs.fileUids.length === 0 && refs.defIds.length === 0;
+	return refs.resourceUids.length === 0 && refs.defIds.length === 0;
 }
 
 export function createPersistedAppearancePreset(
@@ -55,12 +56,15 @@ export function toDocumentAppearancePreset(
 	return {
 		uid: preset.uid,
 		name: preset.name,
-		filters: deepClone(preset.filters),
+		filters: normalizeFiltersResourceUids(deepClone(preset.filters)),
 	};
 }
 
 export function clonePersistedAppearancePreset(
 	preset: PersistedAppearancePreset,
 ): PersistedAppearancePreset {
-	return { ...preset, filters: deepClone(preset.filters) };
+	return {
+		...preset,
+		filters: normalizeFiltersResourceUids(deepClone(preset.filters)),
+	};
 }

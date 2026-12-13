@@ -208,7 +208,7 @@ declare type ArtObject {
 	let spacing: BlendSpacing?
 	let spineSourceId: String?
 	let tiltToSpine: Bool?
-	let fileUid: String?
+	let resourceUid: String?
 	let x: Number?
 	let y: Number?
 	let width: Number?
@@ -348,7 +348,7 @@ export interface ScriptArtObject
 	readonly spacing?: BlendObject["spacing"];
 	readonly spineSourceId?: BlendObject["spineSourceId"];
 	readonly tiltToSpine?: BlendObject["tiltToSpine"];
-	readonly fileUid?: ImageObject["fileUid"];
+	readonly resourceUid?: ImageObject["resourceUid"];
 	readonly x?: ImageObject["x"] | TextElement["x"] | Scene3DElement["x"];
 	readonly y?: ImageObject["y"] | TextElement["y"] | Scene3DElement["y"];
 	readonly width?: ImageObject["width"];

@@ -428,6 +428,41 @@ describe("DocumentEvaluatorStack", () => {
 		expect(stack.hasToolPreview("p1")).toBe(false);
 		expect(deletedNotification.evaluatedDoc.objects.p1).toBeUndefined();
 	});
+
+	it("should preserve null prototype on objects across authoring deltas and stage overrides", () => {
+		const initialDoc = createDefaultDocument("doc-null-proto");
+		initialDoc.objects.p1 = makePath("p1", 0, 0);
+		const stack = new DocumentEvaluatorStack(initialDoc);
+
+		stack.addEvaluator({
+			evaluate: () => ({
+				objects: new Map([["p1", makePath("p1", 10, 20)]]),
+			}),
+		});
+		expect(
+			Object.getPrototypeOf(stack.getEvaluatedDocument().objects),
+		).toBeNull();
+
+		stack.setToolPreview("p1", makePath("p1", 30, 40));
+		expect(
+			Object.getPrototypeOf(stack.getEvaluatedDocument().objects),
+		).toBeNull();
+
+		stack.applyAuthoringObjectsDelta({
+			added: new Map([["toString", makePath("toString", 5, 5)]]),
+			updated: new Map(),
+			deleted: new Set(),
+		});
+		expect(
+			Object.getPrototypeOf(stack.getAuthoringDocument().objects),
+		).toBeNull();
+		expect(
+			Object.getPrototypeOf(stack.getEvaluatedDocument().objects),
+		).toBeNull();
+		expect("valueOf" in stack.getEvaluatedDocument().objects).toBe(false);
+		const key: string = "toString";
+		expect(stack.getEvaluatedDocument().objects[key]?.id).toBe("toString");
+	});
 });
 
 function makePath(id: string, x: number, y: number): Path {

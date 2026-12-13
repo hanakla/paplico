@@ -228,7 +228,7 @@ describe("Wash on ribbon strokes", () => {
 			paintMode: "wash",
 			properties: { size: { base: 24 }, flow: { base: 1 } },
 			ribbon: {
-				source: { kind: "file", fileUid: "" },
+				source: { kind: "file", resourceUid: "" },
 				uvMode: "repeat",
 				tileScale: 1,
 				tileSpacing: 0,

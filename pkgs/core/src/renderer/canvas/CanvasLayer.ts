@@ -43,8 +43,8 @@ import {
 	type CubicBezierSegment,
 	type DefEntry,
 	type Document,
+	type DocumentResource,
 	type ElementTransform,
-	type EmbeddedFile,
 	type FillAppearance,
 	type Filter,
 	type Group,
@@ -195,7 +195,11 @@ import {
 	createCompositeSourceSurface,
 } from "./pipeline/CompositeRenderer";
 import { DocumentCache } from "./pipeline/DocumentCache";
-import { DefRasterizer } from "./pipeline/defs/DefRasterizer";
+import {
+	composeDefContentRevision,
+	DefRasterizer,
+	type DefRevision,
+} from "./pipeline/defs/DefRasterizer";
 import { ElementHierarchyCache } from "./pipeline/ElementHierarchyCache";
 import {
 	type BackdropEffectCanvasResources,
@@ -745,9 +749,6 @@ export class CanvasLayer {
 				})),
 		concatResults,
 	);
-	private readonly filesByUidOf = memoizeByIdentity(
-		(files: EmbeddedFile[]) => new Map(files.map((file) => [file.uid, file])),
-	);
 	private mixStrokeRenderer: MixStrokeRenderer | null = null;
 	private blurStrokeRenderer: BlurStrokeRenderer | null = null;
 	/** Object identity -> serial, for backdrop content keys (see
@@ -769,7 +770,7 @@ export class CanvasLayer {
 	};
 	private assetState: AssetState = {
 		textureCache: new Map(),
-		currentFiles: [],
+		currentResources: {},
 		pendingBrushTextureLoads: new Set(),
 	};
 	private compositeState: CompositeState = createEmptyCompositeState();
@@ -1848,10 +1849,13 @@ export class CanvasLayer {
 		this.viewportManager.getComposedTransformCache().get(elementId) ??
 		createIdentityTransform();
 
-	/** How much of the frame's document's image file `fileUid` is loaded. */
-	private imageLoadState = (fileUid: string): ImageLoadState => {
-		const file = this.assetState.currentFiles.find((f) => f.uid === fileUid);
-		return file ? this.imageTextures.stateOf(file) : "none";
+	/** How much of the frame's document's image resource `resourceUid` is loaded. */
+	private imageLoadState = (
+		resourceUid: string,
+		elementId?: string,
+	): ImageLoadState => {
+		const resource = this.assetState.currentResources[resourceUid];
+		return resource ? this.imageTextures.stateOf(resource, elementId) : "none";
 	};
 
 	/** Where an element is drawn this frame: its bounds carried through the
@@ -2302,7 +2306,7 @@ export class CanvasLayer {
 			strategy === RenderStrategy.viewportBlit &&
 			this.captureCompositeFrameThisFrame
 		) {
-			this.requestStoreImages(document.files);
+			this.requestStoreImages(document.resources);
 		}
 
 		// viewportBlit: a viewport-only interaction frame. With a valid cached
@@ -2327,6 +2331,7 @@ export class CanvasLayer {
 					: !this.progressiveBakeDeferred &&
 						!this.storeFillPending &&
 						!this.imageRedrawPending &&
+						!this.hasExternalImageStateDrift(document) &&
 						this.cachedFrameMatchesViewportDensity())
 			) {
 				return this.renderViewportBlit(encoder, canvasTexture, profiler);
@@ -2801,8 +2806,8 @@ export class CanvasLayer {
 			this.viewportState.bounds = null;
 		}
 
-		// Store files reference for image rendering
-		this.assetState.currentFiles = document.files;
+		// Store resources reference for image rendering
+		this.assetState.currentResources = document.resources;
 
 		// Store editing scope ID for isolation mode rendering
 		this.renderState.editingScopeStack = editingScopeStack ?? [];
@@ -4412,7 +4417,7 @@ export class CanvasLayer {
 			storeBox.width * storeBox.height * ARRIVED_IMAGES_STORE_SHARE;
 		let union: BoundingBox | null = null;
 		for (const { image } of this.placedImagesOf(elementsMap)) {
-			const state = this.imageLoadState(image.fileUid);
+			const state = this.imageLoadState(image.resourceUid, image.id);
 			if (this.drawnImageStates.get(image.id) === state) continue;
 			const bounds = this.renderState.boundsCache?.get(image.id);
 			if (!bounds || !boundsIntersect(bounds, storeBox)) continue;
@@ -4445,14 +4450,17 @@ export class CanvasLayer {
 		} else {
 			this.drawnImageStates.clear();
 			for (const { image } of this.placedImagesOf(elementsMap)) {
-				this.drawnImageStates.set(image.id, this.imageLoadState(image.fileUid));
+				this.drawnImageStates.set(
+					image.id,
+					this.imageLoadState(image.resourceUid, image.id),
+				);
 			}
 			return false;
 		}
 		for (const { image } of this.placedImagesOf(elementsMap)) {
 			if (
 				this.drawnImageStates.get(image.id) ===
-				this.imageLoadState(image.fileUid)
+				this.imageLoadState(image.resourceUid, image.id)
 			) {
 				continue;
 			}
@@ -4666,20 +4674,21 @@ export class CanvasLayer {
 	 * view would draw with, so that during a gesture they load before the
 	 * frame that ends it rather than costing a redraw after it.
 	 */
-	private requestStoreImages(files: EmbeddedFile[]): void {
+	private requestStoreImages(
+		resources: Readonly<Record<string, DocumentResource>>,
+	): void {
 		const structure = this.framePlanStructureCache;
 		const viewport = this.viewportState.current;
 		if (!structure || !viewport) return;
 		const reachPx = storeReachPxOf(this.panMarginPx * this.pixelRatio);
 		const width = this.viewportState.width + reachPx * 2;
 		const height = this.viewportState.height + reachPx * 2;
-		const filesByUid = this.filesByUidOf(files);
 		for (const { image, bounds } of this.placedImagesOf(
 			structure.mergedElementsMap,
 		)) {
-			const file = filesByUid.get(image.fileUid);
+			const resource = resources[image.resourceUid];
 			if (
-				file &&
+				resource &&
 				boundsIntersectViewport(
 					bounds.minX,
 					bounds.minY,
@@ -4690,7 +4699,7 @@ export class CanvasLayer {
 					height,
 				)
 			) {
-				this.imageTextures.request(file, bounds);
+				this.imageTextures.request(resource, bounds);
 			}
 		}
 	}
@@ -6876,10 +6885,17 @@ export class CanvasLayer {
 				// A mixing stroke's own key already folds in what it mixed
 				// from, so using it here carries invalidation up the chain.
 				const mixKey = this.mixStrokeRenderer?.resultKeyOf(element.id);
-				parts.push(`${element.id}#${mixKey ?? this.objectSerial(element)}`);
+				const imageSuffix =
+					element.type === "image"
+						? `:${this.imageLoadState(element.resourceUid, element.id)}`
+						: "";
+				parts.push(
+					`${element.id}#${mixKey ?? this.objectSerial(element)}${imageSuffix}`,
+				);
 			}
-			if (isGroup(element)) {
-				for (const childId of element.childIds) {
+			const childIds = getContainerChildIds(element);
+			if (childIds) {
+				for (const childId of childIds) {
 					const child = plan.elementsMap.get(childId);
 					if (child && visit(child)) return true;
 				}
@@ -6906,6 +6922,20 @@ export class CanvasLayer {
 		// Hashed, not joined verbatim: nested mixing keys would otherwise
 		// compound in length down a chain of strokes.
 		return CanvasLayer.hashKeyString(parts.join("|")).toString(36);
+	}
+
+	private hasExternalImageStateDrift(document: Document): boolean {
+		if (this.drawnImageStates.size === 0) return false;
+		for (const [imageId, drawnState] of this.drawnImageStates) {
+			const el = document.objects[imageId];
+			if (!el || el.type !== "image") continue;
+			const resource = document.resources[el.resourceUid];
+			if (!resource || resource.type !== "external") continue;
+			if (this.imageTextures.stateOf(resource, imageId) !== drawnState) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** FNV-1a over a key string; unsigned so the base-36 form stays short. */
@@ -8372,7 +8402,7 @@ export class CanvasLayer {
 								textureUid &&
 								!this.elements.ensureBrushTexture(
 									textureUid,
-									this.assetState.currentFiles,
+									this.assetState.currentResources,
 								)
 							) {
 								continue;
@@ -8384,21 +8414,21 @@ export class CanvasLayer {
 							// copy-compatible with the rgba8unorm scatter texture
 							// array, so def sources in these slots fall back to
 							// the built-in texture.
-							const files = this.assetState.currentFiles;
+							const resources = this.assetState.currentResources;
 							if (tip) {
 								// The first source is the tip; the rest are variants.
 								for (const uid of resolveScatterSourceUids(
 									tip.sources.slice(1),
 								)) {
-									this.elements.ensureBrushTexture(uid, files);
+									this.elements.ensureBrushTexture(uid, resources);
 								}
 								const startUid = resolveOptionalSourceUid(tip.startSource);
 								if (startUid) {
-									this.elements.ensureBrushTexture(startUid, files);
+									this.elements.ensureBrushTexture(startUid, resources);
 								}
 								const endUid = resolveOptionalSourceUid(tip.endSource);
 								if (endUid) {
-									this.elements.ensureBrushTexture(endUid, files);
+									this.elements.ensureBrushTexture(endUid, resources);
 								}
 							}
 
@@ -9552,7 +9582,12 @@ export class CanvasLayer {
 			});
 			defs.rasterizer.ensureRasterized(
 				defId,
-				defs.getRevision(defId),
+				composeDefContentRevision(
+					defs.getRevision(defId),
+					entry,
+					doc.objects,
+					this.imageLoadState,
+				),
 				size.width,
 				size.height,
 				(id, w, h) => this.renderDefToTexture(encoder, id, w, h),
@@ -9596,7 +9631,12 @@ export class CanvasLayer {
 			});
 			const cached = defs.rasterizer.ensureRasterized(
 				defId,
-				defs.getRevision(defId),
+				composeDefContentRevision(
+					defs.getRevision(defId),
+					entry,
+					doc.objects,
+					this.imageLoadState,
+				),
 				size.width,
 				size.height,
 				(id, w, h) => this.renderDefToTexture(encoder, id, w, h),
@@ -9639,14 +9679,19 @@ export class CanvasLayer {
 	public resolvePatternTexture(defId: string): {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: DefRevision;
 	} | null {
 		const doc = this.activeDocument;
 		const defs = this.activeDefs;
 		if (!doc || !defs) return null;
 		const entry = doc.defs?.[defId];
 		if (!entry || entry.kind !== "pattern" || !entry.tile) return null;
-		const revision = defs.getRevision(defId);
+		const revision = composeDefContentRevision(
+			defs.getRevision(defId),
+			entry,
+			doc.objects,
+			this.imageLoadState,
+		);
 		const zoom = this.viewportState.current?.zoom ?? 1;
 		const size = DefRasterizer.resolveTargetSize({
 			kind: "pattern",

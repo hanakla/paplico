@@ -1,7 +1,8 @@
 import { nanoid } from "nanoid";
 import { proxy, ref } from "valtio";
 import { createDefaultLayer } from "../document/factory";
-import type { Document } from "../schema";
+import type { AnyArtObject } from "../schema";
+import { createNullProtoRecord } from "../utils/lang";
 import type { RendererState } from "./types";
 
 /**
@@ -13,11 +14,11 @@ export function createRendererState(): RendererState {
 	const store = proxy<RendererState>({
 		document: {
 			id: nanoid(),
-			objects: ref({} as Document["objects"]),
-			layerNodes: { [initialLayer.id]: initialLayer },
+			objects: ref(createNullProtoRecord<AnyArtObject>()),
+			layerNodes: createNullProtoRecord({ [initialLayer.id]: initialLayer }),
 			layerTree: [{ id: initialLayer.id }],
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-			files: [],
+			resources: createNullProtoRecord(),
 			artboards: [],
 			brushPresets: [],
 			appearancePresets: [],

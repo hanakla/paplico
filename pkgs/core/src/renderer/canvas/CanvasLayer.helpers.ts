@@ -3,6 +3,7 @@ import {
 	type AnyArtObject,
 	type BoundingBox,
 	type CompositionMode,
+	type Document,
 	type Filter,
 	type Group,
 	getContainerChildIds,
@@ -468,6 +469,61 @@ export function expandRenderFilterWithAncestors(
 		}
 	}
 	return { filter, skipIds };
+}
+
+/**
+ * Extends `baseIds` with every element inside `defs` referenced (transitively)
+ * by `defId` fields inside the elements' resolved `filters`.
+ */
+export function expandFilterWithReferencedDefs(
+	baseIds: Set<string>,
+	objectsMap: ReadonlyMap<string, AnyArtObject>,
+	defs: Document["defs"],
+): Set<string> {
+	if (!defs) return baseIds;
+	const visitedDefs = new Set<string>();
+	const defStack: string[] = [];
+
+	const collectDefIdsFromValue = (value: unknown): void => {
+		if (value == null || typeof value !== "object") return;
+		if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+		if (Array.isArray(value)) {
+			for (const item of value) collectDefIdsFromValue(item);
+			return;
+		}
+		const rec = value as Record<string, unknown>;
+		if (typeof rec.defId === "string" && !visitedDefs.has(rec.defId)) {
+			visitedDefs.add(rec.defId);
+			defStack.push(rec.defId);
+		}
+		for (const child of Object.values(rec)) {
+			collectDefIdsFromValue(child);
+		}
+	};
+
+	for (const id of baseIds) {
+		collectDefIdsFromValue(objectsMap.get(id)?.filters);
+	}
+
+	for (
+		let defId = defStack.pop();
+		defId !== undefined;
+		defId = defStack.pop()
+	) {
+		const def = defs[defId];
+		if (!def) continue;
+		const expanded = expandRenderFilter(
+			new Set(def.rootElementIds),
+			objectsMap,
+		);
+		for (const id of expanded) {
+			if (!baseIds.has(id)) {
+				baseIds.add(id);
+				collectDefIdsFromValue(objectsMap.get(id)?.filters);
+			}
+		}
+	}
+	return baseIds;
 }
 
 /**

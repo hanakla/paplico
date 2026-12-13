@@ -1,4 +1,14 @@
-import type { BoundingBox, EmbeddedFile } from "../../../schema";
+import {
+	type BinaryDocumentResource,
+	type BoundingBox,
+	type DocumentResource,
+	type ExternalProvidedFile,
+	isBinaryResource,
+} from "../../../schema";
+import type {
+	ExternalPixelSource,
+	ExternalSourceProvider,
+} from "../../ExternalSourceProvider";
 import { IdleClock, type UseStamp } from "./IdleClock";
 
 /** Images decoded and uploaded at once. Uploads run through the GPU process,
@@ -31,30 +41,39 @@ const MIN_IDLE_MS = 2_000;
  *  for that canvas until the store releases the canvas. */
 export interface ImageTextures {
 	/**
-	 * The texture to draw `file` with over the world `bounds`: the preview
+	 * The texture to draw `resource` with over the world `bounds`: the preview
 	 * when that is sharp enough at the canvas's density, the whole image
-	 * otherwise or without `bounds`. While the whole image loads, its preview
-	 * stands in. Null until either has loaded; the load starts here.
+	 * otherwise or without `bounds`. External resources pull synchronously from
+	 * their registered `ExternalSourceProvider`. Null until loaded or when the
+	 * external provider is absent/empty.
 	 */
-	get(file: EmbeddedFile, bounds?: BoundingBox): GPUTexture | null;
-	/** Start the load `get` would start for the same arguments, for an image
-	 *  the canvas is about to draw. Its arrival asks for no redraw. */
-	request(file: EmbeddedFile, bounds: BoundingBox): void;
-	/** How much of `file` is loaded. A frame that asks keeps what it found
-	 *  in use, like one that draws it: a picture cached from that state stays
-	 *  valid only while the state holds. */
-	stateOf(file: EmbeddedFile): ImageLoadState;
+	get(
+		resource: DocumentResource,
+		bounds?: BoundingBox,
+		elementId?: string,
+	): GPUTexture | null;
+	/** Start the load `get` would start for the same arguments, for a binary
+	 *  image the canvas is about to draw. Its arrival asks for no redraw. */
+	request(resource: DocumentResource, bounds: BoundingBox): void;
+	/** How much of `resource` is loaded (or the external slot/revision token). */
+	stateOf(resource: DocumentResource, elementId?: string): ImageLoadState;
 	/** Count the frame in progress with the one before it: it draws only part
 	 *  of the view, so what the earlier frame drew is still on screen. */
 	continueLastFrame(): void;
-	/** Decode and upload the whole of `file` unless it is already loaded or
-	 *  loading. */
-	ensure(file: EmbeddedFile): Promise<GPUTexture | null>;
+	/** Decode/prepare and upload `resource` for export unless already resident. */
+	ensure(
+		resource: DocumentResource,
+		elementId?: string,
+	): Promise<GPUTexture | null>;
 }
 
-/** How much of an image the store holds: nothing, its preview, or the image
- *  at its own size. Each step changes what a draw of the image shows. */
-export type ImageLoadState = "none" | "preview" | "whole";
+/** How much of an image the store holds: nothing, its preview, the whole
+ *  binary image, or a specific revision of an external provider slot. */
+export type ImageLoadState =
+	| "none"
+	| "preview"
+	| "whole"
+	| `external:${string}`;
 
 interface TextureEntry {
 	texture: GPUTexture;
@@ -63,8 +82,25 @@ interface TextureEntry {
 	lastUse: UseStamp;
 }
 
+interface ExternalTextureEntry extends TextureEntry {
+	providerId: string;
+	width: number;
+	height: number;
+	revision: string | number;
+	boundFrameSerial: number;
+}
+
+interface ValidatedExternalSource {
+	slotKey: string;
+	state: ImageLoadState;
+	width: number;
+	height: number;
+	revision: string | number;
+	source: ExternalPixelSource;
+}
+
 interface QueuedLoad {
-	file: EmbeddedFile;
+	file: BinaryDocumentResource;
 	pendingKey: string;
 	maxSide: number;
 	resolve: (loaded: LoadedImage | null) => void;
@@ -96,6 +132,13 @@ interface LoadedImage {
 export class ImageTextureStore {
 	private readonly entries = new Map<string, TextureEntry>();
 	private readonly previews = new Map<string, TextureEntry>();
+	private readonly externalEntries = new Map<string, ExternalTextureEntry>();
+	private readonly frameResolvedExternal = new Map<
+		string,
+		ValidatedExternalSource | null
+	>();
+	private readonly retiredTextures: GPUTexture[] = [];
+	private frameSerial = 0;
 	private readonly pendingLoads = new Map<
 		string,
 		{
@@ -121,6 +164,8 @@ export class ImageTextureStore {
 	private holdTimer: ReturnType<typeof setTimeout> | null = null;
 	private notifyTimer: ReturnType<typeof setTimeout> | null = null;
 	private isNotifyQueued = false;
+	private isRetireFlushQueued = false;
+	private isFrameResolveFlushQueued = false;
 
 	/**
 	 * @param onLoaded Called when a texture finishes loading, so canvases that
@@ -131,6 +176,9 @@ export class ImageTextureStore {
 		private readonly device: GPUDevice,
 		private readonly onLoaded: () => void,
 		private readonly maxBytes = Number.POSITIVE_INFINITY,
+		private readonly lookupExternalProvider?: (
+			providerId: string,
+		) => ExternalSourceProvider | undefined,
 	) {}
 
 	/**
@@ -142,22 +190,33 @@ export class ImageTextureStore {
 		texelsPerWorldUnit: () => number = () => Number.POSITIVE_INFINITY,
 	): ImageTextures {
 		return {
-			get: (file, bounds) => {
+			get: (resource, bounds, elementId = "") => {
+				if (!isBinaryResource(resource)) {
+					return this.resolveExternalTexture(resource, elementId, canvasId);
+				}
 				const { texture, isSharp } = this.lookup(
-					file,
+					resource,
 					canvasId,
 					bounds
 						? longerSide(bounds) * texelsPerWorldUnit()
 						: Number.POSITIVE_INFINITY,
 				);
-				if (!isSharp) this.wantedKeys.add(keyOf(file));
+				if (!isSharp) this.wantedKeys.add(keyOf(resource));
 				return texture;
 			},
-			request: (file, bounds) => {
-				this.lookup(file, canvasId, longerSide(bounds) * texelsPerWorldUnit());
+			request: (resource, bounds) => {
+				if (!isBinaryResource(resource)) return;
+				this.lookup(
+					resource,
+					canvasId,
+					longerSide(bounds) * texelsPerWorldUnit(),
+				);
 			},
-			stateOf: (file) => {
-				const key = keyOf(file);
+			stateOf: (resource, elementId = "") => {
+				if (!isBinaryResource(resource)) {
+					return this.externalStateOf(resource, elementId);
+				}
+				const key = keyOf(resource);
 				const whole = this.entries.get(key);
 				const found = whole ?? this.previews.get(key);
 				if (!found) return "none";
@@ -167,7 +226,13 @@ export class ImageTextureStore {
 			continueLastFrame: () => {
 				this.isFrameUnused = false;
 			},
-			ensure: (file) => this.ensure(file, canvasId),
+			ensure: async (resource, elementId = "") => {
+				if (!isBinaryResource(resource)) {
+					await this.prepareExternal(resource, elementId);
+					return this.resolveExternalTexture(resource, elementId, canvasId);
+				}
+				return this.ensure(resource, canvasId);
+			},
 		};
 	}
 
@@ -197,6 +262,9 @@ export class ImageTextureStore {
 	 * taken for unused.
 	 */
 	public beginExport(): void {
+		this.frameResolvedExternal.clear();
+		this.flushRetiredTextures();
+		this.frameSerial++;
 		this.exportsInProgress++;
 	}
 
@@ -211,11 +279,18 @@ export class ImageTextureStore {
 	 * export.
 	 */
 	public beginFrame(): void {
+		this.frameResolvedExternal.clear();
+		this.flushRetiredTextures();
+		this.frameSerial++;
 		if (this.exportsInProgress > 0) return;
 		this.isFrameUnused = true;
 		if (this.residentBytes <= this.maxBytes) return;
 		const now = performance.now();
-		const idle = [this.entries, this.previews]
+		const idle = [
+			this.entries,
+			this.previews,
+			this.externalEntries as Map<string, TextureEntry>,
+		]
 			.flatMap((textures) =>
 				[...textures].map(([key, entry]) => ({ textures, key, entry })),
 			)
@@ -231,17 +306,31 @@ export class ImageTextureStore {
 		}
 	}
 
-	/** Load the preview of every image in `files` in the background, so a
-	 *  canvas that later shows one has it at hand. The previews the budget
+	/** Load the preview of every binary image in `resources` in the background,
+	 *  so a canvas that later shows one has it at hand. The previews the budget
 	 *  leaves no room for load when a canvas draws them. */
 	public prefetchPreviews(
-		files: readonly EmbeddedFile[],
+		resources: readonly DocumentResource[],
 		canvasId: string,
 	): void {
-		for (const file of files) {
-			if (file.type.startsWith("image/")) {
-				this.ensurePreview(file, canvasId, false);
+		for (const resource of resources) {
+			if (
+				isBinaryResource(resource) &&
+				resource.mimeType.startsWith("image/")
+			) {
+				this.ensurePreview(resource, canvasId, false);
 			}
+		}
+	}
+
+	/** Retire every cached GPU texture belonging to `providerId`. */
+	public evictExternalProvider(providerId: string): void {
+		this.frameResolvedExternal.clear();
+		for (const [slotKey, entry] of [...this.externalEntries.entries()]) {
+			if (entry.providerId !== providerId) continue;
+			this.retireTexture(entry.texture);
+			this.residentBytes -= entry.bytes;
+			this.externalEntries.delete(slotKey);
 		}
 	}
 
@@ -253,7 +342,11 @@ export class ImageTextureStore {
 
 	/** Drop `canvasId`'s holds, destroying the textures no canvas holds. */
 	public release(canvasId: string): void {
-		for (const textures of [this.entries, this.previews]) {
+		for (const textures of [
+			this.entries,
+			this.previews,
+			this.externalEntries as Map<string, TextureEntry>,
+		]) {
 			for (const [key, entry] of textures) {
 				entry.holders.delete(canvasId);
 				if (entry.holders.size === 0) this.free(textures, key);
@@ -265,7 +358,13 @@ export class ImageTextureStore {
 	}
 
 	public destroy(): void {
-		for (const textures of [this.entries, this.previews]) {
+		this.frameResolvedExternal.clear();
+		this.flushRetiredTextures();
+		for (const textures of [
+			this.entries,
+			this.previews,
+			this.externalEntries as Map<string, TextureEntry>,
+		]) {
 			for (const key of [...textures.keys()]) this.free(textures, key);
 		}
 		// A load still in flight finds no holders and destroys its texture.
@@ -287,7 +386,7 @@ export class ImageTextureStore {
 	 * that is starts here.
 	 */
 	private lookup(
-		file: EmbeddedFile,
+		file: BinaryDocumentResource,
 		canvasId: string,
 		texels: number,
 	): { texture: GPUTexture | null; isSharp: boolean } {
@@ -309,7 +408,7 @@ export class ImageTextureStore {
 	}
 
 	private ensure(
-		file: EmbeddedFile,
+		file: BinaryDocumentResource,
 		canvasId: string,
 	): Promise<GPUTexture | null> {
 		const key = keyOf(file);
@@ -326,7 +425,7 @@ export class ImageTextureStore {
 	}
 
 	private ensurePreview(
-		file: EmbeddedFile,
+		file: BinaryDocumentResource,
 		canvasId: string,
 		isUrgent: boolean,
 	): void {
@@ -342,7 +441,7 @@ export class ImageTextureStore {
 	}
 
 	private startLoad(
-		file: EmbeddedFile,
+		file: BinaryDocumentResource,
 		canvasId: string,
 		{
 			pendingKey,
@@ -497,12 +596,12 @@ export class ImageTextureStore {
 	}
 
 	private async load(
-		file: EmbeddedFile,
+		file: BinaryDocumentResource,
 		maxSide: number,
 	): Promise<LoadedImage | null> {
 		try {
 			// Create Blob from Uint8Array (cast to ensure ArrayBuffer compatibility)
-			const blob = new Blob([file.bin as BlobPart], { type: file.type });
+			const blob = new Blob([file.bin as BlobPart], { type: file.mimeType });
 			const { imageBitmap, isScaled } = await decodeWithinSide(
 				blob,
 				Math.min(maxSide, this.device.limits.maxTextureDimension2D),
@@ -562,11 +661,198 @@ export class ImageTextureStore {
 			return null;
 		}
 	}
+
+	private externalStateOf(
+		resource: ExternalProvidedFile,
+		elementId: string,
+	): ImageLoadState {
+		return (
+			this.resolveValidExternalSource(resource, elementId)?.state ?? "none"
+		);
+	}
+
+	private async prepareExternal(
+		resource: ExternalProvidedFile,
+		elementId: string,
+	): Promise<void> {
+		const provider = this.lookupExternalProvider?.(resource.providerId);
+		if (!provider?.prepareForExport) return;
+		try {
+			await provider.prepareForExport({
+				elementId,
+				resourceUid: resource.uid,
+				data: resource.data,
+			});
+		} catch {
+			// A failing host export hook renders the element empty instead of
+			// aborting the export pipeline or wedging beginExport/endExport.
+		} finally {
+			this.frameResolvedExternal.delete(`${resource.uid}\0${elementId}`);
+		}
+	}
+
+	private resolveValidExternalSource(
+		resource: ExternalProvidedFile,
+		elementId: string,
+	): ValidatedExternalSource | null {
+		const memoKey = `${resource.uid}\0${elementId}`;
+		if (this.frameResolvedExternal.has(memoKey)) {
+			return this.frameResolvedExternal.get(memoKey) ?? null;
+		}
+		this.scheduleFrameResolveFlush();
+
+		const provider = this.lookupExternalProvider?.(resource.providerId);
+		if (!provider) {
+			this.frameResolvedExternal.set(memoKey, null);
+			return null;
+		}
+		let resolved: ReturnType<ExternalSourceProvider["resolve"]>;
+		try {
+			resolved = provider.resolve({
+				elementId,
+				resourceUid: resource.uid,
+				data: resource.data,
+			});
+		} catch {
+			this.frameResolvedExternal.set(memoKey, null);
+			return null;
+		}
+		if (
+			!resolved ||
+			!Number.isFinite(resolved.width) ||
+			!Number.isFinite(resolved.height)
+		) {
+			this.frameResolvedExternal.set(memoKey, null);
+			return null;
+		}
+		const width = Math.floor(resolved.width);
+		const height = Math.floor(resolved.height);
+		const maxDim = this.device.limits.maxTextureDimension2D;
+		if (width <= 0 || height <= 0 || width > maxDim || height > maxDim) {
+			this.frameResolvedExternal.set(memoKey, null);
+			return null;
+		}
+		const valid: ValidatedExternalSource = {
+			slotKey: `${resource.providerId}\0${resolved.key}`,
+			state: `external:${resource.providerId}\0${resolved.key}\0${width}x${height}\0${String(resolved.revision)}`,
+			width,
+			height,
+			revision: resolved.revision,
+			source: resolved.source,
+		};
+		this.frameResolvedExternal.set(memoKey, valid);
+		return valid;
+	}
+
+	private scheduleFrameResolveFlush(): void {
+		if (this.isFrameResolveFlushQueued) return;
+		this.isFrameResolveFlushQueued = true;
+		queueMicrotask(() => {
+			this.isFrameResolveFlushQueued = false;
+			this.frameResolvedExternal.clear();
+		});
+	}
+
+	private resolveExternalTexture(
+		resource: ExternalProvidedFile,
+		elementId: string,
+		canvasId: string,
+	): GPUTexture | null {
+		const valid = this.resolveValidExternalSource(resource, elementId);
+		if (!valid) return null;
+		const { slotKey, width, height, revision, source } = valid;
+		const existing = this.externalEntries.get(slotKey);
+		if (
+			existing &&
+			existing.width === width &&
+			existing.height === height &&
+			existing.revision === revision
+		) {
+			existing.boundFrameSerial = this.frameSerial;
+			this.use(existing, canvasId);
+			return existing.texture;
+		}
+
+		const canReuseInPlace =
+			existing !== undefined &&
+			existing.width === width &&
+			existing.height === height &&
+			existing.boundFrameSerial !== this.frameSerial;
+		const targetTexture = canReuseInPlace
+			? existing.texture
+			: this.device.createTexture({
+					label: `External Texture: ${slotKey}`,
+					size: { width, height },
+					format: "rgba8unorm",
+					usage:
+						GPUTextureUsage.TEXTURE_BINDING |
+						GPUTextureUsage.COPY_DST |
+						GPUTextureUsage.RENDER_ATTACHMENT,
+				});
+
+		try {
+			this.device.queue.copyExternalImageToTexture(
+				{ source },
+				{ texture: targetTexture, premultipliedAlpha: true },
+				{ width, height },
+			);
+		} catch {
+			if (!canReuseInPlace) {
+				targetTexture.destroy();
+			}
+			return null;
+		}
+
+		if (canReuseInPlace) {
+			existing.revision = revision;
+			existing.boundFrameSerial = this.frameSerial;
+			this.use(existing, canvasId);
+			return existing.texture;
+		}
+
+		if (existing) {
+			this.retireTexture(existing.texture);
+			this.residentBytes -= existing.bytes;
+		}
+		const bytes = width * height * 4;
+		const entry: ExternalTextureEntry = {
+			texture: targetTexture,
+			bytes,
+			holders: existing ? new Set(existing.holders) : new Set(),
+			lastUse: this.clock.stamp(),
+			providerId: resource.providerId,
+			width,
+			height,
+			revision,
+			boundFrameSerial: this.frameSerial,
+		};
+		this.residentBytes += bytes;
+		this.externalEntries.set(slotKey, entry);
+		this.use(entry, canvasId);
+		return targetTexture;
+	}
+
+	private retireTexture(texture: GPUTexture): void {
+		this.retiredTextures.push(texture);
+		if (this.isRetireFlushQueued) return;
+		this.isRetireFlushQueued = true;
+		queueMicrotask(() => {
+			this.isRetireFlushQueued = false;
+			this.flushRetiredTextures();
+		});
+	}
+
+	private flushRetiredTextures(): void {
+		if (this.retiredTextures.length === 0) return;
+		for (const texture of this.retiredTextures.splice(0)) {
+			texture.destroy();
+		}
+	}
 }
 
 // Helpers
 
-function keyOf(file: EmbeddedFile): string {
+function keyOf(file: BinaryDocumentResource): string {
 	return `${file.uid}:${file.hash}`;
 }
 

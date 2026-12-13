@@ -65,16 +65,20 @@ describe("countImagesOverSide", () => {
 
 function makeDocument(
 	files: { uid: string; isDrawn: boolean }[],
-): Pick<Document, "objects" | "files"> {
+): Pick<Document, "objects" | "resources"> {
 	return {
-		files: files.map(
-			({ uid }): EmbeddedFile => ({
+		resources: Object.fromEntries(
+			files.map(({ uid }): [string, EmbeddedFile] => [
 				uid,
-				name: `${uid}.png`,
-				type: "image/png",
-				hash: uid,
-				bin: new Uint8Array(),
-			}),
+				{
+					uid,
+					type: "file",
+					name: `${uid}.png`,
+					mimeType: "image/png",
+					hash: uid,
+					bin: new Uint8Array(),
+				},
+			]),
 		),
 		objects: Object.fromEntries(
 			files
@@ -84,11 +88,14 @@ function makeDocument(
 					{
 						id: `element-${uid}`,
 						type: "image",
-						fileUid: uid,
+						resourceUid: uid,
 						x: 0,
 						y: 0,
 						width: 100,
 						height: 100,
+						opacity: 1,
+						blendMode: "normal",
+						transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
 					},
 				]),
 		) as Document["objects"],

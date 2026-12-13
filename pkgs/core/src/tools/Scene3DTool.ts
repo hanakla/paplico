@@ -1744,7 +1744,7 @@ export class Scene3DTool implements Tool {
 		const nodeId = this.context.scene3dController?.getPoseNodeId();
 		const node = state.def.nodes.find((n) => n.id === nodeId);
 		if (!node || node.kind !== "figure") return null;
-		const rig = this.context.scene3dGetFigureRig(node.fileUid);
+		const rig = this.context.scene3dGetFigureRig(node.resourceUid);
 		if (!rig) return null;
 		return {
 			node,

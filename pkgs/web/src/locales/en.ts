@@ -1148,6 +1148,7 @@ export const en = {
 		noAssets: "No files in this document",
 		embedded: "Embedded",
 		linked: "Linked",
+		external: "External",
 		replace: "Replace…",
 		selectElements: "Select Objects",
 		artboards: "Artboards",

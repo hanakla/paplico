@@ -1,11 +1,12 @@
 import { localAppearances } from "../../document/appearancePresets";
 import type { Document } from "../../schema";
+import { createNullProtoRecord } from "../../utils/lang";
 import type { Migration } from "./index";
 
-const UID_MAP: Record<string, string> = {
+const UID_MAP = createNullProtoRecord<string>({
 	"builtin-brush-line": "builtin-brush-hard-circle",
 	"builtin-brush-solid": "builtin-brush-soft-circle",
-};
+});
 
 /**
  * Rename legacy brush UIDs:
@@ -17,10 +18,31 @@ const UID_MAP: Record<string, string> = {
 export const migBrushUidRename: Migration = {
 	version: 20260304,
 	migrate(doc: Document): void {
+		const legacyDoc = doc as Document & {
+			files?: Array<{ uid: string }>;
+		};
 		// Rename embedded file UIDs
-		for (const file of doc.files ?? []) {
-			if (file.uid in UID_MAP) {
-				file.uid = UID_MAP[file.uid];
+		const rawResources = legacyDoc.files ?? doc.resources;
+		if (Array.isArray(rawResources)) {
+			for (const file of rawResources) {
+				if (Object.hasOwn(UID_MAP, file.uid)) {
+					file.uid = UID_MAP[file.uid]!;
+				}
+			}
+		} else if (rawResources && typeof rawResources === "object") {
+			for (const oldUid of Object.keys(rawResources)) {
+				const file = rawResources[oldUid];
+				if (!file) continue;
+				const mapped =
+					(Object.hasOwn(UID_MAP, file.uid) ? UID_MAP[file.uid] : undefined) ??
+					(Object.hasOwn(UID_MAP, oldUid) ? UID_MAP[oldUid] : undefined);
+				if (mapped) {
+					file.uid = mapped;
+					if (oldUid !== mapped) {
+						delete rawResources[oldUid];
+						rawResources[mapped] = file;
+					}
+				}
 			}
 		}
 
@@ -41,11 +63,14 @@ export const migBrushUidRename: Migration = {
 		// (legacy presets stored a flat `textureFileUid`).
 		for (const preset of doc.brushPresets ?? []) {
 			const legacy = preset as unknown as { textureFileUid?: string };
-			if (legacy.textureFileUid != null && legacy.textureFileUid in UID_MAP) {
+			if (
+				legacy.textureFileUid != null &&
+				Object.hasOwn(UID_MAP, legacy.textureFileUid)
+			) {
 				legacy.textureFileUid = UID_MAP[legacy.textureFileUid];
 			}
-			if (preset.uid in UID_MAP) {
-				preset.uid = UID_MAP[preset.uid];
+			if (Object.hasOwn(UID_MAP, preset.uid)) {
+				preset.uid = UID_MAP[preset.uid]!;
 			}
 		}
 	},

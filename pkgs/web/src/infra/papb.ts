@@ -1,16 +1,20 @@
 import { withoutStoredBrushSize } from "@paplico/core/brush";
-import { migrateBrushSettingsToV2 } from "@paplico/core/io";
+import {
+	migrateBrushSettingsToV2,
+	normalizeBrushSettingsResourceUids,
+} from "@paplico/core/io";
 import type { BrushSettings } from "@paplico/core/schema";
 import { decode, encode } from "cbor-x";
 import {
 	type PersistedBrushPreset,
 	snapshotPersistedBrushPreset,
 } from "@/repos/brushPresets";
-export const PAPB_SCHEMA_VERSION = 2;
+export const PAPB_SCHEMA_VERSION = 3;
 
 /** Versions parsePapb accepts. Version 1 payloads carry pre-v2 brush settings
- * and are migrated on read; new files are written as v2. */
-const READABLE_PAPB_SCHEMA_VERSIONS = new Set([1, PAPB_SCHEMA_VERSION]);
+ * and version 2 payloads carry pre-resourceUid v2 settings; both are migrated
+ * on read, and new files are written as v3. */
+const READABLE_PAPB_SCHEMA_VERSIONS = new Set([1, 2, PAPB_SCHEMA_VERSION]);
 
 interface PapbPayload {
 	schemaVersion: number;
@@ -72,7 +76,9 @@ function readPersistedBrushPreset(
 		defaultSettings: withoutStoredBrushSize(
 			migrateBrushSettings
 				? migrateBrushSettingsToV2(record.defaultSettings)
-				: (record.defaultSettings as BrushSettings),
+				: normalizeBrushSettingsResourceUids(
+						record.defaultSettings as BrushSettings,
+					),
 		),
 		textureName: expectString(record.textureName, "textureName"),
 		textureMime: expectString(record.textureMime, "textureMime"),

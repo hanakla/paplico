@@ -23,10 +23,11 @@ describe("appearancePresetJson", () => {
 		const text = serializeAppearancePresetJson(preset);
 
 		expect(JSON.parse(text).format).toBe("paplico-appearance-preset");
+		expect(JSON.parse(text).version).toBe(2);
 		expect(parseAppearancePresetJson(text)).toEqual(preset);
 	});
 
-	it("should backfill opacity and blendMode on filters that lack them", () => {
+	it("should backfill opacity and blendMode and migrate legacy fileUid on version 1 files", () => {
 		const text = JSON.stringify({
 			format: "paplico-appearance-preset",
 			version: 1,
@@ -36,16 +37,38 @@ describe("appearancePresetJson", () => {
 				filters: [
 					{
 						uid: "f-1",
-						processor: "blur",
-						paramData: { version: "1", params: {} },
+						processor: "stroke",
+						paramData: {
+							version: "1",
+							params: {
+								brushSettings: {
+									tip: {
+										kind: "image",
+										sources: [
+											{ kind: "file", fileUid: "builtin-brush-pencil" },
+										],
+									},
+								},
+							},
+						},
 					},
 				],
 			},
 		});
 
-		expect(parseAppearancePresetJson(text).filters[0]).toMatchObject({
+		const parsed = parseAppearancePresetJson(text);
+		expect(parsed.filters[0]).toMatchObject({
 			opacity: 1,
 			blendMode: "normal",
+			paramData: {
+				params: {
+					brushSettings: {
+						tip: {
+							sources: [{ kind: "file", resourceUid: "builtin-brush-pencil" }],
+						},
+					},
+				},
+			},
 		});
 	});
 
@@ -56,7 +79,7 @@ describe("appearancePresetJson", () => {
 		).toThrow(/unknown format/);
 		expect(() =>
 			parseAppearancePresetJson(
-				JSON.stringify({ format: "paplico-appearance-preset", version: 2 }),
+				JSON.stringify({ format: "paplico-appearance-preset", version: 3 }),
 			),
 		).toThrow(/Unsupported/);
 		expect(() =>

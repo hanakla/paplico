@@ -1149,6 +1149,7 @@ export const ja = {
 		noAssets: "このドキュメントにファイルはありません",
 		embedded: "埋め込み",
 		linked: "リンク",
+		external: "外部参照",
 		replace: "差し替え…",
 		selectElements: "オブジェクトを選択",
 		artboards: "アートボード",

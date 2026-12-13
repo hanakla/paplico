@@ -2,14 +2,17 @@ import {
 	readStoredBrushSize,
 	resolveBrushTextureUid,
 	withStoredBrushSize,
-	withTextureFileUid,
+	withTextureResourceUid,
 } from "@paplico/core/brush";
 import {
+	type BinaryDocumentResource,
 	type BrushSettings,
 	BUILTIN_BRUSH_IDS,
 	type BuiltinBrushId,
+	type DocumentResource,
 	type EmbeddedFile,
 	generateUid,
+	isBinaryResource,
 } from "@paplico/core/schema";
 import { createBrushTextureFile } from "@paplico/core/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -113,11 +116,14 @@ export function useBrushPresets() {
 
 				const presetSettings = docPreset.settings;
 				const presetTextureUid = resolveBrushTextureUid(presetSettings);
+				const docResource = presetTextureUid
+					? docSnap.document.resources[presetTextureUid]
+					: undefined;
 				const sourceFile = presetTextureUid
 					? (builtinFileMap.get(presetTextureUid) ??
-						docSnap.document.files.find(
-							(file) => file.uid === presetTextureUid,
-						))
+						(docResource && isBinaryResource(docResource)
+							? (docResource as BinaryDocumentResource)
+							: undefined))
 					: undefined;
 				migratedPresetIdsRef.current.add(docPreset.uid);
 				if (!sourceFile || !presetTextureUid) continue;
@@ -160,41 +166,51 @@ export function useBrushPresets() {
 		[
 			currentDocumentId,
 			docSnap.document.brushPresets,
-			docSnap.document.files,
+			docSnap.document.resources,
 			refreshPersistedPresets,
 		],
 	);
 
+	const binaryResources = useMemo(
+		() =>
+			Object.values(
+				docSnap.document.resources as Readonly<
+					Record<string, DocumentResource>
+				>,
+			).filter(isBinaryResource),
+		[docSnap.document.resources],
+	);
+
 	const customTextureFiles = useMemo(() => {
-		return docSnap.document.files.filter(
+		return binaryResources.filter(
 			(file) =>
 				!isBuiltinTextureUid(file.uid) &&
 				file.uid !== BUILTIN_BRUSH_IDS.svg &&
-				file.type.startsWith("image/"),
+				file.mimeType.startsWith("image/"),
 		);
-	}, [docSnap.document.files]);
+	}, [binaryResources]);
 
 	// Read through the snapshot so this hook re-runs on brush edits; the
 	// getter hands back the stored settings object.
-	const brushTextureFileUid = toolSnap.strokeAppearance?.paramData.params
+	const brushTextureResourceUid = toolSnap.strokeAppearance?.paramData.params
 		.brushSettings
 		? (resolveBrushTextureUid(tools.storedBrushSettings) ?? undefined)
 		: undefined;
 
 	const currentCustomTextureFile = useMemo(() => {
 		if (
-			!brushTextureFileUid ||
-			isBuiltinTextureUid(brushTextureFileUid) ||
-			brushTextureFileUid === BUILTIN_BRUSH_IDS.svg
+			!brushTextureResourceUid ||
+			isBuiltinTextureUid(brushTextureResourceUid) ||
+			brushTextureResourceUid === BUILTIN_BRUSH_IDS.svg
 		) {
 			return null;
 		}
 
 		return (
-			customTextureFiles.find((file) => file.uid === brushTextureFileUid) ??
+			customTextureFiles.find((file) => file.uid === brushTextureResourceUid) ??
 			null
 		);
-	}, [customTextureFiles, brushTextureFileUid]);
+	}, [customTextureFiles, brushTextureResourceUid]);
 
 	// Settings equal to a preset are that preset, however they got there —
 	// picked from the list, synced in from a selected element, or loaded with
@@ -206,7 +222,7 @@ export function useBrushPresets() {
 						brushSettings: tools.storedBrushSettings,
 						builtinPresets,
 						persistedPresets,
-						documentFiles: docSnap.document.files,
+						documentFiles: binaryResources,
 					})
 				: null,
 		// Read through the snapshot so this re-runs on brush edits; the getter
@@ -216,7 +232,7 @@ export function useBrushPresets() {
 			tools,
 			builtinPresets,
 			persistedPresets,
-			docSnap.document.files,
+			binaryResources,
 		],
 	);
 	const selectedPresetUid = uiSnap.selectedBrushPresetUid ?? matchedPresetUid;
@@ -286,21 +302,23 @@ export function useBrushPresets() {
 			(await brushPresetsRepo.get(presetUid));
 		if (!preset) return;
 
-		const textureFileUid = materializeBrushPresetTexture({
+		const textureResourceUid = materializeBrushPresetTexture({
 			preset,
 			addEmbeddedFile: (file) => commands.addEmbeddedFile(file),
 		});
 
 		applySettings(
-			keepWidth(withTextureFileUid(preset.defaultSettings, textureFileUid)),
+			keepWidth(
+				withTextureResourceUid(preset.defaultSettings, textureResourceUid),
+			),
 		);
 		setSelectedBrushPresetUid(preset.uid);
 	});
 
 	const applyBuiltinTexture = useEventCallback(
-		(textureFileUid: BuiltinBrushId) => {
+		(textureResourceUid: BuiltinBrushId) => {
 			tools.setBrushSettings({
-				tipSource: { kind: "file", fileUid: textureFileUid },
+				tipSource: { kind: "file", resourceUid: textureResourceUid },
 			});
 			setSelectedBrushPresetUid(null);
 		},
@@ -319,10 +337,10 @@ export function useBrushPresets() {
 		if (!handle) return;
 
 		const embeddedFile = await createBrushTextureFile(handle.file);
-		const textureFileUid = commands.addEmbeddedFile(embeddedFile);
+		const textureResourceUid = commands.addEmbeddedFile(embeddedFile);
 
 		tools.setBrushSettings({
-			tipSource: { kind: "file", fileUid: textureFileUid },
+			tipSource: { kind: "file", resourceUid: textureResourceUid },
 		});
 		setSelectedBrushPresetUid(null);
 	});
@@ -330,8 +348,8 @@ export function useBrushPresets() {
 	const saveCurrentBrushPreset = useEventCallback(async (name: string) => {
 		const source = await resolveCurrentTextureSource({
 			builtinFiles,
-			documentFiles: store.document.files,
-			textureFileUid: resolveBrushTextureUid(tools.storedBrushSettings),
+			documentResources: store.document.resources,
+			textureResourceUid: resolveBrushTextureUid(tools.storedBrushSettings),
 		});
 		if (!source) return null;
 
@@ -402,8 +420,8 @@ export function useBrushPresets() {
 
 		const source = await resolveCurrentTextureSource({
 			builtinFiles,
-			documentFiles: store.document.files,
-			textureFileUid: resolveBrushTextureUid(tools.storedBrushSettings),
+			documentResources: store.document.resources,
+			textureResourceUid: resolveBrushTextureUid(tools.storedBrushSettings),
 		});
 		if (!source) return;
 
@@ -546,33 +564,41 @@ const BUILTIN_BRUSH_PRESET_NAME_KEYS: Record<string, LocalizeKeys> = {
 export function materializeBrushPresetTexture({
 	preset,
 	addEmbeddedFile,
-	createFileUid = () => generateUid("file"),
+	createResourceUid = () => generateUid("file"),
 }: {
 	preset: PersistedBrushPreset;
 	addEmbeddedFile: (file: EmbeddedFile) => string;
-	createFileUid?: () => string;
+	createResourceUid?: () => string;
 }): string {
 	return addEmbeddedFile(
-		createEmbeddedFileFromBrushPreset(preset, createFileUid()),
+		createEmbeddedFileFromBrushPreset(preset, createResourceUid()),
 	);
 }
 
 async function resolveCurrentTextureSource({
 	builtinFiles,
-	documentFiles,
-	textureFileUid,
+	documentResources,
+	textureResourceUid,
 }: {
 	builtinFiles: EmbeddedFile[];
-	documentFiles: EmbeddedFile[];
-	textureFileUid: string | null;
-}): Promise<{ file: EmbeddedFile; sourceBuiltinUid?: BuiltinBrushId } | null> {
-	if (textureFileUid == null || textureFileUid === BUILTIN_BRUSH_IDS.svg) {
+	documentResources: Readonly<Record<string, DocumentResource>>;
+	textureResourceUid: string | null;
+}): Promise<{
+	file: BinaryDocumentResource;
+	sourceBuiltinUid?: BuiltinBrushId;
+} | null> {
+	if (
+		textureResourceUid == null ||
+		textureResourceUid === BUILTIN_BRUSH_IDS.svg
+	) {
 		return null;
 	}
 
 	const builtinFile =
-		builtinFiles.find((file) => file.uid === textureFileUid) ??
-		(await getBuiltinBrushFiles()).find((file) => file.uid === textureFileUid);
+		builtinFiles.find((file) => file.uid === textureResourceUid) ??
+		(await getBuiltinBrushFiles()).find(
+			(file) => file.uid === textureResourceUid,
+		);
 	if (builtinFile) {
 		return {
 			file: builtinFile,
@@ -580,19 +606,19 @@ async function resolveCurrentTextureSource({
 		};
 	}
 
-	const customFile = documentFiles.find((file) => file.uid === textureFileUid);
-	if (!customFile) {
+	const customResource = documentResources[textureResourceUid];
+	if (!customResource || !isBinaryResource(customResource)) {
 		return null;
 	}
 
-	return { file: customFile };
+	return { file: customResource };
 }
 
 function isBuiltinTextureUid(
-	textureFileUid: string,
-): textureFileUid is BuiltinBrushId {
+	textureResourceUid: string,
+): textureResourceUid is BuiltinBrushId {
 	return Object.values(BUILTIN_BRUSH_IDS).includes(
-		textureFileUid as BuiltinBrushId,
+		textureResourceUid as BuiltinBrushId,
 	);
 }
 

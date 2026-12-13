@@ -23,6 +23,7 @@ import {
 	type Group,
 	getTransform,
 	type ImageObject,
+	isBinaryResource,
 	isFilterEnabled,
 	isIdentityTransform,
 	isVisibleFill,
@@ -49,6 +50,7 @@ import {
 	reconstructSegmentsFromWorld,
 	transformSegmentsToWorld,
 } from "../../../utils/geometry/space/worldSegments";
+import { createNullProtoRecord } from "../../../utils/lang";
 import { isPaintAppearance, splitAppearanceCopies } from "./appearanceCopies";
 import {
 	type ClassifyOptions,
@@ -926,32 +928,63 @@ async function rasterizeOverrideElement(
 	silhouetteBlack: boolean,
 ): Promise<SvgNode | null> {
 	if (!ctx.renderRasterOverride) return null;
-	const syntheticId = ctx.builder.allocId("ko");
+	const syntheticScope = ctx.builder.allocId("ko");
 	const placed: AnyArtObject = {
 		...element,
-		id: syntheticId,
 		transform: composeAncestor(ancestor, getTransform(element)),
 	};
+	const overrideObjects = createNullProtoRecord<AnyArtObject>();
+	for (const [id, obj] of Object.entries(ctx.document.objects)) {
+		if (id === element.id) continue;
+		if (obj.type === "group" && obj.childIds.includes(element.id)) {
+			overrideObjects[id] = {
+				...obj,
+				childIds: obj.childIds.filter((cid) => cid !== element.id),
+				...(obj.clipPathId === element.id ? { clipPathId: undefined } : {}),
+			};
+			continue;
+		}
+		if (obj.type === "mesh" && obj.childIds.includes(element.id)) {
+			overrideObjects[id] = {
+				...obj,
+				childIds: obj.childIds.filter((cid) => cid !== element.id),
+			};
+			continue;
+		}
+		if (obj.type === "repeat" && obj.sourceIds.includes(element.id)) {
+			overrideObjects[id] = {
+				...obj,
+				sourceIds: obj.sourceIds.filter((sid) => sid !== element.id),
+			};
+			continue;
+		}
+		overrideObjects[id] = obj;
+	}
+	overrideObjects[element.id] = placed;
+	const layerId = `${syntheticScope}-layer`;
 	const overrideDoc: Document = {
 		...ctx.document,
-		id: `${ctx.document.id}::${syntheticId}`,
-		objects: { ...ctx.document.objects, [syntheticId]: placed },
-		layerTree: [{ id: `${syntheticId}-layer` }],
-		layerNodes: {
-			[`${syntheticId}-layer`]: {
-				type: "layer",
-				id: `${syntheticId}-layer`,
-				name: "Knockout",
-				visible: true,
-				locked: false,
-				opacity: 1,
-				elementIds: [syntheticId],
-			},
-		},
+		id: `${ctx.document.id}::${syntheticScope}`,
+		objects: overrideObjects,
+		layerTree: [{ id: layerId }],
+		layerNodes: createNullProtoRecord([
+			[
+				layerId,
+				{
+					type: "layer",
+					id: layerId,
+					name: "Knockout",
+					visible: true,
+					locked: false,
+					opacity: 1,
+					elementIds: [element.id],
+				},
+			],
+		]),
 	};
 	const chunk = await ctx.renderRasterOverride(
 		overrideDoc,
-		[syntheticId],
+		[element.id],
 		silhouetteBlack,
 	);
 	if (!chunk) return null;
@@ -1047,8 +1080,8 @@ async function serializeImage(
 	ctx: SerializeContext,
 	ancestor?: ElementTransform,
 ): Promise<SvgNode | null> {
-	const file = ctx.document.files.find((f) => f.uid === image.fileUid);
-	if (!file) return null;
+	const resource = ctx.document.resources[image.resourceUid];
+	if (!resource || !isBinaryResource(resource)) return null;
 
 	const composed = composeAncestor(ancestor, getTransform(image));
 	// Image content space (origin top-left, Y down) → pre-transform world.
@@ -1081,7 +1114,7 @@ async function serializeImage(
 			preserveAspectRatio: "none",
 			transform: svgMatrixToString(ctx.mapper.composeWorld(worldAffine)),
 			// Illustrator reads only xlink:href and reports a missing linked file for href
-			"xlink:href": bytesToDataUrl(file.bin, file.type),
+			"xlink:href": bytesToDataUrl(resource.bin, resource.mimeType),
 		},
 	};
 	return wrapElement([node], image, ctx, composed, {}, true, svgFilter);

@@ -194,8 +194,8 @@ export class Scene3DService implements Scene3DServiceApi {
 		return this.assetsEpoch;
 	}
 
-	public getFigureRig(fileUid: string): IKRigData | null {
-		return this.vrmManager.getRig(fileUid);
+	public getFigureRig(resourceUid: string): IKRigData | null {
+		return this.vrmManager.getRig(resourceUid);
 	}
 
 	public disposeScene(sceneId: string): void {
@@ -359,10 +359,10 @@ class ThreeSceneAdapter
 		node: Extract<Scene3DNode, { kind: "mesh" }>,
 	): THREE.Object3D | null {
 		this.glbCache.requestLoad(
-			node.fileUid,
-			this.fileResolver?.(node.fileUid) ?? null,
+			node.resourceUid,
+			this.fileResolver?.(node.resourceUid) ?? null,
 		);
-		const instance = this.glbCache.getInstance(node.fileUid);
+		const instance = this.glbCache.getInstance(node.resourceUid);
 		// Still parsing (or failed): nothing to place. onLoaded rebuilds the
 		// scene once the model arrives.
 		if (!instance) return null;
@@ -377,12 +377,12 @@ class ThreeSceneAdapter
 	private buildFigureObject(
 		node: Extract<Scene3DNode, { kind: "figure" }>,
 	): THREE.Object3D | null {
-		// Per-node instances: the same fileUid parses once per figure
+		// Per-node instances: the same resourceUid parses once per figure
 		// node so multiple figures sharing a model coexist in the scene.
 		this.vrmManager.requestLoad(
 			node.id,
-			node.fileUid,
-			this.fileResolver?.(node.fileUid) ?? null,
+			node.resourceUid,
+			this.fileResolver?.(node.resourceUid) ?? null,
 		);
 		const vrm = this.vrmManager.getLoaded(node.id);
 		// Still loading (or failed): nothing to place. onFigureLoaded will

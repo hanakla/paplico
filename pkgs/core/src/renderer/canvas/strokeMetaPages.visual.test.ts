@@ -74,7 +74,7 @@ const RIBBON_BRUSH: BrushSettings = {
 	paintMode: "buildup",
 	properties: { size: { base: 8 }, flow: { base: 1 } },
 	ribbon: {
-		source: { kind: "file", fileUid: BUILTIN_BRUSH_IDS.hardCircle },
+		source: { kind: "file", resourceUid: BUILTIN_BRUSH_IDS.hardCircle },
 		uvMode: "stretch",
 		tileScale: 1,
 		tileSpacing: 0,

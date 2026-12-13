@@ -195,7 +195,7 @@ function ribbonPath(
 		paintMode: "buildup",
 		properties: { size: { base: 40 }, flow: { base: 1 } },
 		ribbon: {
-			source: { kind: "file", fileUid: textureUid },
+			source: { kind: "file", resourceUid: textureUid },
 			uvMode: "stretch",
 			tileScale: 1,
 			tileSpacing: 0,

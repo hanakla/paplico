@@ -71,7 +71,7 @@ describe("migrateBrushSettingsToV2", () => {
 			expect(v2.engine).toBe("dab");
 			expect(v2.tip?.kind).toBe("image");
 			if (v2.tip?.kind !== "image") throw new Error("unreachable");
-			expect(v2.tip.sources[0]).toEqual(source);
+			expect(v2.tip.sources[0]).toEqual({ kind: "file", resourceUid: "tex-1" });
 		});
 
 		it("should fold opacity x flow into flow.base and keep strokeOpacity at 1", () => {
@@ -212,11 +212,14 @@ describe("migrateBrushSettingsToV2", () => {
 			});
 			if (v2.tip?.kind !== "image") throw new Error("unreachable");
 			expect(v2.tip.sources).toEqual([
-				{ kind: "file", fileUid: "tex-1" },
-				{ kind: "file", fileUid: "tex-2" },
+				{ kind: "file", resourceUid: "tex-1" },
+				{ kind: "file", resourceUid: "tex-2" },
 			]);
-			expect(v2.tip.startSource).toEqual({ kind: "file", fileUid: "tex-s" });
-			expect(v2.tip.endSource).toEqual({ kind: "file", fileUid: "tex-e" });
+			expect(v2.tip.startSource).toEqual({
+				kind: "file",
+				resourceUid: "tex-s",
+			});
+			expect(v2.tip.endSource).toEqual({ kind: "file", resourceUid: "tex-e" });
 		});
 
 		it("should convert wetInk into the v2 wet layer", () => {

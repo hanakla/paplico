@@ -3,7 +3,7 @@ import {
 	type AnyArtObject,
 	type BoundingBox,
 	type CubicBezierSegment,
-	type EmbeddedFile,
+	type DocumentResource,
 	type ImageObject,
 	isIdentityTransform,
 } from "../../../schema";
@@ -44,21 +44,21 @@ export class ImageElementRenderer {
 	public renderImage(
 		passEncoder: GPURenderPassEncoder,
 		image: ImageObject,
-		files: EmbeddedFile[],
+		resources: Readonly<Record<string, DocumentResource>>,
 		elementsMap: Map<string, AnyArtObject>,
 		alphaMultiplier: number = 1.0,
 	): void {
-		// Find the file
-		const file = files.find((f) => f.uid === image.fileUid);
-		if (!file) {
-			console.warn(`Image file not found: ${image.fileUid}`);
+		const resource = resources[image.resourceUid];
+		if (!resource) {
+			console.warn(`Image resource not found: ${image.resourceUid}`);
 			return;
 		}
 
 		const { quad, deformed, t, bounds } = this.placement(image, elementsMap);
 
-		// A missing texture loads in the background and re-renders when it lands.
-		const texture = this.deps.images.get(file, bounds);
+		// A missing binary texture loads in the background and re-renders when it
+		// lands; an unresolved external resource draws nothing cleanly.
+		const texture = this.deps.images.get(resource, bounds, image.id);
 		if (!texture) return;
 
 		// Warped corner vertices need the perspective quad blit even when no
@@ -106,17 +106,17 @@ export class ImageElementRenderer {
 	public renderImageWarped(
 		passEncoder: GPURenderPassEncoder,
 		image: ImageObject,
-		files: EmbeddedFile[],
+		resources: Readonly<Record<string, DocumentResource>>,
 		alphaMultiplier: number,
 		gridVertices: Float32Array,
 	): void {
-		const file = files.find((f) => f.uid === image.fileUid);
-		if (!file) {
-			console.warn(`Image file not found: ${image.fileUid}`);
+		const resource = resources[image.resourceUid];
+		if (!resource) {
+			console.warn(`Image resource not found: ${image.resourceUid}`);
 			return;
 		}
 
-		const texture = this.deps.images.get(file);
+		const texture = this.deps.images.get(resource, undefined, image.id);
 		if (!texture) return;
 
 		this.deps.blitMeshToCanvas(

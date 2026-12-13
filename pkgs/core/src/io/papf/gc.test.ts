@@ -28,7 +28,7 @@ function makeMinimalDoc(overrides: Partial<Document> = {}): Document {
 		objects: {},
 		...flatLayerList([]),
 		viewport: defaultViewport,
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [],
 		units: "px",
@@ -79,7 +79,7 @@ function makeGroup(
 
 function makeImage(
 	id: string,
-	fileUid: string,
+	resourceUid: string,
 	overrides: Partial<ImageObject> = {},
 ): ImageObject {
 	return {
@@ -88,7 +88,7 @@ function makeImage(
 		opacity: 1,
 		blendMode: "normal",
 		transform: IDENTITY_TRANSFORM,
-		fileUid,
+		resourceUid,
 		x: 0,
 		y: 0,
 		width: 1,
@@ -104,8 +104,9 @@ function makeFile(
 ): EmbeddedFile {
 	return {
 		uid,
+		type: "file",
 		name: `${uid}.bin`,
-		type: mime,
+		mimeType: mime,
 		hash: `sha256-${uid}`,
 		bin: data,
 	};
@@ -144,26 +145,26 @@ describe("gcDocument", () => {
 		expect(result.deletedObjectIds).toEqual(["orphan"]);
 	});
 
-	it("removes embedded files not referenced by any surviving fileUid", () => {
+	it("removes resources not referenced by any surviving resourceUid", () => {
 		const usedFile = makeFile("used", new Uint8Array([1]));
 		const orphanFile = makeFile("orphan-file", new Uint8Array([2]));
 		const image = makeImage("img-1", "used");
 		const doc = makeMinimalDoc({
 			objects: objectsMap(image),
 			...flatLayerList([makeLayer("layer-1", ["img-1"])]),
-			files: [usedFile, orphanFile],
+			resources: { [usedFile.uid]: usedFile, [orphanFile.uid]: orphanFile },
 		});
 
 		const result = gcDocument(doc);
 
-		expect(result.document.files).toEqual([usedFile]);
-		expect(result.deletedFileUids).toEqual(["orphan-file"]);
+		expect(result.document.resources).toEqual({ [usedFile.uid]: usedFile });
+		expect(result.deletedResourceUids).toEqual(["orphan-file"]);
 	});
 
 	it("keeps embedded files referenced only by an appearance preset", () => {
 		const textureFile = makeFile("preset-texture", new Uint8Array([1]));
 		const doc = makeMinimalDoc({
-			files: [textureFile],
+			resources: { [textureFile.uid]: textureFile },
 			appearancePresets: [
 				{
 					uid: "ap-1",
@@ -176,7 +177,7 @@ describe("gcDocument", () => {
 							blendMode: "normal",
 							paramData: {
 								version: "1",
-								params: { brushSettings: { fileUid: "preset-texture" } },
+								params: { brushSettings: { resourceUid: "preset-texture" } },
 							},
 						},
 					],
@@ -186,7 +187,9 @@ describe("gcDocument", () => {
 
 		const result = gcDocument(doc);
 
-		expect(result.document.files).toEqual([textureFile]);
+		expect(result.document.resources).toEqual({
+			[textureFile.uid]: textureFile,
+		});
 	});
 
 	it("keeps objects reachable only via mask.elementIds", () => {
@@ -234,15 +237,15 @@ describe("gcDocument", () => {
 		const doc = makeMinimalDoc({
 			objects: objectsMap(path1, group, image),
 			...flatLayerList([makeLayer("layer-1", ["group-1", "img-1"])]),
-			files: [file],
+			resources: { [file.uid]: file },
 		});
 
 		const result = gcDocument(doc);
 
 		expect(result.deletedObjectIds).toEqual([]);
-		expect(result.deletedFileUids).toEqual([]);
+		expect(result.deletedResourceUids).toEqual([]);
 		expect(result.document.objects).toEqual(doc.objects);
-		expect(result.document.files).toEqual(doc.files);
+		expect(result.document.resources).toEqual(doc.resources);
 	});
 
 	it("passes timelapse data through untouched while sweeping garbage", () => {

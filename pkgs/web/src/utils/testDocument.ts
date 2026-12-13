@@ -34,12 +34,17 @@
  */
 
 import {
+	withStoredBrushSize,
+	withTextureResourceUid,
+} from "@paplico/core/brush";
+import {
 	createDefaultBrushSettings,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
 } from "@paplico/core/document";
 import {
+	BUILTIN_BRUSH_IDS,
 	type Color,
 	type CubicBezierSegment,
 	type Document,
@@ -239,6 +244,10 @@ function createBrushStroke(
 		});
 	}
 
+	const brushResourceUid =
+		brushType === "solid"
+			? BUILTIN_BRUSH_IDS.softCircle
+			: BUILTIN_BRUSH_IDS[brushType];
 	const allFilters: FilterEntry[] = [
 		{
 			uid: nanoid(),
@@ -249,15 +258,16 @@ function createBrushStroke(
 				version: "1",
 				params: {
 					strokeColor: color,
-					brushSettings: {
-						...createDefaultBrushSettings(),
-						textureFileUid: `builtin-brush-${brushType}`,
+					brushSettings: withStoredBrushSize(
+						withTextureResourceUid(
+							createDefaultBrushSettings(),
+							brushResourceUid,
+						),
 						size,
-					},
-					width: size,
+					),
 				},
 			},
-		} as StrokeAppearance,
+		} satisfies StrokeAppearance,
 	];
 
 	if (filters) {

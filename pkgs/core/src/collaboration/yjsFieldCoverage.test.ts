@@ -44,7 +44,7 @@ describe("Yjs field coverage", () => {
 		{
 			...base,
 			type: "image",
-			fileUid: "f",
+			resourceUid: "f",
 			x: 0,
 			y: 0,
 			width: 1,

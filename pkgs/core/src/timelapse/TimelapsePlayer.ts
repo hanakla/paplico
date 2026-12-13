@@ -11,6 +11,7 @@ import {
 	needsWholeDocumentMigration,
 } from "../io/migrations";
 import { LEGACY_SCENES3D_KEY } from "../io/migrations/20261122_mig_scene3d_rename";
+import { LEGACY_FILES_KEY } from "../io/migrations/20261213_mig_document_resources";
 import { decodeTimelapseBlock } from "../io/papf/reader";
 import {
 	type ChangedElementsAccumulator,
@@ -23,6 +24,7 @@ import type {
 	Document,
 	Path,
 } from "../schema";
+import { createNullProtoRecord } from "../utils/lang";
 import { selectEntriesForArtboard } from "./artboardFilter";
 import { TimelapseIndexBuilder } from "./timelapseIndex";
 import type {
@@ -348,7 +350,8 @@ export class TimelapsePlayer {
 		doc.getArray("artboards").observe(markOther);
 		doc.getMap("meta").observe(markOther);
 		// Extracted into the Document but never patched incrementally.
-		doc.getMap("files").observe(markOther);
+		doc.getMap("resources").observe(markOther);
+		doc.getMap(LEGACY_FILES_KEY).observe(markOther);
 		doc.getMap("brushPresets").observe(markOther);
 		doc.getMap("appearancePresets").observe(markOther);
 		doc.getMap("defs").observeDeep(markOther);
@@ -690,7 +693,10 @@ export class TimelapsePlayer {
 			document.id = TIMELAPSE_REPLAY_DOCUMENT_ID;
 			this.currentDoc = document;
 			return {
-				document: { ...document, objects: { ...document.objects } },
+				document: {
+					...document,
+					objects: createNullProtoRecord(document.objects),
+				},
 				changedElements: undefined,
 			};
 		}
@@ -718,7 +724,10 @@ export class TimelapsePlayer {
 		}
 
 		return {
-			document: { ...document, objects: { ...document.objects } },
+			document: {
+				...document,
+				objects: createNullProtoRecord(document.objects),
+			},
 			changedElements,
 		};
 	}
@@ -735,7 +744,7 @@ export class TimelapsePlayer {
 
 			const document = {
 				...createDefaultDocument(TIMELAPSE_REPLAY_DOCUMENT_ID),
-				objects: { [id]: element },
+				objects: createNullProtoRecord({ [id]: element }),
 				schemaVersion,
 			};
 			applyMigrations(document);

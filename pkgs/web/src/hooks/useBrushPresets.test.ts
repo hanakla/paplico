@@ -19,7 +19,7 @@ describe("materializeBrushPresetTexture", () => {
 				},
 				tip: {
 					kind: "image",
-					sources: [{ kind: "file", fileUid: "builtin-brush-soft-circle" }],
+					sources: [{ kind: "file", resourceUid: "builtin-brush-soft-circle" }],
 					selection: "random",
 					angleMode: "fixed",
 				},
@@ -27,8 +27,9 @@ describe("materializeBrushPresetTexture", () => {
 			},
 			file: {
 				uid: "file-source",
+				type: "file",
 				name: "marker.png",
-				type: "image/png",
+				mimeType: "image/png",
 				hash: "marker-hash",
 				bin: Uint8Array.from([9, 8, 7]),
 			},
@@ -38,15 +39,16 @@ describe("materializeBrushPresetTexture", () => {
 		const materializedUid = materializeBrushPresetTexture({
 			preset,
 			addEmbeddedFile,
-			createFileUid: () => "file-generated",
+			createResourceUid: () => "file-generated",
 		});
 
 		expect(materializedUid).toBe("file-materialized");
 		expect(addEmbeddedFile).toHaveBeenCalledTimes(1);
 		expect(addEmbeddedFile.mock.calls[0][0]).toEqual({
 			uid: "file-generated",
+			type: "file",
 			name: "marker.png",
-			type: "image/png",
+			mimeType: "image/png",
 			hash: "marker-hash",
 			bin: Uint8Array.from([9, 8, 7]),
 		});

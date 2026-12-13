@@ -58,6 +58,7 @@ import { migDropFontStyle } from "./20261115_mig_drop_font_style";
 import { migScene3DRename } from "./20261122_mig_scene3d_rename";
 import { migPathDistanceRange } from "./20261125_mig_path_distance_range";
 import { migLayerTree } from "./20261210_mig_layer_tree";
+import { migDocumentResources } from "./20261213_mig_document_resources";
 import {
 	applyMigration,
 	applyMigrations,
@@ -76,7 +77,7 @@ function makeDoc(
 		layerNodes: {},
 		layerTree: [],
 		viewport: defaultViewport,
-		files: [],
+		resources: {},
 		artboards: [],
 		brushPresets: [],
 		units: "px",
@@ -914,7 +915,16 @@ describe("migBrushUidRename (20260304)", () => {
 
 	it("should rename embedded file UIDs", () => {
 		const doc = makeDoc({}, 20260301);
-		doc.files = [
+		const legacyDoc = doc as unknown as {
+			files: Array<{
+				uid: string;
+				name: string;
+				type: string;
+				hash: string;
+				bin: Uint8Array;
+			}>;
+		};
+		legacyDoc.files = [
 			{
 				uid: "builtin-brush-line",
 				name: "Line",
@@ -933,8 +943,8 @@ describe("migBrushUidRename (20260304)", () => {
 
 		applyMigration(doc, migBrushUidRename);
 
-		expect(doc.files[0].uid).toBe("builtin-brush-hard-circle");
-		expect(doc.files[1].uid).toBe("builtin-brush-soft-circle");
+		expect(legacyDoc.files[0].uid).toBe("builtin-brush-hard-circle");
+		expect(legacyDoc.files[1].uid).toBe("builtin-brush-soft-circle");
 	});
 
 	it("should rename brush preset UIDs and textureFileUids", () => {
@@ -1002,6 +1012,25 @@ describe("migBrushUidRename (20260304)", () => {
 		const bs = (doc.objects.p1 as any).filters[0].paramData.params
 			.brushSettings;
 		expect(bs.textureFileUid).toBe("custom-brush-123");
+	});
+
+	it("should not collide with Object.prototype keys in resources map", () => {
+		const doc = makeDoc({}, 20260301);
+		const key: string = "toString";
+		doc.resources = {
+			[key]: {
+				uid: "toString",
+				type: "file",
+				name: "proto.png",
+				mimeType: "image/png",
+				hash: "h",
+				bin: new Uint8Array([1]),
+			},
+		};
+
+		applyMigration(doc, migBrushUidRename);
+
+		expect(doc.resources[key]?.uid).toBe("toString");
 	});
 });
 
@@ -2634,6 +2663,275 @@ describe("migCornerRadiusArc (20261012)", () => {
 	});
 });
 
+describe("20261213_mig_document_resources", () => {
+	it("should migrate Document.files to Document.resources and rename fileUid references across objects, brushes, scenes3d, and proof profiles", () => {
+		const doc = makeDoc(
+			{
+				img1: {
+					id: "img1",
+					type: "image",
+					fileUid: "file-embedded",
+					x: 0,
+					y: 0,
+					width: 100,
+					height: 100,
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+				},
+				path1: {
+					id: "path1",
+					type: "path",
+					segments: [],
+					opacity: 1,
+					blendMode: "normal",
+					transform: createIdentityTransform(),
+					filters: [
+						{
+							uid: "stroke-1",
+							processor: "stroke",
+							opacity: 1,
+							blendMode: "normal",
+							paramData: {
+								version: "1",
+								params: {
+									brushSettings: {
+										version: 2,
+										engine: "dab",
+										strokeOpacity: 1,
+										paintMode: "buildup",
+										properties: { size: { base: 10 } },
+										tip: {
+											kind: "image",
+											sources: [
+												{ kind: "file", fileUid: "file-brush" },
+												{ kind: "def", defId: "def-1" },
+											],
+											startSource: { kind: "file", fileUid: "file-start" },
+											selection: "random",
+											angleMode: "fixed",
+										},
+										grain: {
+											source: { kind: "file", fileUid: "file-grain" },
+											scale: 1,
+											mode: "multiply",
+											randomOffsetPerStroke: false,
+										},
+										randomSeed: 0,
+									},
+								},
+							},
+						},
+					],
+				},
+			},
+			20261210,
+		);
+		const legacyDoc = doc as unknown as Record<string, unknown>;
+		delete legacyDoc.resources;
+		legacyDoc.files = [
+			{
+				uid: "file-embedded",
+				name: "photo.png",
+				type: "image/png",
+				hash: "hash-photo",
+				bin: new Uint8Array([1, 2, 3]),
+			},
+			{
+				uid: "file-linked",
+				name: "ref.png",
+				type: "image/png",
+				hash: "hash-ref",
+				bin: new Uint8Array([4, 5, 6]),
+				sourcePath: "assets/ref.png",
+			},
+		];
+		doc.brushPresets = [
+			{
+				uid: "preset-1",
+				name: "Ribbon",
+				settings: {
+					version: 2,
+					engine: "ribbon",
+					strokeOpacity: 1,
+					paintMode: "buildup",
+					properties: { size: { base: 12 } },
+					ribbon: {
+						source: { kind: "file", fileUid: "file-ribbon" },
+						uvMode: "repeat",
+						tileScale: 1,
+						tileSpacing: 0,
+					},
+					randomSeed: 0,
+				} as unknown as BrushSettings,
+			},
+		];
+		doc.appearancePresets = [
+			{
+				uid: "ap-1",
+				name: "Textured",
+				filters: [
+					{
+						uid: "f-ap",
+						processor: "stroke",
+						opacity: 1,
+						blendMode: "normal",
+						paramData: {
+							version: "1",
+							params: {
+								brushSettings: {
+									tipSource: { kind: "file", fileUid: "file-ap" },
+								},
+							},
+						},
+					},
+				],
+			},
+		];
+		doc.scenes3d = {
+			"scene-1": {
+				id: "scene-1",
+				name: "Scene",
+				nodes: [
+					{
+						id: "fig-1",
+						kind: "figure",
+						fileUid: "file-vrm",
+						transform: {
+							position: [0, 0, 0],
+							rotation: [0, 0, 0, 1],
+							scale: [1, 1, 1],
+						},
+						pose: { bones: {} },
+					},
+					{
+						id: "mesh-1",
+						kind: "mesh",
+						fileUid: "file-glb",
+						transform: {
+							position: [0, 0, 0],
+							rotation: [0, 0, 0, 1],
+							scale: [1, 1, 1],
+						},
+					},
+				],
+			} as unknown as NonNullable<Document["scenes3d"]>[string],
+		};
+		doc.colorProfile = {
+			workingSpace: "display-p3",
+			proofProfile: {
+				kind: "embedded",
+				fileUid: "file-icc",
+			} as unknown as NonNullable<Document["colorProfile"]>["proofProfile"],
+		};
+
+		applyMigration(doc, migDocumentResources);
+
+		expect("files" in doc).toBe(false);
+		expect(doc.resources).toEqual({
+			"file-embedded": {
+				uid: "file-embedded",
+				type: "file",
+				name: "photo.png",
+				mimeType: "image/png",
+				hash: "hash-photo",
+				bin: new Uint8Array([1, 2, 3]),
+			},
+			"file-linked": {
+				uid: "file-linked",
+				type: "linked",
+				name: "ref.png",
+				mimeType: "image/png",
+				hash: "hash-ref",
+				bin: new Uint8Array([4, 5, 6]),
+				sourcePath: "assets/ref.png",
+			},
+		});
+
+		const img1 = doc.objects.img1 as ImageObject & { fileUid?: unknown };
+		expect(img1.resourceUid).toBe("file-embedded");
+		expect("fileUid" in img1).toBe(false);
+
+		const strokeBs = (doc.objects.path1 as Path).filters?.[0];
+		const params = (strokeBs as StrokeAppearance | undefined)?.paramData.params
+			.brushSettings;
+		if (params?.tip?.kind !== "image") throw new Error("expected image tip");
+		expect(params.tip.sources).toEqual([
+			{ kind: "file", resourceUid: "file-brush" },
+			{ kind: "def", defId: "def-1" },
+		]);
+		expect(params.tip.startSource).toEqual({
+			kind: "file",
+			resourceUid: "file-start",
+		});
+		expect(params.grain?.source).toEqual({
+			kind: "file",
+			resourceUid: "file-grain",
+		});
+
+		expect(doc.brushPresets[0]?.settings.ribbon?.source).toEqual({
+			kind: "file",
+			resourceUid: "file-ribbon",
+		});
+		const apSource = (
+			doc.appearancePresets?.[0]?.filters[0] as Filter | undefined
+		)?.paramData.params as { brushSettings?: { tipSource?: unknown } };
+		expect(apSource.brushSettings?.tipSource).toEqual({
+			kind: "file",
+			resourceUid: "file-ap",
+		});
+
+		const nodes = doc.scenes3d?.["scene-1"]?.nodes ?? [];
+		expect(nodes[0]).toMatchObject({
+			kind: "figure",
+			resourceUid: "file-vrm",
+		});
+		expect("fileUid" in (nodes[0] ?? {})).toBe(false);
+		expect(nodes[1]).toMatchObject({
+			kind: "mesh",
+			resourceUid: "file-glb",
+		});
+		expect("fileUid" in (nodes[1] ?? {})).toBe(false);
+
+		expect(doc.colorProfile?.proofProfile).toEqual({
+			kind: "embedded",
+			resourceUid: "file-icc",
+		});
+		expect(Object.getPrototypeOf(doc.resources)).toBeNull();
+	});
+
+	it("should normalize Document ID-keyed maps to null-prototype objects in applyMigrations", () => {
+		const doc = makeDoc({ p1: makeLegacyPath() }, 20261210);
+		doc.defs = {};
+		doc.scenes3d = {};
+
+		applyMigrations(doc);
+
+		expect(Object.getPrototypeOf(doc.objects)).toBeNull();
+		expect(Object.getPrototypeOf(doc.layerNodes)).toBeNull();
+		expect(Object.getPrototypeOf(doc.resources)).toBeNull();
+		expect(Object.getPrototypeOf(doc.defs)).toBeNull();
+		expect(Object.getPrototypeOf(doc.scenes3d)).toBeNull();
+	});
+
+	it("should drop malformed external resource entries instead of falling through to zero-byte embedded files", () => {
+		const doc = makeDoc({}, 20261210) as Document & { files?: unknown[] };
+		doc.files = [
+			{ uid: "missing-provider", type: "external", name: "Broken" },
+			{
+				uid: "",
+				type: "external",
+				name: "EmptyUid",
+				providerId: "polka:video",
+			},
+		];
+
+		applyMigration(doc, migDocumentResources);
+
+		expect(Object.keys(doc.resources)).toEqual([]);
+	});
+});
+
 interface Point {
 	x: number;
 	y: number;
@@ -2721,7 +3019,7 @@ function makeImage(
 	return {
 		type: "image",
 		id,
-		fileUid: "file",
+		resourceUid: "file",
 		...rect,
 		opacity: 1,
 		blendMode: "normal",

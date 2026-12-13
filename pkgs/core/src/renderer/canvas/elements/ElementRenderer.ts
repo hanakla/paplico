@@ -1,3 +1,4 @@
+import { resolveElementsMapAppearance } from "../../../document/appearancePresets";
 import type {
 	DrawableSegments,
 	PatternPlacement,
@@ -6,24 +7,25 @@ import type {
 import { bakeShapeFilters } from "../../../document/elementGeometry/appearancePasses";
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import { geometryFilters } from "../../../document/elementGeometry/preFilters";
-import type {
-	AnyArtObject,
-	BlendMode,
-	BlendObject,
-	BoundingBox,
-	CompositionMode,
-	CompoundPath,
-	Document,
-	ElementTransform,
-	EmbeddedFile,
-	FillAppearance,
-	FillColor,
-	Filter,
-	ImageObject,
-	MeshArtObject,
-	Path,
-	Scene3DElement,
-	TextElement,
+import {
+	type AnyArtObject,
+	type BlendMode,
+	type BlendObject,
+	type BoundingBox,
+	type CompositionMode,
+	type CompoundPath,
+	type Document,
+	type DocumentResource,
+	type ElementTransform,
+	type FillAppearance,
+	type FillColor,
+	type Filter,
+	type ImageObject,
+	isBinaryResource,
+	type MeshArtObject,
+	type Path,
+	type Scene3DElement,
+	type TextElement,
 } from "../../../schema";
 import {
 	brandWorldBBox,
@@ -32,7 +34,10 @@ import {
 import type { MeshWarpResolution } from "../../../utils/geometry/reshape/meshWarp";
 import type { GPUTransformAffine } from "../../../utils/geometry/space/coordinates";
 import type { RasterFrame } from "../../geometry/strips/stripTypes";
-import { expandRenderFilterWithAncestors } from "../CanvasLayer.helpers";
+import {
+	expandFilterWithReferencedDefs,
+	expandRenderFilterWithAncestors,
+} from "../CanvasLayer.helpers";
 import {
 	type AssetState,
 	BLEND_MODE_ORDER,
@@ -127,7 +132,7 @@ interface ElementRendererDeps extends SharedRenderBindings {
 	resolvePatternTexture?: (defId: string) => {
 		texture: GPUTexture;
 		tileWorldSize: { width: number; height: number };
-		revision: number;
+		revision: number | string;
 	} | null;
 	/**
 	 * Scene3D subsystem access (lazy three.js service + shared scene defs).
@@ -215,7 +220,7 @@ export class ElementRenderer {
 				this.imageRenderer.renderImageWarped(
 					pass,
 					image,
-					this.deps.assetState.currentFiles,
+					this.deps.assetState.currentResources,
 					alpha,
 					grid,
 				),
@@ -327,7 +332,7 @@ export class ElementRenderer {
 			return this.imageRenderer.renderImage(
 				pass,
 				el as ImageObject,
-				this.deps.assetState.currentFiles,
+				this.deps.assetState.currentResources,
 				map,
 				alpha,
 			);
@@ -644,41 +649,48 @@ export class ElementRenderer {
 	 * Async loading triggers re-render on completion.
 	 */
 	public ensureBrushTexture(
-		textureFileUid: string,
-		files: EmbeddedFile[],
+		textureResourceUid: string,
+		resources: Readonly<Record<string, DocumentResource>>,
 	): boolean {
 		const textureManager = this.deps.brushRenderer.textures;
 		// Def-rasterized textures live only in the texture manager (there is no
 		// embedded file to load them from) — presence is managed by
 		// CanvasLayer.preRenderBrushDefs.
-		if (textureFileUid.startsWith("def:")) {
-			return textureManager.hasTexture(textureFileUid);
+		if (textureResourceUid.startsWith("def:")) {
+			return textureManager.hasTexture(textureResourceUid);
 		}
-		if (textureManager.hasTexture(textureFileUid)) return true;
+		if (textureManager.hasTexture(textureResourceUid)) return true;
 
-		if (this.deps.assetState.pendingBrushTextureLoads.has(textureFileUid))
+		if (this.deps.assetState.pendingBrushTextureLoads.has(textureResourceUid))
 			return false;
 
-		const file = files.find((f) => f.uid === textureFileUid);
-		if (!file) {
-			console.warn(`Brush texture file not found: ${textureFileUid}`);
+		const resource = resources[textureResourceUid];
+		if (!resource || !isBinaryResource(resource)) {
+			console.warn(`Brush texture resource not found: ${textureResourceUid}`);
 			return true;
 		}
 
-		this.deps.assetState.pendingBrushTextureLoads.add(textureFileUid);
+		this.deps.assetState.pendingBrushTextureLoads.add(textureResourceUid);
 		textureManager
 			.loadFromEmbeddedFile(
-				textureFileUid,
-				file.bin as Uint8Array<ArrayBuffer>,
-				file.type,
+				textureResourceUid,
+				resource.bin as Uint8Array<ArrayBuffer>,
+				resource.mimeType,
 			)
 			.then(() => {
-				this.deps.assetState.pendingBrushTextureLoads.delete(textureFileUid);
+				this.deps.assetState.pendingBrushTextureLoads.delete(
+					textureResourceUid,
+				);
 				this.deps.textState.onRequestRender?.();
 			})
 			.catch((err) => {
-				console.error(`Failed to load brush texture ${textureFileUid}:`, err);
-				this.deps.assetState.pendingBrushTextureLoads.delete(textureFileUid);
+				console.error(
+					`Failed to load brush texture ${textureResourceUid}:`,
+					err,
+				);
+				this.deps.assetState.pendingBrushTextureLoads.delete(
+					textureResourceUid,
+				);
 			});
 
 		return false;
@@ -731,12 +743,17 @@ export class ElementRenderer {
 		document: Document,
 		elementFilter?: ReadonlySet<string>,
 	): Promise<void> {
+		const objectsMap = new Map(Object.entries(document.objects));
+		if (elementFilter) {
+			resolveElementsMapAppearance(objectsMap, document);
+		}
 		const drawnIds =
 			elementFilter &&
-			expandRenderFilterWithAncestors(
-				elementFilter,
-				new Map(Object.entries(document.objects)),
-			).filter;
+			expandFilterWithReferencedDefs(
+				expandRenderFilterWithAncestors(elementFilter, objectsMap).filter,
+				objectsMap,
+				document.defs,
+			);
 		const imageElements = Object.values(document.objects).filter(
 			(el): el is ImageObject =>
 				el.type === "image" && (!drawnIds || drawnIds.has(el.id)),
@@ -744,8 +761,8 @@ export class ElementRenderer {
 
 		await Promise.all(
 			imageElements.map((image) => {
-				const file = document.files.find((f) => f.uid === image.fileUid);
-				return file ? this.deps.images.ensure(file) : null;
+				const resource = document.resources[image.resourceUid];
+				return resource ? this.deps.images.ensure(resource, image.id) : null;
 			}),
 		);
 	}

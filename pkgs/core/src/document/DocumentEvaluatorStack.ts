@@ -1,4 +1,5 @@
 import type { AnyArtObject, Artboard, Document, LayerNode } from "../schema";
+import { createNullProtoRecord } from "../utils/lang";
 import type { ObjectsChangeDelta } from "./objectsChangeDelta";
 
 // 1. Main types and interfaces
@@ -329,9 +330,9 @@ export class DocumentEvaluatorStack {
 		const hadToolOverlay =
 			this.toolPreviews.size > 0 || this.silentDroppedToolIds.size > 0;
 
-		const nextAuthoringObjects: Record<string, AnyArtObject> = {
-			...this.authoringDoc.objects,
-		};
+		const nextAuthoringObjects = createNullProtoRecord(
+			this.authoringDoc.objects,
+		);
 		for (const [id, obj] of authoringDelta.added) {
 			nextAuthoringObjects[id] = obj;
 		}
@@ -629,7 +630,7 @@ function overrideObjectsRecord(
 	let mutated: Record<string, AnyArtObject> | null = null;
 	for (const [id, obj] of overrides) {
 		if (baseObjects[id] === obj) continue;
-		mutated ??= { ...baseObjects };
+		mutated ??= createNullProtoRecord(baseObjects);
 		mutated[id] = obj;
 	}
 	return mutated ?? baseObjects;
@@ -646,7 +647,9 @@ function applyEvaluationPatch(
 		: inputDoc.objects;
 	const nextLayerNodes =
 		patch.layerNodes && patch.layerNodes !== inputDoc.layerNodes
-			? patch.layerNodes
+			? Object.getPrototypeOf(patch.layerNodes) === null
+				? patch.layerNodes
+				: createNullProtoRecord(patch.layerNodes)
 			: inputDoc.layerNodes;
 	const nextArtboards =
 		patch.artboards && patch.artboards !== inputDoc.artboards

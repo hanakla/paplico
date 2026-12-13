@@ -9,7 +9,7 @@ export {
 	resolveBrushTextureUid,
 	resolveOptionalSourceUid,
 	resolveScatterSourceUids,
-	withTextureFileUid,
+	withTextureResourceUid,
 } from "./brushSource";
 export { evaluatePiecewiseLinear } from "./curves";
 export { BRUSH_INPUT_IDS } from "./inputs";

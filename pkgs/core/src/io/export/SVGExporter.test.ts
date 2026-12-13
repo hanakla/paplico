@@ -85,7 +85,7 @@ const makeDocument = (
 			})),
 		),
 		viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
-		files: [],
+		resources: {},
 		artboards: [
 			{
 				id: "artboard1",
@@ -410,6 +410,71 @@ describe("SVGExporter", () => {
 
 			expect(renderRasterChunk).not.toHaveBeenCalled();
 			expect(result?.svg).not.toContain("stroke=");
+		});
+
+		it("should preserve the real ImageObject id without double-applying group membership when rasterizing knockout silhouettes", async () => {
+			vi.mocked(renderRasterChunk).mockResolvedValue({
+				dataUrl: "data:image/png;base64,AA==",
+				bounds: {
+					minX: -10,
+					minY: -10,
+					maxX: 10,
+					maxY: 10,
+					width: 20,
+					height: 20,
+				},
+			});
+			const doc = makeDocument(
+				[
+					path("p-under", { filters: [solidFill(1, 0, 0)] }),
+					{
+						type: "image",
+						id: "img-ko-ext",
+						resourceUid: "ext-ko",
+						x: -5,
+						y: -5,
+						width: 10,
+						height: 10,
+						opacity: 1,
+						blendMode: "normal",
+						transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+					},
+					{
+						type: "group",
+						id: "g-ko",
+						opacity: 1,
+						blendMode: "normal",
+						compositionMode: "knockout",
+						transform: { x: 25, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+						childIds: ["p-under", "img-ko-ext"],
+					} as Group,
+				],
+				[{ elementIds: ["g-ko"] }],
+			);
+			doc.resources = {
+				"ext-ko": {
+					uid: "ext-ko",
+					type: "external",
+					name: "ko.mp4",
+					providerId: "polka:video",
+					data: { clip: "ko" },
+				},
+			};
+
+			await new SVGExporter().export(
+				makeContext(makeMockRenderer(), doc),
+				"artboard1",
+			);
+
+			const silhouetteCall = vi
+				.mocked(renderRasterChunk)
+				.mock.calls.find((call) => call[6] === true);
+			expect(silhouetteCall).toBeDefined();
+			const [, overrideDoc, elementIds] = silhouetteCall!;
+			expect(elementIds).toEqual(["img-ko-ext"]);
+			expect(overrideDoc.objects["img-ko-ext"]?.transform.x).toBe(25);
+			const parentGroup = overrideDoc.objects["g-ko"] as Group | undefined;
+			expect(parentGroup?.childIds ?? []).not.toContain("img-ko-ext");
 		});
 
 		it("should outline strokes inside groups", async () => {

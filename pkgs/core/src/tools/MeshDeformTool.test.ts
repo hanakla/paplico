@@ -108,7 +108,7 @@ function createImage(id = "img-1", x = 50, y = 50): ImageObject {
 		y,
 		width: 100,
 		height: 100,
-		fileUid: "file-1",
+		resourceUid: "file-1",
 		bounds: {
 			minX: x,
 			minY: y,

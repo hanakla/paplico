@@ -4,10 +4,10 @@ import {
 } from "../document/factory";
 import { listLayers } from "../document/layerTree";
 import type {
+	BinaryDocumentResource,
 	BrushSettings,
 	Color,
 	Document,
-	EmbeddedFile,
 	Path,
 	PathSegment,
 	RawRGBA,
@@ -15,12 +15,12 @@ import type {
 } from "../schema";
 import { calculateElementBounds } from "../utils/geometry/elementBounds";
 import { expandBounds } from "../utils/geometry/primitives/box";
-import { deepClone } from "../utils/lang";
+import { createNullProtoRecord, deepClone } from "../utils/lang";
 import { readStoredBrushSize, readStoredWetBleedRatio } from "./access";
 
 export interface BrushStrokePreviewOptions {
 	brushSettings: BrushSettings | BrushSettings;
-	textureFile: EmbeddedFile | null;
+	textureFile: BinaryDocumentResource | null;
 	segments: PathSegment[];
 	width: number;
 	height: number;
@@ -60,12 +60,12 @@ export function createBrushStrokePreviewScene(
 	document.objects[path.id] = path;
 
 	if (options.textureFile) {
-		document.files = [
-			{
+		document.resources = createNullProtoRecord({
+			[options.textureFile.uid]: {
 				...options.textureFile,
 				bin: new Uint8Array(options.textureFile.bin),
 			},
-		];
+		});
 	}
 
 	const size = readStoredBrushSize(options.brushSettings) ?? 0;

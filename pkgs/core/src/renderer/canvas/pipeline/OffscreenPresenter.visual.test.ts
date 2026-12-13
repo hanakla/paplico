@@ -1068,7 +1068,7 @@ function createNestedClipMultiplyDoc(
 		filters: [solidFill(0, 0, 1)],
 	};
 	const blueImage = solidImage("blue-image", 0, 0, 1, 200, 100);
-	doc.files.push(blueImage.file);
+	doc.resources[blueImage.file.uid] = blueImage.file;
 	const blue: Path | ImageObject =
 		content === "image" ? blueImage.image : bluePath;
 	const innerClip: Path = {
@@ -1388,15 +1388,16 @@ function solidImage(
 	}
 	const file: EmbeddedFile = {
 		uid: `${id}-file`,
+		type: "file",
 		name: `${id}.png`,
-		type: "image/png",
+		mimeType: "image/png",
 		hash: id,
 		bin: new Uint8Array(PNG.sync.write(png)),
 	};
 	const image: ImageObject = {
 		type: "image",
 		id: generateUid(id),
-		fileUid: file.uid,
+		resourceUid: file.uid,
 		x: 0,
 		y: 0,
 		width,

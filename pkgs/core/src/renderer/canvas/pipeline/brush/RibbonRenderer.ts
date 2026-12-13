@@ -262,7 +262,7 @@ export class RibbonRenderer {
 	private resolveTexture(ribbon: RibbonConfig): ResolvedRibbonTexture | null {
 		const preferredUid =
 			ribbon.source.kind === "file"
-				? ribbon.source.fileUid
+				? ribbon.source.resourceUid
 				: BUILTIN_BRUSH_IDS.softCircle;
 		const uid = this.textureManager.hasTexture(preferredUid)
 			? preferredUid

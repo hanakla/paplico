@@ -38,6 +38,46 @@ describe("clipboard elements payload", () => {
 		expect(decoded?.artboardOrigin).toEqual({ x: -50, y: 50 });
 	});
 
+	it("should preserve external resource descriptors for cross-document paste", () => {
+		const ext = {
+			uid: "ext-1",
+			type: "external" as const,
+			name: "clip.mp4",
+			providerId: "polka:video",
+			data: { clipId: "c1" },
+		};
+		const decoded = decodeElementsPayload(
+			PAPLICO_ELEMENTS_MIME,
+			encodeElementsPayload([makePath("p")], undefined, [ext]),
+		);
+
+		expect(decoded?.externalResources).toEqual([ext]);
+	});
+
+	it("should drop external resource descriptors with an empty uid or missing providerId", () => {
+		const json = JSON.stringify({
+			version: LATEST_SCHEMA_VERSION,
+			objects: [makePath("p")],
+			externalResources: [
+				{
+					uid: "",
+					type: "external",
+					name: "empty.mp4",
+					providerId: "polka:video",
+					data: null,
+				},
+				{
+					uid: "ext-bad",
+					type: "external",
+					name: "bad.mp4",
+				},
+			],
+		});
+
+		const decoded = decodeElementsPayload(PAPLICO_ELEMENTS_MIME, json);
+		expect(decoded?.externalResources).toBeUndefined();
+	});
+
 	it("should bring a legacy entry up to the latest schema", () => {
 		const group = makeGroup("g", ["p"], ROTATED);
 		const path = makePath("p");

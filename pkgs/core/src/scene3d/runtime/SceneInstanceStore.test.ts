@@ -173,7 +173,7 @@ describe("SceneInstanceStore", () => {
 		const figure: Scene3DNode = {
 			id: "fig",
 			kind: "figure",
-			fileUid: "vrm-1",
+			resourceUid: "vrm-1",
 			transform: {
 				position: [0, 0, 0],
 				rotation: [0, 0, 0, 1],

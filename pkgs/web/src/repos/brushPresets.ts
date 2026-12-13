@@ -2,9 +2,11 @@ import {
 	createBuiltinBrushFiles,
 	createBuiltinBrushPresets,
 	withoutStoredBrushSize,
-	withTextureFileUid,
+	withTextureResourceUid,
 } from "@paplico/core/brush";
+import { normalizeBrushSettingsResourceUids } from "@paplico/core/io";
 import {
+	type BinaryDocumentResource,
 	type BrushPreset,
 	type BrushSettings,
 	type EmbeddedFile,
@@ -39,7 +41,7 @@ export interface BrushPresetsRepo {
 
 export interface BrushStrokePreviewSource {
 	brushSettings: BrushSettings;
-	textureFile: EmbeddedFile | null;
+	textureFile: BinaryDocumentResource | null;
 }
 
 export const brushPresetsRepo: BrushPresetsRepo = IS_TAURI_ENV
@@ -87,7 +89,7 @@ export function createPersistedBrushPreset({
 	uid?: string;
 	name: string;
 	defaultSettings: BrushSettings;
-	file: EmbeddedFile;
+	file: BinaryDocumentResource;
 	sourceBuiltinUid?: string;
 	createdAt?: number;
 	updatedAt?: number;
@@ -98,7 +100,7 @@ export function createPersistedBrushPreset({
 		// Presets never record the user's working width — see withoutStoredBrushSize.
 		defaultSettings: deepClone(withoutStoredBrushSize(defaultSettings)),
 		textureName: file.name,
-		textureMime: file.type,
+		textureMime: file.mimeType,
 		textureHash: file.hash,
 		textureBin: new Uint8Array(file.bin),
 		...(sourceBuiltinUid ? { sourceBuiltinUid } : {}),
@@ -127,7 +129,9 @@ export function snapshotPersistedBrushPreset(
 ): PersistedBrushPreset {
 	return {
 		...preset,
-		defaultSettings: deepClone(preset.defaultSettings),
+		defaultSettings: normalizeBrushSettingsResourceUids(
+			deepClone(preset.defaultSettings),
+		),
 		textureBin: new Uint8Array(preset.textureBin),
 	};
 }
@@ -138,8 +142,9 @@ export function createEmbeddedFileFromBrushPreset(
 ): EmbeddedFile {
 	return {
 		uid,
+		type: "file",
 		name: preset.textureName,
-		type: preset.textureMime,
+		mimeType: preset.textureMime,
 		hash: preset.textureHash,
 		bin: new Uint8Array(preset.textureBin),
 	};
@@ -147,7 +152,7 @@ export function createEmbeddedFileFromBrushPreset(
 
 export function createBuiltinBrushPreviewSource(
 	preset: BrushPreset,
-	textureFile: EmbeddedFile | null,
+	textureFile: BinaryDocumentResource | null,
 ): BrushStrokePreviewSource {
 	const base = {
 		...deepClone(preset.settings),
@@ -155,7 +160,7 @@ export function createBuiltinBrushPreviewSource(
 	};
 	return {
 		brushSettings: textureFile
-			? withTextureFileUid(base, textureFile.uid)
+			? withTextureResourceUid(base, textureFile.uid)
 			: base,
 		textureFile: textureFile
 			? {
@@ -175,7 +180,7 @@ export function createPersistedBrushPreviewSource(
 	);
 
 	return {
-		brushSettings: withTextureFileUid(
+		brushSettings: withTextureResourceUid(
 			{
 				...deepClone(preset.defaultSettings),
 				randomSeed: BRUSH_PREVIEW_RANDOM_SEED,
@@ -222,7 +227,7 @@ export function findMatchingBrushPresetUid({
 	brushSettings: BrushSettings;
 	builtinPresets: readonly BrushPreset[];
 	persistedPresets: readonly PersistedBrushPreset[];
-	documentFiles: readonly EmbeddedFile[];
+	documentFiles: readonly BinaryDocumentResource[];
 }): string | null {
 	const current = comparableBrushSettings(brushSettings);
 
@@ -233,7 +238,7 @@ export function findMatchingBrushPresetUid({
 		if (!textureFile) return false;
 		return (
 			comparableBrushSettings(
-				withTextureFileUid(preset.defaultSettings, textureFile.uid),
+				withTextureResourceUid(preset.defaultSettings, textureFile.uid),
 			) === current
 		);
 	});

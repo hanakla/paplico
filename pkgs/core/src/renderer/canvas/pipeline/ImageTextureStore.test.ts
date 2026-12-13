@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EmbeddedFile } from "../../../schema";
+import type { EmbeddedFile, ExternalProvidedFile } from "../../../schema";
+import type {
+	ExternalPixelSource,
+	ExternalSourceProvider,
+	ResolvedExternalSource,
+} from "../../ExternalSourceProvider";
 import { ImageTextureStore } from "./ImageTextureStore";
 
 describe("ImageTextureStore", () => {
@@ -402,6 +407,302 @@ describe("ImageTextureStore", () => {
 			).toHaveLength(1);
 		});
 	});
+
+	describe("ExternalSourceProvider", () => {
+		it("should return null and state 'none' when the provider is unregistered or resolves null", () => {
+			const device = createDevice(8192);
+			const providers = new Map<string, ExternalSourceProvider>();
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				(id) => providers.get(id),
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile = {
+				uid: "ext-1",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: { assetId: "v1" },
+			};
+
+			expect(canvas.get(resource, span(100), "img-1")).toBeNull();
+			expect(canvas.stateOf(resource, "img-1")).toBe("none");
+
+			providers.set("polka:video", {
+				id: "polka:video",
+				resolve: () => null,
+			});
+			expect(canvas.get(resource, span(100), "img-1")).toBeNull();
+			expect(canvas.stateOf(resource, "img-1")).toBe("none");
+			expect(device.createTexture).not.toHaveBeenCalled();
+		});
+
+		it("should skip GPU uploads when revision matches and reuse GPUTexture in-place across frames when revision changes", () => {
+			const device = createDevice(8192);
+			let revision = 1;
+			const provider: ExternalSourceProvider<{ clip: string }> = {
+				id: "polka:video",
+				resolve: ({ elementId, resourceUid, data }) => ({
+					key: `${elementId}:${resourceUid}:${data.clip}`,
+					revision,
+					width: 640,
+					height: 360,
+					source: { width: 640, height: 360 } as unknown as ExternalPixelSource,
+				}),
+			};
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				(id) => (id === provider.id ? provider : undefined),
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile<{ clip: string }> = {
+				uid: "ext-1",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: { clip: "intro" },
+			};
+
+			store.beginFrame();
+			const tex1 = canvas.get(resource, span(640), "img-a");
+			expect(tex1).not.toBeNull();
+			expect(device.createTexture).toHaveBeenCalledTimes(1);
+			expect(device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+			expect(canvas.stateOf(resource, "img-a")).toBe(
+				"external:polka:video\x00img-a:ext-1:intro\x00640x360\x001",
+			);
+
+			// Same revision on next frame -> zero GPU uploads
+			store.beginFrame();
+			const tex2 = canvas.get(resource, span(640), "img-a");
+			expect(tex2).toBe(tex1);
+			expect(device.createTexture).toHaveBeenCalledTimes(1);
+			expect(device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+
+			// New revision on next frame -> reuses same GPUTexture in-place (0 allocations)
+			revision = 2;
+			store.beginFrame();
+			const tex3 = canvas.get(resource, span(640), "img-a");
+			expect(tex3).toBe(tex1);
+			expect(device.createTexture).toHaveBeenCalledTimes(1);
+			expect(device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+			expect(canvas.stateOf(resource, "img-a")).toBe(
+				"external:polka:video\x00img-a:ext-1:intro\x00640x360\x002",
+			);
+		});
+
+		it("should allocate a distinct texture on same-frame slot collision and destroy the retired one on next beginFrame", () => {
+			const device = createDevice(8192);
+			const provider: ExternalSourceProvider = {
+				id: "polka:video",
+				resolve: ({ elementId }): ResolvedExternalSource => ({
+					key: "shared-slot",
+					revision: elementId === "img-a" ? 10 : 11,
+					width: 320,
+					height: 180,
+					source: { width: 320, height: 180 } as unknown as ExternalPixelSource,
+				}),
+			};
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				() => provider,
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile = {
+				uid: "ext-1",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: null,
+			};
+
+			store.beginFrame();
+			const first = canvas.get(resource, span(320), "img-a") as unknown as {
+				destroy: ReturnType<typeof vi.fn>;
+			};
+			const second = canvas.get(resource, span(320), "img-b") as unknown as {
+				destroy: ReturnType<typeof vi.fn>;
+			};
+
+			expect(second).not.toBe(first);
+			expect(device.createTexture).toHaveBeenCalledTimes(2);
+			// Retired texture must stay alive until the frame is submitted (next beginFrame)
+			expect(first.destroy).not.toHaveBeenCalled();
+
+			store.beginFrame();
+			expect(first.destroy).toHaveBeenCalledOnce();
+			expect(second.destroy).not.toHaveBeenCalled();
+		});
+
+		it("should await prepareForExport during ensure and evict textures on evictExternalProvider", async () => {
+			const device = createDevice(8192);
+			let prepared = false;
+			const prepareForExport = vi.fn(async () => {
+				prepared = true;
+			});
+			const provider: ExternalSourceProvider = {
+				id: "polka:video",
+				prepareForExport,
+				resolve: () =>
+					prepared
+						? {
+								key: "export-slot",
+								revision: 1,
+								width: 128,
+								height: 128,
+								source: {
+									width: 128,
+									height: 128,
+								} as unknown as ExternalPixelSource,
+							}
+						: null,
+			};
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				(id) => (id === provider.id ? provider : undefined),
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile = {
+				uid: "ext-export",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: { frame: 42 },
+			};
+
+			const exportedTex = (await canvas.ensure(
+				resource,
+				"img-export",
+			)) as unknown as { destroy: ReturnType<typeof vi.fn> };
+			expect(prepareForExport).toHaveBeenCalledWith({
+				elementId: "img-export",
+				resourceUid: "ext-export",
+				data: { frame: 42 },
+			});
+			expect(exportedTex).not.toBeNull();
+
+			store.evictExternalProvider("polka:video");
+			await Promise.resolve();
+			expect(exportedTex.destroy).toHaveBeenCalledOnce();
+		});
+
+		it("should reuse an existing external GPUTexture in-place across beginExport after a live frame", async () => {
+			const device = createDevice(8192);
+			let revision = 1;
+			const provider: ExternalSourceProvider = {
+				id: "polka:video",
+				prepareForExport: async () => {
+					revision = 2;
+				},
+				resolve: () => ({
+					key: "slot-reuse",
+					revision,
+					width: 256,
+					height: 128,
+					source: {
+						width: 256,
+						height: 128,
+					} as unknown as ExternalPixelSource,
+				}),
+			};
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				() => provider,
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile = {
+				uid: "ext-export-reuse",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: null,
+			};
+
+			store.beginFrame();
+			const liveTex = canvas.get(resource, span(256), "img-1");
+			expect(device.createTexture).toHaveBeenCalledTimes(1);
+
+			store.beginExport();
+			const exportedTex = await canvas.ensure(resource, "img-1");
+			store.endExport();
+
+			expect(exportedTex).toBe(liveTex);
+			expect(device.createTexture).toHaveBeenCalledTimes(1);
+		});
+
+		it("should memoize provider.resolve within a synchronous frame, isolate provider errors, and reject oversized frames consistently", async () => {
+			const device = createDevice(512);
+			let shouldThrow = false;
+			let frameWidth = 256;
+			const resolve = vi.fn(() => {
+				if (shouldThrow) throw new Error("provider failure");
+				return {
+					key: "slot-1",
+					revision: 1,
+					width: frameWidth,
+					height: 128,
+					source: {
+						width: frameWidth,
+						height: 128,
+					} as unknown as ExternalPixelSource,
+				};
+			});
+			const provider: ExternalSourceProvider = {
+				id: "polka:video",
+				resolve,
+				prepareForExport: async () => {
+					throw new Error("seek failed");
+				},
+			};
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				() => provider,
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const resource: ExternalProvidedFile = {
+				uid: "ext-safe",
+				type: "external",
+				name: "video.mp4",
+				providerId: "polka:video",
+				data: null,
+			};
+
+			store.beginFrame();
+			expect(canvas.stateOf(resource, "img-1")).toBe(
+				"external:polka:video\x00slot-1\x00256x128\x001",
+			);
+			expect(canvas.get(resource, span(256), "img-1")).not.toBeNull();
+			expect(canvas.stateOf(resource, "img-1")).toBe(
+				"external:polka:video\x00slot-1\x00256x128\x001",
+			);
+			expect(resolve).toHaveBeenCalledTimes(1);
+
+			// Oversized frame (> maxTextureDimension2D = 512) reports "none" in both stateOf and get
+			frameWidth = 1024;
+			store.beginFrame();
+			expect(canvas.stateOf(resource, "img-1")).toBe("none");
+			expect(canvas.get(resource, span(256), "img-1")).toBeNull();
+
+			// Throwing resolve & rejecting prepareForExport degrade to empty without throwing
+			shouldThrow = true;
+			store.beginFrame();
+			expect(canvas.stateOf(resource, "img-1")).toBe("none");
+			expect(canvas.get(resource, span(256), "img-1")).toBeNull();
+			await expect(canvas.ensure(resource, "img-1")).resolves.toBeNull();
+		});
+	});
 });
 
 async function flushPromises(): Promise<void> {
@@ -456,8 +757,9 @@ function makeFile(
 ): EmbeddedFile {
 	return {
 		uid,
+		type: "file",
 		name: "image.png",
-		type: "image/png",
+		mimeType: "image/png",
 		hash: `${width}x${height}`,
 		bin: new TextEncoder().encode(JSON.stringify({ width, height })),
 	};

@@ -13,7 +13,7 @@ Paplico のドキュメント構造は `core/schema.ts` の `Document` を基準
 | `objects` | `Record<string, AnyArtObject>` | 全要素の正規化ストア。要素本体はここに 1 回だけ入る |
 | `layers` | `Layer[]` | トップレベル描画順と表示状態 |
 | `viewport` | `Viewport` | 保存対象のメインビューポート状態 |
-| `files` | `EmbeddedFile[]` | 画像・埋め込みフォント・ブラシテクスチャ・3Dモデルのバイナリ |
+| `resources` | `Record<string, DocumentResource>` | `uid` をキーとする埋め込みファイル（`EmbeddedFile`）・リンクファイル（`LinkedFile`）・外部提供リソース（`ExternalProvidedFile`）の正規化マップ |
 | `artboards` | `Artboard[]` | ワールド空間上のアートボード定義 |
 | `brushPresets` | `BrushPreset[]` | ブラシプリセット定義 |
 | `appearancePresets` | `AppearancePreset[]?` | アピアランスプリセット。要素の `filters` 内の `AppearancePresetRef` が参照する |
@@ -35,7 +35,7 @@ Paplico のドキュメント構造は `core/schema.ts` の `Document` を基準
 graph TD
     D["Document"] --> O["objects"]
     D --> L["layers"]
-    D --> F["files"]
+    D --> F["resources"]
     D --> V["viewport"]
     D --> A["artboards"]
     D --> B["brushPresets"]
@@ -60,7 +60,7 @@ graph TD
     C --> O
     O --> T["TextElement.axisBinding.pathObjectId"]
     T --> O
-    O --> I["ImageObject.fileUid"]
+    O --> I["ImageObject.resourceUid"]
     I --> F
     B --> BT["settings 内の BrushArtSource"]
     BT -->|"kind: file"| F
@@ -88,11 +88,11 @@ graph TD
 | `Scene3DElement.sceneId` | `scenes3d` のキー | 要素が描画する 3D シーン |
 | `defs[id].rootElementIds[]` | `document.objects[id]` | 定義の中身になる要素 |
 | `PatternFill.defId` | `defs` のキー | パターン塗りのタイル定義 |
-| `ImageObject.fileUid` | `files[].uid` | 埋め込み画像データ |
-| `TextStyle.fontSource.fileUid` | `files[].uid` | 埋め込みフォントデータ |
-| `BrushSettings` 内の `BrushArtSource`（`kind: "file"` の `fileUid`） | `files[].uid` | ブラシ先端・リボン・紙目のテクスチャ |
+| `ImageObject.resourceUid` | `resources[uid]` | 埋め込み・リンク・外部提供画像リソース |
+| `BrushSettings` 内の `BrushArtSource`（`kind: "file"` の `resourceUid`） | `resources[uid]` | ブラシ先端・リボン・紙目のテクスチャ |
 | `BrushSettings` 内の `BrushArtSource`（`kind: "def"` の `defId`） | `defs` のキー | ベクター先端の定義 |
-| `Scene3DNode.fileUid` | `files[].uid` | 3D シーンの VRM / glTF バイナリ |
+| `Scene3DNode.resourceUid` | `resources[uid]` | 3D シーンの VRM / glTF バイナリ |
+| `ProofProfileRef`（`kind: "embedded"` の `resourceUid`） | `resources[uid]` | ソフトプルーフ用の埋め込み ICC プロファイル |
 
 ## 要素の共通部分
 
@@ -121,7 +121,7 @@ graph TD
 | `Path` | `segments`, `distanceStart`, `distanceEnd`, `strokeWidths`, `strokeWidthsBaked` | ストローク / フィルの基本図形 |
 | `Group` | `childIds`, `clipPathId`, `collapsed` | 子要素のまとまり、クリップ |
 | `CompoundPath` | `sources[]` | 非破壊ブーリアン演算 |
-| `ImageObject` | `fileUid`, `x`, `y`, `width`, `height`, `corners` | 埋め込み画像の配置 |
+| `ImageObject` | `resourceUid`, `x`, `y`, `width`, `height`, `corners` | 画像リソースの配置 |
 | `TextElement` | `x`, `y`, `content`, `defaultStyle`, `layout`, `axisBinding`, `flow`, `clipPathId` | テキストボックス / パス沿い文字 / 流し込みリージョン |
 | `MeshArtObject` | `childIds`, `vertices`, `faces` | 子要素を Coons パッチのケージで非破壊に変形するコンテナ |
 | `BlendObject` | `objectIds`, `spacing`, `spineSourceId` | 複数パス間の非破壊ブレンド |

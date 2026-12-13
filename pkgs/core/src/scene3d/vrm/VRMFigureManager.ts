@@ -15,7 +15,7 @@ import type { IKRigBone, IKRigData } from "./ikSolver";
 type VrmParser = (bytes: Uint8Array) => Promise<VRM | null>;
 
 interface FigureEntry {
-	fileUid: string;
+	resourceUid: string;
 	vrm: VRM | null;
 	promise: Promise<VRM | null>;
 }
@@ -24,12 +24,12 @@ interface FigureEntry {
  * Figure-node-keyed VRM instances for the Scene3D runtime (lazy three chunk).
  *
  * Every figure node gets its own parsed VRM — three-vrm has no
- * official clone, and multiple nodes sharing one fileUid must coexist in the
- * scene, so the parse runs per node (figure counts are small by design).
- * Bytes/hash dedup stays at the EmbeddedFile layer.
+ * official clone, and multiple nodes sharing one resourceUid must coexist in
+ * the scene, so the parse runs per node (figure counts are small by design).
+ * Bytes/hash dedup stays at the binary resource layer.
  *
  * Loading is asynchronous; `getLoaded` serves the render path synchronously
- * and `requestLoad` kicks a parse. A changed fileUid on the same node
+ * and `requestLoad` kicks a parse. A changed resourceUid on the same node
  * disposes the old instance and re-parses. On completion `onFigureLoaded`
  * lets the service bump its assets epoch so cached textures regenerate.
  * Node deletions are pruned via `retainForScene` after each scene sync.
@@ -56,29 +56,29 @@ export class VRMFigureManager {
 		return this.entries.get(nodeId)?.vrm ?? null;
 	}
 
-	/** Normalized rest rig of a loaded figure file (null until loaded). */
-	public getRig(fileUid: string): IKRigData | null {
-		return this.rigsByFile.get(fileUid) ?? null;
+	/** Normalized rest rig of a loaded figure resource (null until loaded). */
+	public getRig(resourceUid: string): IKRigData | null {
+		return this.rigsByFile.get(resourceUid) ?? null;
 	}
 
 	/**
 	 * Kick an async parse for the node unless it already has (or is loading)
-	 * an instance of the same file. A different fileUid re-parses.
+	 * an instance of the same resource. A different resourceUid re-parses.
 	 */
 	public requestLoad(
 		nodeId: string,
-		fileUid: string,
+		resourceUid: string,
 		bytes: Uint8Array | null,
 	): void {
 		const existing = this.entries.get(nodeId);
 		if (existing) {
-			if (existing.fileUid === fileUid) return;
+			if (existing.resourceUid === resourceUid) return;
 			this.disposeNode(nodeId);
 		}
 		if (!bytes) return;
 
 		const entry: FigureEntry = {
-			fileUid,
+			resourceUid,
 			vrm: null,
 			promise: this.parser(bytes)
 				.then((vrm) => {
@@ -90,8 +90,8 @@ export class VRMFigureManager {
 					}
 					entry.vrm = vrm;
 					if (vrm) {
-						if (!this.rigsByFile.has(fileUid)) {
-							this.rigsByFile.set(fileUid, buildNormalizedRig(vrm));
+						if (!this.rigsByFile.has(resourceUid)) {
+							this.rigsByFile.set(resourceUid, buildNormalizedRig(vrm));
 						}
 						this.options.onFigureLoaded?.();
 					}
