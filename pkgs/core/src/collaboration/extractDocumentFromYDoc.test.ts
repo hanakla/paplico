@@ -451,6 +451,8 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 			y: 200,
 			width: 300,
 			height: 400,
+			cornerRadius: [12, 0, 24, 8],
+			cornerSuperellipseN: [5, 2, 1, 2],
 			transform: IDENTITY_TRANSFORM,
 		} satisfies ImageObject;
 

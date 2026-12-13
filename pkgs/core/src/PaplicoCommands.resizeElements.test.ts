@@ -135,6 +135,27 @@ describe("PaplicoCommands.resizeElements", () => {
 			expect(image.transform.rotation).toBeCloseTo(0.5);
 			expect(image.transform.skewX ?? 0).toBeCloseTo(0);
 		});
+
+		it("should preserve cornerRadius and cornerSuperellipseN on image resize like Path", () => {
+			const f = createFixture();
+			f.addElement({
+				...makeImage("i", 0),
+				cornerRadius: [12, 0, 8, 4],
+				cornerSuperellipseN: [5, 2, 1, 2],
+			});
+			const frame = f.frame("i");
+
+			f.commands.resizeElements(["i"], frame, {
+				...frame.bounds,
+				maxX: frame.bounds.minX + frame.bounds.width * 2,
+				width: frame.bounds.width * 2,
+			});
+
+			const image = f.element("i") as ImageObject;
+			expect(image.width).toBeCloseTo(160);
+			expect(image.cornerRadius).toEqual([12, 0, 8, 4]);
+			expect(image.cornerSuperellipseN).toEqual([5, 2, 1, 2]);
+		});
 	});
 
 	describe("resizing a group with rotated children", () => {

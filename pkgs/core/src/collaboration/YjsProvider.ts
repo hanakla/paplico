@@ -143,6 +143,8 @@ export const JSON_FIELDS = new Set([
 	"vertices",
 	"faces",
 	"corners",
+	"cornerRadius",
+	"cornerSuperellipseN",
 	"objectIds",
 	"renderOrder",
 	"spacing",
@@ -3443,6 +3445,12 @@ export function objectToStoredFields(
 			fields.width = element.width;
 			fields.height = element.height;
 			if (element.corners) fields.corners = JSON.stringify(element.corners);
+			if (element.cornerRadius)
+				fields.cornerRadius = JSON.stringify(element.cornerRadius);
+			if (element.cornerSuperellipseN)
+				fields.cornerSuperellipseN = JSON.stringify(
+					element.cornerSuperellipseN,
+				);
 			break;
 		case "compound-path":
 			fields.sources = JSON.stringify(element.sources);

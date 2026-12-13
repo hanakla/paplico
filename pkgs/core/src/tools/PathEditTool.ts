@@ -5,6 +5,10 @@
 
 import { BrushStrokeSession } from "../brush/BrushStrokeSession";
 import { localAppearances } from "../document/appearancePresets";
+import {
+	buildImageCornerPathSegments,
+	buildImageRoundedOutline,
+} from "../document/elementGeometry/imageGeometry";
 import { buildMarqueeOverlay } from "../renderer/ui/builders/marquee";
 import { buildPathEditOverlay } from "../renderer/ui/builders/pathEdit";
 import {
@@ -29,6 +33,7 @@ import {
 	type ElementTransform,
 	type FillAppearance,
 	getTransform,
+	type ImageObject,
 	isBlend,
 	isIdentityTransform,
 	isMesh,
@@ -398,6 +403,8 @@ export class PathEditTool implements Tool {
 	private meshAncestorTransforms = new Map<string, ElementTransform | null>();
 	/** Selected cage vertices, keyed `${meshId}:${vertexIndex}`. */
 	private selectedMeshVertices = new Set<string>();
+	private selectedImages = new Map<string, ImageObject>();
+	private imageAncestorTransforms = new Map<string, ElementTransform | null>();
 	private dragState: DragState = { mode: "idle" };
 
 	// Coordinate cache for performance
@@ -427,6 +434,7 @@ export class PathEditTool implements Tool {
 
 		const paths: Path[] = [];
 		const meshes: MeshArtObject[] = [];
+		const images: ImageObject[] = [];
 		for (const id of this.context.getSelectedElementIds()) {
 			const element = this.context.getElement(id);
 			if (!element) continue;
@@ -436,6 +444,10 @@ export class PathEditTool implements Tool {
 			}
 			if (isMesh(element)) {
 				meshes.push(element);
+				continue;
+			}
+			if (element.type === "image") {
+				images.push(element);
 				continue;
 			}
 			if (element.type !== "text" || !element.axisBinding) continue;
@@ -450,7 +462,8 @@ export class PathEditTool implements Tool {
 				paths.push(axisPath);
 			}
 		}
-		if (paths.length === 0 && meshes.length === 0) return;
+		if (paths.length === 0 && meshes.length === 0 && images.length === 0)
+			return;
 
 		this.initWithSelectedPaths(
 			paths,
@@ -458,16 +471,18 @@ export class PathEditTool implements Tool {
 			vp.canvasWidth,
 			vp.canvasHeight,
 			meshes,
+			images,
 		);
 	}
 
-	/** Selects the given paths / meshes as this tool's own selection. */
+	/** Selects the given paths / meshes / images as this tool's own selection. */
 	public initWithSelectedPaths(
 		paths: Path[],
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
 		meshes: MeshArtObject[] = [],
+		images: ImageObject[] = [],
 	): void {
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
@@ -476,6 +491,9 @@ export class PathEditTool implements Tool {
 		this.selectedMeshes.clear();
 		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
+		this.selectedImages.clear();
+		this.imageAncestorTransforms.clear();
+		this.cachedControlPoints.clear();
 
 		for (const path of paths) {
 			this.selectedPaths.set(path.id, path);
@@ -491,12 +509,21 @@ export class PathEditTool implements Tool {
 				this.context.getAncestorTransform(mesh.id),
 			);
 		}
+		for (const image of images) {
+			this.selectedImages.set(image.id, image);
+			this.imageAncestorTransforms.set(
+				image.id,
+				this.context.getAncestorTransform(image.id),
+			);
+		}
 
-		if (paths.length > 0) {
+		if (paths.length > 0 || images.length > 0) {
 			this.dropWholeElementFrame();
+		}
+		if (paths.length > 0) {
 			this.context.pathSelect(paths[0].id);
 		}
-		if (paths.length > 0 || meshes.length > 0) {
+		if (paths.length > 0 || meshes.length > 0 || images.length > 0) {
 			this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 		}
 	}
@@ -592,6 +619,8 @@ export class PathEditTool implements Tool {
 		} else {
 			this.selectedPaths.clear();
 			this.pathAncestorTransforms.clear();
+			this.selectedImages.clear();
+			this.imageAncestorTransforms.clear();
 			this.selectedPaths.set(hitPath.id, hitPath);
 			this.pathAncestorTransforms.set(
 				hitPath.id,
@@ -621,7 +650,11 @@ export class PathEditTool implements Tool {
 		for (const key of this.selectedHandles) {
 			if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
 		}
-		if (this.selectedPaths.size === 0 && this.selectedMeshes.size === 0) {
+		if (
+			this.selectedPaths.size === 0 &&
+			this.selectedMeshes.size === 0 &&
+			this.selectedImages.size === 0
+		) {
 			this.context.selectionClear();
 			// Drop the whole-element selection frame this tool may have drawn.
 			this.context.uiRefreshSelectionUI(false);
@@ -912,6 +945,37 @@ export class PathEditTool implements Tool {
 					// Pre-compute mirror flag for CP handles at pointerDown time
 					if (h.pointType === "cp1" || h.pointType === "cp2") {
 						mirrorFlags.set(key, this.shouldMirrorHandle(pathEntry, h));
+					}
+				}
+			}
+
+			if (isCornerDrag) {
+				for (const imageEntry of this.selectedImages.values()) {
+					const imgHandles = this.extractImageCornerHandles(
+						imageEntry,
+						viewport,
+						canvasWidth,
+						canvasHeight,
+					);
+					for (const h of imgHandles) {
+						const key = this.getHandleKey(h);
+						if (!this.selectedHandles.has(this.canonicalHandleKey(key)))
+							continue;
+						if (h.type !== clickedType) continue;
+						dragHandles.set(key, h);
+						startPositions.set(key, { x: h.worldX, y: h.worldY });
+						if (h.pointType === "corner-radius") {
+							startRadii.set(
+								key,
+								imageEntry.cornerRadius?.[h.segmentIndex] ?? 0,
+							);
+						}
+						if (h.pointType === "corner-superellipse-k") {
+							startSuperellipseKs.set(
+								key,
+								imageEntry.cornerSuperellipseN?.[h.segmentIndex] ?? 2,
+							);
+						}
 					}
 				}
 			}
@@ -1209,20 +1273,28 @@ export class PathEditTool implements Tool {
 			const d = ds.ancestorT
 				? inverseTransformVector(dx, dy, ds.ancestorT)
 				: { x: dx, y: dy };
+			const nextTransform = {
+				...ds.originTransform,
+				x: ds.originTransform.x + d.x,
+				y: ds.originTransform.y + d.y,
+			};
 			// Yjs-free preview; the single commit happens on release.
 			this.context.previewDeformation([
 				{
 					elementId: ds.elementId,
 					layerId: ds.layerId,
-					updates: {
-						transform: {
-							...ds.originTransform,
-							x: ds.originTransform.x + d.x,
-							y: ds.originTransform.y + d.y,
-						},
-					},
+					updates: { transform: nextTransform },
 				},
 			]);
+			const draggedImage = this.selectedImages.get(ds.elementId);
+			if (draggedImage) {
+				this.selectedImages.set(ds.elementId, {
+					...draggedImage,
+					transform: nextTransform,
+				});
+				this.cachedControlPoints.delete(ds.elementId);
+				this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
+			}
 			return;
 		}
 
@@ -1582,6 +1654,36 @@ export class PathEditTool implements Tool {
 			this.cachedControlPoints.delete(pathId);
 		}
 
+		// Update all selected images on corner drag
+		if (applyCornerDelta && this.selectedImages.size > 0) {
+			const layerId = this.context.getCurrentLayerId();
+			const previews: Array<{
+				elementId: string;
+				layerId: string;
+				updates: Partial<AnyArtObject>;
+			}> = [];
+			for (const [imageId, image] of this.selectedImages) {
+				const handlesForThisImage = Array.from(ds.handles.values()).filter(
+					(h) => h.pathId === imageId,
+				);
+				if (handlesForThisImage.length === 0) continue;
+
+				const updatedSegs = applyCornerDelta(
+					imageToCornerPath(image),
+					handlesForThisImage,
+				);
+				const updates = extractImageCornerValues(updatedSegs);
+				this.selectedImages.set(imageId, { ...image, ...updates });
+				this.cachedControlPoints.delete(imageId);
+				if (layerId) {
+					previews.push({ elementId: imageId, layerId, updates });
+				}
+			}
+			if (previews.length > 0) {
+				this.context.previewDeformation(previews);
+			}
+		}
+
 		// Update UI
 		this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 	}
@@ -1631,6 +1733,13 @@ export class PathEditTool implements Tool {
 						event.shiftKey,
 					),
 				);
+				if (this.selectedImages.has(ds.elementId)) {
+					const latest = this.context.getElement(ds.elementId);
+					if (latest && latest.type === "image") {
+						this.selectedImages.set(ds.elementId, latest);
+						this.cachedControlPoints.delete(ds.elementId);
+					}
+				}
 			} else {
 				this.context.clearDeformationPreview?.([ds.elementId]);
 			}
@@ -1728,8 +1837,21 @@ export class PathEditTool implements Tool {
 			this.selectMeshVerticesWhere(
 				({ x, y }) => x >= minX && x <= maxX && y >= minY && y <= maxY,
 			);
+			this.selectImageCornersWhere(
+				({ x, y }) => x >= minX && x <= maxX && y >= minY && y <= maxY,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
+			if (!ds.shiftKey) {
+				this.pruneUnselectedImages();
+			}
 
-			if (this.selectedPaths.size === 0 && this.selectedMeshes.size === 0) {
+			if (
+				this.selectedPaths.size === 0 &&
+				this.selectedMeshes.size === 0 &&
+				this.selectedImages.size === 0
+			) {
 				this.context.selectionClear();
 				// Drop the whole-element selection frame this tool may have drawn.
 				this.context.uiRefreshSelectionUI(false);
@@ -1741,6 +1863,17 @@ export class PathEditTool implements Tool {
 		}
 
 		if (ds.mode === "pending-lasso") {
+			if (!ds.shiftKey) {
+				this.pruneUnselectedImages();
+			}
+			if (
+				this.selectedPaths.size === 0 &&
+				this.selectedMeshes.size === 0 &&
+				this.selectedImages.size === 0
+			) {
+				this.context.selectionClear();
+				this.context.uiRefreshSelectionUI(false);
+			}
 			this.dragState = { mode: "idle" };
 			this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 			return;
@@ -1794,8 +1927,21 @@ export class PathEditTool implements Tool {
 			}
 
 			this.selectMeshVerticesWhere(({ x, y }) => pointInPolygon(x, y, polygon));
+			this.selectImageCornersWhere(
+				({ x, y }) => pointInPolygon(x, y, polygon),
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
+			if (!ds.shiftKey) {
+				this.pruneUnselectedImages();
+			}
 
-			if (this.selectedPaths.size === 0 && this.selectedMeshes.size === 0) {
+			if (
+				this.selectedPaths.size === 0 &&
+				this.selectedMeshes.size === 0 &&
+				this.selectedImages.size === 0
+			) {
 				this.context.selectionClear();
 				// Drop the whole-element selection frame this tool may have drawn.
 				this.context.uiRefreshSelectionUI(false);
@@ -1939,7 +2085,7 @@ export class PathEditTool implements Tool {
 				}
 				// Shift+click: toggle was already applied in onPointerDown
 			} else {
-				// Finalize changes for all dragged paths atomically
+				// Finalize changes for all dragged paths and images atomically
 				{
 					const pathsToCommit: Array<[string, CubicBezierSegment[]]> = [];
 					for (const [pathId, path] of this.selectedPaths) {
@@ -1951,8 +2097,44 @@ export class PathEditTool implements Tool {
 							pathsToCommit.push([pathId, path.segments]);
 						}
 					}
-					this.context.batchPathUpdate(pathsToCommit);
-					for (const [pathId] of pathsToCommit) this.reloadPath(pathId);
+					if (pathsToCommit.length > 0) {
+						this.context.batchPathUpdate(pathsToCommit);
+						for (const [pathId] of pathsToCommit) this.reloadPath(pathId);
+					}
+
+					const layerId = this.context.getCurrentLayerId();
+					const imageCommits: Array<{
+						elementId: string;
+						layerId: string;
+						updates: Partial<AnyArtObject>;
+					}> = [];
+					if (layerId) {
+						for (const [imageId, image] of this.selectedImages) {
+							const hadDraggedHandles = Array.from(ds.handles.values()).some(
+								(h) => h.pathId === imageId,
+							);
+							if (hadDraggedHandles) {
+								imageCommits.push({
+									elementId: imageId,
+									layerId,
+									updates: {
+										cornerRadius: image.cornerRadius,
+										cornerSuperellipseN: image.cornerSuperellipseN,
+									},
+								});
+							}
+						}
+					}
+					if (imageCommits.length > 0) {
+						this.context.applyDeformation(imageCommits);
+						for (const commit of imageCommits) {
+							const latest = this.context.getElement(commit.elementId);
+							if (latest && latest.type === "image") {
+								this.selectedImages.set(commit.elementId, latest);
+							}
+							this.cachedControlPoints.delete(commit.elementId);
+						}
+					}
 				}
 			}
 		}
@@ -1960,7 +2142,7 @@ export class PathEditTool implements Tool {
 		this.dragState = { mode: "idle" };
 
 		// Update UI
-		if (this.selectedPaths.size > 0) {
+		if (this.selectedPaths.size > 0 || this.selectedImages.size > 0) {
 			this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 		}
 	}
@@ -2115,6 +2297,7 @@ export class PathEditTool implements Tool {
 		const previewIds = [
 			...this.selectedMeshes.keys(),
 			...this.selectedPaths.keys(),
+			...this.selectedImages.keys(),
 		];
 		if (previewIds.length > 0) {
 			this.context.clearDeformationPreview?.(previewIds);
@@ -2122,6 +2305,9 @@ export class PathEditTool implements Tool {
 		this.selectedMeshes.clear();
 		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
+		this.selectedImages.clear();
+		this.imageAncestorTransforms.clear();
+		this.cachedControlPoints.clear();
 		this.clearSelection();
 		this.context.pathEditUpdateSelectedAnchors([]);
 	}
@@ -2131,6 +2317,8 @@ export class PathEditTool implements Tool {
 			selectedPaths: new Map(this.selectedPaths),
 			selectedHandles: new Set(this.selectedHandles),
 			pathAncestorTransforms: new Map(this.pathAncestorTransforms),
+			selectedImages: new Map(this.selectedImages),
+			imageAncestorTransforms: new Map(this.imageAncestorTransforms),
 		};
 	}
 
@@ -2139,10 +2327,14 @@ export class PathEditTool implements Tool {
 			selectedPaths: typeof this.selectedPaths;
 			selectedHandles: typeof this.selectedHandles;
 			pathAncestorTransforms: typeof this.pathAncestorTransforms;
+			selectedImages: typeof this.selectedImages;
+			imageAncestorTransforms: typeof this.imageAncestorTransforms;
 		};
 		this.selectedPaths = s.selectedPaths;
 		this.selectedHandles = s.selectedHandles;
 		this.pathAncestorTransforms = s.pathAncestorTransforms;
+		this.selectedImages = s.selectedImages;
+		this.imageAncestorTransforms = s.imageAncestorTransforms;
 	}
 
 	public getCursor(): string {
@@ -2172,7 +2364,7 @@ export class PathEditTool implements Tool {
 		if (this.vertexFrameCursor) {
 			return this.vertexFrameCursor;
 		}
-		if (this.selectedPaths.size > 0) {
+		if (this.selectedPaths.size > 0 || this.selectedImages.size > 0) {
 			return "grab";
 		}
 		return "crosshair";
@@ -2216,8 +2408,8 @@ export class PathEditTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): boolean {
-		// If no paths are selected, select all editable paths first
-		if (this.selectedPaths.size === 0) {
+		// If neither paths nor images are selected, select all editable paths first
+		if (this.selectedPaths.size === 0 && this.selectedImages.size === 0) {
 			for (const {
 				path,
 				ancestorTransform,
@@ -2227,7 +2419,9 @@ export class PathEditTool implements Tool {
 			}
 		}
 
-		if (this.selectedPaths.size === 0) return true;
+		if (this.selectedPaths.size === 0 && this.selectedImages.size === 0) {
+			return true;
+		}
 
 		for (const path of this.selectedPaths.values()) {
 			for (const handle of this.extractControlPoints(
@@ -2237,6 +2431,18 @@ export class PathEditTool implements Tool {
 				canvasHeight,
 			)) {
 				this.selectedHandles.add(this.getHandleKey(handle));
+			}
+		}
+		for (const image of this.selectedImages.values()) {
+			for (const handle of this.extractImageCornerHandles(
+				image,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			)) {
+				if (handle.type === "corner-radius") {
+					this.selectedHandles.add(this.getHandleKey(handle));
+				}
 			}
 		}
 
@@ -2705,6 +2911,7 @@ export class PathEditTool implements Tool {
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
 		this.pathAncestorTransforms.clear();
+		this.cachedControlPoints.clear();
 		this.updatePathEditOverlay(null);
 	}
 
@@ -2744,11 +2951,21 @@ export class PathEditTool implements Tool {
 		canvasHeight: number,
 	): ControlPointHandle | null {
 		const [pathId, segmentIndexStr, pointType] = hitId.split(":");
-		const path = this.selectedPaths.get(pathId);
-		if (!path) return null;
 		const segmentIndex = Number(segmentIndexStr);
+		const path = this.selectedPaths.get(pathId);
+		const image = path ? undefined : this.selectedImages.get(pathId);
+		const handles = path
+			? this.extractControlPoints(path, viewport, canvasWidth, canvasHeight)
+			: image
+				? this.extractImageCornerHandles(
+						image,
+						viewport,
+						canvasWidth,
+						canvasHeight,
+					)
+				: null;
 		return (
-			this.extractControlPoints(path, viewport, canvasWidth, canvasHeight).find(
+			handles?.find(
 				(h) => h.segmentIndex === segmentIndex && h.pointType === pointType,
 			) ?? null
 		);
@@ -2956,26 +3173,84 @@ export class PathEditTool implements Tool {
 		}
 
 		// Corner radius handles for eligible vertices
+		handles.push(
+			...this.extractCornerHandles(
+				path,
+				worldSegs,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			),
+		);
+
+		// Cache the calculated handles
+		this.cachedControlPoints.set(cacheKey, handles);
+
+		return handles;
+	}
+
+	private extractImageCornerHandles(
+		image: ImageObject,
+		viewport: Viewport,
+		canvasWidth: number,
+		canvasHeight: number,
+	): ControlPointHandle[] {
+		if (this.viewportChanged(viewport)) {
+			this.cachedControlPoints.clear();
+			this.lastViewport = viewport;
+		}
+
+		const cached = this.cachedControlPoints.get(image.id);
+		if (cached) {
+			return cached.map((handle) => ({
+				...handle,
+				selected: this.selectedHandles.has(
+					this.canonicalHandleKey(this.getHandleKey(handle)),
+				),
+			}));
+		}
+
+		const virtualPath = imageToCornerPath(image);
+		const worldSegs = getWorldSegments(
+			virtualPath,
+			this.imageAncestorTransforms.get(image.id) ?? undefined,
+		);
+		const handles = this.extractCornerHandles(
+			virtualPath,
+			worldSegs,
+			viewport,
+			canvasWidth,
+			canvasHeight,
+		);
+		this.cachedControlPoints.set(image.id, handles);
+		return handles;
+	}
+
+	private extractCornerHandles(
+		path: Path,
+		worldSegs: WorldBezierSegment[],
+		viewport: Viewport,
+		canvasWidth: number,
+		canvasHeight: number,
+	): ControlPointHandle[] {
+		const handles: ControlPointHandle[] = [];
 		for (let i = 0; i < path.segments.length; i++) {
 			const seg = path.segments[i];
-			// Determine next segment (wrap around for closed paths)
 			const isClosedPath =
 				path.segments[path.segments.length - 1]?.isClosed === true;
 			const isWrapped = i + 1 >= path.segments.length;
 			const nextSeg =
 				path.segments[i + 1] ?? (isClosedPath ? path.segments[0] : null);
 			if (!nextSeg) continue;
-			// Skip subpath boundaries, but allow closed path wrap-around
 			if (nextSeg.isMoved && !isWrapped) continue;
 
 			const frame = this.getCornerFrame(worldSegs, i);
 			if (!frame) continue;
-			if (frame.turnAngle >= (170 * Math.PI) / 180) continue; // Near-straight
+			if (frame.turnAngle >= (170 * Math.PI) / 180) continue;
 			const { vertex, bisector } = frame;
 
 			const radius = (seg as PathSegment).cornerRadius ?? 0;
 
-			// Handle position: the arc's midpoint on the inner bisector
 			const minDisplayDistance = PathEditTool.CORNER_HANDLE_MIN_DISTANCE;
 			const displayDistance = Math.max(
 				cornerArcMidpointDistance(radius, frame.turnAngle),
@@ -3003,13 +3278,10 @@ export class PathEditTool implements Tool {
 				selected: this.selectedHandles.has(`${path.id}:${i}:corner-radius`),
 			});
 
-			// K value handle (only when cornerRadius > 0).
-			// Position encodes current k value: k=-1 (notch/innermost) .. k=10 (squircle/outermost)
 			if (radius > 0) {
 				const currentK = (seg as PathSegment).cornerSuperellipseN ?? 2;
 				const kMaxDist = displayDistance * 0.85;
 				const kMinDist = Math.max(displayDistance * 0.05, 2 / viewport.zoom);
-				// Drag inward → notch/scoop/bevel (k→-1), drag outward → squircle (k→10)
 				const t = Math.min(1, Math.max(0, (currentK + 1) / 11));
 				const kDist = kMaxDist - t * (kMaxDist - kMinDist);
 				const kHandleX = vertex.x + bisector.x * kDist;
@@ -3034,10 +3306,6 @@ export class PathEditTool implements Tool {
 				});
 			}
 		}
-
-		// Cache the calculated handles
-		this.cachedControlPoints.set(cacheKey, handles);
-
 		return handles;
 	}
 
@@ -3533,7 +3801,9 @@ export class PathEditTool implements Tool {
 		// World-space segments give each corner the turn angle its clamp needs
 		const worldSegs = getWorldSegments(
 			path,
-			this.pathAncestorTransforms.get(path.id) ?? undefined,
+			this.pathAncestorTransforms.get(path.id) ??
+				this.imageAncestorTransforms.get(path.id) ??
+				undefined,
 		);
 
 		for (const handle of crHandles) {
@@ -3699,14 +3969,21 @@ export class PathEditTool implements Tool {
 		const handle = state.handles.get(state.primaryHandleKey);
 		if (!handle) return null;
 		const path = this.selectedPaths.get(handle.pathId);
-		if (!path) return null;
-
-		// Use world-space segments for bisector calculation (consistent with extractControlPoints)
+		if (path) {
+			const worldSegs = getWorldSegments(
+				path,
+				this.pathAncestorTransforms.get(path.id) ?? undefined,
+			);
+			return { handle, path, worldSegs };
+		}
+		const image = this.selectedImages.get(handle.pathId);
+		if (!image) return null;
+		const virtualPath = imageToCornerPath(image);
 		const worldSegs = getWorldSegments(
-			path,
-			this.pathAncestorTransforms.get(path.id) ?? undefined,
+			virtualPath,
+			this.imageAncestorTransforms.get(image.id) ?? undefined,
 		);
-		return { handle, path, worldSegs };
+		return { handle, path: virtualPath, worldSegs };
 	}
 
 	/**
@@ -3823,6 +4100,18 @@ export class PathEditTool implements Tool {
 				}
 			}
 		}
+		for (const imageId of this.selectedImages.keys()) {
+			const latest = this.context.getElement(imageId);
+			if (latest && latest.type === "image") {
+				this.selectedImages.set(imageId, latest);
+			} else {
+				this.selectedImages.delete(imageId);
+				this.imageAncestorTransforms.delete(imageId);
+				for (const key of this.selectedHandles) {
+					if (key.startsWith(`${imageId}:`)) this.selectedHandles.delete(key);
+				}
+			}
+		}
 		this.cachedControlPoints.clear();
 
 		this.updatePathEditUI(vp.viewport, vp.canvasWidth, vp.canvasHeight);
@@ -3917,6 +4206,7 @@ export class PathEditTool implements Tool {
 		if (
 			this.selectedPaths.size === 0 &&
 			this.selectedMeshes.size === 0 &&
+			this.selectedImages.size === 0 &&
 			!strokePath
 		) {
 			this.updatePathEditOverlay(hoverPath ? { paths: [], hoverPath } : null);
@@ -3925,29 +4215,33 @@ export class PathEditTool implements Tool {
 
 		this.syncElementSelectionToSelectedVertices();
 
-		const paths = Array.from(this.selectedPaths.values()).map((path) => ({
-			pathId: path.id,
-			controlPoints: this.extractControlPoints(
-				path,
-				viewport,
-				canvasWidth,
-				canvasHeight,
-			).map((handle) => ({
-				...handle,
-				hovered: this.getHandleKey(handle) === this.hover.handleKey,
-			})),
-			segments: getWorldSegments(
-				path,
-				this.pathAncestorTransforms.get(path.id) ?? undefined,
-			).map((worldSeg) => ({
-				start: worldSeg.start
-					? { x: worldSeg.start.x, y: worldSeg.start.y }
-					: undefined,
-				cp1: { x: worldSeg.cp1.x, y: worldSeg.cp1.y },
-				cp2: { x: worldSeg.cp2.x, y: worldSeg.cp2.y },
-				end: { x: worldSeg.end.x, y: worldSeg.end.y },
-			})),
-		}));
+		const paths = [
+			...Array.from(this.selectedPaths.values()).map((path) =>
+				this.toPathOverlayEntry(
+					path.id,
+					this.extractControlPoints(path, viewport, canvasWidth, canvasHeight),
+					getWorldSegments(
+						path,
+						this.pathAncestorTransforms.get(path.id) ?? undefined,
+					),
+				),
+			),
+			...Array.from(this.selectedImages.values()).map((image) =>
+				this.toPathOverlayEntry(
+					image.id,
+					this.extractImageCornerHandles(
+						image,
+						viewport,
+						canvasWidth,
+						canvasHeight,
+					),
+					getWorldSegments(
+						imageToCornerPath(image, buildImageRoundedOutline(image)),
+						this.imageAncestorTransforms.get(image.id) ?? undefined,
+					),
+				),
+			),
+		];
 
 		const additionalOutlines = this.collectBlendOutlinesForSelection();
 		const meshCages = this.buildMeshCageUIData();
@@ -4050,6 +4344,7 @@ export class PathEditTool implements Tool {
 		);
 		const ids = vertexPathIds
 			.intersection(this.selectedPaths)
+			.union(vertexPathIds.intersection(this.selectedImages))
 			.union(
 				new Set(
 					[...this.selectedMeshVertices].map(
@@ -4231,7 +4526,10 @@ export class PathEditTool implements Tool {
 		if (handle) {
 			if (this.context.isElementLocked(handle.pathId)) return NO_HOVER;
 			const handleKey = this.getHandleKey(handle);
-			if (!this.selectedPaths.has(handle.pathId)) {
+			if (
+				!this.selectedPaths.has(handle.pathId) &&
+				!this.selectedImages.has(handle.pathId)
+			) {
 				return { handleKey, elementId: handle.pathId };
 			}
 			return handle.type === "anchor" && !this.selectedHandles.has(handleKey)
@@ -4245,7 +4543,11 @@ export class PathEditTool implements Tool {
 				? NO_HOVER
 				: { handleKey: null, elementId: target.path.id };
 		}
-		if (!target?.element || this.selectedMeshes.has(target.element.id)) {
+		if (
+			!target?.element ||
+			this.selectedMeshes.has(target.element.id) ||
+			this.selectedImages.has(target.element.id)
+		) {
 			return NO_HOVER;
 		}
 		return { handleKey: null, elementId: target.element.id };
@@ -4401,6 +4703,73 @@ export class PathEditTool implements Tool {
 		return path ? { path } : null;
 	}
 
+	private toPathOverlayEntry(
+		pathId: string,
+		handles: ControlPointHandle[],
+		worldSegs: WorldBezierSegment[],
+	): PathEditUIData["paths"][number] {
+		return {
+			pathId,
+			controlPoints: handles.map((handle) => ({
+				...handle,
+				hovered: this.getHandleKey(handle) === this.hover.handleKey,
+			})),
+			segments: worldSegs.map((worldSeg) => ({
+				start: worldSeg.start
+					? { x: worldSeg.start.x, y: worldSeg.start.y }
+					: undefined,
+				cp1: { x: worldSeg.cp1.x, y: worldSeg.cp1.y },
+				cp2: { x: worldSeg.cp2.x, y: worldSeg.cp2.y },
+				end: { x: worldSeg.end.x, y: worldSeg.end.y },
+			})),
+		};
+	}
+
+	private selectImageCornersWhere(
+		predicate: (point: Point) => boolean,
+		viewport: Viewport,
+		canvasWidth: number,
+		canvasHeight: number,
+	): void {
+		for (const image of this.selectedImages.values()) {
+			const virtualPath = imageToCornerPath(image);
+			const worldSegs = getWorldSegments(
+				virtualPath,
+				this.imageAncestorTransforms.get(image.id) ?? undefined,
+			);
+			const handles = this.extractImageCornerHandles(
+				image,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			);
+			for (let i = 0; i < worldSegs.length; i++) {
+				const handle = handles.find(
+					(h) => h.type === "corner-radius" && h.segmentIndex === i,
+				);
+				if (
+					predicate(worldSegs[i].end) ||
+					(handle && predicate({ x: handle.worldX, y: handle.worldY }))
+				) {
+					this.selectedHandles.add(`${image.id}:${i}:corner-radius`);
+				}
+			}
+		}
+	}
+
+	private pruneUnselectedImages(): void {
+		for (const imageId of [...this.selectedImages.keys()]) {
+			const hasSelectedCorner = [...this.selectedHandles].some((key) =>
+				key.startsWith(`${imageId}:`),
+			);
+			if (!hasSelectedCorner) {
+				this.selectedImages.delete(imageId);
+				this.imageAncestorTransforms.delete(imageId);
+				this.cachedControlPoints.delete(imageId);
+			}
+		}
+	}
+
 	/**
 	 * Pick up a whole element that has no editable vertices of its own (image,
 	 * mesh container, …) so it can be selected and dragged from this tool, the
@@ -4427,6 +4796,9 @@ export class PathEditTool implements Tool {
 		this.selectedMeshVertices.clear();
 		this.selectedMeshes.clear();
 		this.meshAncestorTransforms.clear();
+		this.selectedImages.clear();
+		this.imageAncestorTransforms.clear();
+		this.cachedControlPoints.clear();
 		if (isMesh(element)) {
 			// Hand the cage over for editing, same as a carried-over selection.
 			this.selectedMeshes.set(element.id, element);
@@ -4434,6 +4806,22 @@ export class PathEditTool implements Tool {
 				element.id,
 				this.context.getAncestorTransform(element.id),
 			);
+		} else if (element.type === "image") {
+			this.selectedImages.set(element.id, element);
+			this.imageAncestorTransforms.set(
+				element.id,
+				this.context.getAncestorTransform(element.id),
+			);
+			for (const handle of this.extractImageCornerHandles(
+				element,
+				viewport,
+				canvasWidth,
+				canvasHeight,
+			)) {
+				if (handle.type === "corner-radius") {
+					this.selectedHandles.add(this.getHandleKey(handle));
+				}
+			}
 		}
 		this.context.elementSelect(element.id, bounds);
 
@@ -4451,7 +4839,11 @@ export class PathEditTool implements Tool {
 				}
 			: { mode: "idle" };
 
-		this.context.uiRefreshSelectionUI(false);
+		if (element.type === "image") {
+			this.dropWholeElementFrame();
+		} else {
+			this.context.uiRefreshSelectionUI(false);
+		}
 		this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 		return true;
 	}
@@ -5076,4 +5468,40 @@ function flattenToPoints(segments: CubicBezierSegment[]): Point[] {
 		x: flat[index * 2],
 		y: flat[index * 2 + 1],
 	}));
+}
+
+function imageToCornerPath(
+	image: ImageObject,
+	segments: PathSegment[] = buildImageCornerPathSegments(image),
+): Path {
+	return {
+		id: image.id,
+		type: "path",
+		opacity: image.opacity,
+		blendMode: image.blendMode,
+		transform: image.transform,
+		segments,
+	};
+}
+
+function extractImageCornerValues(segments: PathSegment[]): {
+	cornerRadius: ImageObject["cornerRadius"];
+	cornerSuperellipseN: ImageObject["cornerSuperellipseN"];
+} {
+	const radii: [number, number, number, number] = [
+		segments[0]?.cornerRadius ?? 0,
+		segments[1]?.cornerRadius ?? 0,
+		segments[2]?.cornerRadius ?? 0,
+		segments[3]?.cornerRadius ?? 0,
+	];
+	const ns: [number, number, number, number] = [
+		segments[0]?.cornerSuperellipseN ?? 2,
+		segments[1]?.cornerSuperellipseN ?? 2,
+		segments[2]?.cornerSuperellipseN ?? 2,
+		segments[3]?.cornerSuperellipseN ?? 2,
+	];
+	return {
+		cornerRadius: radii.some((r) => r > 0) ? radii : undefined,
+		cornerSuperellipseN: ns.some((n) => n !== 2) ? ns : undefined,
+	};
 }

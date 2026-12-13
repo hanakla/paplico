@@ -116,8 +116,73 @@ const MASK_CHAIN_WGSL = /* wgsl */ `
 	}
 `;
 
+/**
+ * Shared WGSL helper that evaluates per-corner rounded-rect coverage matching
+ * `cornerRadius.ts`'s symmetric cubic Bezier fillet (circular arc, squircle,
+ * bevel, and concave notch) in image local `(u * width, v * height)` space.
+ */
+const BLIT_CORNER_ROUNDING_WGSL = /* wgsl */ `
+	fn cornerRoundingAlpha(
+		uv: vec2f,
+		imageSize: vec2f,
+		radii: vec4f,
+		filletK: vec4f,
+	) -> f32 {
+		// Uniform early exit: zero overhead for unrounded blits.
+		if (radii.x <= 0.0 && radii.y <= 0.0 && radii.z <= 0.0 && radii.w <= 0.0) {
+			return 1.0;
+		}
+		let p = uv * imageSize;
+		// Smooth screen-space Jacobian of p — continuous across quadrant midlines
+		// so asymmetric corners never trigger a derivative jump seam.
+		let dpDx = dpdx(p);
+		let dpDy = dpdy(p);
+		let isRight = p.x >= imageSize.x * 0.5;
+		let isBottom = p.y >= imageSize.y * 0.5;
+		let r = select(
+			select(radii.x, radii.y, isRight),
+			select(radii.w, radii.z, isRight),
+			isBottom,
+		);
+		let k = select(
+			select(filletK.x, filletK.y, isRight),
+			select(filletK.w, filletK.z, isRight),
+			isBottom,
+		);
+		let dEdge = vec2f(
+			select(p.x, imageSize.x - p.x, isRight),
+			select(p.y, imageSize.y - p.y, isBottom),
+		);
+		let safeR = max(r, 1e-5);
+		let c = (vec2f(safeR) - dEdge) / safeR;
+		let targetD = clamp(c.x - c.y, -1.0, 1.0);
+		let a = abs(k);
+		let c1 = 3.0 - 1.5 * a;
+		let c3 = 6.0 * a - 4.0;
+		var s = clamp(targetD * 0.5, -0.5, 0.5);
+		for (var iter = 0; iter < 4; iter++) {
+			let s2 = s * s;
+			let val = c1 * s + c3 * s2 * s - targetD;
+			let deriv = max(c1 + 3.0 * c3 * s2, 1e-4);
+			s = clamp(s - val / deriv, -0.5, 0.5);
+		}
+		let s2 = s * s;
+		let curveS = 1.0 + 3.0 * k * (0.25 - s2);
+		let f = (c.x + c.y) - curveS;
+		// Analytic gradient of f w.r.t. p: df/dc = (1 + 6ks/D'(s), 1 - 6ks/D'(s))
+		let g = (6.0 * k * s) / max(c1 + 3.0 * c3 * s2, 1e-4);
+		let signX = select(-1.0, 1.0, isRight);
+		let signY = select(-1.0, 1.0, isBottom);
+		let gradP = vec2f((1.0 + g) * signX, (1.0 - g) * signY) / safeR;
+		let fw = max(length(vec2f(dot(gradP, dpDx), dot(gradP, dpDy))), 1e-5);
+		let insideBox = r > 0.0 && dEdge.x < r && dEdge.y < r;
+		return select(1.0, clamp(0.5 - f / fw, 0.0, 1.0), insideBox);
+	}
+`;
+
 export const QUAD_BLIT_SHADER = /* wgsl */ `
 ${PROJECTIVE_QUAD_WGSL}
+${BLIT_CORNER_ROUNDING_WGSL}
 
 	struct Uniforms {
 		viewportX: f32,
@@ -147,6 +212,12 @@ ${PROJECTIVE_QUAD_WGSL}
 		trQ: f32,
 		brQ: f32,
 		blQ: f32,
+		imageWidth: f32,
+		imageHeight: f32,
+		_pad3: f32,
+		_pad4: f32,
+		cornerRadii: vec4f,
+		cornerFilletK: vec4f,
 	}
 
 	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -203,12 +274,19 @@ ${PROJECTIVE_QUAD_WGSL}
 
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+		let uv = projectiveQuadUv(input.texCoordQ, input.q);
 		let sampled = textureSample(
 			sourceTexture,
 			texSampler,
-			projectiveQuadUv(input.texCoordQ, input.q),
+			uv,
 		);
-		return sampled * quadUniforms.opacity;
+		let cornerAlpha = cornerRoundingAlpha(
+			uv,
+			vec2f(quadUniforms.imageWidth, quadUniforms.imageHeight),
+			quadUniforms.cornerRadii,
+			quadUniforms.cornerFilletK,
+		);
+		return sampled * (quadUniforms.opacity * cornerAlpha);
 	}
 	`;
 
@@ -222,14 +300,18 @@ ${PROJECTIVE_QUAD_WGSL}
  *   @location(0) pos: vec2f  — world-space position (already warped on CPU)
  *   @location(1) uv:  vec2f  — source UV in 0..1 image space
  *
- * Uniform layout (8 f32 = 32 bytes):
- *   [0]     opacity
- *   [1..3]  _pad
- *   [4..7]  uvMinX, uvMinY, uvMaxX, uvMaxY
+ * Uniform layout (20 f32 = 80 bytes):
+ *   [0]      opacity
+ *   [1..3]   _pad
+ *   [4..7]   uvMinX, uvMinY, uvMaxX, uvMaxY
+ *   [8..11]  imageWidth, imageHeight, _pad
+ *   [12..15] cornerRadii (vec4f)
+ *   [16..19] cornerFilletK (vec4f)
  *
  * Reuses the standard blit bind-group layout: uniform buffer, sampler, texture.
  */
 export const MESH_BLIT_SHADER = /* wgsl */ `
+${BLIT_CORNER_ROUNDING_WGSL}
 	struct Uniforms {
 		viewportX: f32,
 		viewportY: f32,
@@ -249,6 +331,12 @@ export const MESH_BLIT_SHADER = /* wgsl */ `
 		uvMinY: f32,
 		uvMaxX: f32,
 		uvMaxY: f32,
+		imageWidth: f32,
+		imageHeight: f32,
+		_pad4: f32,
+		_pad5: f32,
+		cornerRadii: vec4f,
+		cornerFilletK: vec4f,
 	}
 
 	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -289,7 +377,13 @@ export const MESH_BLIT_SHADER = /* wgsl */ `
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let sampled = textureSample(sourceTexture, texSampler, input.texCoord);
-		return sampled * meshUniforms.opacity;
+		let cornerAlpha = cornerRoundingAlpha(
+			input.texCoord,
+			vec2f(meshUniforms.imageWidth, meshUniforms.imageHeight),
+			meshUniforms.cornerRadii,
+			meshUniforms.cornerFilletK,
+		);
+		return sampled * (meshUniforms.opacity * cornerAlpha);
 	}
 	`;
 
@@ -299,6 +393,7 @@ export const MESH_BLIT_SHADER = /* wgsl */ `
  */
 
 export const BLIT_SHADER = /* wgsl */ `
+${BLIT_CORNER_ROUNDING_WGSL}
 	struct Uniforms {
 		viewportX: f32,
 		viewportY: f32,
@@ -323,6 +418,12 @@ export const BLIT_SHADER = /* wgsl */ `
 		uvMinY: f32,
 		uvMaxX: f32,
 		uvMaxY: f32,
+		imageWidth: f32,
+		imageHeight: f32,
+		_pad3: f32,
+		_pad4: f32,
+		cornerRadii: vec4f,
+		cornerFilletK: vec4f,
 	}
 
 	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -387,8 +488,14 @@ export const BLIT_SHADER = /* wgsl */ `
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let sampled = textureSample(sourceTexture, texSampler, input.texCoord);
+		let cornerAlpha = cornerRoundingAlpha(
+			input.texCoord,
+			vec2f(blitUniforms.imageWidth, blitUniforms.imageHeight),
+			blitUniforms.cornerRadii,
+			blitUniforms.cornerFilletK,
+		);
 		// Keep premultiplied alpha consistent by scaling all channels.
-		return sampled * blitUniforms.opacity;
+		return sampled * (blitUniforms.opacity * cornerAlpha);
 	}
 	`;
 

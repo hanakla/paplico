@@ -1,12 +1,18 @@
-import { resolveImageGeometry } from "../../../document/elementGeometry/imageGeometry";
+import {
+	clampImageCornerRadii,
+	hasImageCornerRadius,
+	resolveImageGeometry,
+} from "../../../document/elementGeometry/imageGeometry";
 import {
 	type AnyArtObject,
 	type BoundingBox,
 	type CubicBezierSegment,
 	type DocumentResource,
+	type ElementTransform,
 	type ImageObject,
 	isIdentityTransform,
 } from "../../../schema";
+import { nToFilletK } from "../../../utils/geometry/generate/cornerRadius";
 import {
 	getStartAnchor,
 	splitIntoSubPaths,
@@ -17,6 +23,7 @@ import {
 	transformBounds,
 } from "../../../utils/geometry/space/coordinates";
 import type {
+	BlitCornerParams,
 	BlitMeshToCanvasFn,
 	BlitQuadToCanvasFn,
 	BlitTextureToCanvasFn,
@@ -61,9 +68,15 @@ export class ImageElementRenderer {
 		const texture = this.deps.images.get(resource, bounds, image.id);
 		if (!texture) return;
 
-		// Warped corner vertices need the perspective quad blit even when no
-		// geometry filter deformed the quad further.
-		if (image.corners !== undefined || deformed !== quad) {
+		const cornerParams = buildImageCornerParams(image);
+
+		// Warped corner vertices or non-axis-aligned transforms need the
+		// projective quad blit even when no geometry filter deformed the quad.
+		if (
+			image.corners !== undefined ||
+			deformed !== quad ||
+			hasNonAxisAlignedTransform(t)
+		) {
 			const quads = extractQuads(deformed);
 			if (quads) {
 				for (const localCorners of quads) {
@@ -77,6 +90,8 @@ export class ImageElementRenderer {
 						texture,
 						worldCorners,
 						alphaMultiplier,
+						undefined,
+						cornerParams,
 					);
 				}
 
@@ -92,6 +107,10 @@ export class ImageElementRenderer {
 			texture,
 			bounds,
 			alphaMultiplier,
+			undefined,
+			undefined,
+			undefined,
+			cornerParams,
 		);
 
 		this.restoreStrokePipeline(passEncoder);
@@ -124,6 +143,8 @@ export class ImageElementRenderer {
 			texture,
 			gridVertices,
 			alphaMultiplier,
+			undefined,
+			buildImageCornerParams(image),
 		);
 
 		this.restoreStrokePipeline(passEncoder);
@@ -206,5 +227,42 @@ function extractQuads(segments: CubicBezierSegment[]): QuadCorners[] | null {
 				corners[i * 4 + 2],
 				corners[i * 4 + 3],
 			] as const,
+	);
+}
+
+function buildImageCornerParams(
+	image: ImageObject,
+): BlitCornerParams | undefined {
+	if (!hasImageCornerRadius(image)) return undefined;
+	const radii = clampImageCornerRadii(
+		image.width,
+		image.height,
+		image.cornerRadius,
+	);
+	if (radii.every((r) => r <= 0)) return undefined;
+	const ns = image.cornerSuperellipseN;
+	const rightAngle = Math.PI / 2;
+	const resolveN = (raw: number | undefined): number =>
+		raw != null && raw >= -1 ? raw : 2;
+	return {
+		width: image.width,
+		height: image.height,
+		radii,
+		filletK: [
+			nToFilletK(rightAngle, resolveN(ns?.[0])),
+			nToFilletK(rightAngle, resolveN(ns?.[1])),
+			nToFilletK(rightAngle, resolveN(ns?.[2])),
+			nToFilletK(rightAngle, resolveN(ns?.[3])),
+		],
+	};
+}
+
+function hasNonAxisAlignedTransform(t: ElementTransform): boolean {
+	return (
+		t.rotation !== 0 ||
+		(t.skewX ?? 0) !== 0 ||
+		(t.skewY ?? 0) !== 0 ||
+		t.scaleX < 0 ||
+		t.scaleY < 0
 	);
 }

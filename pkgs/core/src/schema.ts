@@ -1367,6 +1367,17 @@ export interface ImageObject extends ArtObject {
 	 * perspective-correct blit, so the corners behave as editable vertices.
 	 */
 	corners?: [Vec2, Vec2, Vec2, Vec2];
+	/**
+	 * Per-corner fillet radius in local image units, ordered TL, TR, BR, BL.
+	 * Absent = no rounding (all 0). Clamped at render/geometry time.
+	 */
+	cornerRadius?: [number, number, number, number];
+	/**
+	 * Per-corner superellipse exponent k, ordered TL, TR, BR, BL.
+	 * k=2: circular arc (default), k=1: bevel, k<1: concave notch, k>2: squircle.
+	 * Only effective where the corresponding cornerRadius > 0.
+	 */
+	cornerSuperellipseN?: [number, number, number, number];
 }
 
 // --- Text Types ---

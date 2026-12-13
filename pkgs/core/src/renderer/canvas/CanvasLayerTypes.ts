@@ -396,6 +396,16 @@ export type RenderClipShapeToMaskFn = (
 	elementsMap: Map<string, AnyArtObject>,
 ) => void;
 
+/** Per-corner rounding parameters evaluated in image local (u*w, v*h) space. */
+export interface BlitCornerParams {
+	width: number;
+	height: number;
+	/** Clamped radii in local image units, ordered TL, TR, BR, BL. */
+	radii: readonly [number, number, number, number];
+	/** Precomputed Bezier handle ratio k from nToFilletK(pi/2, n), ordered TL, TR, BR, BL. */
+	filletK: readonly [number, number, number, number];
+}
+
 /** Signature of CanvasLayer.blitTextureToCanvas — injected into Elements/Offscreen. */
 export type BlitTextureToCanvasFn = (
 	passEncoder: GPURenderPassEncoder,
@@ -404,6 +414,8 @@ export type BlitTextureToCanvasFn = (
 	opacity?: number,
 	uvRect?: BlitUVRect,
 	pipeline?: GPURenderPipeline,
+	sampling?: "linear" | "nearest",
+	cornerRounding?: BlitCornerParams,
 ) => void;
 
 /**
@@ -417,6 +429,7 @@ export type BlitQuadToCanvasFn = (
 	corners: BlitQuad,
 	opacity?: number,
 	uvRect?: BlitUVRect,
+	cornerRounding?: BlitCornerParams,
 ) => void;
 
 /**
@@ -430,6 +443,7 @@ export type BlitMeshToCanvasFn = (
 	vertexData: Float32Array,
 	opacity?: number,
 	uvRect?: BlitUVRect,
+	cornerRounding?: BlitCornerParams,
 ) => void;
 
 /**

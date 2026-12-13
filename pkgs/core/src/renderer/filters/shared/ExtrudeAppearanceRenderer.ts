@@ -11,6 +11,10 @@ import { localAppearances } from "../../../document/appearancePresets";
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import { isGeometryFilter } from "../../../document/elementGeometry/filterCapabilities";
 import {
+	buildImageRoundedOutline,
+	hasImageCornerRadius,
+} from "../../../document/elementGeometry/imageGeometry";
+import {
 	applyPreFilters,
 	geometryFilters,
 	resolveElementGeometry,
@@ -30,6 +34,7 @@ import {
 	type Group,
 	getTransform,
 	hasGroupAppearances,
+	type ImageObject,
 	isFilterEnabled,
 	isPath,
 	type Path,
@@ -1859,12 +1864,21 @@ function computeTextGlyphOutline(
  * images carry no vector geometry of their own, so extruding one is just the
  * flat rectangular plane its texture is painted onto.
  */
-export function buildImageRectOutline(element: {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-}): CubicBezierSegment[] {
+export function buildImageRectOutline(
+	element: Pick<
+		ImageObject,
+		| "x"
+		| "y"
+		| "width"
+		| "height"
+		| "corners"
+		| "cornerRadius"
+		| "cornerSuperellipseN"
+	>,
+): CubicBezierSegment[] {
+	if (hasImageCornerRadius(element)) {
+		return buildImageRoundedOutline(element);
+	}
 	const halfW = element.width / 2;
 	const halfH = element.height / 2;
 	return generateRectangleSegments(

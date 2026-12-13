@@ -220,21 +220,16 @@ describe("PathEditTool", () => {
 			expect(cps[0].pathId).toBe("path-1");
 		});
 
-		it("should drop the frame of an image picked whole before selecting a clicked path", () => {
-			const image: ImageObject = {
-				id: "image-1",
-				type: "image",
+		it("should drop the frame of a whole element picked before selecting a clicked path", () => {
+			const textElement = {
+				id: "text-1",
+				type: "text",
 				opacity: 1,
 				blendMode: "normal",
 				transform: createIdentityTransform(),
-				resourceUid: "file-1",
-				x: 0,
-				y: 0,
-				width: 100,
-				height: 100,
-			};
+			} as unknown as TextElement;
 			ctx.getCurrentLayerId.mockReturnValue("layer-1");
-			ctx.findLeafElementAtPoint.mockReturnValue(image);
+			ctx.findLeafElementAtPoint.mockReturnValue(textElement);
 			ctx.getBounds.mockReturnValue(
 				brandWorldBBox({
 					minX: -50,
@@ -4661,6 +4656,480 @@ describe("PathEditTool", () => {
 			);
 			expect(ctx.clearDeformationPreview).toHaveBeenCalledWith(["image-1"]);
 			expect(ctx.elementsMove).toHaveBeenCalledWith(["image-1"], 40, 20);
+		});
+
+		it("should show 4 corner-radius handles for a selected image and edit a single corner on drag", () => {
+			const image: ImageObject = {
+				id: "image-cr",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 200,
+				height: 200,
+			};
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			ctx.getElement.mockReturnValue(image);
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[image],
+			);
+
+			const crHandles = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-radius",
+			);
+			expect(crHandles).toHaveLength(4);
+
+			// Corner 0 = TL (-100, 100); inner bisector points down-right (+screenX, +screenY)
+			const tlHandle = crHandles.find((h) => h.segmentIndex === 0)!;
+			tool.onPointerDown(
+				ev(tlHandle.screenX, tlHandle.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(tlHandle.screenX + 20, tlHandle.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(tlHandle.screenX + 20, tlHandle.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.applyDeformation).toHaveBeenCalledOnce();
+			const commit = ctx.applyDeformation.mock.calls[0][0][0];
+			expect(commit.elementId).toBe("image-cr");
+			const updatedRadii = (commit.updates as Partial<ImageObject>)
+				.cornerRadius!;
+			expect(updatedRadii[0]).toBeGreaterThan(0);
+			expect(updatedRadii[1]).toBe(0);
+			expect(updatedRadii[2]).toBe(0);
+			expect(updatedRadii[3]).toBe(0);
+		});
+
+		it("should select all 4 image corner-radius handles on body click and drag all 4 together", () => {
+			const image: ImageObject = {
+				id: "image-cr-all",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 200,
+				height: 200,
+			};
+			const imageBounds = brandWorldBBox({
+				minX: -100,
+				minY: -100,
+				maxX: 100,
+				maxY: 100,
+				width: 200,
+				height: 200,
+			});
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			ctx.findLeafElementAtPoint.mockReturnValue(image);
+			ctx.getBounds.mockReturnValue(imageBounds);
+			ctx.getElement.mockReturnValue(image);
+
+			// Click image body without moving
+			tool.onPointerDown(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(400, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const selectedCR = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-radius" && cp.selected,
+			);
+			expect(selectedCR).toHaveLength(4);
+
+			// Drag TL handle inward (+screenX, +screenY)
+			const tlHandle = selectedCR.find((h) => h.segmentIndex === 0)!;
+			tool.onPointerDown(
+				ev(tlHandle.screenX, tlHandle.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(tlHandle.screenX + 20, tlHandle.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const previewRadii = (
+				ctx.previewDeformation.mock.calls.at(-1)?.[0][0]
+					.updates as Partial<ImageObject>
+			).cornerRadius!;
+			expect(previewRadii[0]).toBeGreaterThan(0);
+			expect(previewRadii[1]).toBeCloseTo(previewRadii[0], 5);
+			expect(previewRadii[2]).toBeCloseTo(previewRadii[0], 5);
+			expect(previewRadii[3]).toBeCloseTo(previewRadii[0], 5);
+
+			tool.onPointerUp(
+				ev(tlHandle.screenX + 20, tlHandle.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const committedRadii = (
+				ctx.applyDeformation.mock.calls[0][0][0].updates as Partial<ImageObject>
+			).cornerRadius!;
+			expect(committedRadii[0]).toBeGreaterThan(0);
+			expect(committedRadii[1]).toBeCloseTo(committedRadii[0], 5);
+			expect(committedRadii[2]).toBeCloseTo(committedRadii[0], 5);
+			expect(committedRadii[3]).toBeCloseTo(committedRadii[0], 5);
+		});
+
+		it("should update all 4 image corners when all 4 corner handles are selected via Shift+click, Cmd+A, or marquee", () => {
+			const makeImage = (id: string): ImageObject => ({
+				id,
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 200,
+				height: 200,
+			});
+
+			// 1. Shift+click all 4 handles
+			const img1 = makeImage("image-shift-all");
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			ctx.getElement.mockReturnValue(img1);
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[img1],
+			);
+			const handles1 = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-radius",
+			);
+			for (let i = 0; i < handles1.length; i++) {
+				const h = handles1[i];
+				tool.onPointerDown(
+					ev(h.screenX, h.screenY, { shiftKey: i > 0 }),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				tool.onPointerUp(
+					ev(h.screenX, h.screenY, { shiftKey: i > 0 }),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+			}
+			const tl1 = handles1.find((h) => h.segmentIndex === 0)!;
+			tool.onPointerDown(
+				ev(tl1.screenX, tl1.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(tl1.screenX + 20, tl1.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(tl1.screenX + 20, tl1.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const shiftRadii = (
+				ctx.applyDeformation.mock.calls.at(-1)?.[0][0]
+					.updates as Partial<ImageObject>
+			).cornerRadius!;
+			expect(shiftRadii[0]).toBeGreaterThan(0);
+			expect(shiftRadii[1]).toBeCloseTo(shiftRadii[0], 5);
+			expect(shiftRadii[2]).toBeCloseTo(shiftRadii[0], 5);
+			expect(shiftRadii[3]).toBeCloseTo(shiftRadii[0], 5);
+
+			// 2. Marquee over the 4 inner corner-radius handles (not enclosing outer corners at ±100)
+			const img2 = makeImage("image-marquee-all");
+			ctx.getElement.mockReturnValue(img2);
+			ctx.pathEditGetSelectionMode.mockReturnValue("rectangle");
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[img2],
+			);
+			// Handles are at ±(100 - 20/sqrt(2)) ≈ ±85.9; start at ±98 so we stay outside
+			// the 8px handle hit radius while still strictly inside the outer corners (±100).
+			tool.onPointerDown(
+				ev(400 - 98, 300 - 98),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(400 + 98, 300 + 98),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(400 + 98, 300 + 98),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const marqueeSelected = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-radius" && cp.selected,
+			);
+			expect(marqueeSelected).toHaveLength(4);
+			const tl2 = marqueeSelected.find((h) => h.segmentIndex === 0)!;
+			tool.onPointerDown(
+				ev(tl2.screenX, tl2.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(tl2.screenX + 20, tl2.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(tl2.screenX + 20, tl2.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const marqueeRadii = (
+				ctx.applyDeformation.mock.calls.at(-1)?.[0][0]
+					.updates as Partial<ImageObject>
+			).cornerRadius!;
+			expect(marqueeRadii[0]).toBeGreaterThan(0);
+			expect(marqueeRadii[1]).toBeCloseTo(marqueeRadii[0], 5);
+			expect(marqueeRadii[2]).toBeCloseTo(marqueeRadii[0], 5);
+			expect(marqueeRadii[3]).toBeCloseTo(marqueeRadii[0], 5);
+
+			// 3. Cmd+A selects all 4 corner-radius handles and drags all 4 together
+			const img3 = makeImage("image-cmda-all");
+			ctx.getElement.mockReturnValue(img3);
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[img3],
+			);
+			tool.onKeyDown(
+				new KeyboardEvent("keydown", { code: "KeyA", ctrlKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const cmdASelected = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-radius" && cp.selected,
+			);
+			expect(cmdASelected).toHaveLength(4);
+			const tl3 = cmdASelected.find((h) => h.segmentIndex === 0)!;
+			tool.onPointerDown(
+				ev(tl3.screenX, tl3.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(tl3.screenX + 20, tl3.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(tl3.screenX + 20, tl3.screenY + 20),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const cmdARadii = (
+				ctx.applyDeformation.mock.calls.at(-1)?.[0][0]
+					.updates as Partial<ImageObject>
+			).cornerRadius!;
+			expect(cmdARadii[0]).toBeGreaterThan(0);
+			expect(cmdARadii[1]).toBeCloseTo(cmdARadii[0], 5);
+			expect(cmdARadii[2]).toBeCloseTo(cmdARadii[0], 5);
+			expect(cmdARadii[3]).toBeCloseTo(cmdARadii[0], 5);
+		});
+
+		it("should expose and drag a superellipse-k handle on a rounded image corner", () => {
+			const image: ImageObject = {
+				id: "image-k",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 200,
+				height: 200,
+				cornerRadius: [40, 0, 0, 0],
+			};
+			ctx.getCurrentLayerId.mockReturnValue("layer-1");
+			ctx.getElement.mockReturnValue(image);
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[image],
+			);
+
+			const kHandles = getControlPoints(ctx, HANDLES_KEY).filter(
+				(cp) => cp.type === "corner-superellipse-k",
+			);
+			expect(kHandles).toHaveLength(1);
+			const tlK = kHandles[0];
+
+			tool.onPointerDown(
+				ev(tlK.screenX, tlK.screenY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			// Drag outward toward TL vertex (-screenX, -screenY) to increase k toward squircle
+			tool.onPointerMove(
+				ev(tlK.screenX - 15, tlK.screenY - 15),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(tlK.screenX - 15, tlK.screenY - 15),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.applyDeformation).toHaveBeenCalledOnce();
+			const commit = ctx.applyDeformation.mock.calls[0][0][0];
+			const updatedNs = (commit.updates as Partial<ImageObject>)
+				.cornerSuperellipseN!;
+			expect(updatedNs[0]).toBeGreaterThan(2);
+			expect(updatedNs[1]).toBe(2);
+		});
+
+		it("should deselect a selected image when clicking empty space", () => {
+			const image: ImageObject = {
+				id: "image-deselect",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[image],
+			);
+			expect(
+				getControlPoints(ctx, HANDLES_KEY).filter(
+					(cp) => cp.type === "corner-radius",
+				),
+			).toHaveLength(4);
+
+			// Click empty space away from the image
+			tool.onPointerDown(
+				ev(50, 50),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(50, 50),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(ctx.selectionClear).toHaveBeenCalled();
+			expect(getControlPoints(ctx, HANDLES_KEY)).toHaveLength(0);
+		});
+
+		it("should preserve selected image corner handles across interrupt/restore", () => {
+			const image: ImageObject = {
+				id: "image-interrupt",
+				type: "image",
+				opacity: 1,
+				blendMode: "normal",
+				transform: createIdentityTransform(),
+				resourceUid: "file-1",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+			};
+			tool.initWithSelectedPaths(
+				[],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+				[],
+				[image],
+			);
+
+			const saved = tool.saveInterruptibleState();
+			tool.onCancel();
+			tool.restoreFromInterrupt(saved);
+			ctx.getViewport.mockReturnValue({
+				viewport: testViewport,
+				canvasWidth: testCanvasWidth,
+				canvasHeight: testCanvasHeight,
+			});
+			ctx.getElement.mockReturnValue(image);
+			tool.refreshUI();
+
+			expect(
+				getControlPoints(ctx, HANDLES_KEY).filter(
+					(cp) => cp.type === "corner-radius",
+				),
+			).toHaveLength(4);
 		});
 
 		it("should preview an image in a rotated container moving with the pointer", () => {

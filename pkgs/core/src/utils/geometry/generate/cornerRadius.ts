@@ -395,7 +395,7 @@ function getSuperellipseK(seg: PathSegment): number {
  * n>2: squircle-like (k approaches 1.0, the handles reaching the vertex)
  * n<2: concave (k < kCircle)
  */
-function nToFilletK(turnAngle: number, n: number): number {
+export function nToFilletK(turnAngle: number, n: number): number {
 	// An arc of radius r turning by φ has (4/3)·tan(φ/4)·r handles and trims r·tan(φ/2)
 	const kCircle = ((4 / 3) * tan(turnAngle / 4)) / tan(turnAngle / 2);
 	// n<1: concave curve (bows away from vertex into shape interior)

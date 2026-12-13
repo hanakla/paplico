@@ -2419,6 +2419,24 @@ describe("SpatialIndex", () => {
 	});
 });
 
+describe("image corner radius hit testing", () => {
+	it("should miss the cut-away rounded corner and hit the interior of a rounded image", () => {
+		const image = makeImage("rounded", 0, 0, 200, 200, {
+			cornerRadius: [80, 0, 0, 0],
+		});
+		const layer = makeLayer("layer-1", ["rounded"]);
+		const idx = new SpatialIndex(makeStore([layer], { rounded: image }));
+		idx.rebuildAllIndices();
+
+		// TL corner is at (-100, 100); with radius 80 the corner point (-98, 98)
+		// is well outside the arc, while the center (0, 0) and sharp TR corner
+		// (95, 95) remain inside.
+		expect(idx.findElementAtPoint("layer-1", -98, 98, 0)).toBeNull();
+		expect(idx.findElementAtPoint("layer-1", 0, 0, 0)).toBe(image);
+		expect(idx.findElementAtPoint("layer-1", 95, 95, 0)).toBe(image);
+	});
+});
+
 describe("object mask hit testing", () => {
 	it("should hit the whole element, including where the mask hides it", () => {
 		const owner = makeImage("owner", 0, 0, 200, 200, {

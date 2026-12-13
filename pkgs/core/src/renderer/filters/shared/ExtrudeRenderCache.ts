@@ -160,7 +160,7 @@ export function computePaintHash(
 		case "text":
 			return `${hashLeafPaintContent(localAppearances(element.filters), ctx.resolvePatternTexture)}:${ctx.resolveTextOutline(element) !== null}`;
 		case "image":
-			return `${element.resourceUid}:${ctx.imageLoadState(element.resourceUid, element.id)}`;
+			return `${element.resourceUid}:${ctx.imageLoadState(element.resourceUid, element.id)}:${element.cornerRadius?.join(",") ?? ""}:${element.cornerSuperellipseN?.join(",") ?? ""}`;
 		case "mesh": {
 			const childParts = element.childIds.map((id) => {
 				const child = elementsMap.get(id);

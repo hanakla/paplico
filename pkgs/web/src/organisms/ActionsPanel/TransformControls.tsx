@@ -3,13 +3,14 @@ import {
 	unitToWorld,
 	worldToUnit,
 } from "@paplico/core/document";
-import type { ElementTransform } from "@paplico/core/schema";
+import type { ElementTransform, ImageObject } from "@paplico/core/schema";
 import {
 	FlipHorizontal2,
 	FlipVertical2,
 	Italic,
 	type LucideIcon,
 	RotateCw,
+	SquareRoundCorner,
 } from "lucide-react";
 import { memo } from "react";
 import { useSnapshot } from "valtio";
@@ -23,6 +24,7 @@ import {
 } from "@/contexts/PaplicoContext";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
+import { MIXED, resolveValue } from "./utils";
 
 const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
@@ -124,6 +126,21 @@ export const TransformControls = memo(function TransformControls() {
 	const handleFlipVertical = useEventCallback(() => {
 		flipSelection({ x: false, y: true });
 	});
+	const handleCornerRadiusChange = useEventCallback((value: number) => {
+		const layerId = store.currentLayerId;
+		if (!layerId) return;
+		const radius = Math.max(0, value);
+		const cornerRadius: ImageObject["cornerRadius"] =
+			radius > 0 ? [radius, radius, radius, radius] : undefined;
+		for (const elementId of store.selectedElementIds) {
+			const element = store.document.objects[elementId];
+			if (element?.type !== "image") continue;
+			commands.updateElement(layerId, elementId, {
+				cornerRadius,
+				cornerSuperellipseN: undefined,
+			});
+		}
+	});
 
 	if (!first) return null;
 	const transform = first.transform;
@@ -132,6 +149,34 @@ export const TransformControls = memo(function TransformControls() {
 	// Read on each render: the snapshot re-renders this on every change to
 	// the selection and to its elements.
 	const size = selection.getFrameSize();
+	const selectedImages = selected.every(
+		(el): el is ImageObject => el.type === "image",
+	)
+		? selected
+		: null;
+	const resolvedCornerRadius = selectedImages
+		? resolveValue(selectedImages, (el) => {
+				const radii = el.cornerRadius;
+				if (!radii) return 0;
+				const [tl, tr, br, bl] = radii;
+				const uniform =
+					Math.abs(tl - tr) < 1e-4 &&
+					Math.abs(tl - br) < 1e-4 &&
+					Math.abs(tl - bl) < 1e-4;
+				return uniform ? tl : MIXED;
+			})
+		: null;
+	const isMixedCornerRadius = resolvedCornerRadius === MIXED;
+	const maxCornerRadius = selectedImages
+		? Math.max(
+				1,
+				Math.floor(
+					Math.min(
+						...selectedImages.map((el) => Math.min(el.width, el.height) / 2),
+					),
+				),
+			)
+		: 0;
 
 	return (
 		<div
@@ -248,6 +293,30 @@ export const TransformControls = memo(function TransformControls() {
 					onChange={handleSkewYChange}
 					onValueCommitted={closeUndoStep}
 				/>
+				{selectedImages && (
+					<NumInput
+						header={
+							<RowLabel
+								icon={SquareRoundCorner}
+								label={t("actionsPanel.cornerRadius")}
+							/>
+						}
+						headerTooltip={t("actionsPanel.cornerRadius")}
+						step={1}
+						min={0}
+						max={maxCornerRadius}
+						value={
+							isMixedCornerRadius || resolvedCornerRadius == null
+								? undefined
+								: Math.round(Math.min(maxCornerRadius, resolvedCornerRadius))
+						}
+						placeholder={
+							isMixedCornerRadius ? t("actionsPanel.mixedBracket") : undefined
+						}
+						onChange={handleCornerRadiusChange}
+						onValueCommitted={closeUndoStep}
+					/>
+				)}
 			</Section>
 		</div>
 	);
@@ -265,9 +334,10 @@ export function NumInput({
 	unit,
 	header,
 	headerTooltip,
+	placeholder,
 	onValueCommitted,
 }: {
-	value: number;
+	value: number | undefined;
 	onChange: (value: number) => void;
 	step: number;
 	min?: number;
@@ -275,6 +345,7 @@ export function NumInput({
 	unit?: string;
 	header?: FakeInput.Props["header"];
 	headerTooltip?: FakeInput.Props["headerTooltip"];
+	placeholder?: FakeInput.Props["placeholder"];
 	onValueCommitted?: FakeInput.Props["onValueCommitted"];
 }) {
 	const handleChange = useEventCallback((input: string | undefined) => {
@@ -292,7 +363,8 @@ export function NumInput({
 			unit={unit}
 			header={header}
 			headerTooltip={headerTooltip}
-			value={String(value)}
+			placeholder={placeholder}
+			value={value === undefined ? undefined : String(value)}
 			onChange={handleChange}
 			onValueCommitted={onValueCommitted}
 			className="tabular-nums"

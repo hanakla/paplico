@@ -6,6 +6,10 @@ import {
 	tessellateGeometricStroke,
 } from "../../../document/elementGeometry/geometricStroke";
 import {
+	buildImageRoundedOutline,
+	hasImageCornerRadius,
+} from "../../../document/elementGeometry/imageGeometry";
+import {
 	resolveElementGeometry,
 	toCompoundSourceWorldPath,
 } from "../../../document/elementGeometry/preFilters";
@@ -1117,7 +1121,25 @@ async function serializeImage(
 			"xlink:href": bytesToDataUrl(resource.bin, resource.mimeType),
 		},
 	};
-	return wrapElement([node], image, ctx, composed, {}, true, svgFilter);
+	let children: SvgNode[] = [node];
+	if (hasImageCornerRadius(image)) {
+		const roundedWorld = bakeSegmentsToWorld(
+			buildImageRoundedOutline(image),
+			composed,
+		);
+		const clipD = segmentsToPathData(roundedWorld, ctx.mapper);
+		if (clipD) {
+			const clipId = registerPathClip(clipD, ctx);
+			children = [
+				{
+					tag: "g",
+					attrs: { "clip-path": `url(#${clipId})` },
+					children: [node],
+				},
+			];
+		}
+	}
+	return wrapElement(children, image, ctx, composed, {}, true, svgFilter);
 }
 
 // --- Text ---

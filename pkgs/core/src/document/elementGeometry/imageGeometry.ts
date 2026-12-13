@@ -2,8 +2,10 @@ import type {
 	BoundingBox,
 	CubicBezierSegment,
 	ImageObject,
+	PathSegment,
 	Vec2,
 } from "../../schema";
+import { applyCornerRadius } from "../../utils/geometry/generate/cornerRadius";
 import { localAppearances } from "../appearancePresets";
 import type { FilterCapabilityLookup } from "./filterCapabilities";
 import { applyPreFilters } from "./preFilters";
@@ -40,8 +42,21 @@ export function resolveImageGeometry(
 	return { localBounds, quad, deformed };
 }
 
+type ImageCornerSource = Pick<
+	ImageObject,
+	| "x"
+	| "y"
+	| "width"
+	| "height"
+	| "corners"
+	| "cornerRadius"
+	| "cornerSuperellipseN"
+>;
+
 /** The flat rectangle an image is drawn in, in its local space. */
-export function imageLocalBounds(image: ImageObject): BoundingBox {
+export function imageLocalBounds(
+	image: Pick<ImageObject, "x" | "y" | "width" | "height">,
+): BoundingBox {
 	const halfWidth = image.width / 2;
 	const halfHeight = image.height / 2;
 	return {
@@ -72,18 +87,7 @@ export function buildImageQuadSegments(
 ): CubicBezierSegment[] {
 	// Free-transform vertex data replaces the rectangle's corners; geometry
 	// filters (e.g. 3d-rotate) still compose on top of the warped quad.
-	const tl = corners
-		? { x: corners[0][0], y: corners[0][1] }
-		: { x: bounds.minX, y: bounds.maxY };
-	const tr = corners
-		? { x: corners[1][0], y: corners[1][1] }
-		: { x: bounds.maxX, y: bounds.maxY };
-	const br = corners
-		? { x: corners[2][0], y: corners[2][1] }
-		: { x: bounds.maxX, y: bounds.minY };
-	const bl = corners
-		? { x: corners[3][0], y: corners[3][1] }
-		: { x: bounds.minX, y: bounds.minY };
+	const { tl, tr, br, bl } = resolveImageCorners(bounds, corners);
 
 	const sideSegment = (
 		from: { x: number; y: number },
@@ -114,6 +118,110 @@ export function buildImageQuadSegments(
 		sideSegment(br, bl, false),
 		sideSegment(bl, tl, true),
 	];
+}
+
+/** Whether any corner of `image` has a positive corner radius. */
+export function hasImageCornerRadius(
+	image: Pick<ImageObject, "cornerRadius">,
+): boolean {
+	return image.cornerRadius?.some((r) => r > 0) === true;
+}
+
+/**
+ * Clamp per-corner radii to the image's half-shorter-side limit, matching
+ * `applyCornerRadius`'s half-chord clamp on a rectangle.
+ */
+export function clampImageCornerRadii(
+	width: number,
+	height: number,
+	radii?: readonly [number, number, number, number],
+): [number, number, number, number] {
+	if (!radii) return [0, 0, 0, 0];
+	const maxR = Math.max(0, Math.min(width, height) / 2);
+	return [
+		Math.min(maxR, Math.max(0, radii[0] ?? 0)),
+		Math.min(maxR, Math.max(0, radii[1] ?? 0)),
+		Math.min(maxR, Math.max(0, radii[2] ?? 0)),
+		Math.min(maxR, Math.max(0, radii[3] ?? 0)),
+	];
+}
+
+/**
+ * Build a closed 4-segment path tracing BL→TL→TR→BR→BL so that segment `i`'s
+ * end vertex is corner `i` (0=TL, 1=TR, 2=BR, 3=BL), carrying each corner's
+ * `cornerRadius` and `cornerSuperellipseN`.
+ */
+export function buildImageCornerPathSegments(
+	image: ImageCornerSource,
+): PathSegment[] {
+	const bounds = imageLocalBounds(image);
+	const { tl, tr, br, bl } = resolveImageCorners(bounds, image.corners);
+
+	const radii = image.cornerRadius;
+	const ns = image.cornerSuperellipseN;
+	const edge = (
+		from: { x: number; y: number },
+		to: { x: number; y: number },
+		cornerIndex: 0 | 1 | 2 | 3,
+		isMoved: boolean,
+		isClosed?: boolean,
+	): PathSegment => {
+		const r = radii?.[cornerIndex];
+		const n = ns?.[cornerIndex];
+		return {
+			start: isMoved ? { x: from.x, y: from.y } : undefined,
+			cp1: { x: 0, y: 0 },
+			cp2: { x: 0, y: 0 },
+			end: { x: to.x, y: to.y },
+			startTiltX: 0,
+			startTiltY: 0,
+			endTiltX: 0,
+			endTiltY: 0,
+			startDeltaTime: 0,
+			endDeltaTime: 0,
+			isMoved,
+			isClosed,
+			...(r !== undefined && r > 0 ? { cornerRadius: r } : {}),
+			...(n !== undefined ? { cornerSuperellipseN: n } : {}),
+		};
+	};
+
+	return [
+		edge(bl, tl, 0, true),
+		edge(tl, tr, 1, false),
+		edge(tr, br, 2, false),
+		edge(br, bl, 3, false, true),
+	];
+}
+
+/**
+ * The image's closed outline in local space with per-corner fillets applied
+ * through `applyCornerRadius` (the same curve generator Path uses).
+ */
+export function buildImageRoundedOutline(
+	image: ImageCornerSource,
+): CubicBezierSegment[] {
+	return applyCornerRadius(buildImageCornerPathSegments(image));
+}
+
+function resolveImageCorners(
+	bounds: { minX: number; minY: number; maxX: number; maxY: number },
+	corners?: [Vec2, Vec2, Vec2, Vec2],
+) {
+	return {
+		tl: corners
+			? { x: corners[0][0], y: corners[0][1] }
+			: { x: bounds.minX, y: bounds.maxY },
+		tr: corners
+			? { x: corners[1][0], y: corners[1][1] }
+			: { x: bounds.maxX, y: bounds.maxY },
+		br: corners
+			? { x: corners[2][0], y: corners[2][1] }
+			: { x: bounds.maxX, y: bounds.minY },
+		bl: corners
+			? { x: corners[3][0], y: corners[3][1] }
+			: { x: bounds.minX, y: bounds.minY },
+	};
 }
 
 function hasSameSegmentGeometry(

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### ✨ Highlights / ハイライト
+
+- 🎉 **Image corner radius / 画像の角丸**
+
+  Round the corners of an image directly without a clipping mask — drag each corner's radius and curvature handles in the Path Edit tool, or enter a uniform radius in the Transform section.
+
+  クリッピングマスクを使わずに画像の角を直接丸められるようになりました。
+  パス編集ツールで丸みとカーブを調整できるほか、「変形」から指定することも出来ます。
+
 ## [26.12.2] - 2026-12-14
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

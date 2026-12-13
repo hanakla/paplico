@@ -405,6 +405,7 @@ export const ja = {
 		transformSkew: "シアー",
 		transformFlipHorizontal: "左右反転",
 		transformFlipVertical: "上下反転",
+		cornerRadius: "角丸",
 		repeat: "リピート",
 		repeatMode: "モード",
 		repeatModeGrid: "グリッド",

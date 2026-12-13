@@ -93,6 +93,66 @@ describe("ImageElementRenderer", () => {
 				warnSpy.mockRestore();
 			}
 		});
+
+		it("should pass clamped per-corner rounding params to blitTextureToCanvas", () => {
+			const { renderer, deps } = createRenderer();
+			const image: ImageObject = {
+				...makeImage({
+					rotateX: 0,
+					rotateY: 0,
+					rotateZ: 0,
+					perspective: 45,
+				}),
+				width: 100,
+				height: 60,
+				cornerRadius: [20, 999, 0, 10],
+				cornerSuperellipseN: [5, 2, 2, 1],
+			};
+
+			renderer.renderImage(
+				makePassEncoder(),
+				image,
+				{ "file-1": makeFile() },
+				new Map(),
+			);
+
+			expect(deps.blitTextureToCanvas).toHaveBeenCalledOnce();
+			const cornerParams = deps.blitTextureToCanvas.mock.calls[0][7];
+			expect(cornerParams).toBeDefined();
+			expect(cornerParams.width).toBe(100);
+			expect(cornerParams.height).toBe(60);
+			// TR=999 clamps to min(100, 60) / 2 = 30
+			expect(cornerParams.radii).toEqual([20, 30, 0, 10]);
+			// n=5 -> squircle k=1.0, n=1 -> bevel k=0
+			expect(cornerParams.filletK[0]).toBeCloseTo(1.0);
+			expect(cornerParams.filletK[3]).toBeCloseTo(0);
+		});
+
+		it("should route rotated images with cornerRadius through blitQuadToCanvas", () => {
+			const { renderer, deps } = createRenderer();
+			const image: ImageObject = {
+				...makeImage({
+					rotateX: 0,
+					rotateY: 0,
+					rotateZ: 0,
+					perspective: 45,
+				}),
+				transform: { x: 0, y: 0, rotation: Math.PI / 4, scaleX: 1, scaleY: 1 },
+				cornerRadius: [16, 16, 16, 16],
+			};
+
+			renderer.renderImage(
+				makePassEncoder(),
+				image,
+				{ "file-1": makeFile() },
+				new Map(),
+			);
+
+			expect(deps.blitQuadToCanvas).toHaveBeenCalledOnce();
+			expect(deps.blitTextureToCanvas).not.toHaveBeenCalled();
+			const cornerParams = deps.blitQuadToCanvas.mock.calls[0][5];
+			expect(cornerParams?.radii).toEqual([16, 16, 16, 16]);
+		});
 	});
 
 	describe("ElementRenderer.ensureImageTextures", () => {

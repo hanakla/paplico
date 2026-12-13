@@ -168,6 +168,15 @@ describe("SVG Export vs GPU render - alpha lock", () => {
 	});
 });
 
+describe("SVG Export vs GPU render - rounded image corners", () => {
+	it("per-corner radii and superellipse curves on flat and rotated images match the PNG render", async () => {
+		const { renderer } = await createTestRenderer();
+		const { doc, artboard } = buildRoundedImageDocument();
+
+		await expectSvgMatchesGpu(renderer, artboard, doc, "rounded-image", 1);
+	});
+});
+
 // --- Synthetic SVG filter fixtures ---
 
 /** Integer-aligned squares carrying the primitives resvg reproduces exactly. */
@@ -722,6 +731,50 @@ function checkerImage(
 		height: 80,
 	};
 	return { file, image };
+}
+
+function buildRoundedImageDocument(): { doc: Document; artboard: Artboard } {
+	const doc = createDefaultDocument("doc-rounded-image");
+	const artboard = createArtboard(
+		"ab-rounded-image",
+		"RoundedImage",
+		0,
+		0,
+		320,
+		200,
+	);
+	doc.artboards = [artboard];
+
+	const flat = checkerImage("img-flat", { x: -75, y: 0 });
+	flat.image.width = 120;
+	flat.image.height = 120;
+	// Include a max-radius corner (60 = width/2) adjacent to smaller/sharp corners
+	// to verify there is no midline derivative seam.
+	flat.image.cornerRadius = [60, 0, 32, 24];
+	flat.image.cornerSuperellipseN = [2, 2, 1, 0];
+
+	const rotated = checkerImage("img-rot", { x: 75, y: 0 });
+	rotated.image.width = 100;
+	rotated.image.height = 100;
+	rotated.image.cornerRadius = [24, 24, 24, 24];
+	rotated.image.cornerSuperellipseN = [5, 5, 5, 5];
+	rotated.image.transform = {
+		x: 0,
+		y: 0,
+		rotation: Math.PI / 8,
+		scaleX: 1,
+		scaleY: 1,
+	};
+
+	doc.resources[flat.file.uid] = flat.file;
+	doc.resources[rotated.file.uid] = rotated.file;
+	doc.objects[flat.image.id] = flat.image;
+	doc.objects[rotated.image.id] = rotated.image;
+	expectLayer(layerNodeAt(doc, 0)).elementIds = [
+		flat.image.id,
+		rotated.image.id,
+	];
+	return { doc, artboard };
 }
 
 // --- Test helpers ---

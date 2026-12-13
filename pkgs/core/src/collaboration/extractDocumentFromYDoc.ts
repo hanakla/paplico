@@ -158,6 +158,12 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 				corners: yMap.has("corners")
 					? JSON.parse(yMap.get("corners") as string)
 					: undefined,
+				cornerRadius: yMap.has("cornerRadius")
+					? JSON.parse(yMap.get("cornerRadius") as string)
+					: undefined,
+				cornerSuperellipseN: yMap.has("cornerSuperellipseN")
+					? JSON.parse(yMap.get("cornerSuperellipseN") as string)
+					: undefined,
 			} satisfies ImageObject;
 
 		case "compound-path":

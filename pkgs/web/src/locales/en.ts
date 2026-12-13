@@ -404,6 +404,7 @@ export const en = {
 		transformSkew: "Skew",
 		transformFlipHorizontal: "Flip horizontal",
 		transformFlipVertical: "Flip vertical",
+		cornerRadius: "Corner Radius",
 		repeat: "Repeat",
 		repeatMode: "Mode",
 		repeatModeGrid: "Grid",

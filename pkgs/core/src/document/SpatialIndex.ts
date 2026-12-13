@@ -112,7 +112,11 @@ import {
 	findGuideOwner,
 	guideLocalOutlines,
 } from "./elementGeometry/guideOutlines";
-import { resolveImageGeometry } from "./elementGeometry/imageGeometry";
+import {
+	buildImageRoundedOutline,
+	hasImageCornerRadius,
+	resolveImageGeometry,
+} from "./elementGeometry/imageGeometry";
 import {
 	childPreFilters,
 	geometryFilters,
@@ -2840,16 +2844,13 @@ export class SpatialIndex {
 		}
 
 		if (element.type === "image") {
-			const quad = this.resolveDeformedGeometries(
-				element,
-				inheritedPreFilters,
-			)?.[0];
-			// Interior plus the same forgiveness a stroke gets, so a deformed
-			// image is no harder to click at its edge than a flat one.
-			if (quad) {
+			const outline = this.resolveImageHitOutline(element, inheritedPreFilters);
+			// Interior plus the same forgiveness a stroke gets, so a deformed or
+			// rounded image is no harder to click at its edge than a flat one.
+			if (outline) {
 				return (
-					isPointInPath(x, y, { segments: quad }) ||
-					isPointNearSegments(x, y, quad, tolerance)
+					isPointInPath(x, y, { segments: outline }) ||
+					isPointNearSegments(x, y, outline, tolerance)
 				);
 			}
 		}
@@ -3139,29 +3140,36 @@ export class SpatialIndex {
 			});
 		}
 
-		// A deformed image intersects where its quad does: an edge inside the
-		// rect, or the rect lying inside the quad.
+		// A deformed or rounded image intersects where its outline does: an edge
+		// inside the rect, or the rect lying inside the outline.
 		if (element.type === "image") {
-			const quad = this.resolveDeformedGeometries(
-				element,
-				inheritedPreFilters,
-			)?.[0];
-			if (quad) {
+			const outline = this.resolveImageHitOutline(element, inheritedPreFilters);
+			if (outline) {
 				const rect = this.toElementLocalRect(transform, minX, minY, maxX, maxY);
 				return (
 					doesPathIntersectRect(
-						{ segments: quad, filters: [] },
+						{ segments: outline, filters: [] },
 						rect.minX,
 						rect.minY,
 						rect.maxX,
 						rect.maxY,
-					) || isPointInPath(rect.minX, rect.minY, { segments: quad })
+					) || isPointInPath(rect.minX, rect.minY, { segments: outline })
 				);
 			}
 		}
 
 		// Other elements (ImageObject, TextElement): AABB is accurate
 		return true;
+	}
+
+	private resolveImageHitOutline(
+		element: ImageObject,
+		inheritedPreFilters: readonly Filter[],
+	): CubicBezierSegment[] | null {
+		return (
+			this.resolveDeformedGeometries(element, inheritedPreFilters)?.[0] ??
+			(hasImageCornerRadius(element) ? buildImageRoundedOutline(element) : null)
+		);
 	}
 
 	/**

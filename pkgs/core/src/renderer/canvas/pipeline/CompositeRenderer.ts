@@ -1,6 +1,7 @@
 import type { BlendMode, BoundingBox, CompositionMode } from "../../../schema";
 import { computeQuadProjectiveWeights } from "../../../utils/geometry/space/quadProjection";
 import {
+	type BlitCornerParams,
 	type BlitUVRect,
 	FULL_BLIT_UV_RECT,
 	type SharedRenderBindings,
@@ -26,14 +27,15 @@ import {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Float32 element count shared by blit uniform buffers (12 floats = 48 bytes). */
-const BLIT_F32_COUNT = 12;
+/** Float32 element count shared by blit uniform buffers
+ *  (bounds + opacity/pad + uv + imageSize/pad + cornerRadii + cornerFilletK = 24 floats = 96 bytes). */
+const BLIT_F32_COUNT = 24;
 /** Byte size of a blit uniform buffer. */
 const BLIT_BUFFER_SIZE = BLIT_F32_COUNT * 4;
 
 /** Float32 element count for quad-blit uniform buffers
- *  (4 corners ×2 + opacity + 3 pad + 4 uv + 4 projective q = 20 floats = 80 bytes). */
-const QUAD_BLIT_F32_COUNT = 20;
+ *  (4 corners ×2 + opacity + 3 pad + 4 uv + 4 projective q + 12 corner = 32 floats = 128 bytes). */
+const QUAD_BLIT_F32_COUNT = 32;
 /** Byte size of a quad-blit uniform buffer. */
 const QUAD_BLIT_BUFFER_SIZE = QUAD_BLIT_F32_COUNT * 4;
 
@@ -43,8 +45,8 @@ const COMPOSITE_ELEM_COUNT = 12;
 const COMPOSITE_BUFFER_SIZE = COMPOSITE_ELEM_COUNT * 4;
 
 /** Float32 element count for mesh-blit uniform buffers
- *  (opacity + 3 pad + 4 uv = 8 floats = 32 bytes). */
-const MESH_BLIT_F32_COUNT = 8;
+ *  (opacity + 3 pad + 4 uv + 12 corner = 20 floats = 80 bytes). */
+const MESH_BLIT_F32_COUNT = 20;
 /** Byte size of a mesh-blit uniform buffer. */
 const MESH_BLIT_BUFFER_SIZE = MESH_BLIT_F32_COUNT * 4;
 /** Floats per mesh-blit vertex (x, y, u, v). */
@@ -277,6 +279,7 @@ export class CompositeRenderer {
 		uvRect: BlitUVRect = FULL_BLIT_UV_RECT,
 		pipeline: GPURenderPipeline = this.deps.blitPipeline,
 		sampling: "linear" | "nearest" = "linear",
+		cornerRounding?: BlitCornerParams,
 	): void {
 		const f = this.blitF32;
 		f[0] = bounds.minX;
@@ -291,6 +294,7 @@ export class CompositeRenderer {
 		f[9] = uvRect.minV;
 		f[10] = uvRect.maxU;
 		f[11] = uvRect.maxV;
+		writeCornerParams(f, 12, cornerRounding);
 
 		const bufIdx = this.blitPool.nextIndex;
 		const blitUniformBuffer = this.blitPool.write(f);
@@ -383,6 +387,7 @@ export class CompositeRenderer {
 		],
 		opacity: number = 1.0,
 		uvRect: BlitUVRect = FULL_BLIT_UV_RECT,
+		cornerRounding?: BlitCornerParams,
 	): void {
 		const f = this.quadBlitF32;
 		const q = computeQuadProjectiveWeights(corners);
@@ -406,6 +411,7 @@ export class CompositeRenderer {
 		f[17] = q[1];
 		f[18] = q[2];
 		f[19] = q[3];
+		writeCornerParams(f, 20, cornerRounding);
 
 		const bufIdx = this.quadBlitPool.nextIndex;
 		const quadUniformBuffer = this.quadBlitPool.write(f);
@@ -445,6 +451,7 @@ export class CompositeRenderer {
 		vertexData: Float32Array,
 		opacity: number = 1.0,
 		uvRect: BlitUVRect = FULL_BLIT_UV_RECT,
+		cornerRounding?: BlitCornerParams,
 	): void {
 		const vertexCount = vertexData.length / MESH_BLIT_FLOATS_PER_VERTEX;
 		if (vertexCount < 3) return;
@@ -458,6 +465,7 @@ export class CompositeRenderer {
 		f[5] = uvRect.minV;
 		f[6] = uvRect.maxU;
 		f[7] = uvRect.maxV;
+		writeCornerParams(f, 8, cornerRounding);
 
 		const bufIdx = this.meshBlitUniformPool.nextIndex;
 		const uniformBuffer = this.meshBlitUniformPool.acquire(
@@ -588,4 +596,27 @@ export class CompositeRenderer {
 		passEncoder.setBindGroup(1, compositeBindGroup);
 		passEncoder.draw(6, 1, 0, 0);
 	}
+}
+
+function writeCornerParams(
+	f: Float32Array,
+	offset: number,
+	corners?: BlitCornerParams,
+): void {
+	if (!corners) {
+		f.fill(0, offset, offset + 12);
+		return;
+	}
+	f[offset] = corners.width;
+	f[offset + 1] = corners.height;
+	f[offset + 2] = 0;
+	f[offset + 3] = 0;
+	f[offset + 4] = corners.radii[0];
+	f[offset + 5] = corners.radii[1];
+	f[offset + 6] = corners.radii[2];
+	f[offset + 7] = corners.radii[3];
+	f[offset + 8] = corners.filletK[0];
+	f[offset + 9] = corners.filletK[1];
+	f[offset + 10] = corners.filletK[2];
+	f[offset + 11] = corners.filletK[3];
 }

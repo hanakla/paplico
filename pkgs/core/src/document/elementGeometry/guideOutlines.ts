@@ -1,7 +1,12 @@
 import type { AnyArtObject, PathSegment } from "../../schema";
 import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
 import { toWorldPath } from "../../utils/geometry/space/worldSegments";
-import { buildImageQuadSegments, imageLocalBounds } from "./imageGeometry";
+import {
+	buildImageQuadSegments,
+	buildImageRoundedOutline,
+	hasImageCornerRadius,
+	imageLocalBounds,
+} from "./imageGeometry";
 
 /**
  * The outlines a guide draws itself, in its local space, so the guide
@@ -22,7 +27,9 @@ export function guideLocalOutlines(
 			return element.segments.length > 0 ? [element.segments] : [];
 		case "image":
 			return [
-				buildImageQuadSegments(imageLocalBounds(element), element.corners),
+				hasImageCornerRadius(element)
+					? buildImageRoundedOutline(element)
+					: buildImageQuadSegments(imageLocalBounds(element), element.corners),
 			];
 		case "compound-path": {
 			const segments = bakeCompoundPathSegments(
