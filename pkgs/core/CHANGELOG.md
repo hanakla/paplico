@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-14
+
 ### Breaking API Changes
 
 - `Document.resources` holds `Record<string, DocumentResource>` (`EmbeddedFile | LinkedFile | ExternalProvidedFile`) keyed by `uid` instead of `Document.files` (`EmbeddedFile[]`).

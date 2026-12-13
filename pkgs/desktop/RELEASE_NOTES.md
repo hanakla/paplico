@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [26.12.2] - 2026-12-14
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
 ### 🛠️ Fixes / 不具合修正
 
 - 🛠️ Fix canceling Adjust Colors without moving a slider undoing the previous edit, and dragging its sliders sending unfinished color changes to other devices.
