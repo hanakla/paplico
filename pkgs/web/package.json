@@ -14,7 +14,7 @@
 		"storybook": "storybook dev -p 6006 --no-open",
 		"dev:tauri": "bash -c 'if [ -f ../../pap.lock ] && ps -p $(cat ../../pap.lock) >/dev/null 2>&1; then echo \"Dev server already running\"; while true; do sleep 86400; done; else TAURI_BUILD=1 node server.mjs -p 5005 --http-port 5006; fi'",
 		"build:tauri": "bash scripts/build-tauri.sh",
-		"db:dev:start": "supabase start",
+		"db:dev:start": "supabase start --runtime native",
 		"db:dev:stop": "supabase stop",
 		"db:dev:reset": "supabase db reset",
 		"db:dev:status": "supabase status"

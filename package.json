@@ -9,7 +9,7 @@
 	],
 	"scripts": {
 		"dev": "run-s dev:supabase dev:app",
-		"dev:supabase": "cd pkgs/web && (supabase status > /dev/null 2>&1 || supabase start)",
+		"dev:supabase": "cd pkgs/web && supabase start --runtime native",
 		"dev:app": "cd pkgs/web && yarn dev",
 		"dev:desktop": "yarn workspace @paplico/desktop dev",
 		"dev:ios": "yarn workspace @paplico/desktop dev:ios",
