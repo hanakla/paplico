@@ -63,7 +63,8 @@ export const NumberSelectsAllOnFocus: Story = {
 
 		await step("A number selects its whole value on focus", async () => {
 			const width = canvas.getByLabelText<HTMLInputElement>("width");
-			const select = spyOn(width, "select");
+			// Stub native select() so it does not focus the unfocused input and fire a second focusin.
+			const select = spyOn(width, "select").mockImplementation(() => {});
 			await fireEvent.focusIn(width);
 			await expect(select).toHaveBeenCalledTimes(1);
 		});
