@@ -72,7 +72,6 @@ import {
 	reconstructSegmentsFromWorld,
 	toWorldPath,
 	transformSegmentsToWorld,
-	translateSegments,
 } from "../../../utils/geometry/space/worldSegments";
 import { neverReached } from "../../../utils/lang";
 import { aabbOfQuad } from "../../canvas/CanvasLayer.helpers";
@@ -1410,14 +1409,6 @@ export function collectGroupExtrudeOutline(
 			group,
 			elementsMap,
 			compoundPathCache,
-			(text) => {
-				const cached = resolveTextOutline(text);
-				if (!cached) {
-					requestTextOutline(text);
-					return null;
-				}
-				return resolveOffsetTextGlyphs(cached, text);
-			},
 		);
 		if (combined.length === 0) return [];
 		const flat = applyPreFilters(combined, groupPreFilters, filterRenderer);
@@ -1823,26 +1814,6 @@ export function buildTextGlyphOutline(
 interface TextGlyphOutline {
 	segments: CubicBezierSegment[];
 	flatSegments: CubicBezierSegment[];
-}
-
-const textGroupOutlineMemo = new WeakMap<
-	object,
-	{ x: number; y: number; glyphs: { segments: CubicBezierSegment[] }[] }
->();
-
-function resolveOffsetTextGlyphs(
-	cached: { paths: Path[] },
-	text: { x: number; y: number },
-): { segments: CubicBezierSegment[] }[] {
-	const hit = textGroupOutlineMemo.get(cached);
-	if (hit && Object.is(hit.x, text.x) && Object.is(hit.y, text.y)) {
-		return hit.glyphs;
-	}
-	const glyphs = cached.paths.map((glyph) => ({
-		segments: translateSegments(glyph.segments, text.x, text.y),
-	}));
-	textGroupOutlineMemo.set(cached, { x: text.x, y: text.y, glyphs });
-	return glyphs;
 }
 
 const textOutlineMemo = new WeakMap<

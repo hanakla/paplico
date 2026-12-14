@@ -9,46 +9,28 @@ import {
 	isGroup,
 	isIdentityTransform,
 	isPath,
-	isText,
 	type Path,
-	type TextElement,
 } from "../../../schema";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
 import { reverseSubPath } from "../../../utils/geometry/reshape/segment";
 import { placeElement } from "../../../utils/geometry/space/coordinates";
-import {
-	reconstructSegmentsFromWorld,
-	toWorldPath,
-	transformSegmentsToWorld,
-} from "../../../utils/geometry/space/worldSegments";
-
-export type TextGlyphPathsResolver = (
-	element: TextElement,
-) => readonly Pick<Path, "segments">[] | null;
+import { toWorldPath } from "../../../utils/geometry/space/worldSegments";
 
 /**
  * Recursively collect all path segments from a group's children
  * as a single multi-subpath path in world space.
  * Each child is turned so its outer contour winds CCW, so that overlapping
  * children add (rather than cancel) under nonzero winding.
- * CompoundPaths are resolved via cache; TextElements contribute one outline
- * per glyph when `getTextGlyphPaths` is supplied. ImageObjects and hidden
+ * CompoundPaths are resolved via cache. ImageObject/TextElement and hidden
  * children are skipped. A nested clip group adds the shape of its clip path.
  */
 export function collectGroupSegments(
 	group: Group,
 	elementsMap: Map<string, AnyArtObject>,
 	compoundPathCache: CompoundPathCache,
-	getTextGlyphPaths?: TextGlyphPathsResolver,
 ): CubicBezierSegment[] {
 	const result: CubicBezierSegment[] = [];
-	collectRecursive(
-		group,
-		elementsMap,
-		compoundPathCache,
-		result,
-		getTextGlyphPaths,
-	);
+	collectRecursive(group, elementsMap, compoundPathCache, result);
 	return result;
 }
 
@@ -57,7 +39,6 @@ function collectRecursive(
 	elementsMap: Map<string, AnyArtObject>,
 	compoundPathCache: CompoundPathCache,
 	result: CubicBezierSegment[],
-	getTextGlyphPaths?: TextGlyphPathsResolver,
 	/** The chain the nested groups between the outer group and `group`'s
 	 *  children place them under (see childrenMatrixOf). */
 	matrix?: ElementTransform,
@@ -89,22 +70,6 @@ function collectRecursive(
 			if (segments.length === 0) continue;
 
 			appendNormalized(segments, result);
-		} else if (isText(child)) {
-			const glyphPaths = getTextGlyphPaths?.(child);
-			if (!glyphPaths || glyphPaths.length === 0) continue;
-
-			const worldTransform = placeElement(matrix ?? null, child);
-			const isIdentity = isIdentityTransform(worldTransform);
-			for (const glyph of glyphPaths) {
-				if (glyph.segments.length === 0) continue;
-				const segments = isIdentity
-					? glyph.segments
-					: reconstructSegmentsFromWorld(
-							transformSegmentsToWorld(glyph.segments, worldTransform),
-							glyph.segments,
-						);
-				appendNormalized(segments, result);
-			}
 		} else if (isGroup(child)) {
 			const childrenMatrix = placeElement(matrix ?? null, child);
 			const childMatrix = isIdentityTransform(childrenMatrix)
@@ -125,11 +90,10 @@ function collectRecursive(
 				elementsMap,
 				compoundPathCache,
 				result,
-				getTextGlyphPaths,
 				childMatrix,
 			);
 		}
-		// ImageObject, Blend, Repeat, Mesh, Scene3DElement — skip
+		// ImageObject, TextElement — skip
 	}
 }
 

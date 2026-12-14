@@ -12,7 +12,6 @@ import {
 	type Layer,
 	type LayerNode,
 	type Path,
-	type TextElement,
 } from "../schema";
 
 /** Build a Document whose objects/layers are the given mock elements. */
@@ -134,36 +133,5 @@ export function mockCompoundPath(
 		opacity: 1,
 		blendMode: "normal",
 		transform: createIdentityTransform(),
-	};
-}
-
-export function mockTextElement(id: string): TextElement {
-	return {
-		id,
-		type: "text",
-		x: 0,
-		y: 0,
-		opacity: 1,
-		blendMode: "normal",
-		transform: createIdentityTransform(),
-		content: { paragraphs: [] },
-		defaultStyle: {
-			fontFamily: "Inter",
-			fontSource: { loaderId: "google", fontId: "Inter" },
-			fontSize: 16,
-			fontWeight: 400,
-			fill: null,
-			underline: false,
-			strikethrough: false,
-			letterSpacing: 0,
-			baselineShift: 0,
-		},
-		layout: {
-			writingMode: "horizontal-tb",
-			boxWidth: "auto",
-			boxHeight: "auto",
-			overflow: "visible",
-			wordWrap: false,
-		},
 	};
 }

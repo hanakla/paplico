@@ -7,19 +7,12 @@ import type {
 	Group,
 	Path,
 } from "../../../schema";
-import {
-	mockGroup,
-	mockPath,
-	mockTextElement,
-} from "../../../testUtils/mockElements";
+import { mockGroup, mockPath } from "../../../testUtils/mockElements";
 import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import { reverseSubPath } from "../../../utils/geometry/reshape/segment";
-import {
-	collectGroupSegments,
-	type TextGlyphPathsResolver,
-} from "./GroupAppearanceCollector";
+import { collectGroupSegments } from "./GroupAppearanceCollector";
 
 describe("collectGroupSegments", () => {
 	it("should keep a child's hole wound against its outer contour", () => {
@@ -66,54 +59,12 @@ describe("collectGroupSegments", () => {
 
 		expect(bounds).toEqual({ minX: 0, maxX: 10 });
 	});
-
-	it("should collect a text child's glyph outlines under the text and nested group transforms", () => {
-		const text = {
-			...mockTextElement("text-1"),
-			transform: { ...createIdentityTransform(), x: 15 },
-		};
-		const nested = {
-			...mockGroup("nested", [text.id]),
-			transform: { ...createIdentityTransform(), x: 25 },
-		};
-		const glyphs = new Map([
-			[text.id, [{ segments: closedRectSegments(0, 0, 10, 10) }]],
-		]);
-
-		const bounds = collectedBounds(
-			[nested],
-			[text],
-			(el) => glyphs.get(el.id) ?? null,
-		);
-
-		expect(bounds).toEqual({ minX: 40, maxX: 50 });
-	});
-
-	it("should normalize each glyph individually so holes stay wound against their own outer contour", () => {
-		const text = mockTextElement("text-1");
-		const bigGlyph = {
-			segments: counterClockwise(closedRectSegments(0, 0, 30, 30)),
-		};
-		const reversedRingGlyph = ringPath("glyph-o", 40, true);
-		const group = mockGroup("group", [text.id]);
-
-		const segments = collectGroupSegments(
-			group,
-			new Map<string, AnyArtObject>([[text.id, text]]),
-			new CompoundPathCache(),
-			() => [bigGlyph, reversedRingGlyph],
-		);
-		const areas = splitIntoSubPaths(segments).map(computeSubPathSignedArea);
-
-		expect(areas.map(Math.sign)).toEqual([1, 1, -1]);
-	});
 });
 
 /** The x range of what a group of `children` collects. */
 function collectedBounds(
 	children: AnyArtObject[],
 	nestedContent: AnyArtObject[] = [],
-	getTextGlyphPaths?: TextGlyphPathsResolver,
 ): { minX: number; maxX: number } {
 	const group = mockGroup(
 		"group",
@@ -125,7 +76,6 @@ function collectedBounds(
 			[...children, ...nestedContent].map((el) => [el.id, el]),
 		),
 		new CompoundPathCache(),
-		getTextGlyphPaths,
 	);
 	const xs = segments.flatMap((seg) => [seg.start?.x ?? seg.end.x, seg.end.x]);
 	return { minX: Math.min(...xs), maxX: Math.max(...xs) };

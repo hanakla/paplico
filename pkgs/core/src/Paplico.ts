@@ -2072,16 +2072,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	/**
-	 * Toggle outline view: display raw pre-process vector paths, filled text
-	 * glyphs, image/3D frames, mesh cages, and mask sources color-coded by
-	 * element type.
-	 */
-	public setOutlineView(enabled: boolean): void {
-		this.renderer.setOutlineView(enabled);
-		this.markDirty("render");
-	}
-
-	/**
 	 * Toggle soft proof display (print simulation). When enabled, bakes an
 	 * RGB→CMYK→RGB roundtrip 3D LUT from the document's proof profile and
 	 * applies it as the final display pass. The LUT is rebuilt automatically
@@ -4119,8 +4109,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				// holds the scene without that dim, so the pixel is rendered again.
 				if (
 					this.rendererStore.editingScopeStack.length > 0 ||
-					this.scene3dController.getEditingElementId() ||
-					this.renderer.isOutlineViewEnabled
+					this.scene3dController.getEditingElementId()
 				) {
 					return pickWithScopeOpen(world, viewport.zoom);
 				}

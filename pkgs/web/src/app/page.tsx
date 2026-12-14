@@ -595,9 +595,6 @@ export default function Page() {
 					if (!event.persisted) p.destroy();
 				});
 				p.startRendering();
-				if (uiState.pixelPreviewEnabled) p.setPixelPreview(true);
-				if (uiState.outlineViewEnabled) p.setOutlineView(true);
-				if (uiState.guidesLocked) p.setGuidesLocked(true);
 				applyThemeToDOM(appConfig.theme);
 
 				const devDoc = await loadDevDocument();

@@ -159,10 +159,6 @@ export function collectExternallyReferencedIds(
 		if (el.type === "text" && el.axisBinding) {
 			referenced.add(el.axisBinding.pathObjectId);
 		}
-		if (el.type === "text" && el.flow?.nextTextElementId) {
-			referenced.add(el.id);
-			referenced.add(el.flow.nextTextElementId);
-		}
 	}
 	return referenced;
 }

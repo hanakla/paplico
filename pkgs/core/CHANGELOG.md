@@ -2,18 +2,6 @@
 
 ## [Unreleased]
 
-## [0.21.0] - 2026-12-16
-
-### Features
-
-- **Renderer**
-  - `paplico.setOutlineView` switches the canvas to an outline view that draws pre-filter vector paths, filled text glyphs, image and 3D frames, mesh cages, and mask shapes color-coded by element type.
-
-### Fixes
-
-- **Renderer**
-  - Fix group-level fill and stroke appearances not drawing on text elements inside the group.
-
 ## [0.20.0] - 2026-12-15
 
 ### Features
