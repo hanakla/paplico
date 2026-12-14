@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-## [26.12.3] - 2026-12-15
-
-🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
-
 ### ✨ Highlights / ハイライト
 
 - 🎉 **Image corner radius / 画像の角丸**

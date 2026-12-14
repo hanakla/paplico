@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-15
-
 ### Features
 
 - **Elements**
