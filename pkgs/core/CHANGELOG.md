@@ -2,19 +2,26 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-16
+
 ### Features
 
 - **Renderer**
   - `paplico.setOutlineView` switches the canvas to an outline view that draws pre-filter vector paths, filled text glyphs, image and 3D frames, mesh cages, and mask shapes color-coded by element type.
-- **Elements**
-  - `ImageObject` accepts per-corner `cornerRadius` and `cornerSuperellipseN` tuples (`[TL, TR, BR, BL]`) with rendering, hit testing, guide outlines, and SVG `<clipPath>` export matching `Path` corner fillets.
-- **Tools**
-  - `PathEditTool` shows per-corner radius and superellipse-k handles on selected `ImageObject` elements.
 
 ### Fixes
 
 - **Renderer**
   - Fix group-level fill and stroke appearances not drawing on text elements inside the group.
+
+## [0.20.0] - 2026-12-15
+
+### Features
+
+- **Elements**
+  - `ImageObject` accepts per-corner `cornerRadius` and `cornerSuperellipseN` tuples (`[TL, TR, BR, BL]`) with rendering, hit testing, guide outlines, and SVG `<clipPath>` export matching `Path` corner fillets.
+- **Tools**
+  - `PathEditTool` shows per-corner radius and superellipse-k handles on selected `ImageObject` elements.
 
 ## [0.19.0] - 2026-12-14
 

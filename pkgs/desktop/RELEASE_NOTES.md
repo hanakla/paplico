@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [26.12.4] - 2026-12-16
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
 ### ✨ Highlights / ハイライト
 
 - 🎉 **Outline View / アウトライン表示**
@@ -11,17 +15,23 @@
   「ビュー」メニューに「アウトライン表示」を追加しました。<br />
   塗りや効果を除いた元のパス・テキスト・画像枠・メッシュ格子・マスクを、オブジェクトの種類ごとに色分けして確認できるようになりました。
 
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix fills and strokes on a group not appearing on text objects inside the group.
+  グループに設定した塗りや線が、グループ内のテキストに表示されない問題を修正しました。
+
+## [26.12.3] - 2026-12-15
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### ✨ Highlights / ハイライト
+
 - 🎉 **Image corner radius / 画像の角丸**
 
   Round the corners of an image directly without a clipping mask — drag each corner's radius and curvature handles in the Path Edit tool, or enter a uniform radius in the Transform section.
 
   クリッピングマスクを使わずに画像の角を直接丸められるようになりました。
   パス編集ツールで丸みとカーブを調整できるほか、「変形」から指定することも出来ます。
-
-### 🛠️ Fixes / 不具合修正
-
-- 🛠️ Fix fills and strokes on a group not appearing on text objects inside the group.
-  グループに設定した塗りや線が、グループ内のテキストに表示されない問題を修正しました。
 
 ## [26.12.2] - 2026-12-14
 
