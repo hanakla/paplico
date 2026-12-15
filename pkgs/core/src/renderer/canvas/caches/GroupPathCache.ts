@@ -7,12 +7,17 @@ import {
 	isCompoundPath,
 	isGroup,
 	isPath,
+	isText,
+	type Path,
 } from "../../../schema";
 import {
 	collectCompoundSources,
 	createCompoundPathFingerprint,
 } from "../../../utils/geometry/generate/compoundBake";
-import { collectGroupSegments } from "../pipeline/GroupAppearanceCollector";
+import {
+	collectGroupSegments,
+	type TextGlyphPathsResolver,
+} from "../pipeline/GroupAppearanceCollector";
 
 /**
  * Caches combined path segments for groups with fill/stroke appearances.
@@ -23,13 +28,36 @@ export class GroupPathCache {
 		string,
 		{ fingerprint: string; segments: CubicBezierSegment[] }
 	>();
+	private segmentStamps = new WeakMap<readonly CubicBezierSegment[], number>();
+	private nextSegmentStamp = 1;
 
 	public resolve(
 		group: Group,
 		elementsMap: Map<string, AnyArtObject>,
 		compoundPathCache: CompoundPathCache,
+		getTextGlyphPaths?: TextGlyphPathsResolver,
 	): CubicBezierSegment[] {
-		const fingerprint = createGroupFingerprint(group, elementsMap);
+		let resolvedTextGlyphs:
+			| Map<string, readonly Pick<Path, "segments">[] | null>
+			| undefined;
+		const resolveGlyphs: TextGlyphPathsResolver | undefined = getTextGlyphPaths
+			? (text) => {
+					if (resolvedTextGlyphs?.has(text.id)) {
+						return resolvedTextGlyphs.get(text.id) ?? null;
+					}
+					const paths = getTextGlyphPaths(text);
+					resolvedTextGlyphs ??= new Map();
+					resolvedTextGlyphs.set(text.id, paths);
+					return paths;
+				}
+			: undefined;
+
+		const fingerprint = createGroupFingerprint(
+			group,
+			elementsMap,
+			resolveGlyphs,
+			(segments) => this.stampSegments(segments),
+		);
 		const cached = this.cache.get(group.id);
 		if (cached?.fingerprint === fingerprint) {
 			return cached.segments;
@@ -39,6 +67,7 @@ export class GroupPathCache {
 			group,
 			elementsMap,
 			compoundPathCache,
+			resolveGlyphs,
 		);
 		this.cache.set(group.id, { fingerprint, segments });
 		return segments;
@@ -59,21 +88,39 @@ export class GroupPathCache {
 	public keys(): MapIterator<string> {
 		return this.cache.keys();
 	}
+
+	private stampSegments(segments: readonly CubicBezierSegment[]): number {
+		let stamp = this.segmentStamps.get(segments);
+		if (stamp === undefined) {
+			stamp = this.nextSegmentStamp++;
+			this.segmentStamps.set(segments, stamp);
+		}
+		return stamp;
+	}
 }
 
 function createGroupFingerprint(
 	group: Group,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	getTextGlyphPaths: TextGlyphPathsResolver | undefined,
+	stampSegments: (segments: readonly CubicBezierSegment[]) => number,
 ): string {
 	return JSON.stringify({
 		id: group.id,
-		children: buildChildFingerprints(group, elementsMap),
+		children: buildChildFingerprints(
+			group,
+			elementsMap,
+			getTextGlyphPaths,
+			stampSegments,
+		),
 	});
 }
 
 function buildChildFingerprints(
 	group: Group,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	getTextGlyphPaths: TextGlyphPathsResolver | undefined,
+	stampSegments: (segments: readonly CubicBezierSegment[]) => number,
 ): unknown[] {
 	return group.childIds.map((childId) => {
 		const child = elementsMap.get(childId);
@@ -104,6 +151,25 @@ function buildChildFingerprints(
 			};
 		}
 
+		if (isText(child)) {
+			if (child.visible === false) {
+				return { id: child.id, type: "text", visible: false };
+			}
+			const glyphPaths = getTextGlyphPaths?.(child) ?? null;
+			return {
+				id: child.id,
+				type: "text",
+				visible: child.visible,
+				transform: getTransform(child),
+				glyphs: glyphPaths
+					? glyphPaths.map((g) => [
+							stampSegments(g.segments),
+							g.segments.length,
+						])
+					: null,
+			};
+		}
+
 		if (isGroup(child)) {
 			return {
 				id: child.id,
@@ -111,11 +177,16 @@ function buildChildFingerprints(
 				visible: child.visible,
 				clipPathId: child.clipPathId,
 				transform: getTransform(child),
-				children: buildChildFingerprints(child, elementsMap),
+				children: buildChildFingerprints(
+					child,
+					elementsMap,
+					getTextGlyphPaths,
+					stampSegments,
+				),
 			};
 		}
 
-		// ImageObject, TextElement — not contributing to path cache
+		// ImageObject, Blend, Repeat, Mesh, Scene3DElement — not contributing to path cache
 		return { id: child.id, type: child.type, skipped: true };
 	});
 }

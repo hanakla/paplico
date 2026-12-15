@@ -2,14 +2,17 @@
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-15
-
 ### Features
 
 - **Elements**
   - `ImageObject` accepts per-corner `cornerRadius` and `cornerSuperellipseN` tuples (`[TL, TR, BR, BL]`) with rendering, hit testing, guide outlines, and SVG `<clipPath>` export matching `Path` corner fillets.
 - **Tools**
   - `PathEditTool` shows per-corner radius and superellipse-k handles on selected `ImageObject` elements.
+
+### Fixes
+
+- **Renderer**
+  - Fix group-level fill and stroke appearances not drawing on text elements inside the group.
 
 ## [0.19.0] - 2026-12-14
 

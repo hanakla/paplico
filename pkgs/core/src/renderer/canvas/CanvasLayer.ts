@@ -9024,13 +9024,16 @@ export class CanvasLayer {
 	): GPURenderPassEncoder {
 		if (!hasGroupAppearances(group)) return activePass;
 		const appearances = localAppearances(group.filters);
+		const phaseAppearances = splitGroupAppearances(appearances)[phase];
+		if (phaseAppearances.length === 0) return activePass;
 		return this.renderGroupAppearanceFilters(
 			activePass,
-			splitGroupAppearances(appearances)[phase],
+			phaseAppearances,
 			this.cacheManager.groupPath.resolve(
 				group,
 				elementsMap,
 				this.cacheManager.compoundPath,
+				(text) => this.elements.getOutlineGlyphPaths(text),
 			),
 			alpha,
 			pipelineType,

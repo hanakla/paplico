@@ -65,6 +65,10 @@ export class TextElementRenderer {
 			paths: readonly Path[];
 		}
 	>();
+	private outlineGlyphMemo = new WeakMap<
+		object,
+		{ x: number; y: number; paths: Path[] }
+	>();
 
 	public constructor(private readonly deps: TextRendererDeps) {}
 
@@ -79,49 +83,9 @@ export class TextElementRenderer {
 			return;
 		}
 
-		// Cache key depends on text content/style/layout, not element world position.
-		// Position is applied later by offsetting local glyph paths.
-		const cacheKey = this.deps.textState.renderer.computeTextCacheKey(element);
-		const cachedText = this.deps.textState.pathCache.get(cacheKey);
+		const cached = this.resolveCachedTextEntry(element);
+		if (!cached) return;
 
-		if (!cachedText) {
-			// Path extraction is async; cache and request a follow-up frame.
-			this.requestTextPathCache(cacheKey, element);
-
-			// Fall back to stale cache for flicker-free rendering
-			const staleEntry =
-				this.deps.textState.stalePathCache.get(cacheKey) ??
-				findStaleByElementId(this.deps.textState.stalePathCache, element.id);
-			if (!staleEntry) return;
-			this.renderCachedText(
-				passEncoder,
-				element,
-				staleEntry,
-				alphaMultiplier,
-				pipelineType,
-			);
-			return;
-		}
-
-		// Fresh cache hit — clear stale entries for this element
-		clearStaleEntriesForElement(this.deps.textState.stalePathCache, element.id);
-		this.renderResolvedTextPaths(
-			passEncoder,
-			element,
-			cachedText.paths,
-			cachedText.localBounds,
-			alphaMultiplier,
-			pipelineType,
-		);
-	}
-
-	private renderCachedText(
-		passEncoder: GPURenderPassEncoder,
-		element: TextElement,
-		cached: { paths: Path[]; localBounds: BoundingBox },
-		alphaMultiplier: number,
-		pipelineType: PipelineType,
-	): void {
 		this.renderResolvedTextPaths(
 			passEncoder,
 			element,
@@ -323,6 +287,49 @@ export class TextElementRenderer {
 		// Geometry filters other than paint are dropped for warped glyphs; the
 		// Coons warp replaces them as the deformation of record.
 		return this.resolveDrawPaths(element, cached.paths);
+	}
+
+	public getOutlineGlyphPaths(element: TextElement): Path[] | null {
+		const cached = this.resolveCachedTextEntry(element);
+		if (!cached) return null;
+
+		this.syncTextBoundsIfNeeded(element, cached.localBounds);
+		const ox = element.x;
+		const oy = element.y;
+		const memo = this.outlineGlyphMemo.get(cached);
+		if (memo && Object.is(memo.x, ox) && Object.is(memo.y, oy)) {
+			return memo.paths;
+		}
+		const paths = cached.paths.map((glyph) => ({
+			...glyph,
+			segments: offsetSegments(glyph.segments, ox, oy),
+		}));
+		this.outlineGlyphMemo.set(cached, { x: ox, y: oy, paths });
+		return paths;
+	}
+
+	private resolveCachedTextEntry(
+		element: TextElement,
+	): { paths: Path[]; localBounds: BoundingBox } | null {
+		const textRenderer = this.deps.textState.renderer;
+		if (!textRenderer) return null;
+
+		const cacheKey = textRenderer.computeTextCacheKey(element);
+		const cached = this.deps.textState.pathCache.get(cacheKey);
+		if (cached) {
+			clearStaleEntriesForElement(
+				this.deps.textState.stalePathCache,
+				element.id,
+			);
+			return cached;
+		}
+
+		this.requestTextPathCache(cacheKey, element);
+		return (
+			this.deps.textState.stalePathCache.get(cacheKey) ??
+			findStaleByElementId(this.deps.textState.stalePathCache, element.id) ??
+			null
+		);
 	}
 
 	/** Lay out `element` unless its outlines are cached, and wait for them. */

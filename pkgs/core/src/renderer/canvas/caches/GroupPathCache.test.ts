@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import type { AnyArtObject, CubicBezierSegment } from "../../../schema";
+import type { AnyArtObject, CubicBezierSegment, Path } from "../../../schema";
 import {
 	mockCompoundPath,
 	mockGroup,
 	mockPath,
+	mockTextElement,
 } from "../../../testUtils/mockElements";
 import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import { GroupPathCache } from "./GroupPathCache";
@@ -56,6 +57,44 @@ describe("GroupPathCache", () => {
 		);
 
 		expect(segments).toEqual([]);
+	});
+
+	it("should recompute when a text child's glyph outlines finish loading and reuse the cache once ready", () => {
+		const cache = new GroupPathCache();
+		const compoundPathCache = new CompoundPathCache();
+		const group = mockGroup("group-1", ["text-1"]);
+		const text = mockTextElement("text-1");
+		const elements = new Map<string, AnyArtObject>([
+			[group.id, group],
+			[text.id, text],
+		]);
+		let glyphPaths: Pick<Path, "segments">[] | null = null;
+		const resolver = vi.fn(() => glyphPaths);
+
+		expect(cache.resolve(group, elements, compoundPathCache, resolver)).toEqual(
+			[],
+		);
+		expect(resolver).toHaveBeenCalledTimes(1);
+
+		const loadedSegments = closedRectSegments(0, 0, 80, 20);
+		glyphPaths = [{ segments: loadedSegments }];
+		const firstReady = cache.resolve(
+			group,
+			elements,
+			compoundPathCache,
+			resolver,
+		);
+		expect(maxAnchorX(firstReady)).toBeCloseTo(80);
+		expect(resolver).toHaveBeenCalledTimes(2);
+
+		const secondReady = cache.resolve(
+			group,
+			elements,
+			compoundPathCache,
+			resolver,
+		);
+		expect(secondReady).toBe(firstReady);
+		expect(resolver).toHaveBeenCalledTimes(3);
 	});
 });
 

@@ -711,6 +711,10 @@ export class ElementRenderer {
 		return this.textRenderer.ensureTextPaths(element);
 	}
 
+	public getOutlineGlyphPaths(element: TextElement): Path[] | null {
+		return this.textRenderer.getOutlineGlyphPaths(element);
+	}
+
 	/**
 	 * Fire-and-forget: warm the glyph-outline cache for a Text element and
 	 * request a re-render once it resolves (async font/layout loading). Unlike
