@@ -307,6 +307,7 @@ export class RenderOrchestrator {
 	 *  advanced. @see beginTargetFrame */
 	private targetsInRenderCycle = new Set<string>();
 
+	private outlineViewEnabled = false;
 	/** CPU-side soft proof LUT, retained so it can be re-uploaded after
 	 *  device re-initialization (HDR switch, device loss recovery). */
 	private softProofLut: SoftProofLutResult | null = null;
@@ -605,6 +606,7 @@ export class RenderOrchestrator {
 			canvasLayer.setScene3DContextProvider(this._scene3dContextProvider);
 		// GPU textures don't survive device re-init (HDR switch, device loss
 		// recovery) — re-upload the soft proof LUT from the CPU-side copy.
+		canvasLayer.setOutlineView(this.outlineViewEnabled);
 		if (this.softProofLut) canvasLayer.setSoftProofLut(this.softProofLut);
 		canvasLayer.setPixelPreview(this.pixelPreviewEnabled);
 
@@ -687,6 +689,19 @@ export class RenderOrchestrator {
 			});
 		}
 		this._onRequestRender?.();
+	}
+
+	/** Whether outline view is currently active on canvas targets. */
+	public get isOutlineViewEnabled(): boolean {
+		return this.outlineViewEnabled;
+	}
+
+	/** Toggle outline view on all canvas targets (see CanvasLayer.setOutlineView). */
+	public setOutlineView(enabled: boolean): void {
+		this.outlineViewEnabled = enabled;
+		for (const td of this.targets.values()) {
+			td.canvasLayer.setOutlineView(enabled);
+		}
 	}
 
 	/**

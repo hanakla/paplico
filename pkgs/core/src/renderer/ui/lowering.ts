@@ -1,5 +1,11 @@
 import { DEVICE_CURVE_TOLERANCE_PX } from "../../utils/geometry/measure/curveTolerance";
 import {
+	BEZIER_INSTANCE_FLOATS,
+	CAP_OFFSET,
+	BezierInstanceScratch as InstanceScratch,
+	MITER_OFFSET,
+} from "../shaders/bezierStrokePipeline";
+import {
 	arePointsCoincident,
 	type FillPoint,
 	flattenBezierContours,
@@ -28,10 +34,8 @@ import type { RGBA } from "./theme";
  * the curve normal; polyline joints store a shared miter vector instead.
  */
 
-const MITER_OFFSET = 14;
-/** 1 when the instance ends in round caps, 0 for butt ends. */
-export const CAP_OFFSET = MITER_OFFSET + 4;
-export const BEZIER_INSTANCE_FLOATS = CAP_OFFSET + 1;
+export { BEZIER_INSTANCE_FLOATS, CAP_OFFSET };
+
 // SVG's default miter limit. Sharper joints keep each segment's own normal.
 const MITER_LIMIT = 4;
 // A miter vector (na + nb) / (1 + na·nb) has length sqrt(2 / (1 + na·nb)).
@@ -60,51 +64,6 @@ export interface LoweredRun {
  * Persistent grow-only Float32Array scratch for instance data.
  * Grows 1.5x on demand; never shrinks, so steady-state frames allocate nothing.
  */
-class InstanceScratch {
-	private buf: Float32Array<ArrayBuffer>;
-	private floats = 0;
-
-	public constructor(
-		private readonly instanceFloats = BEZIER_INSTANCE_FLOATS,
-		initialInstances = 256,
-	) {
-		this.buf = new Float32Array(initialInstances * instanceFloats);
-	}
-
-	public get instanceCount(): number {
-		return this.floats / this.instanceFloats;
-	}
-
-	/** View of the written portion (valid until the next alloc/reset). */
-	public get view(): Float32Array<ArrayBuffer> {
-		return this.buf.subarray(0, this.floats);
-	}
-
-	public reset(): void {
-		this.floats = 0;
-	}
-
-	/** Reserve `instances` slots and return the base float offset to write at. */
-	public alloc(instances: number): number {
-		const need = this.floats + instances * this.instanceFloats;
-		if (need > this.buf.length) {
-			const next = new Float32Array(
-				Math.ceil(Math.max(need, this.buf.length * 1.5)),
-			);
-			next.set(this.buf.subarray(0, this.floats));
-			this.buf = next;
-		}
-		const offset = this.floats;
-		this.floats = need;
-		return offset;
-	}
-
-	/** Raw backing array (may be larger than the written portion). */
-	public get data(): Float32Array<ArrayBuffer> {
-		return this.buf;
-	}
-}
-
 export class LoweringScratch {
 	public readonly fills = new InstanceScratch(FILL_TRIANGLE_INSTANCE_FLOATS);
 	public readonly strokes = new InstanceScratch(BEZIER_INSTANCE_FLOATS);

@@ -4,6 +4,13 @@
 
 ### ✨ Highlights / ハイライト
 
+- 🎉 **Outline View / アウトライン表示**
+
+  Switch to Outline View from the View menu to inspect raw paths, text, images, meshes, and masks color-coded by object type without fills or effects in the way.
+
+  「ビュー」メニューに「アウトライン表示」を追加しました。<br />
+  塗りや効果を除いた元のパス・テキスト・画像枠・メッシュ格子・マスクを、オブジェクトの種類ごとに色分けして確認できるようになりました。
+
 - 🎉 **Image corner radius / 画像の角丸**
 
   Round the corners of an image directly without a clipping mask — drag each corner's radius and curvature handles in the Path Edit tool, or enter a uniform radius in the Transform section.

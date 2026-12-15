@@ -12,7 +12,10 @@ import {
 import { ClipPathStrokeCache } from "../../document/clipPathStroke";
 import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../document/constants";
 import type { EditingScope } from "../../document/editingScope";
-import { collectDrawableAppearances } from "../../document/elementGeometry/appearancePasses";
+import {
+	collectDrawableAppearances,
+	type DrawableSegments,
+} from "../../document/elementGeometry/appearancePasses";
 import {
 	classifyFilterHandler,
 	isElementRenderReplaced,
@@ -96,6 +99,7 @@ import {
 	worldToScreen,
 } from "../../utils/geometry/space/coordinates";
 import { quadOfBounds } from "../../utils/geometry/space/quadProjection";
+import { translateSegments } from "../../utils/geometry/space/worldSegments";
 import {
 	compileShaderModule,
 	type StructuredView,
@@ -168,6 +172,7 @@ import {
 	filteredElementBudgetBytes,
 	splitGpuCacheBudget,
 } from "./gpuCacheBudget";
+import { OutlineViewRenderer } from "./OutlineViewRenderer";
 import type { BackdropCaptureManager } from "./pipeline/BackdropCaptureManager";
 import {
 	BackdropEffectCoordinator,
@@ -464,6 +469,13 @@ export class CanvasLayer {
 		width: number;
 		height: number;
 	} | null = null;
+	private outlineViewEnabled = false;
+	private outlineViewRenderer: OutlineViewRenderer | null = null;
+	private outlineGlyphMemo = new WeakMap<
+		object,
+		{ x: number; y: number; paths: Path[] }
+	>();
+	private readonly viewportBindGroupLayout: GPUBindGroupLayout;
 	private lastBoundsDocumentId: string | null = null;
 
 	// Pixel preview: live-canvas frames render the prebuf at the document's
@@ -981,6 +993,7 @@ export class CanvasLayer {
 		this.meshBlitPipeline = pipelines.meshBlitPipeline;
 
 		this.bindGroup = resources.bindGroup;
+		this.viewportBindGroupLayout = resources.viewportBindGroupLayout;
 		this.viewportBinding.active = this.mainViewportBinding;
 		this.uniformScope = new UniformScope(
 			device,
@@ -2105,6 +2118,17 @@ export class CanvasLayer {
 	}
 
 	/**
+	 * Toggle outline view: render raw pre-process vector paths, filled text
+	 * glyphs, image/3D frames, mesh cages, and mask sources color-coded by
+	 * element type, skipping paint, brushes, filters, and compositing.
+	 */
+	public setOutlineView(enabled: boolean): void {
+		if (this.outlineViewEnabled === enabled) return;
+		this.outlineViewEnabled = enabled;
+		this.invalidateCompositeFrameCache();
+	}
+
+	/**
 	 * Toggle pixel preview: render the document at the rasterization scale
 	 * (Document.rasterizationDpi / 72) instead of the viewport zoom and present
 	 * it with nearest sampling, so the raster grid is visible when zoomed in.
@@ -2114,7 +2138,7 @@ export class CanvasLayer {
 		this.pixelPreviewEnabled = enabled;
 		// The cached composite frame was rendered at the other density; a zoom
 		// gesture right after toggling must not reproject it.
-		this.compositeFrameCache.valid = false;
+		this.invalidateCompositeFrameCache();
 	}
 
 	public setPanMarginPx(px: number): void {
@@ -2268,7 +2292,8 @@ export class CanvasLayer {
 			isolatedElementId == null &&
 			request.hdrExposure == null &&
 			request.softProof !== true &&
-			!this.pixelPreviewEnabled;
+			!this.pixelPreviewEnabled &&
+			!this.outlineViewEnabled;
 
 		// Text axis paths are guides: collect them fresh each frame so paths
 		// render again the moment their referencing text (or its binding) goes
@@ -2473,10 +2498,16 @@ export class CanvasLayer {
 			this.cacheManager.filteredElement.clear();
 		}
 		const exposure = request.hdrExposure ?? 0;
-		const needsExposurePass = request.hdrExposure != null;
+		const outlineViewActive =
+			this.outlineViewEnabled &&
+			!this.renderState.isExport &&
+			request.clearColorOverride == null;
+		const needsExposurePass = !outlineViewActive && request.hdrExposure != null;
 		// Soft proof and HDR exposure are mutually exclusive (print simulation
 		// is inherently SDR). If both arrive, exposure wins and proof is skipped.
+		// Outline view renders diagnostic UI palette colors directly in sRGB.
 		const needsProofPass =
+			!outlineViewActive &&
 			!needsExposurePass &&
 			request.softProof === true &&
 			this.softProofPass.hasLut();
@@ -2620,6 +2651,7 @@ export class CanvasLayer {
 	 */
 	private recycleFramePools(): void {
 		this.uniformScope.resetFrame();
+		this.outlineViewRenderer?.beginFrame();
 		this.composite.resetFrame();
 		this.offscreen.resetFrame();
 		this.filterRenderer.flushPendingDestroy();
@@ -2952,9 +2984,15 @@ export class CanvasLayer {
 					}
 				: null;
 
+		const outlineView =
+			this.outlineViewEnabled &&
+			!this.renderState.isExport &&
+			clearColorOverride == null;
 		// Pixel preview applies only to the editor's own view; exports and render
-		// outputs pass their own background (same signal as the dot grid).
-		const pixelPreview = this.pixelPreviewEnabled && clearColorOverride == null;
+		// outputs pass their own background (same signal as the dot grid). Outline
+		// view draws zoom-independent hairlines and suppresses raster-grid preview.
+		const pixelPreview =
+			this.pixelPreviewEnabled && !outlineView && clearColorOverride == null;
 		// Live-canvas frames draw onto the world texel grid. Exports need exact
 		// prebuf sizing, and pixel preview snaps to its own raster grid.
 		const liveCanvasFrame =
@@ -2991,10 +3029,12 @@ export class CanvasLayer {
 		this.activeFramePlan = framePlan;
 		this.preFilterAnswers.clear();
 		this.elementHierarchy.ensureParents(framePlan.elementsMap);
-		this.filterSpread = collectFilterSpread(
-			framePlan.filterPlans.values(),
-			this.elementHierarchy.parentMap,
-		);
+		this.filterSpread = outlineView
+			? new Map()
+			: collectFilterSpread(
+					framePlan.filterPlans.values(),
+					this.elementHierarchy.parentMap,
+				);
 		const {
 			elementsMap,
 			anyLayerNeedsCompositing,
@@ -3163,233 +3203,236 @@ export class CanvasLayer {
 		// true (element mutations) this writes transforms without mask info;
 		// applyClipMasks will re-upload once more with mask info included.
 		this.updateTransformsBuffer(elementsMap);
-		// Prepare phase for backdrop-composite geometry filters (glass extrude):
-		// encode depth-tested mesh passes into frame-local textures before any
-		// consumer pass opens (a depth pass cannot be nested inside another pass).
-		// Must run before executeFilterPlans — per-appearance offscreen plans
-		// composite the results too. Uses its own uniform buffers, so no viewport
-		// re-sync is needed. Runs immediately (not as a graph pass):
-		// inline-composite classification — buildPassPlan reads the frame
-		// entries this bake registers, so they must exist before the plan is
-		// built. Only what the layers draw as artwork bakes: a solid no layer
-		// composes at its z-order would land on top of the frame in
-		// flushRemaining, and renderElements composes none for a guide.
-		const bakeFilter =
-			effectiveFilter?.intersection(framePlan.drawnElementIds) ??
-			framePlan.drawnElementIds;
-		const drawsAsArtwork = (elementId: string): boolean => {
-			if (!bakeFilter.has(elementId)) return false;
-			const element = elementsMap.get(elementId);
-			return !!element && !this.isInsideGuide(element, elementsMap);
-		};
-		for (const driver of this.backdropDrivers) {
-			driver.prepareFrame(
-				encoder,
-				elementsMap,
-				this.getRasterScale(),
-				// The backdrop is captured straight out of the canvas, so one
-				// capture texel is one device pixel and the zoom IS its
-				// texels-per-world-px — at export scale just as much as on screen.
-				this.viewportState.current?.zoom ?? 1,
-				profiler,
-				drawsAsArtwork,
-			);
-		}
-
-		// A glass solid samples what lies beneath its ancestor groups the same
-		// way a backdrop-filter element does, so both make those groups hosts.
-		// Its frame entries exist only once prepareFrame has baked them.
-		const resolvedBackdropDrivers = this.backdropDrivers.filter(
-			(driver) => driver.composesOverResolvedBackdrop,
-		);
-		const backdropSamplerIds = [
-			...framePlan.backdropEntries.keys(),
-			...resolvedBackdropDrivers.flatMap(
-				(driver) => driver.getInlineCompositeIds?.() ?? [],
-			),
-		];
-		const parentGroupMap = this.elementHierarchy.parentMap;
-		for (const id of backdropSamplerIds) {
-			for (
-				let parentId = parentGroupMap.get(id);
-				parentId;
-				parentId = parentGroupMap.get(parentId)
-			) {
-				framePlan.backdropHostIds.add(parentId);
-			}
-		}
-
-		// Register this frame's backdrop-filter regions with the coordinator, so
-		// the first one to compose captures a single shared fixed-R batch that
-		// serves them all (dropped and recaptured when an intersecting draw —
-		// including an earlier backdrop blit — lands in a request's region).
-		const backdropFilterRequests = framePlan.backdropRequests;
-		// A pointwise chain captures on its own and stays out, or it would widen
-		// the batch the other requests share.
-		for (const bdElem of framePlan.backdropEntries.values()) {
-			if (bdElem.element.visible === false) continue;
-			if (effectiveFilter && !effectiveFilter.has(bdElem.element.id)) continue;
-			if (this.readsBackdropPointwise(bdElem)) continue;
-			backdropFilterRequests.set(bdElem.element.id, {
-				bounds: this.getBackdropTextureBounds(bdElem),
-				blurSigma: this.getBackdropBlurSigma(bdElem),
-				rasterScale: this.getBackdropRasterScale(),
-			});
-		}
-		// The pooled-texture working set scales with the canvas surface; keep
-		// the pool budget above it or resetFrame evicts canvas-sized textures
-		// every frame just to re-allocate them the next one.
-		this.texturePool.setBudgetBytes(
-			texturePoolBudgetBytes(
-				prebufWidth,
-				prebufHeight,
-				this.texturePoolFloorBytes,
-			),
-		);
-		if (backdropFilterRequests.size > 0) {
-			this.backdropEffectCoordinator.planFrame([
-				...backdropFilterRequests.values(),
-			]);
-		}
-
-		// Execute GPU filter rendering for elements that need offscreen passes.
-		// On the graph path this is the first declared pass: it executes before
-		// the prebuf viewport bind (Canvas Clear), preserving the procedural
-		// environment, though after the clip-mask/def pre-passes that are still
-		// encoded outside the graph. The produced textures stay frame-transient
-		// closure state until lifetime analysis (G2) gives them handles.
 		const filteredTextures = new Map<string, FilteredTextureInfo>();
-		// Masks and masked bakes snap to the pixel grid of what they are drawn
-		// into, which is the store this frame fills and not the canvas. They
-		// are encoded before the store binds, so its grid is lent to them.
-		const onStoreGrid = (encode: () => void): void => {
-			const canvasViewport = this.viewportState.current;
-			const canvasWidth = this.viewportState.width;
-			const canvasHeight = this.viewportState.height;
-			if (canvasViewport?.zoom === prebufZoom) {
-				this.viewportState.current = prebufViewport;
-				this.viewportState.width = prebufWidth;
-				this.viewportState.height = prebufHeight;
-			}
-			encode();
-			this.viewportState.current = canvasViewport;
-			this.viewportState.width = canvasWidth;
-			this.viewportState.height = canvasHeight;
-		};
-		const encodeElementFilters = (ctx: FGExecuteContext): void => {
-			// These bakes run before the store binds, at the real viewport's
-			// density, but they must cover what this frame draws: the whole store
-			// on a viewport-driven frame, the viewport on a content frame, the
-			// dirty rect on a partial redraw. The region goes in bounds, which
-			// the bake cull and clamp read and each bake swaps for its own
-			// coverage while it draws its content. A drawRegion would stay set
-			// inside the bake and cut the content a filter reads.
-			const savedBounds = this.viewportState.bounds;
-			const savedDrawRegion = this.viewportState.drawRegion;
-			if (savedBounds != null && prebufViewportBounds != null) {
-				this.viewportState.bounds = prebufViewportBounds;
-				this.viewportState.drawRegion = null;
-			}
-			try {
-				// Feed the filtered layerPlans so a front element's appearance
-				// filters are not baked into the export (executeFilterPlans derives
-				// its plan list from layerPlan.elements).
-				this.executeFilterPlans(ctx.encoder, filteredTextures, {
-					...framePlan,
-					layerPlans,
-				});
-				// Masks land on the filtered result, so they run after the filters.
-				onStoreGrid(() => {
-					this.applyPostMasks(ctx.encoder, filteredTextures, elementsMap);
-					this.bakeClipGroupsToAtlas(
-						ctx.encoder,
-						filteredTextures,
-						elementsMap,
-						framePlan,
-						skipElementIds,
-					);
-				});
-				// Repeat elements bake their source subtree once and blit it at
-				// every computed instance; store the instance blits as
-				// overrideLayers so the main pass draws them like a self-sized
-				// filter output.
-				this.bakeRepeats(ctx.encoder, filteredTextures, {
-					...framePlan,
-					layerPlans,
-				});
-			} finally {
-				this.viewportState.bounds = savedBounds;
-				this.viewportState.drawRegion = savedDrawRegion;
-			}
-			// Re-sync GPU uniform buffer after offscreen passes dirtied it
-			this.restoreViewportUniformsToGPU();
-		};
-		// Pre-rasterize every pattern def referenced by visible elements'
-		// fill / stroke before the main pass so the gradient renderer can
-		// sample them without lazy mid-frame allocations. Mirrors
-		// preRenderBrushDefs.
-		const patternDefIds = this.patternDefIdsOf(elementsMap);
-		if (patternDefIds.size > 0) {
-			fg.graph.addPass("Pattern Defs", {
-				reads: [],
-				writes: [],
-				neverCull: true,
-				execute: (ctx) => {
-					this.preRenderPatternDefs(ctx.encoder, patternDefIds);
-					this.restoreViewportUniformsToGPU();
-				},
-			});
-		}
-
-		// Same pre-pass for defs referenced as brush sources so the stamp
-		// pipeline finds their textures in the BrushTextureManager.
-		const brushDefIds = this.brushDefIdsOf(elementsMap);
-		this.activeDefs?.rasterizer.ensureCapacity(
-			patternDefIds.size + brushDefIds.size,
-		);
-		if (brushDefIds.size > 0) {
-			fg.graph.addPass("Brush Defs", {
-				reads: [],
-				writes: [],
-				neverCull: true,
-				execute: (ctx) => {
-					this.preRenderBrushDefs(ctx.encoder, brushDefIds);
-					this.restoreViewportUniformsToGPU();
-				},
-			});
-		}
-
-		// Pre-render masks and build the mask assignment, then upload transforms
-		// once with mask info included.
-		//
-		// After the def pre-passes, because object masks draw their content with
-		// its real appearance: a pattern-filled shape used as a mask needs its
-		// pattern texture to already exist, or it bakes into the mask wrong.
-		// Before the filters, because a filtered element's bake reads the mask
-		// assignment, and applyPostMasks consumes what this pass decides.
-		fg.graph.addPass("Masks", {
-			reads: [],
-			writes: [],
-			neverCull: true,
-			execute: (ctx) => {
-				onStoreGrid(() =>
-					this.applyClipMasks(
-						ctx.encoder,
-						elementsMap,
-						framePlan,
-						prebufViewportBounds,
-						effectiveFilter,
-					),
+		if (!outlineView) {
+			// Prepare phase for backdrop-composite geometry filters (glass extrude):
+			// encode depth-tested mesh passes into frame-local textures before any
+			// consumer pass opens (a depth pass cannot be nested inside another pass).
+			// Must run before executeFilterPlans — per-appearance offscreen plans
+			// composite the results too. Uses its own uniform buffers, so no viewport
+			// re-sync is needed. Runs immediately (not as a graph pass):
+			// inline-composite classification — buildPassPlan reads the frame
+			// entries this bake registers, so they must exist before the plan is
+			// built. Only what the layers draw as artwork bakes: a solid no layer
+			// composes at its z-order would land on top of the frame in
+			// flushRemaining, and renderElements composes none for a guide.
+			const bakeFilter =
+				effectiveFilter?.intersection(framePlan.drawnElementIds) ??
+				framePlan.drawnElementIds;
+			const drawsAsArtwork = (elementId: string): boolean => {
+				if (!bakeFilter.has(elementId)) return false;
+				const element = elementsMap.get(elementId);
+				return !!element && !this.isInsideGuide(element, elementsMap);
+			};
+			for (const driver of this.backdropDrivers) {
+				driver.prepareFrame(
+					encoder,
+					elementsMap,
+					this.getRasterScale(),
+					// The backdrop is captured straight out of the canvas, so one
+					// capture texel is one device pixel and the zoom IS its
+					// texels-per-world-px — at export scale just as much as on screen.
+					this.viewportState.current?.zoom ?? 1,
+					profiler,
+					drawsAsArtwork,
 				);
-			},
-		});
+			}
 
-		fg.graph.addPass("Element Filters", {
-			reads: [],
-			writes: [],
-			neverCull: true,
-			execute: encodeElementFilters,
-		});
+			// A glass solid samples what lies beneath its ancestor groups the same
+			// way a backdrop-filter element does, so both make those groups hosts.
+			// Its frame entries exist only once prepareFrame has baked them.
+			const resolvedBackdropDrivers = this.backdropDrivers.filter(
+				(driver) => driver.composesOverResolvedBackdrop,
+			);
+			const backdropSamplerIds = [
+				...framePlan.backdropEntries.keys(),
+				...resolvedBackdropDrivers.flatMap(
+					(driver) => driver.getInlineCompositeIds?.() ?? [],
+				),
+			];
+			const parentGroupMap = this.elementHierarchy.parentMap;
+			for (const id of backdropSamplerIds) {
+				for (
+					let parentId = parentGroupMap.get(id);
+					parentId;
+					parentId = parentGroupMap.get(parentId)
+				) {
+					framePlan.backdropHostIds.add(parentId);
+				}
+			}
+
+			// Register this frame's backdrop-filter regions with the coordinator, so
+			// the first one to compose captures a single shared fixed-R batch that
+			// serves them all (dropped and recaptured when an intersecting draw —
+			// including an earlier backdrop blit — lands in a request's region).
+			const backdropFilterRequests = framePlan.backdropRequests;
+			// A pointwise chain captures on its own and stays out, or it would widen
+			// the batch the other requests share.
+			for (const bdElem of framePlan.backdropEntries.values()) {
+				if (bdElem.element.visible === false) continue;
+				if (effectiveFilter && !effectiveFilter.has(bdElem.element.id))
+					continue;
+				if (this.readsBackdropPointwise(bdElem)) continue;
+				backdropFilterRequests.set(bdElem.element.id, {
+					bounds: this.getBackdropTextureBounds(bdElem),
+					blurSigma: this.getBackdropBlurSigma(bdElem),
+					rasterScale: this.getBackdropRasterScale(),
+				});
+			}
+			// The pooled-texture working set scales with the canvas surface; keep
+			// the pool budget above it or resetFrame evicts canvas-sized textures
+			// every frame just to re-allocate them the next one.
+			this.texturePool.setBudgetBytes(
+				texturePoolBudgetBytes(
+					prebufWidth,
+					prebufHeight,
+					this.texturePoolFloorBytes,
+				),
+			);
+			if (backdropFilterRequests.size > 0) {
+				this.backdropEffectCoordinator.planFrame([
+					...backdropFilterRequests.values(),
+				]);
+			}
+
+			// Execute GPU filter rendering for elements that need offscreen passes.
+			// On the graph path this is the first declared pass: it executes before
+			// the prebuf viewport bind (Canvas Clear), preserving the procedural
+			// environment, though after the clip-mask/def pre-passes that are still
+			// encoded outside the graph. The produced textures stay frame-transient
+			// closure state until lifetime analysis (G2) gives them handles.
+			// Masks and masked bakes snap to the pixel grid of what they are drawn
+			// into, which is the store this frame fills and not the canvas. They
+			// are encoded before the store binds, so its grid is lent to them.
+			const onStoreGrid = (encode: () => void): void => {
+				const canvasViewport = this.viewportState.current;
+				const canvasWidth = this.viewportState.width;
+				const canvasHeight = this.viewportState.height;
+				if (canvasViewport?.zoom === prebufZoom) {
+					this.viewportState.current = prebufViewport;
+					this.viewportState.width = prebufWidth;
+					this.viewportState.height = prebufHeight;
+				}
+				encode();
+				this.viewportState.current = canvasViewport;
+				this.viewportState.width = canvasWidth;
+				this.viewportState.height = canvasHeight;
+			};
+			const encodeElementFilters = (ctx: FGExecuteContext): void => {
+				// These bakes run before the store binds, at the real viewport's
+				// density, but they must cover what this frame draws: the whole store
+				// on a viewport-driven frame, the viewport on a content frame, the
+				// dirty rect on a partial redraw. The region goes in bounds, which
+				// the bake cull and clamp read and each bake swaps for its own
+				// coverage while it draws its content. A drawRegion would stay set
+				// inside the bake and cut the content a filter reads.
+				const savedBounds = this.viewportState.bounds;
+				const savedDrawRegion = this.viewportState.drawRegion;
+				if (savedBounds != null && prebufViewportBounds != null) {
+					this.viewportState.bounds = prebufViewportBounds;
+					this.viewportState.drawRegion = null;
+				}
+				try {
+					// Feed the filtered layerPlans so a front element's appearance
+					// filters are not baked into the export (executeFilterPlans derives
+					// its plan list from layerPlan.elements).
+					this.executeFilterPlans(ctx.encoder, filteredTextures, {
+						...framePlan,
+						layerPlans,
+					});
+					// Masks land on the filtered result, so they run after the filters.
+					onStoreGrid(() => {
+						this.applyPostMasks(ctx.encoder, filteredTextures, elementsMap);
+						this.bakeClipGroupsToAtlas(
+							ctx.encoder,
+							filteredTextures,
+							elementsMap,
+							framePlan,
+							skipElementIds,
+						);
+					});
+					// Repeat elements bake their source subtree once and blit it at
+					// every computed instance; store the instance blits as
+					// overrideLayers so the main pass draws them like a self-sized
+					// filter output.
+					this.bakeRepeats(ctx.encoder, filteredTextures, {
+						...framePlan,
+						layerPlans,
+					});
+				} finally {
+					this.viewportState.bounds = savedBounds;
+					this.viewportState.drawRegion = savedDrawRegion;
+				}
+				// Re-sync GPU uniform buffer after offscreen passes dirtied it
+				this.restoreViewportUniformsToGPU();
+			};
+			// Pre-rasterize every pattern def referenced by visible elements'
+			// fill / stroke before the main pass so the gradient renderer can
+			// sample them without lazy mid-frame allocations. Mirrors
+			// preRenderBrushDefs.
+			const patternDefIds = this.patternDefIdsOf(elementsMap);
+			if (patternDefIds.size > 0) {
+				fg.graph.addPass("Pattern Defs", {
+					reads: [],
+					writes: [],
+					neverCull: true,
+					execute: (ctx) => {
+						this.preRenderPatternDefs(ctx.encoder, patternDefIds);
+						this.restoreViewportUniformsToGPU();
+					},
+				});
+			}
+
+			// Same pre-pass for defs referenced as brush sources so the stamp
+			// pipeline finds their textures in the BrushTextureManager.
+			const brushDefIds = this.brushDefIdsOf(elementsMap);
+			this.activeDefs?.rasterizer.ensureCapacity(
+				patternDefIds.size + brushDefIds.size,
+			);
+			if (brushDefIds.size > 0) {
+				fg.graph.addPass("Brush Defs", {
+					reads: [],
+					writes: [],
+					neverCull: true,
+					execute: (ctx) => {
+						this.preRenderBrushDefs(ctx.encoder, brushDefIds);
+						this.restoreViewportUniformsToGPU();
+					},
+				});
+			}
+
+			// Pre-render masks and build the mask assignment, then upload transforms
+			// once with mask info included.
+			//
+			// After the def pre-passes, because object masks draw their content with
+			// its real appearance: a pattern-filled shape used as a mask needs its
+			// pattern texture to already exist, or it bakes into the mask wrong.
+			// Before the filters, because a filtered element's bake reads the mask
+			// assignment, and applyPostMasks consumes what this pass decides.
+			fg.graph.addPass("Masks", {
+				reads: [],
+				writes: [],
+				neverCull: true,
+				execute: (ctx) => {
+					onStoreGrid(() =>
+						this.applyClipMasks(
+							ctx.encoder,
+							elementsMap,
+							framePlan,
+							prebufViewportBounds,
+							effectiveFilter,
+						),
+					);
+				},
+			});
+
+			fg.graph.addPass("Element Filters", {
+				reads: [],
+				writes: [],
+				neverCull: true,
+				execute: encodeElementFilters,
+			});
+		}
 
 		// Always ensure composite textures exist so that element-level blend
 		// mode compositing works even on the first frame.  The layer-level
@@ -3612,9 +3655,11 @@ export class CanvasLayer {
 		// and inline-backdrop-compose — so each becomes
 		// its own pass, fed the element-filtered layer plans this frame
 		// actually renders.
-		const passPlans = buildPassPlan({ ...framePlan, layerPlans }, (element) =>
-			this.backdropDrivers.some((d) => d.hasInlineComposite(element)),
-		);
+		const passPlans = outlineView
+			? []
+			: buildPassPlan({ ...framePlan, layerPlans }, (element) =>
+					this.backdropDrivers.some((d) => d.hasInlineComposite(element)),
+				);
 
 		// With the pass plan known, decide whether this frame can redraw only
 		// the changed region and the part of the store the cache does not
@@ -3747,11 +3792,13 @@ export class CanvasLayer {
 		}
 		this.lastFrameWasPartial = partialPlan != null;
 		if (this.captureCompositeFrameThisFrame) {
-			this.imageRedrawPending = this.recordDrawnImages(
-				mergedElementsMap,
-				visibleBoundsToBox(prebufVisibleBounds),
-				partialPlan != null,
-			);
+			this.imageRedrawPending = outlineView
+				? false
+				: this.recordDrawnImages(
+						mergedElementsMap,
+						visibleBoundsToBox(prebufVisibleBounds),
+						partialPlan != null,
+					);
 		}
 		const compositeFrameTexture = this.cache.compositeFrameTexture;
 		const compositeFrameHandle =
@@ -3760,143 +3807,380 @@ export class CanvasLayer {
 				? graph.importTexture(compositeFrameTexture, "composite-frame")
 				: null;
 
-		graph.addPass("Canvas Clear", {
-			reads: [],
-			writes: [prebufHandle],
-			execute: (ctx) =>
-				withGraphContext(ctx, () => {
+		const hasEditingScope =
+			this.renderState.editingScopeStack.length > 0 ||
+			this.renderState.isolatedElementId != null;
+		const isolationDimmed =
+			!outlineView && captureHandle != null && hasEditingScope;
+
+		if (outlineView) {
+			graph.addPass("Outline View", {
+				reads: [],
+				writes: [prebufHandle],
+				execute: (ctx) => {
 					bindPrebufViewport();
-					// loadOp "clear" wipes the whole store (it ignores scissors); a
-					// partial frame gets everything outside the dirty rect back from
-					// the cached composite in the Partial Restore pass.
-					const pass = startNewPass(true);
-					if (partialPlan) {
-						const s = partialPlan.scissor;
-						pass.setScissorRect(s.x, s.y, s.width, s.height);
-					}
-					// Artboard backgrounds render only on the clearing pass. Skip
-					// when clearColorOverride is set — the caller controls the
-					// background — unless the caller explicitly asks for them
-					// (paintArtboardBackgrounds).
+					const pass = ctx.encoder.beginRenderPass({
+						label: "Canvas Layer Outline View Pass",
+						colorAttachments: [
+							{
+								view: ctx.view(prebufHandle),
+								clearValue: prebufClearColor,
+								loadOp: "clear",
+								storeOp: "store",
+							},
+						],
+						timestampWrites: profiler?.timestampWrites("Outline View"),
+					});
 					if (
 						hasArtboards &&
 						(clearColorOverride == null || paintArtboardBackgrounds)
 					) {
-						this.renderArtboardBackgrounds(pass, document.artboards);
+						this.renderArtboardBackgrounds(pass, document.artboards ?? []);
 					}
+					this.getOutlineViewRenderer().render(
+						pass,
+						this.viewportBinding.active.bindGroup,
+						layerPlans,
+						elementsMap,
+						localBoundsCache ?? this.elementHierarchy.localBounds,
+						prebufZoom,
+						this.pixelRatio,
+						{
+							worldBoundsCache: this.renderState.boundsCache,
+							cullBounds: prebufViewportBounds,
+							textAxisPathIds: this.renderState.textAxisPathIds,
+							isolation: hasEditingScope
+								? {
+										editingScopeStack: this.renderState.editingScopeStack,
+										isolatedElementId: this.renderState.isolatedElementId,
+										scopedLayerId: scopedLayer?.id ?? null,
+										isPatternEdit:
+											scopedLayer?.transientKind ===
+											TRANSIENT_LAYER_KIND.PATTERN_EDIT,
+									}
+								: null,
+						},
+					);
 					pass.end();
-					// Every later prebuf pass this frame is confined to the dirty
-					// rect, so nothing outside it pays for drawing.
-					if (partialPlan) this.activePartialScissor = partialPlan.scissor;
-				}),
-		});
-
-		// renderElements culls each element against the viewport, but only once
-		// the pass is already open — so a segment whose elements are all off
-		// screen still paid for opening and closing one, and the colour
-		// attachment is stored and reloaded across that boundary whatever it
-		// holds. Measured while panning, 29 of 38 main passes a frame issued no
-		// draw at all. Asking the same question before the pass is opened costs
-		// a bounds lookup per element and skips the whole pass when the answer
-		// is no.
-		//
-		// This does not touch buildPassPlan's declaration, which stays a
-		// superset of the runtime breaks — only whether a declared pass is
-		// worth opening this frame.
-		const anyElementOnScreen = (elements: readonly AnyArtObject[]): boolean => {
-			if (prebufViewportBounds == null) return true;
-			for (const element of elements) {
-				if (element.visible === false) continue;
-				const bounds =
-					this.renderState.boundsCache?.get(element.id) ??
-					calculateElementBounds(element, elementsMap, localBoundsCache);
-				// Same expansion the runtime cull uses: an extrude's solid reaches
-				// past the flat footprint, and culling on the flat bounds pops it
-				// out at the viewport edge.
-				const cull = this.expandBoundsForRenderedOutput(
-					element,
-					this.deformedWorldBounds(element, bounds, elementsMap),
-					filteredTextures.get(element.id),
-				);
-				if (
-					!(
-						cull.maxX < prebufViewportBounds.minX ||
-						cull.minX > prebufViewportBounds.maxX ||
-						cull.maxY < prebufViewportBounds.minY ||
-						cull.minY > prebufViewportBounds.maxY
-					)
-				) {
-					return true;
-				}
-			}
-			return false;
-		};
-
-		// Plain layers write the same colour attachment with nothing in between.
-		// Giving each its own render pass therefore buys nothing and costs a
-		// full-surface colour store plus reload at every boundary. That store is
-		// the largest single item in the frame. Runs accumulate here and open
-		// one pass.
-		//
-		// Opacity stays per layer: it is an argument to renderElements, applied
-		// per element, so the run is replayed group by group inside the one
-		// pass rather than flattened into a single element list.
-		let pendingRuns: { elements: AnyArtObject[]; opacity: number }[] = [];
-		const flushPendingRuns = (): void => {
-			if (pendingRuns.length === 0) return;
-			const runs = pendingRuns;
-			pendingRuns = [];
-			graph.addPass("Layer Elements", {
-				reads: [prebufHandle],
+				},
+			});
+		} else {
+			graph.addPass("Canvas Clear", {
+				reads: [],
 				writes: [prebufHandle],
 				execute: (ctx) =>
 					withGraphContext(ctx, () => {
-						let pass = startNewPass(false);
-						for (const run of runs) {
-							pass = this.renderElements(
-								pass,
-								run.elements,
-								filteredTextures,
-								elementsMap,
-								run.opacity,
-								null,
-								skipElementIds,
-								"main",
-								mainCompositeContext,
-								localBoundsCache,
-							);
+						bindPrebufViewport();
+						// loadOp "clear" wipes the whole store (it ignores scissors); a
+						// partial frame gets everything outside the dirty rect back from
+						// the cached composite in the Partial Restore pass.
+						const pass = startNewPass(true);
+						if (partialPlan) {
+							const s = partialPlan.scissor;
+							pass.setScissorRect(s.x, s.y, s.width, s.height);
+						}
+						// Artboard backgrounds render only on the clearing pass. Skip
+						// when clearColorOverride is set — the caller controls the
+						// background — unless the caller explicitly asks for them
+						// (paintArtboardBackgrounds).
+						if (
+							hasArtboards &&
+							(clearColorOverride == null || paintArtboardBackgrounds)
+						) {
+							this.renderArtboardBackgrounds(pass, document.artboards);
 						}
 						pass.end();
+						// Every later prebuf pass this frame is confined to the dirty
+						// rect, so nothing outside it pays for drawing.
+						if (partialPlan) this.activePartialScissor = partialPlan.scissor;
 					}),
 			});
-		};
 
-		for (const { layerPlan, segments } of passPlans) {
-			if (
-				!layerPlan.needsLayerCompositing ||
-				!layerTexture ||
-				!captureTexture
-			) {
-				const addSegmentPass = (
+			// renderElements culls each element against the viewport, but only once
+			// the pass is already open — so a segment whose elements are all off
+			// screen still paid for opening and closing one, and the colour
+			// attachment is stored and reloaded across that boundary whatever it
+			// holds. Measured while panning, 29 of 38 main passes a frame issued no
+			// draw at all. Asking the same question before the pass is opened costs
+			// a bounds lookup per element and skips the whole pass when the answer
+			// is no.
+			//
+			// This does not touch buildPassPlan's declaration, which stays a
+			// superset of the runtime breaks — only whether a declared pass is
+			// worth opening this frame.
+			const anyElementOnScreen = (
+				elements: readonly AnyArtObject[],
+			): boolean => {
+				if (prebufViewportBounds == null) return true;
+				for (const element of elements) {
+					if (element.visible === false) continue;
+					const bounds =
+						this.renderState.boundsCache?.get(element.id) ??
+						calculateElementBounds(element, elementsMap, localBoundsCache);
+					// Same expansion the runtime cull uses: an extrude's solid reaches
+					// past the flat footprint, and culling on the flat bounds pops it
+					// out at the viewport edge.
+					const cull = this.expandBoundsForRenderedOutput(
+						element,
+						this.deformedWorldBounds(element, bounds, elementsMap),
+						filteredTextures.get(element.id),
+					);
+					if (
+						!(
+							cull.maxX < prebufViewportBounds.minX ||
+							cull.minX > prebufViewportBounds.maxX ||
+							cull.maxY < prebufViewportBounds.minY ||
+							cull.minY > prebufViewportBounds.maxY
+						)
+					) {
+						return true;
+					}
+				}
+				return false;
+			};
+
+			// Plain layers write the same colour attachment with nothing in between.
+			// Giving each its own render pass therefore buys nothing and costs a
+			// full-surface colour store plus reload at every boundary. That store is
+			// the largest single item in the frame. Runs accumulate here and open
+			// one pass.
+			//
+			// Opacity stays per layer: it is an argument to renderElements, applied
+			// per element, so the run is replayed group by group inside the one
+			// pass rather than flattened into a single element list.
+			let pendingRuns: { elements: AnyArtObject[]; opacity: number }[] = [];
+			const flushPendingRuns = (): void => {
+				if (pendingRuns.length === 0) return;
+				const runs = pendingRuns;
+				pendingRuns = [];
+				graph.addPass("Layer Elements", {
+					reads: [prebufHandle],
+					writes: [prebufHandle],
+					execute: (ctx) =>
+						withGraphContext(ctx, () => {
+							let pass = startNewPass(false);
+							for (const run of runs) {
+								pass = this.renderElements(
+									pass,
+									run.elements,
+									filteredTextures,
+									elementsMap,
+									run.opacity,
+									null,
+									skipElementIds,
+									"main",
+									mainCompositeContext,
+									localBoundsCache,
+								);
+							}
+							pass.end();
+						}),
+				});
+			};
+
+			for (const { layerPlan, segments } of passPlans) {
+				if (
+					!layerPlan.needsLayerCompositing ||
+					!layerTexture ||
+					!captureTexture
+				) {
+					const addSegmentPass = (
+						name: string,
+						segmentElements: AnyArtObject[],
+					): void => {
+						graph.addPass(name, {
+							reads: [prebufHandle],
+							writes: [prebufHandle],
+							execute: (ctx) =>
+								withGraphContext(ctx, () => {
+									let pass = startNewPass(false);
+									pass = this.renderElements(
+										pass,
+										segmentElements,
+										filteredTextures,
+										elementsMap,
+										layerPlan.opacity,
+										null,
+										skipElementIds,
+										"main",
+										mainCompositeContext,
+										localBoundsCache,
+									);
+									pass.end();
+								}),
+						});
+					};
+					for (const passSegment of segments) {
+						if (
+							passSegment.elements.length > 0 &&
+							anyElementOnScreen(passSegment.elements)
+						) {
+							// Joins the open run instead of opening a pass of its own.
+							pendingRuns.push({
+								elements: passSegment.elements,
+								opacity: layerPlan.opacity,
+							});
+						}
+						const segBreak = passSegment.breakAfter;
+						if (!segBreak) continue;
+						// A break needs the preceding work on the surface before it
+						// reads or replaces it, so the run has to close here.
+						flushPendingRuns();
+						// The break element renders alone: renderElements takes the
+						// same offscreen-composite route it takes mid-run, so the
+						// pass boundary lands exactly at the declared break. Off
+						// screen it renders nothing, so the pass it would render
+						// alone in is not worth opening either.
+						const breakElement = elementsMap.get(segBreak.elementId);
+						if (breakElement && anyElementOnScreen([breakElement])) {
+							addSegmentPass(
+								segBreak.kind === "inlineBackdropCompose"
+									? "Inline Backdrop Compose"
+									: "Composite Element",
+								[breakElement],
+							);
+						}
+					}
+					continue;
+				}
+
+				// A compositing layer snapshots the prebuf as its base, so every
+				// plain layer queued before it has to be on that surface first.
+				flushPendingRuns();
+
+				// A layer with nothing on screen composites a cleared texture over
+				// the prebuf, which is a no-op costing five passes and two
+				// full-surface copies. Measured while panning, all 19 of this
+				// label's passes a frame drew nothing. Its breaks go with it: a
+				// break element that never renders never breaks anything.
+				const compositingLayerElements = segments.flatMap((segment) => {
+					const breakElement =
+						segment.breakAfter && elementsMap.get(segment.breakAfter.elementId);
+					return breakElement
+						? [...segment.elements, breakElement]
+						: segment.elements;
+				});
+				if (!anyElementOnScreen(compositingLayerElements)) continue;
+
+				// Compositing layer — the procedural path's five stages spelled
+				// out as passes: base snapshot, content (clear + segments),
+				// capture, composite. The fifth stage (main-pass rebinding)
+				// dissolves into each subsequent pass's own setup.
+				const canvasBaseTexture = this.compositeState.canvasBaseTexture!;
+				graph.addPass("Layer Base Snapshot", {
+					reads: [prebufHandle],
+					writes: [canvasBaseHandle!],
+					execute: (ctx) => {
+						ctx.encoder.copyTextureToTexture(
+							{ texture: ctx.get(prebufHandle) },
+							{ texture: ctx.get(canvasBaseHandle!) },
+							{
+								width: prebufWidth,
+								height: prebufHeight,
+								depthOrArrayLayers: 1,
+							},
+						);
+					},
+				});
+
+				let layerPassSeq = 0;
+				const startLayerPass = (
+					clear: boolean,
+					timed = true,
+				): GPURenderPassEncoder => {
+					const ctx = activeGraphContext;
+					if (!ctx) {
+						throw new Error(
+							"CanvasLayer: layer pass opened outside FrameGraph",
+						);
+					}
+					const pass = ctx.encoder.beginRenderPass({
+						label: "Layer Composite Source Pass",
+						colorAttachments: [
+							{
+								view: ctx.view(layerTextureHandle!),
+								clearValue: { r: 0, g: 0, b: 0, a: 0 },
+								loadOp: clear ? "clear" : "load",
+								storeOp: "store",
+							},
+						],
+						timestampWrites: timed
+							? profiler?.timestampWrites(`LayerComposite #${layerPassSeq++}`)
+							: undefined,
+					});
+					pass.setPipeline(this.strokePipeline);
+					pass.setBindGroup(0, this.viewportBinding.active.bindGroup);
+					pass.setBindGroup(1, this.transformsBindGroup!);
+					pass.setBindGroup(2, this.dummyGradientBindGroup);
+					pass.setBindGroup(3, this.renderState.currentMaskBindGroup);
+					return pass;
+				};
+				const layerCompositeContext: CompositeRenderContext = {
+					get encoder() {
+						if (!activeGraphContext) {
+							throw new Error(
+								"CanvasLayer: composite encoded outside FrameGraph",
+							);
+						}
+						return activeGraphContext.encoder;
+					},
+					get targetTexture() {
+						if (!activeGraphContext) {
+							throw new Error(
+								"CanvasLayer: composite encoded outside FrameGraph",
+							);
+						}
+						return activeGraphContext.get(layerTextureHandle!);
+					},
+					restartPass: () => startLayerPass(false),
+					get baseTexture() {
+						if (!activeGraphContext) {
+							throw new Error(
+								"CanvasLayer: composite encoded outside FrameGraph",
+							);
+						}
+						return activeGraphContext.get(canvasBaseHandle!);
+					},
+					// The layer composites as a whole over what lies beneath it, so its
+					// backdrop elements see that and not the layer's own content.
+					backdrop: mainCompositeContext.backdrop,
+				};
+
+				// Unconditional clear so an all-empty layer still composites a
+				// cleared texture — the graph mirror of the procedural path's
+				// first startLayerPass(true).
+				graph.addPass("Layer Clear", {
+					reads: [],
+					writes: [layerTextureHandle!],
+					execute: (ctx) =>
+						withGraphContext(ctx, () => {
+							// Untimed: a draw-free clear pass yields begin/end timestamps
+							// in reverse order on some GPUs, producing negative durations.
+							startLayerPass(true, false).end();
+						}),
+				});
+				const addContentPass = (
 					name: string,
 					segmentElements: AnyArtObject[],
 				): void => {
 					graph.addPass(name, {
-						reads: [prebufHandle],
-						writes: [prebufHandle],
+						// Blend elements inside the layer sample the canvas-base
+						// snapshot; composite intermediates read back the prebuf.
+						reads: [prebufHandle, canvasBaseHandle!],
+						writes: [layerTextureHandle!],
 						execute: (ctx) =>
 							withGraphContext(ctx, () => {
-								let pass = startNewPass(false);
+								let pass = startLayerPass(false);
 								pass = this.renderElements(
 									pass,
 									segmentElements,
 									filteredTextures,
 									elementsMap,
-									layerPlan.opacity,
+									1.0,
 									null,
 									skipElementIds,
 									"main",
-									mainCompositeContext,
+									layerCompositeContext,
 									localBoundsCache,
 								);
 								pass.end();
@@ -3908,25 +4192,13 @@ export class CanvasLayer {
 						passSegment.elements.length > 0 &&
 						anyElementOnScreen(passSegment.elements)
 					) {
-						// Joins the open run instead of opening a pass of its own.
-						pendingRuns.push({
-							elements: passSegment.elements,
-							opacity: layerPlan.opacity,
-						});
+						addContentPass("Layer Content", passSegment.elements);
 					}
 					const segBreak = passSegment.breakAfter;
 					if (!segBreak) continue;
-					// A break needs the preceding work on the surface before it
-					// reads or replaces it, so the run has to close here.
-					flushPendingRuns();
-					// The break element renders alone: renderElements takes the
-					// same offscreen-composite route it takes mid-run, so the
-					// pass boundary lands exactly at the declared break. Off
-					// screen it renders nothing, so the pass it would render
-					// alone in is not worth opening either.
 					const breakElement = elementsMap.get(segBreak.elementId);
 					if (breakElement && anyElementOnScreen([breakElement])) {
-						addSegmentPass(
+						addContentPass(
 							segBreak.kind === "inlineBackdropCompose"
 								? "Inline Backdrop Compose"
 								: "Composite Element",
@@ -3934,283 +4206,117 @@ export class CanvasLayer {
 						);
 					}
 				}
-				continue;
-			}
 
-			// A compositing layer snapshots the prebuf as its base, so every
-			// plain layer queued before it has to be on that surface first.
-			flushPendingRuns();
-
-			// A layer with nothing on screen composites a cleared texture over
-			// the prebuf, which is a no-op costing five passes and two
-			// full-surface copies. Measured while panning, all 19 of this
-			// label's passes a frame drew nothing. Its breaks go with it: a
-			// break element that never renders never breaks anything.
-			const compositingLayerElements = segments.flatMap((segment) => {
-				const breakElement =
-					segment.breakAfter && elementsMap.get(segment.breakAfter.elementId);
-				return breakElement
-					? [...segment.elements, breakElement]
-					: segment.elements;
-			});
-			if (!anyElementOnScreen(compositingLayerElements)) continue;
-
-			// Compositing layer — the procedural path's five stages spelled
-			// out as passes: base snapshot, content (clear + segments),
-			// capture, composite. The fifth stage (main-pass rebinding)
-			// dissolves into each subsequent pass's own setup.
-			const canvasBaseTexture = this.compositeState.canvasBaseTexture!;
-			graph.addPass("Layer Base Snapshot", {
-				reads: [prebufHandle],
-				writes: [canvasBaseHandle!],
-				execute: (ctx) => {
-					ctx.encoder.copyTextureToTexture(
-						{ texture: ctx.get(prebufHandle) },
-						{ texture: ctx.get(canvasBaseHandle!) },
-						{
-							width: prebufWidth,
-							height: prebufHeight,
-							depthOrArrayLayers: 1,
-						},
-					);
-				},
-			});
-
-			let layerPassSeq = 0;
-			const startLayerPass = (
-				clear: boolean,
-				timed = true,
-			): GPURenderPassEncoder => {
-				const ctx = activeGraphContext;
-				if (!ctx) {
-					throw new Error("CanvasLayer: layer pass opened outside FrameGraph");
-				}
-				const pass = ctx.encoder.beginRenderPass({
-					label: "Layer Composite Source Pass",
-					colorAttachments: [
-						{
-							view: ctx.view(layerTextureHandle!),
-							clearValue: { r: 0, g: 0, b: 0, a: 0 },
-							loadOp: clear ? "clear" : "load",
-							storeOp: "store",
-						},
-					],
-					timestampWrites: timed
-						? profiler?.timestampWrites(`LayerComposite #${layerPassSeq++}`)
-						: undefined,
+				graph.addPass("Layer Capture", {
+					reads: [prebufHandle],
+					writes: [captureHandle!],
+					execute: (ctx) => {
+						ctx.encoder.copyTextureToTexture(
+							{ texture: ctx.get(prebufHandle) },
+							{ texture: ctx.get(captureHandle!) },
+							{
+								width: prebufWidth,
+								height: prebufHeight,
+								depthOrArrayLayers: 1,
+							},
+						);
+					},
 				});
-				pass.setPipeline(this.strokePipeline);
-				pass.setBindGroup(0, this.viewportBinding.active.bindGroup);
-				pass.setBindGroup(1, this.transformsBindGroup!);
-				pass.setBindGroup(2, this.dummyGradientBindGroup);
-				pass.setBindGroup(3, this.renderState.currentMaskBindGroup);
-				return pass;
-			};
-			const layerCompositeContext: CompositeRenderContext = {
-				get encoder() {
-					if (!activeGraphContext) {
-						throw new Error(
-							"CanvasLayer: composite encoded outside FrameGraph",
-						);
-					}
-					return activeGraphContext.encoder;
-				},
-				get targetTexture() {
-					if (!activeGraphContext) {
-						throw new Error(
-							"CanvasLayer: composite encoded outside FrameGraph",
-						);
-					}
-					return activeGraphContext.get(layerTextureHandle!);
-				},
-				restartPass: () => startLayerPass(false),
-				get baseTexture() {
-					if (!activeGraphContext) {
-						throw new Error(
-							"CanvasLayer: composite encoded outside FrameGraph",
-						);
-					}
-					return activeGraphContext.get(canvasBaseHandle!);
-				},
-				// The layer composites as a whole over what lies beneath it, so its
-				// backdrop elements see that and not the layer's own content.
-				backdrop: mainCompositeContext.backdrop,
-			};
 
-			// Unconditional clear so an all-empty layer still composites a
-			// cleared texture — the graph mirror of the procedural path's
-			// first startLayerPass(true).
-			graph.addPass("Layer Clear", {
-				reads: [],
-				writes: [layerTextureHandle!],
-				execute: (ctx) =>
-					withGraphContext(ctx, () => {
-						// Untimed: a draw-free clear pass yields begin/end timestamps
-						// in reverse order on some GPUs, producing negative durations.
-						startLayerPass(true, false).end();
-					}),
-			});
-			const addContentPass = (
-				name: string,
-				segmentElements: AnyArtObject[],
-			): void => {
-				graph.addPass(name, {
-					// Blend elements inside the layer sample the canvas-base
-					// snapshot; composite intermediates read back the prebuf.
-					reads: [prebufHandle, canvasBaseHandle!],
-					writes: [layerTextureHandle!],
+				graph.addPass("Layer Composite", {
+					reads: [layerTextureHandle!, captureHandle!],
+					writes: [prebufHandle],
 					execute: (ctx) =>
 						withGraphContext(ctx, () => {
-							let pass = startLayerPass(false);
-							pass = this.renderElements(
-								pass,
-								segmentElements,
-								filteredTextures,
-								elementsMap,
-								1.0,
-								null,
-								skipElementIds,
-								"main",
-								layerCompositeContext,
-								localBoundsCache,
-							);
+							const pass = startNewPass(false);
+							const fullBounds = this.elements.getCurrentRenderTargetBounds();
+							if (fullBounds) {
+								const source = createCompositeSourceSurface(
+									ctx.get(layerTextureHandle!),
+									{
+										kind: "world-aabb",
+										bounds: fullBounds,
+										uvRect: FULL_BLIT_UV_RECT,
+									},
+								);
+								this.composite.compositeSurfaceToCanvas({
+									passEncoder: pass,
+									source,
+									backdrop: createBlendBackdrop(
+										ctx.get(captureHandle!),
+										undefined,
+										source.placement,
+									),
+									blendMode: layerPlan.blendMode,
+									placementOpacity: createPlacementOpacity(layerPlan.opacity),
+								});
+							}
 							pass.end();
 						}),
 				});
-			};
-			for (const passSegment of segments) {
-				if (
-					passSegment.elements.length > 0 &&
-					anyElementOnScreen(passSegment.elements)
-				) {
-					addContentPass("Layer Content", passSegment.elements);
-				}
-				const segBreak = passSegment.breakAfter;
-				if (!segBreak) continue;
-				const breakElement = elementsMap.get(segBreak.elementId);
-				if (breakElement && anyElementOnScreen([breakElement])) {
-					addContentPass(
-						segBreak.kind === "inlineBackdropCompose"
-							? "Inline Backdrop Compose"
-							: "Composite Element",
-						[breakElement],
-					);
-				}
 			}
 
-			graph.addPass("Layer Capture", {
+			// The document can end on plain layers, whose run is still open.
+			flushPendingRuns();
+
+			if (isolationDimmed && captureHandle) {
+				graph.addPass("Isolation Dim", {
+					// Snapshots the prebuf into the capture texture, then redraws
+					// the dimmed scene plus the editing subtree back over it.
+					reads: [prebufHandle, captureHandle],
+					writes: [prebufHandle, captureHandle],
+					neverCull: true,
+					execute: (ctx) =>
+						withGraphContext(ctx, () =>
+							this.encodeIsolationDim({
+								encoder: ctx.encoder,
+								elementsMap,
+								transientElements,
+								filteredTextures,
+								localBoundsCache,
+								prebufTexture: ctx.get(prebufHandle),
+								mainCompositeContext,
+								startNewPass,
+							}),
+						),
+				});
+			}
+			graph.addPass("Backdrop Flush", {
 				reads: [prebufHandle],
-				writes: [captureHandle!],
-				execute: (ctx) => {
-					ctx.encoder.copyTextureToTexture(
-						{ texture: ctx.get(prebufHandle) },
-						{ texture: ctx.get(captureHandle!) },
-						{
-							width: prebufWidth,
-							height: prebufHeight,
-							depthOrArrayLayers: 1,
-						},
-					);
-				},
-			});
-
-			graph.addPass("Layer Composite", {
-				reads: [layerTextureHandle!, captureHandle!],
 				writes: [prebufHandle],
-				execute: (ctx) =>
-					withGraphContext(ctx, () => {
-						const pass = startNewPass(false);
-						const fullBounds = this.elements.getCurrentRenderTargetBounds();
-						if (fullBounds) {
-							const source = createCompositeSourceSurface(
-								ctx.get(layerTextureHandle!),
-								{
-									kind: "world-aabb",
-									bounds: fullBounds,
-									uvRect: FULL_BLIT_UV_RECT,
-								},
-							);
-							this.composite.compositeSurfaceToCanvas({
-								passEncoder: pass,
-								source,
-								backdrop: createBlendBackdrop(
-									ctx.get(captureHandle!),
-									undefined,
-									source.placement,
-								),
-								blendMode: layerPlan.blendMode,
-								placementOpacity: createPlacementOpacity(layerPlan.opacity),
-							});
-						}
-						pass.end();
-					}),
-			});
-		}
-
-		// The document can end on plain layers, whose run is still open.
-		flushPendingRuns();
-
-		const isolationDimmed =
-			captureHandle != null &&
-			(this.renderState.editingScopeStack.length > 0 ||
-				this.renderState.isolatedElementId != null);
-		if (isolationDimmed) {
-			graph.addPass("Isolation Dim", {
-				// Snapshots the prebuf into the capture texture, then redraws
-				// the dimmed scene plus the editing subtree back over it.
-				reads: [prebufHandle, captureHandle],
-				writes: [prebufHandle, captureHandle],
+				// The drivers decide at execute time whether any glass extrude
+				// still needs its backdrop warped.
 				neverCull: true,
-				execute: (ctx) =>
-					withGraphContext(ctx, () =>
-						this.encodeIsolationDim({
-							encoder: ctx.encoder,
-							elementsMap,
-							transientElements,
-							filteredTextures,
-							localBoundsCache,
-							prebufTexture: ctx.get(prebufHandle),
-							mainCompositeContext,
-							startNewPass,
-						}),
-					),
+				execute: encodeBackdropFlush,
 			});
-		}
-		graph.addPass("Backdrop Flush", {
-			reads: [prebufHandle],
-			writes: [prebufHandle],
-			// The drivers decide at execute time whether any glass extrude
-			// still needs its backdrop warped.
-			neverCull: true,
-			execute: encodeBackdropFlush,
-		});
-		if (partialPlan?.restoreBands.length && compositeFrameHandle) {
-			const { restoreBands, cacheOffset } = partialPlan;
-			graph.addPass("Partial Restore", {
-				reads: [compositeFrameHandle, prebufHandle],
-				writes: [prebufHandle],
-				// After every pass, so a pass that drew past the scissor (a
-				// backdrop composite, a layer composite) is undone as well as the
-				// footprint band redrawn only for the backdrop reads inside.
-				execute: (ctx) => {
-					for (const band of restoreBands) {
-						ctx.encoder.copyTextureToTexture(
-							{
-								texture: ctx.get(compositeFrameHandle),
-								origin: {
-									x: band.x + cacheOffset.x,
-									y: band.y + cacheOffset.y,
+			if (partialPlan?.restoreBands.length && compositeFrameHandle) {
+				const { restoreBands, cacheOffset } = partialPlan;
+				graph.addPass("Partial Restore", {
+					reads: [compositeFrameHandle, prebufHandle],
+					writes: [prebufHandle],
+					// After every pass, so a pass that drew past the scissor (a
+					// backdrop composite, a layer composite) is undone as well as the
+					// footprint band redrawn only for the backdrop reads inside.
+					execute: (ctx) => {
+						for (const band of restoreBands) {
+							ctx.encoder.copyTextureToTexture(
+								{
+									texture: ctx.get(compositeFrameHandle),
+									origin: {
+										x: band.x + cacheOffset.x,
+										y: band.y + cacheOffset.y,
+									},
 								},
-							},
-							{
-								texture: ctx.get(prebufHandle),
-								origin: { x: band.x, y: band.y },
-							},
-							{ width: band.width, height: band.height },
-						);
-					}
-				},
-			});
+								{
+									texture: ctx.get(prebufHandle),
+									origin: { x: band.x, y: band.y },
+								},
+								{ width: band.width, height: band.height },
+							);
+						}
+					},
+				});
+			}
 		}
 		graph.addPass("Final Blit", {
 			reads: [prebufHandle],
@@ -4267,7 +4373,9 @@ export class CanvasLayer {
 					this.compositeFrameCache.elementsMap = mergedElementsMap;
 					this.compositeFrameCache.clearColor = clearColor;
 					this.compositeFrameCache.dotGrid = dotGridBackground;
-					this.compositeFrameCache.dimmed = isolationDimmed;
+					this.compositeFrameCache.dimmed = outlineView
+						? hasEditingScope
+						: isolationDimmed;
 					this.compositeFrameCache.valid = true;
 				},
 			});
@@ -9177,6 +9285,92 @@ export class CanvasLayer {
 	 * Render artboard backgrounds as white filled rectangles
 	 * This is called before rendering elements so artboard backgrounds appear behind content
 	 */
+	private invalidateCompositeFrameCache(): void {
+		this.compositeFrameCache.valid = false;
+		this.compositeFrameCache.worldBounds = null;
+		this.compositeFrameCache.bakedWorldBounds = null;
+	}
+
+	private getOutlineViewRenderer(): OutlineViewRenderer {
+		this.outlineViewRenderer ??= new OutlineViewRenderer({
+			device: this.device,
+			viewportBindGroupLayout: this.viewportBindGroupLayout,
+			canvasFormat: this.canvasFormat,
+			getOutlineGlyphPaths: (element) => this.resolveOutlineGlyphPaths(element),
+			renderGlyphFill: (
+				passEncoder,
+				segments,
+				fill,
+				alphaMultiplier,
+				cacheKey,
+				transformIndex,
+			) => {
+				const prevTransformIndex = this.renderState.currentTransformIndex;
+				const prevMaskBindGroup = this.renderState.currentMaskBindGroup;
+				this.renderState.currentTransformIndex = transformIndex;
+				this.renderState.currentMaskBindGroup = this.dummyMaskBindGroup;
+				try {
+					this.elements.renderPathFill(
+						passEncoder,
+						segments as DrawableSegments,
+						fill,
+						alphaMultiplier,
+						cacheKey,
+						cacheKey,
+					);
+				} finally {
+					this.renderState.currentTransformIndex = prevTransformIndex;
+					this.renderState.currentMaskBindGroup = prevMaskBindGroup;
+				}
+			},
+			getTransformIndex: (elementId) =>
+				this.viewportManager.getTransformIndex(elementId),
+		});
+		return this.outlineViewRenderer;
+	}
+
+	private resolveOutlineGlyphPaths(element: TextElement): Path[] | null {
+		const textRenderer = this.textState.renderer;
+		if (!textRenderer) return null;
+
+		const cacheKey = textRenderer.computeTextCacheKey(element);
+		let cached = this.textState.pathCache.get(cacheKey);
+		const idPrefix = `${element.id}:`;
+		if (!cached) {
+			this.elements.requestTextOutline(element);
+			cached = this.textState.stalePathCache.get(cacheKey);
+			if (!cached) {
+				// Pick the most recently inserted stale entry during rapid typing.
+				for (const [key, entry] of this.textState.stalePathCache) {
+					if (key.startsWith(idPrefix)) {
+						cached = entry;
+					}
+				}
+			}
+			if (!cached) return null;
+		} else {
+			for (const key of this.textState.stalePathCache.keys()) {
+				if (key.startsWith(idPrefix)) {
+					this.textState.stalePathCache.delete(key);
+				}
+			}
+		}
+
+		this.elements.syncTextBoundsIfNeeded(element, cached.localBounds);
+		const ox = element.x;
+		const oy = element.y;
+		const memo = this.outlineGlyphMemo.get(cached);
+		if (memo && memo.x === ox && memo.y === oy) {
+			return memo.paths;
+		}
+		const paths = cached.paths.map((glyph) => ({
+			...glyph,
+			segments: translateSegments(glyph.segments, ox, oy),
+		}));
+		this.outlineGlyphMemo.set(cached, { x: ox, y: oy, paths });
+		return paths;
+	}
+
 	private renderArtboardBackgrounds(
 		passEncoder: GPURenderPassEncoder,
 		artboards: Artboard[],
@@ -10064,6 +10258,8 @@ export class CanvasLayer {
 		this.washResults.destroy();
 		this.texturePool.destroy();
 		this.stripFrame.destroy();
+		this.outlineViewRenderer?.destroy();
+		this.outlineViewRenderer = null;
 		for (const buf of this.backdropBlitPool.buffers) buf.destroy();
 		this.backdropBlitPool.buffers.length = 0;
 		this.artboardBackgroundsVertexBuffer?.destroy();

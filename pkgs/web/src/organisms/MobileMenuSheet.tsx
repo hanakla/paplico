@@ -28,6 +28,7 @@ import {
 	ScrollText,
 	Settings,
 	Share2,
+	Spline,
 	SquareDashed,
 	Timer,
 	Undo,
@@ -130,6 +131,7 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 		handleSave,
 		handleLoadImageToDocument,
 		handleTogglePixelPreview,
+		handleToggleOutlineView,
 		handleToggleGuidesLocked,
 		handleOpenLicensesDialog,
 		handleReloadApp,
@@ -342,6 +344,13 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 					<Grid2x2 size={16} />
 					{t("menubar.pixelPreview")}
 					{appUiState.pixelPreviewEnabled && (
+						<Check size={16} className="ml-auto" />
+					)}
+				</MenuItem>
+				<MenuItem onClick={item(handleToggleOutlineView)}>
+					<Spline size={16} />
+					{t("menubar.outlineView")}
+					{appUiState.outlineViewEnabled && (
 						<Check size={16} className="ml-auto" />
 					)}
 				</MenuItem>

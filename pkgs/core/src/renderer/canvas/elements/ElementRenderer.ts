@@ -700,7 +700,7 @@ export class ElementRenderer {
 		this.textRenderer.requestTextPathCache(cacheKey, element);
 	}
 
-	private syncTextBoundsIfNeeded(
+	public syncTextBoundsIfNeeded(
 		element: TextElement,
 		localBounds: BoundingBox,
 	): void {

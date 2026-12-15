@@ -4,6 +4,8 @@
 
 ### Features
 
+- **Renderer**
+  - `paplico.setOutlineView` switches the canvas to an outline view that draws pre-filter vector paths, filled text glyphs, image and 3D frames, mesh cages, and mask shapes color-coded by element type.
 - **Elements**
   - `ImageObject` accepts per-corner `cornerRadius` and `cornerSuperellipseN` tuples (`[TL, TR, BR, BL]`) with rendering, hit testing, guide outlines, and SVG `<clipPath>` export matching `Path` corner fillets.
 - **Tools**
