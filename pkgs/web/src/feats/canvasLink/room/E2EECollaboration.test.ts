@@ -1,17 +1,21 @@
 import { InMemoryRelay } from "@paplico/core/testUtils";
 import * as Y from "yjs";
+import { RtcStarTransport } from "@/feats/canvasLink/rtc/RtcStarTransport";
+import { InMemoryRtcNetwork } from "@/feats/canvasLink/rtc/testRtcPeers";
 import {
 	E2EECollaboration,
 	type E2EECollaborationConfig,
 } from "./E2EECollaboration";
-import { encryptMessage, generateRoomKey } from "./roomCrypto";
+import { generateRoomKey } from "./roomCrypto";
 
 describe("E2EECollaboration", () => {
 	let relay: InMemoryRelay;
+	let rtcNetwork: InMemoryRtcNetwork;
 	let roomKey: CryptoKey;
 
 	beforeEach(async () => {
 		relay = new InMemoryRelay();
+		rtcNetwork = new InMemoryRtcNetwork();
 		roomKey = await generateRoomKey();
 	});
 
@@ -47,31 +51,55 @@ describe("E2EECollaboration", () => {
 			});
 		});
 
-		it("should propagate a guest's edits back to the host", async () => {
+		it("should propagate a guest's edits back to the host and other guests", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
-			const guest = createPeer(relay, roomKey, { isOwner: false });
+			const guestA = createPeer(relay, roomKey, { isOwner: false });
+			const guestB = createPeer(relay, roomKey, { isOwner: false });
 
-			guest.ydoc.getMap("doc").set("note", "from the iPad");
+			await vi.waitFor(() => {
+				expect(guestA.collab.getAwarenessStates().size).toBeGreaterThanOrEqual(
+					2,
+				);
+				expect(guestB.collab.getAwarenessStates().size).toBeGreaterThanOrEqual(
+					2,
+				);
+			});
+
+			guestA.ydoc.getMap("doc").set("note", "from the iPad");
 
 			await vi.waitFor(() => {
 				expect(host.ydoc.getMap("doc").get("note")).toBe("from the iPad");
+				expect(guestB.ydoc.getMap("doc").get("note")).toBe("from the iPad");
 			});
 		});
 
 		it("should keep applying edits after a malformed message", async () => {
 			const host = createPeer(relay, roomKey, { isOwner: true });
 			const guest = createPeer(relay, roomKey, { isOwner: false });
+			await vi.waitFor(() => {
+				expect(guest.collab.getAwarenessStates().size).toBe(2);
+			});
+
 			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 			const onRejected = vi.fn();
-			guest.collab.on("messageRejected", onRejected);
+			host.collab.on("messageRejected", onRejected);
 
-			// A key holder sending an Update whose body Yjs cannot decode.
-			relay
-				.createSocket()
-				.send(
-					await encryptMessage(roomKey, new Uint8Array([0, 0xff, 0xff, 0xff])),
-				);
-			await relay.settle();
+			// A connected WebRTC peer sending an Update whose body Yjs cannot decode.
+			const rogue = new RtcStarTransport({
+				role: "guest",
+				roomKey,
+				createSocket: () => relay.createSocket(),
+				createPeerConnection: rtcNetwork.createPeerConnection,
+			});
+			await vi.waitFor(() => {
+				expect(rogue.connectedPeerCount).toBe(1);
+			});
+			await rogue.broadcast(new Uint8Array([0, 0xff, 0xff, 0xff]));
+			rogue.destroy();
+
+			await vi.waitFor(() => {
+				expect(onRejected).toHaveBeenCalledTimes(1);
+			});
 			host.ydoc.getMap("doc").set("title", "after the bad message");
 
 			await vi.waitFor(() => {
@@ -79,7 +107,6 @@ describe("E2EECollaboration", () => {
 					"after the bad message",
 				);
 			});
-			expect(onRejected).toHaveBeenCalledTimes(1);
 			expect(onRejected.mock.calls[0][0].cause).toBeInstanceOf(Error);
 			errorSpy.mockRestore();
 		});
@@ -225,9 +252,10 @@ describe("E2EECollaboration", () => {
 			vi.useRealTimers();
 			await relay.settle();
 
-			// Naming its connection, announcing its arrival and introducing
-			// itself, all on connecting.
-			expect(relay.transmitted.length).toBe(3);
+			// Only the encrypted hostReady signaling announcement on connect; zero
+			// cursor or document messages ever touch the relay or WebRTC while alone.
+			expect(relay.transmitted.length).toBe(1);
+			expect(rtcNetwork.sentFrames.length).toBe(0);
 		});
 
 		it("should introduce an idle host to a guest that joins", async () => {
@@ -255,11 +283,13 @@ describe("E2EECollaboration", () => {
 				expect(host.collab.getAwarenessStates().size).toBe(2);
 			});
 			await relay.settle();
-			const sentBefore = relay.transmitted.length;
+			const relayBefore = relay.transmitted.length;
+			const rtcBefore = rtcNetwork.sentFrames.length;
 
 			for (let x = 1; x <= 20; x++) host.collab.updateCursor(x, 0);
 			await relay.settle();
-			expect(relay.transmitted.length - sentBefore).toBe(1);
+			expect(relay.transmitted.length - relayBefore).toBe(0);
+			expect(rtcNetwork.sentFrames.length - rtcBefore).toBe(1);
 
 			await vi.waitFor(() => {
 				const state = guest.collab
@@ -267,7 +297,8 @@ describe("E2EECollaboration", () => {
 					.get(host.collab.localClientId) as { cursor?: unknown } | undefined;
 				expect(state?.cursor).toEqual({ x: 20, y: 0 });
 			});
-			expect(relay.transmitted.length - sentBefore).toBe(2);
+			expect(relay.transmitted.length - relayBefore).toBe(0);
+			expect(rtcNetwork.sentFrames.length - rtcBefore).toBe(2);
 		});
 
 		it("should keep idle peers known to each other", async () => {
@@ -482,6 +513,45 @@ describe("E2EECollaboration", () => {
 			});
 			expect(onBystanderKicked).not.toHaveBeenCalled();
 		});
+
+		it("should ignore host-only control messages sent by a rogue guest", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			await vi.waitFor(() => {
+				expect(guest.collab.getAwarenessStates().size).toBe(2);
+			});
+
+			const onHostRoomClosed = vi.fn();
+			const onHostKicked = vi.fn();
+			host.collab.on("roomClosed", onHostRoomClosed);
+			host.collab.on("kicked", onHostKicked);
+
+			const rogue = new RtcStarTransport({
+				role: "guest",
+				roomKey,
+				createSocket: () => relay.createSocket(),
+				createPeerConnection: rtcNetwork.createPeerConnection,
+			});
+			await vi.waitFor(() => {
+				expect(rogue.connectedPeerCount).toBe(1);
+			});
+
+			// Send RoomClosed (3), HostSwitching (6), and Kick targeting host (4)
+			const kickHost = new Uint8Array(5);
+			kickHost[0] = 4;
+			new DataView(kickHost.buffer).setUint32(1, host.collab.localClientId);
+			await rogue.broadcast(new Uint8Array([3]));
+			await rogue.broadcast(new Uint8Array([6]));
+			await rogue.broadcast(kickHost);
+			rogue.destroy();
+
+			host.ydoc.getMap("doc").set("stillAlive", "yes");
+			await vi.waitFor(() => {
+				expect(guest.ydoc.getMap("doc").get("stillAlive")).toBe("yes");
+			});
+			expect(onHostRoomClosed).not.toHaveBeenCalled();
+			expect(onHostKicked).not.toHaveBeenCalled();
+		});
 	});
 
 	describe("saving on the host", () => {
@@ -654,6 +724,7 @@ describe("E2EECollaboration", () => {
 					roomKey,
 					awarenessSendIntervalMs: 300,
 					isOwner: false,
+					createPeerConnection: rtcNetwork.createPeerConnection,
 				},
 				() => flakySocket,
 			);
@@ -715,17 +786,21 @@ describe("E2EECollaboration", () => {
 			host.collab.on("messageRejected", onRejected);
 
 			// Kind 2 = StateRequest, followed by a 4-byte clientId and truncated state vector.
-			relay
-				.createSocket()
-				.send(
-					await encryptMessage(
-						roomKey,
-						new Uint8Array([2, 0, 0, 0, 1, 0xff, 0xff, 0xff]),
-					),
-				);
-			await relay.settle();
+			const rogue = new RtcStarTransport({
+				role: "guest",
+				roomKey,
+				createSocket: () => relay.createSocket(),
+				createPeerConnection: rtcNetwork.createPeerConnection,
+			});
+			await vi.waitFor(() => {
+				expect(rogue.connectedPeerCount).toBe(1);
+			});
+			await rogue.broadcast(new Uint8Array([2, 0, 0, 0, 1, 0xff, 0xff, 0xff]));
+			rogue.destroy();
 
-			expect(onRejected).toHaveBeenCalledTimes(1);
+			await vi.waitFor(() => {
+				expect(onRejected).toHaveBeenCalledTimes(1);
+			});
 
 			const guest = createPeer(relay, roomKey, { isOwner: false });
 			await vi.waitFor(() => {
@@ -756,7 +831,60 @@ describe("E2EECollaboration", () => {
 
 			expect(host.ydoc.getMap("doc").get("unauthorized")).toBeUndefined();
 		});
+
+		it("should reject updates sent directly by a rogue guest when roomReadonly is true on the host", async () => {
+			const host = createPeer(relay, roomKey, {
+				isOwner: true,
+				roomReadonly: true,
+			});
+			host.ydoc.getMap("doc").set("title", "protected");
+
+			const rogue = new RtcStarTransport({
+				role: "guest",
+				roomKey,
+				createSocket: () => relay.createSocket(),
+				createPeerConnection: rtcNetwork.createPeerConnection,
+			});
+			await vi.waitFor(() => {
+				expect(rogue.connectedPeerCount).toBe(1);
+			});
+
+			const forgedDoc = new Y.Doc();
+			forgedDoc.getMap("doc").set("title", "forged");
+			const forgedUpdate = Y.encodeStateAsUpdate(forgedDoc);
+			const packet = new Uint8Array(1 + forgedUpdate.length);
+			packet[0] = 0; // Update
+			packet.set(forgedUpdate, 1);
+			await rogue.broadcast(packet);
+			rogue.destroy();
+
+			await relay.settle();
+			expect(host.ydoc.getMap("doc").get("title")).toBe("protected");
+		});
 	});
+	function createPeer(
+		relay: InMemoryRelay,
+		roomKey: CryptoKey,
+		overrides: Partial<E2EECollaborationConfig>,
+		ydoc = new Y.Doc(),
+	): Peer {
+		const collab = new E2EECollaboration(
+			ydoc,
+			{
+				roomId: "test-room",
+				wsUrl: "unused",
+				roomKey,
+				awarenessSendIntervalMs: 300,
+				createPeerConnection: rtcNetwork.createPeerConnection,
+				...overrides,
+			},
+			() => relay.createSocket(),
+		);
+
+		const peer = { ydoc, collab };
+		livePeers.push(peer);
+		return peer;
+	}
 });
 
 type Peer = {
@@ -775,27 +903,4 @@ async function finishPendingCrypto(): Promise<void> {
 	for (let i = 0; i < 20; i++) {
 		await crypto.subtle.digest("SHA-256", new Uint8Array(1));
 	}
-}
-
-function createPeer(
-	relay: InMemoryRelay,
-	roomKey: CryptoKey,
-	overrides: Partial<E2EECollaborationConfig>,
-	ydoc = new Y.Doc(),
-): Peer {
-	const collab = new E2EECollaboration(
-		ydoc,
-		{
-			roomId: "test-room",
-			wsUrl: "unused",
-			roomKey,
-			awarenessSendIntervalMs: 300,
-			...overrides,
-		},
-		() => relay.createSocket(),
-	);
-
-	const peer = { ydoc, collab };
-	livePeers.push(peer);
-	return peer;
 }

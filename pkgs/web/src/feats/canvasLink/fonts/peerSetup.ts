@@ -24,12 +24,6 @@ import { parseJson } from "./fontChannel";
  */
 export const CONTROL_CHANNEL_LABEL = "control";
 
-/**
- * How long a device gathers routes before it sends them. Each route sent on
- * its own would be one more message for the lobby, which is billed per message.
- */
-const ICE_GATHERING_LIMIT_MS = 3_000;
-
 /** What the host and a guest both need to set up their connection. */
 export type PeerSetupOptions = {
 	lobby: Pick<DeviceLobby, "on" | "sendRtcSignal">;
@@ -75,47 +69,4 @@ export async function decryptSignal(
 		signalSchema.safeParse(parseJson(new TextDecoder().decode(plaintext)))
 			.data ?? null
 	);
-}
-
-/**
- * The description of `peer` with every route gathered, or with what there is
- * once the limit passes.
- */
-export async function gatherLocalSdp(peer: RTCPeerConnection): Promise<string> {
-	await waitForIceGathering(peer);
-	return peer.localDescription?.sdp ?? "";
-}
-
-export function waitForOpen(channel: RTCDataChannel): Promise<void> {
-	if (channel.readyState === "open") return Promise.resolve();
-	// A closed channel fires no more events, so waiting on one would never end.
-	if (channel.readyState !== "connecting") {
-		return Promise.reject(new Error("Data channel closed before it opened"));
-	}
-
-	return new Promise((resolve, reject) => {
-		channel.addEventListener("open", () => resolve(), { once: true });
-		channel.addEventListener(
-			"close",
-			() => reject(new Error("Data channel closed before it opened")),
-			{ once: true },
-		);
-	});
-}
-
-function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
-	if (peer.iceGatheringState === "complete") return Promise.resolve();
-
-	return new Promise((resolve) => {
-		const done = () => {
-			clearTimeout(timer);
-			peer.removeEventListener("icegatheringstatechange", handleChange);
-			resolve();
-		};
-		const handleChange = () => {
-			if (peer.iceGatheringState === "complete") done();
-		};
-		const timer = setTimeout(done, ICE_GATHERING_LIMIT_MS);
-		peer.addEventListener("icegatheringstatechange", handleChange);
-	});
 }

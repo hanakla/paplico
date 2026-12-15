@@ -9,6 +9,7 @@
 
 import type { FontFile } from "@paplico/core/typography";
 import { z } from "zod";
+import { waitForChannelDrain } from "@/feats/canvasLink/rtc/framing";
 
 /** The part of a data channel this file uses, so tests can stand in for one. */
 export type FontDataChannel = Pick<
@@ -71,7 +72,7 @@ export async function sendFontFile(
 	channel.bufferedAmountLowThreshold = BUFFER_LOW_BYTES;
 	for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_BYTES) {
 		if (channel.bufferedAmount > BUFFER_HIGH_BYTES) {
-			await waitForBufferDrain(channel);
+			await waitForChannelDrain(channel, BUFFER_LOW_BYTES);
 		}
 		// The receiver closed the channel, so nobody reads the rest.
 		if (channel.readyState !== "open") return;
@@ -144,16 +145,6 @@ export function receiveFontFile(
 
 		channel.addEventListener("message", handleMessage);
 		channel.addEventListener("close", handleClose);
-	});
-}
-
-/** Resolves once the buffer runs low, or the channel closes and never will. */
-function waitForBufferDrain(channel: FontDataChannel): Promise<void> {
-	return new Promise((resolve) => {
-		channel.addEventListener("bufferedamountlow", () => resolve(), {
-			once: true,
-		});
-		channel.addEventListener("close", () => resolve(), { once: true });
 	});
 }
 

@@ -25,6 +25,7 @@ import { describeDevice } from "@/utils/platform";
 export type LobbySession = {
 	deviceId: string;
 	deviceName: string;
+	documentName?: string;
 	kind: SessionKind;
 };
 
@@ -41,6 +42,7 @@ let activeLobby: DeviceLobby | null = null;
  */
 export function useDeviceLobbyHost(
 	roomInviteUrl: string | null,
+	documentName?: string,
 ): DeviceLobby | null {
 	const session = useUserSession();
 	const { adhocUrl } = useSnapshot(companionHostState);
@@ -76,11 +78,14 @@ export function useDeviceLobbyHost(
 	}, [userId]);
 
 	useEffect(() => {
-		lobby?.setHostedSessions({
-			room: sessionSecret(roomInviteUrl, "room") ?? undefined,
-			companion: sessionSecret(adhocUrl, "companion") ?? undefined,
-		});
-	}, [lobby, roomInviteUrl, adhocUrl]);
+		lobby?.setHostedSessions(
+			{
+				room: sessionSecret(roomInviteUrl, "room") ?? undefined,
+				companion: sessionSecret(adhocUrl, "companion") ?? undefined,
+			},
+			documentName,
+		);
+	}, [lobby, roomInviteUrl, adhocUrl, documentName]);
 
 	return lobby;
 }
@@ -94,7 +99,12 @@ export function useLobbySessions(
 	return devices.flatMap((device) =>
 		device.kinds
 			.filter((kind) => kinds.includes(kind))
-			.map((kind) => ({ deviceId: device.id, deviceName: device.name, kind })),
+			.map((kind) => ({
+				deviceId: device.id,
+				deviceName: device.name,
+				documentName: device.documentName,
+				kind,
+			})),
 	);
 }
 

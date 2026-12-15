@@ -35,6 +35,7 @@ export type EncryptedRoomSessionOptions = {
 	) => void;
 	/** A guest asked this host to save the document to its file. */
 	onSaveRequested: () => void;
+	getIceServers?: () => Promise<RTCIceServer[]>;
 };
 
 export class EncryptedRoomSession {
@@ -174,6 +175,7 @@ export class EncryptedRoomSession {
 					user: this.options.getUser(),
 					onHostSwitching: this.isHost ? undefined : this.rejoinSwitchedRoom,
 					onSaveRequested: this.options.onSaveRequested,
+					getIceServers: this.options.getIceServers,
 				}),
 			{ document: keepDocument ? "keepForRemote" : "fromRemote" },
 		);

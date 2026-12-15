@@ -1,12 +1,11 @@
 /**
- * CompanionChannel - encrypted command link between a host and its companions
+ * End-to-end encrypted WebRTC DataChannel between a companion device and the
+ * host it controls.
  *
- * Both ends run this same class; which one is the host is decided by who
- * answers `hello` with a state. The relay underneath forwards opaque bytes and
- * keeps nothing, so a channel exists only as long as both ends are connected.
- *
- * A host may hold more than one of these at once — one per way a companion was
- * invited in — and treats them alike.
+ * The relay only carries AES-GCM-encrypted SDP offers and answers on a separate
+ * signaling room (`companion-${roomId}`), so companion signaling never wakes or
+ * mixes with the canvas room's signaling. Once connected, every state snapshot
+ * and command travels directly over the WebRTC DataChannel.
  */
 
 import {
@@ -16,9 +15,9 @@ import {
 import { Emitter } from "@paplico/core/utils";
 import { PARTYSERVER_HOST } from "@/configs";
 import {
-	decryptMessage,
-	encryptMessage,
-} from "@/feats/canvasLink/room/roomCrypto";
+	type PeerConnectionLike,
+	RtcStarTransport,
+} from "@/feats/canvasLink/rtc/RtcStarTransport";
 import {
 	type CompanionMessage,
 	companionRelayRoom,
@@ -29,121 +28,196 @@ import {
 type CompanionChannelEventMap = {
 	message: CompanionMessage;
 	status: "connected" | "disconnected";
-	/** Some connection in the room went away. Which one, the relay does not say. */
-	peerLeft: void;
+	peerLeft: undefined;
 };
 
+/** How long a client waits for an initial WebRTC DataChannel before reporting disconnected. */
+const CLIENT_CONNECT_TIMEOUT_MS = 15_000;
+
 export class CompanionChannel extends Emitter<CompanionChannelEventMap> {
-	private readonly roomKey: CryptoKey;
-	private readonly socket: RelaySocket;
+	private readonly role: "host" | "client";
+	private readonly rtc: RtcStarTransport;
+	/** Buffers messages handed to `send()` before the initial DataChannel opens. */
+	private readonly pendingInitialPayloads: Uint8Array[] = [];
+	private hasConnectedOnce = false;
 	private destroyed = false;
-	/** Serializes decryption so messages are acted on in arrival order. */
+	private endedByHost = false;
+	private connectTimer: ReturnType<typeof setTimeout> | null = null;
 	private receiveChain: Promise<void> = Promise.resolve();
-	/**
-	 * Serializes encryption for the same reason. Commands are not commutative —
-	 * a size change followed by an undo is not the same the other way round —
-	 * so a long payload must not be overtaken by the short one sent after it.
-	 */
 	private sendChain: Promise<void> = Promise.resolve();
 
 	public constructor({
 		roomId,
 		roomKey,
+		role,
+		getIceServers,
+		createPeerConnection,
 		createSocket = (relayRoom) =>
 			createPartyRelaySocket(relayRoom, PARTYSERVER_HOST),
 	}: {
 		roomId: string;
 		roomKey: CryptoKey;
+		role: "host" | "client";
+		getIceServers?: () => Promise<RTCIceServer[]>;
+		createPeerConnection?: (config: RTCConfiguration) => PeerConnectionLike;
 		/** Seam so tests can drive the protocol without a real relay. */
 		createSocket?: (relayRoom: string) => RelaySocket;
 	}) {
 		super();
 
-		this.roomKey = roomKey;
-		this.socket = createSocket(companionRelayRoom(roomId));
-		this.socket.onMessage(this.handleRelayMessage);
-		this.socket.onPeerLeft(this.handlePeerLeft);
-		this.socket.onStatusChange(this.handleStatusChange);
+		this.role = role;
+		if (role === "client") {
+			this.startConnectTimeout();
+		}
+
+		const relayRoom = companionRelayRoom(roomId);
+		this.rtc = new RtcStarTransport({
+			role: role === "host" ? "host" : "guest",
+			roomKey,
+			createSocket: () => createSocket(relayRoom),
+			getIceServers,
+			createPeerConnection,
+			onPeerConnected: this.handlePeerConnected,
+			onPeerDisconnected: this.handlePeerDisconnected,
+			onMessage: this.handleDataChannelMessage,
+			onSignalingStatusChange: (status) => {
+				if (this.destroyed || this.role !== "host") return;
+				this.emit("status", status);
+			},
+		});
 	}
 
 	public send(message: CompanionMessage): void {
-		this.sendChain = this.sendChain.then(() => this.sendEncrypted(message));
+		this.sendChain = this.sendChain.then(() => this.dispatchMessage(message));
 		this.sendChain = isolate(this.sendChain);
+	}
+
+	/**
+	 * Refreshes state when already connected, or restarts WebRTC signaling after
+	 * waking from background suspension or network loss.
+	 */
+	public reconnect(): void {
+		if (this.destroyed || this.endedByHost || this.role !== "client") return;
+		if (this.rtc.connectedPeerCount > 0) {
+			this.send({ type: "hello" });
+			return;
+		}
+		this.startConnectTimeout();
+		this.rtc.reconnect();
 	}
 
 	public destroy(): void {
 		if (this.destroyed) return;
 
 		this.destroyed = true;
+		this.clearConnectTimeout();
+		this.pendingInitialPayloads.length = 0;
 		this.offAll();
-		this.socket.close();
+		this.rtc.destroy();
 	}
 
 	/**
-	 * Closes only once what has already been handed to `send` is on the wire.
-	 * Sending is asynchronous, so a farewell followed by `destroy` would be
-	 * dropped by the very call meant to follow it.
+	 * Closes only once what has already been handed to `send` has drained out of
+	 * the DataChannel buffer, so a farewell (`ended`) reaches the remote peer.
 	 */
 	public async destroyAfterFlush(): Promise<void> {
 		await this.sendChain;
+		await this.rtc.flush();
 		this.destroy();
 	}
 
-	private handleStatusChange = (status: "connected" | "disconnected"): void => {
-		if (this.destroyed) return;
-		this.emit("status", status);
-	};
-
-	/**
-	 * Decryption is asynchronous, so handling arrivals as they come would let a
-	 * short message overtake a long one — a state sent right after a command
-	 * could then be read as if it came first.
-	 */
-	private handleRelayMessage = (data: Uint8Array): void => {
-		this.receiveChain = this.receiveChain.then(() => this.receive(data));
-		// One failure must not end the link. A chain left rejected stays that way,
-		// and every later message would be dropped without a word — the companion
-		// would sit there reporting a connection that no longer does anything.
-		this.receiveChain = isolate(this.receiveChain);
-	};
-
-	private handlePeerLeft = (): void => {
-		if (this.destroyed) return;
-		this.emit("peerLeft", undefined);
-	};
-
-	private async receive(data: Uint8Array): Promise<void> {
-		const plaintext = await decryptMessage(this.roomKey, data);
-		// A payload we cannot decrypt is not ours to act on. The relay is open to
-		// whoever knows the room, so dropping it silently is expected.
-		if (!plaintext) return;
+	private handlePeerConnected = (): void => {
 		if (this.destroyed) return;
 
-		const message = decodeCompanionMessage(plaintext);
-		if (!message) return;
+		if (this.role === "client") {
+			this.hasConnectedOnce = true;
+			this.clearConnectTimeout();
+			if (this.pendingInitialPayloads.length > 0) {
+				const queued = this.pendingInitialPayloads.splice(0);
+				for (const payload of queued) {
+					this.sendChain = isolate(
+						this.sendChain.then(() => this.rtc.broadcast(payload)),
+					);
+				}
+			}
+			this.emit("status", "connected");
+		}
+	};
 
-		this.emit("message", message);
+	private handlePeerDisconnected = (): void => {
+		if (this.destroyed || this.endedByHost) return;
+
+		if (this.role === "host") {
+			if (this.rtc.connectedPeerCount === 0) {
+				this.emit("peerLeft", undefined);
+			}
+			return;
+		}
+
+		this.pendingInitialPayloads.length = 0;
+		this.emit("status", "disconnected");
+	};
+
+	private handleDataChannelMessage = (
+		_peerId: string,
+		data: Uint8Array,
+	): void => {
+		this.receiveChain = isolate(
+			this.receiveChain.then(() => {
+				if (this.destroyed) return;
+				const message = decodeCompanionMessage(data);
+				if (!message) return;
+
+				if (this.role === "client" && message.type === "ended") {
+					this.endedByHost = true;
+					this.clearConnectTimeout();
+					this.rtc.disconnect();
+				}
+				this.emit("message", message);
+			}),
+		);
+	};
+
+	private async dispatchMessage(message: CompanionMessage): Promise<void> {
+		if (this.destroyed) return;
+		const encoded = encodeCompanionMessage(message);
+
+		if (this.role === "client" && this.rtc.connectedPeerCount === 0) {
+			// Buffer pre-connect calls, but drop commands tapped after a disconnect
+			// so stale offline edits never replay in a burst when the link returns.
+			if (!this.hasConnectedOnce) {
+				this.pendingInitialPayloads.push(encoded);
+			}
+			return;
+		}
+
+		await this.rtc.broadcast(encoded);
 	}
 
-	private async sendEncrypted(message: CompanionMessage): Promise<void> {
-		if (this.destroyed) return;
+	private startConnectTimeout(): void {
+		this.clearConnectTimeout();
+		this.connectTimer = setTimeout(() => {
+			this.connectTimer = null;
+			if (
+				this.destroyed ||
+				this.endedByHost ||
+				this.rtc.connectedPeerCount > 0
+			) {
+				return;
+			}
+			this.emit("status", "disconnected");
+		}, CLIENT_CONNECT_TIMEOUT_MS);
+	}
 
-		const payload = await encryptMessage(
-			this.roomKey,
-			encodeCompanionMessage(message),
-		);
-		// Awaiting encryption gives destroy() a chance to land in between.
-		if (this.destroyed) return;
-
-		this.socket.send(payload);
+	private clearConnectTimeout(): void {
+		if (this.connectTimer === null) return;
+		clearTimeout(this.connectTimer);
+		this.connectTimer = null;
 	}
 }
 
-/**
- * The tail of a chain, carrying on past whatever went wrong in the step before
- * it. Without this a single failure leaves the chain rejected for good, and
- * every message after it is dropped in silence.
- */
 function isolate(chain: Promise<void>): Promise<void> {
-	return chain.catch(() => {});
+	return chain.catch((error) => {
+		console.error("CompanionChannel failed to handle a message:", error);
+	});
 }

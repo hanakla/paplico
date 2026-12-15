@@ -23,6 +23,7 @@ import {
 	EncryptedRoomSession,
 	type EncryptedRoomSessionOptions,
 } from "@/feats/canvasLink/room/EncryptedRoomSession";
+import { fetchIceServers } from "@/feats/canvasLink/rtc/iceServers";
 import { appConfig, setCollaborationUserName } from "@/hooks/useAppConfig";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales/index";
@@ -389,6 +390,7 @@ export function useCollab(
 				if (awaitingHost) collabState.isSyncing = true;
 			},
 			onSaveRequested: onHostSaveRequested,
+			getIceServers: () => fetchIceServers(session.getToken),
 		}),
 	);
 

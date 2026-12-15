@@ -24,6 +24,7 @@ import {
 	generateRoomId,
 	generateRoomKey,
 } from "@/feats/canvasLink/room/roomCrypto";
+import { fetchIceServers } from "@/feats/canvasLink/rtc/iceServers";
 import { CompanionChannel } from "@/feats/companion/CompanionChannel";
 import type {
 	CompanionCommand,
@@ -35,6 +36,7 @@ import { useAppConfig } from "@/hooks/useAppConfig";
 import { useBrushEdits } from "@/hooks/useBrushEdits";
 import { useBrushPresets } from "@/hooks/useBrushPresets";
 import { getEncryptedRoomCredentials } from "@/hooks/useCollab";
+import { useUserSession } from "@/hooks/useUserSession";
 import { createDefaultFilter } from "@/organisms/FilterPanel/createDefaultFilter";
 import { useEventCallback } from "@/utils/hooks";
 
@@ -115,6 +117,7 @@ const CompanionHostInner = memo(function CompanionHostInner({
 	serveEncryptedRoom: boolean;
 }) {
 	const hostSnap = useSnapshot(companionHostState);
+	const session = useUserSession();
 	const brushPresets = useBrushPresets();
 	const state = useHostState(paplico, brushPresets);
 	const applyCommand = useCommandApplier(brushPresets.applyBrushPreset);
@@ -126,7 +129,12 @@ const CompanionHostInner = memo(function CompanionHostInner({
 
 	const openChannel = useEventCallback(
 		(roomId: string, roomKey: CryptoKey): CompanionChannel => {
-			const channel = new CompanionChannel({ roomId, roomKey });
+			const channel = new CompanionChannel({
+				roomId,
+				roomKey,
+				role: "host",
+				getIceServers: () => fetchIceServers(session.getToken),
+			});
 
 			channel.on("message", (message) => {
 				if (message.type === "hello") {

@@ -100,6 +100,11 @@ const LobbySessionRow = memo(function LobbySessionRow({
 				<span className="text-sm block truncate">
 					{session.deviceName || t("lobbySessions.unnamedDevice")}
 				</span>
+				{session.documentName && (
+					<span className="text-xs text-muted-foreground block truncate">
+						{session.documentName}
+					</span>
+				)}
 				<span className="text-xs text-muted-foreground block truncate">
 					{session.kind === "room"
 						? t("lobbySessions.hostingRoom")

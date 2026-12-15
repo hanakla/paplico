@@ -221,6 +221,46 @@ describe("DeviceLobby", () => {
 		expect(laptopSignals).toEqual([]);
 	});
 
+	it("should share and update the name of the document the host has open", async () => {
+		const tablet = createLobby("Tablet");
+		const seen = collectDevices(createLobby("Laptop"));
+
+		tablet.setHostedSessions({ room: roomSecret }, "character_sketch");
+
+		await vi.waitFor(() => {
+			expect(seen.at(-1)).toEqual([
+				{
+					id: expect.any(String),
+					name: "Tablet",
+					documentName: "character_sketch",
+					kinds: ["room"],
+				},
+			]);
+		});
+
+		tablet.setHostedSessions({ room: roomSecret }, "cover_illustration");
+
+		await vi.waitFor(() => {
+			expect(seen.at(-1)?.[0]).toMatchObject({
+				name: "Tablet",
+				documentName: "cover_illustration",
+				kinds: ["room"],
+			});
+		});
+	});
+
+	it("should stay quiet when document name changes while hosting nothing", async () => {
+		const tablet = createLobby("Tablet");
+		createLobby("Laptop");
+		await relay.settle();
+		const before = relay.transmitted.length;
+
+		tablet.setHostedSessions({}, "local_draft");
+		await relay.settle();
+
+		expect(relay.transmitted.length).toBe(before);
+	});
+
 	function createLobby(deviceName: string, requestTimeoutMs?: number) {
 		const lobby = new DeviceLobby({
 			userId: "user-a",

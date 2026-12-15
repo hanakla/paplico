@@ -23,6 +23,7 @@ const lobbyMessageSchema = z.discriminatedUnion("type", [
 		type: z.literal("sessions"),
 		from: z.string(),
 		deviceName: z.string(),
+		documentName: z.string().optional(),
 		kinds: z.array(sessionKindSchema),
 	}),
 	z.object({

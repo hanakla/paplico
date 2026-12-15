@@ -8,14 +8,16 @@
  */
 
 import type { FontFile } from "@paplico/core/typography";
+import {
+	gatherLocalSdp,
+	waitForChannelOpen,
+} from "@/feats/canvasLink/rtc/framing";
 import { receiveFontFile } from "./fontChannel";
 import {
 	CONTROL_CHANNEL_LABEL,
 	decryptSignal,
 	encryptSignal,
-	gatherLocalSdp,
 	type PeerSetupOptions,
-	waitForOpen,
 } from "./peerSetup";
 
 type HostConnection = {
@@ -165,7 +167,7 @@ export class RoomFontGuest {
 
 			const sdp = await withTimeout(answer.promise, ANSWER_TIMEOUT_MS);
 			await peer.setRemoteDescription({ type: "answer", sdp });
-			await withTimeout(waitForOpen(control), CONNECT_TIMEOUT_MS);
+			await waitForChannelOpen(control, CONNECT_TIMEOUT_MS);
 			if (this.destroyed) throw new Error("Font sharing ended");
 
 			return { peer, control };

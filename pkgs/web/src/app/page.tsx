@@ -231,7 +231,13 @@ export default function Page() {
 	const collab = useCollab(paplicoRef, {
 		onHostSaveRequested: handleHostSaveRequested,
 	});
-	const lobby = useDeviceLobbyHost(collab.inviteUrl);
+	const currentDocumentName = useCurrentDocumentName();
+	const hostedDocumentName =
+		documentSessionSnap.source.kind === "initial" ||
+		documentSessionSnap.source.kind === "room"
+			? undefined
+			: currentDocumentName;
+	const lobby = useDeviceLobbyHost(collab.inviteUrl, hostedDocumentName);
 	useRoomFontSharing(paplico, lobby, collab);
 
 	// A signed-in device starts hosting an encrypted room for the open document
@@ -275,7 +281,6 @@ export default function Page() {
 		el.classList.toggle("notch-right", notchSide === "right");
 	}, [notchSide]);
 
-	const currentDocumentName = useCurrentDocumentName();
 	useUnsavedCloseGuard(paplico, currentDocumentName);
 
 	const windowTitle = `${currentDocumentName}￤Paplico`;

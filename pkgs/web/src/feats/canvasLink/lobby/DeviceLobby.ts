@@ -29,6 +29,7 @@ export type LobbyDevice = {
 	/** Its connection to the lobby, which is what a request is addressed to. */
 	id: string;
 	name: string;
+	documentName?: string;
 	kinds: SessionKind[];
 };
 
@@ -49,6 +50,7 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 	private readonly deviceName: string;
 	private readonly requestTimeoutMs: number;
 	private hosted: HostedSessions = {};
+	private documentName: string | undefined;
 	private devices = new Map<string, LobbyDevice>();
 	private pendingRequests = new Map<string, PendingRequest>();
 	private destroyed = false;
@@ -78,8 +80,14 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 	}
 
 	/** Replaces what this device hosts, and tells the others. */
-	public setHostedSessions(hosted: HostedSessions): void {
+	public setHostedSessions(
+		hosted: HostedSessions,
+		documentName?: string,
+	): void {
+		const wasHosting = hostedKinds(this.hosted).length > 0;
 		this.hosted = hosted;
+		this.documentName = documentName;
+		if (!wasHosting && hostedKinds(this.hosted).length === 0) return;
 		this.announce();
 	}
 
@@ -203,6 +211,7 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 		this.devices.set(message.from, {
 			id: message.from,
 			name: message.deviceName,
+			...(message.documentName ? { documentName: message.documentName } : {}),
 			kinds: [...new Set(message.kinds)],
 		});
 		this.emitDevices();
@@ -254,13 +263,15 @@ export class DeviceLobby extends Emitter<DeviceLobbyEventMap> {
 	}
 
 	private announce(): void {
+		const kinds = hostedKinds(this.hosted);
 		this.send({
 			type: "sessions",
 			from: this.socket.id,
 			deviceName: this.deviceName,
-			kinds: (Object.keys(this.hosted) as SessionKind[]).filter(
-				(kind) => this.hosted[kind],
-			),
+			...(kinds.length > 0 && this.documentName
+				? { documentName: this.documentName }
+				: {}),
+			kinds,
 		});
 	}
 
@@ -282,4 +293,8 @@ type PendingRequest = {
 
 function pendingRequestKey(deviceId: string, kind: SessionKind): string {
 	return `${deviceId}:${kind}`;
+}
+
+function hostedKinds(hosted: HostedSessions): SessionKind[] {
+	return (Object.keys(hosted) as SessionKind[]).filter((kind) => hosted[kind]);
 }

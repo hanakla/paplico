@@ -5,8 +5,8 @@
 
 import type { Paplico } from "@paplico/core";
 import type { DeviceLobby } from "@/feats/canvasLink/lobby/DeviceLobby";
+import { fetchIceServers } from "@/feats/canvasLink/rtc/iceServers";
 import { E2EEFontLoader } from "./E2EEFontLoader";
-import { fetchIceServers } from "./iceServers";
 import { RoomFontGuest } from "./RoomFontGuest";
 import { RoomFontHost } from "./RoomFontHost";
 

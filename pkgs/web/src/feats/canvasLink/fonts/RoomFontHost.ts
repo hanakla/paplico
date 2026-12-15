@@ -9,6 +9,10 @@
 
 import type { Document } from "@paplico/core/schema";
 import type { FontFile, LoadedFont } from "@paplico/core/typography";
+import {
+	gatherLocalSdp,
+	waitForChannelOpen,
+} from "@/feats/canvasLink/rtc/framing";
 import { sendFontFile } from "./fontChannel";
 import {
 	allowsEmbedding,
@@ -18,10 +22,8 @@ import {
 	CONTROL_CHANNEL_LABEL,
 	decryptSignal,
 	encryptSignal,
-	gatherLocalSdp,
 	type PeerSetupOptions,
 	type PeerSignal,
-	waitForOpen,
 } from "./peerSetup";
 
 type RoomFontHostOptions = PeerSetupOptions & {
@@ -116,7 +118,7 @@ export class RoomFontHost {
 		if (this.destroyed) return;
 
 		try {
-			await waitForOpen(channel);
+			await waitForChannelOpen(channel, 10_000);
 			await sendFontFile(channel, await this.loadServableFont(channel.label));
 		} catch (error) {
 			// The guest gives up on this font on its own once it waited long enough.

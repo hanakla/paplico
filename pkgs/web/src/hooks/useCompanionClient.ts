@@ -1,5 +1,6 @@
 import { throttle } from "es-toolkit";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fetchIceServers } from "@/feats/canvasLink/rtc/iceServers";
 import { CompanionChannel } from "@/feats/companion/CompanionChannel";
 import {
 	type CompanionAppearance,
@@ -8,6 +9,7 @@ import {
 	type CompanionState,
 	isCompanionPresetRef,
 } from "@/feats/companion/companionProtocol";
+import { useUserSession } from "@/hooks/useUserSession";
 import { useEventCallback } from "@/utils/hooks";
 
 /**
@@ -39,6 +41,7 @@ export function useCompanionClient(credentials: CompanionCredentials | null): {
 } {
 	const [state, setState] = useState<CompanionState | null>(null);
 	const [status, setStatus] = useState<CompanionConnectionStatus>("connecting");
+	const session = useUserSession();
 	const channelRef = useRef<CompanionChannel | null>(null);
 	/** When each field was last changed here, so a stale echo cannot undo it. */
 	const changedAtRef = useRef<Partial<Record<keyof CompanionState, number>>>(
@@ -53,14 +56,19 @@ export function useCompanionClient(credentials: CompanionCredentials | null): {
 		setState(null);
 		setStatus("connecting");
 
-		const channel = new CompanionChannel({ roomId, roomKey });
+		const channel = new CompanionChannel({
+			roomId,
+			roomKey,
+			role: "client",
+			getIceServers: () => fetchIceServers(session.getToken),
+		});
 		channelRef.current = channel;
 
 		channel.on("status", (socketStatus) => {
 			if (socketStatus === "connected") {
 				channel.send({ type: "hello" });
 			} else {
-				setStatus("disconnected");
+				setStatus((prev) => (prev === "ended" ? prev : "disconnected"));
 			}
 		});
 
@@ -73,19 +81,12 @@ export function useCompanionClient(credentials: CompanionCredentials | null): {
 			}
 		});
 
-		// The relay says only that someone left, and the only peer that matters
-		// here is the host. Asking again costs one message and settles it: an
-		// answer means it was somebody else, silence means the session is over.
-		channel.on("peerLeft", () => {
-			setStatus("connecting");
-			channel.send({ type: "hello" });
-		});
-
-		// The socket reconnects on its own after the screen was off, but the host
-		// only speaks when spoken to, so the state has to be asked for again.
+		// Waking from screen-off either asks the open channel for the latest state
+		// or restarts WebRTC signaling when suspension dropped the link.
 		const handleVisibilityChange = () => {
 			if (document.visibilityState !== "visible") return;
-			channel.send({ type: "hello" });
+			setStatus((prev) => (prev === "disconnected" ? "connecting" : prev));
+			channel.reconnect();
 		};
 		document.addEventListener("visibilitychange", handleVisibilityChange);
 
@@ -94,7 +95,7 @@ export function useCompanionClient(credentials: CompanionCredentials | null): {
 			channel.destroy();
 			channelRef.current = null;
 		};
-	}, [roomId, roomKey]);
+	}, [roomId, roomKey, session.getToken]);
 
 	useScreenWakeLock(status === "connected");
 
