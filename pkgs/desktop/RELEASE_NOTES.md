@@ -7,7 +7,6 @@
 ### ✨ Highlights / ハイライト
 
 - 🎉 **Outline View / アウトライン表示**
-
   Switch to Outline View from the View menu to inspect raw paths, text, images, meshes, and masks color-coded by object type without fills or effects in the way.
 
   「ビュー」メニューに「アウトライン表示」を追加しました。<br />
