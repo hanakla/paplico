@@ -14,6 +14,7 @@ import { useTranslation } from "@/locales";
 import { openDocumentFile } from "@/stores/documentSessionStore";
 import {
 	setGuidesLocked,
+	setOutlineViewEnabled,
 	setPixelPreviewEnabled,
 	uiState,
 	whileLoadingDocument,
@@ -37,6 +38,7 @@ type MenuActions = ReturnType<typeof useDocumentSave> & {
 	handleOpenExportDialog: () => void;
 	handleOpenDocumentSettingsDialog: () => void;
 	handleTogglePixelPreview: () => void;
+	handleToggleOutlineView: () => void;
 	handleToggleGuidesLocked: () => void;
 	handleOpenLicensesDialog: () => void;
 	handleReloadApp: () => void;
@@ -192,6 +194,12 @@ export function useMenuActions(
 		paplicoRef.current?.setPixelPreview(next);
 	});
 
+	const handleToggleOutlineView = useEventCallback(() => {
+		const next = !uiState.outlineViewEnabled;
+		setOutlineViewEnabled(next);
+		paplicoRef.current?.setOutlineView(next);
+	});
+
 	const handleToggleGuidesLocked = useEventCallback(() => {
 		const next = !uiState.guidesLocked;
 		setGuidesLocked(next);
@@ -281,6 +289,7 @@ export function useMenuActions(
 		handleOpenExportDialog,
 		handleOpenDocumentSettingsDialog,
 		handleTogglePixelPreview,
+		handleToggleOutlineView,
 		handleToggleGuidesLocked,
 		handleOpenLicensesDialog,
 		handleReloadApp,

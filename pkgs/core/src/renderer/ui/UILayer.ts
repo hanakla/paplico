@@ -12,14 +12,17 @@ import {
 import { compileShaderModule } from "../../utils/wgpu-utils";
 import type { GPUTimingProfiler } from "../GPUTimingProfiler";
 import { createGeometryPipeline } from "../PipelineFactory";
-import { BEZIER_PATH_SHADER } from "../shaders/bezierPath.wgsl";
+import {
+	createStrokeBezierPipeline,
+	createUnitBezierBuffer,
+	PREMULTIPLIED_ALPHA_BLEND,
+	UNIT_BEZIER_VERTEX_COUNT,
+} from "../shaders/bezierStrokePipeline";
 import { FILL_TRIANGLE_SHADER } from "../shaders/fillTriangle.wgsl";
 import { SIMPLE_BLIT_SHADER } from "../shaders/simpleBlit.wgsl";
 import type { UIOverlayState } from "../types";
 import { buildArtboardOverlay } from "./builders/artboard";
 import {
-	BEZIER_INSTANCE_FLOATS,
-	CAP_OFFSET,
 	FILL_TRIANGLE_INSTANCE_FLOATS,
 	LoweringScratch,
 	lowerScene,
@@ -47,23 +50,6 @@ import { OVERLAY_Z, UI_THEME } from "./theme";
  * - Vello's unified fill/stroke pipeline: https://github.com/linebender/vello/blob/main/vello_shaders/shader/flatten.wgsl
  * - GPU-friendly Stroke Expansion: https://arxiv.org/abs/2405.00127
  */
-
-// Instanced bezier path rendering constants
-const BEZIER_STEPS = 20;
-// triangle-list quad strip: 20 steps × 6 vertices (2 triangles per quad)
-const UNIT_BEZIER_VERTEX_COUNT = BEZIER_STEPS * 6;
-const PREMULTIPLIED_ALPHA_BLEND: GPUBlendState = {
-	color: {
-		srcFactor: "one",
-		dstFactor: "one-minus-src-alpha",
-		operation: "add",
-	},
-	alpha: {
-		srcFactor: "one",
-		dstFactor: "one-minus-src-alpha",
-		operation: "add",
-	},
-};
 
 export class UILayer {
 	private device: GPUDevice;
@@ -104,42 +90,15 @@ export class UILayer {
 		this.device = device;
 		this.canvasFormat = canvasFormat;
 		this.bindGroup = bindGroup;
-		this.strokeBezierPipeline = this.createStrokeBezierPipeline(
+		this.strokeBezierPipeline = createStrokeBezierPipeline(
+			device,
 			viewportBindGroupLayout,
+			canvasFormat,
 		);
 		this.fillTrianglePipeline = this.createFillTrianglePipeline(
 			viewportBindGroupLayout,
 		);
-
-		// Bezier quad strip: BEZIER_STEPS quads, each = 6 vertices [t, side].
-		const bezierVerts = new Float32Array(UNIT_BEZIER_VERTEX_COUNT * 2);
-		let bIdx = 0;
-		for (let i = 0; i < BEZIER_STEPS; i++) {
-			const t0 = i / BEZIER_STEPS;
-			const t1 = (i + 1) / BEZIER_STEPS;
-			// Triangle 1: (t0, -1), (t0, +1), (t1, +1)
-			bezierVerts[bIdx++] = t0;
-			bezierVerts[bIdx++] = -1;
-			bezierVerts[bIdx++] = t0;
-			bezierVerts[bIdx++] = 1;
-			bezierVerts[bIdx++] = t1;
-			bezierVerts[bIdx++] = 1;
-			// Triangle 2: (t0, -1), (t1, +1), (t1, -1)
-			bezierVerts[bIdx++] = t0;
-			bezierVerts[bIdx++] = -1;
-			bezierVerts[bIdx++] = t1;
-			bezierVerts[bIdx++] = 1;
-			bezierVerts[bIdx++] = t1;
-			bezierVerts[bIdx++] = -1;
-		}
-		this.unitBezierBuffer = device.createBuffer({
-			label: "Unit Bezier Vertex Buffer",
-			size: bezierVerts.byteLength,
-			usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-			mappedAtCreation: true,
-		});
-		new Float32Array(this.unitBezierBuffer.getMappedRange()).set(bezierVerts);
-		this.unitBezierBuffer.unmap();
+		this.unitBezierBuffer = createUnitBezierBuffer(device);
 	}
 
 	public updateViewport(viewport: Viewport, pixelRatio = 1): void {
@@ -325,52 +284,6 @@ export class UILayer {
 			label: "UI Fill Triangle Pipeline",
 			shaderModule: fillShaderModule,
 			vertexBufferLayouts: [instanceLayout],
-			pipelineLayout,
-			topology: "triangle-list",
-			targetFormat: this.canvasFormat,
-			blend: PREMULTIPLIED_ALPHA_BLEND,
-			multisampleCount: 1,
-			vertexEntryPoint: "vertexMain",
-			fragmentEntryPoint: "fragmentMain",
-		});
-	}
-
-	private createStrokeBezierPipeline(
-		viewportBindGroupLayout: GPUBindGroupLayout,
-	): GPURenderPipeline {
-		const pipelineLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [viewportBindGroupLayout],
-		});
-		const { module: bezierShaderModule } = compileShaderModule(this.device, {
-			label: "Bezier Path Shader",
-			code: BEZIER_PATH_SHADER,
-		});
-		const unitVertexLayout: GPUVertexBufferLayout = {
-			arrayStride: 2 * 4,
-			stepMode: "vertex",
-			attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }],
-		};
-		const instanceLayout: GPUVertexBufferLayout = {
-			arrayStride: BEZIER_INSTANCE_FLOATS * 4,
-			stepMode: "instance",
-			attributes: [
-				{ shaderLocation: 1, offset: 0, format: "float32x2" }, // p0
-				{ shaderLocation: 2, offset: 8, format: "float32x2" }, // cp1
-				{ shaderLocation: 3, offset: 16, format: "float32x2" }, // cp2
-				{ shaderLocation: 4, offset: 24, format: "float32x2" }, // p1
-				{ shaderLocation: 5, offset: 32, format: "float32x4" }, // color
-				{ shaderLocation: 6, offset: 48, format: "float32" }, // halfWidth0
-				{ shaderLocation: 7, offset: 52, format: "float32" }, // halfWidth1
-				{ shaderLocation: 8, offset: 56, format: "float32x2" }, // miter0
-				{ shaderLocation: 9, offset: 64, format: "float32x2" }, // miter1
-				{ shaderLocation: 10, offset: CAP_OFFSET * 4, format: "float32" }, // cap
-			],
-		};
-		return createGeometryPipeline({
-			device: this.device,
-			label: "Stroke Bezier Pipeline",
-			shaderModule: bezierShaderModule,
-			vertexBufferLayouts: [unitVertexLayout, instanceLayout],
 			pipelineLayout,
 			topology: "triangle-list",
 			targetFormat: this.canvasFormat,

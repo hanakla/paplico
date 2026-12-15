@@ -700,7 +700,7 @@ export class ElementRenderer {
 		this.textRenderer.requestTextPathCache(cacheKey, element);
 	}
 
-	private syncTextBoundsIfNeeded(
+	public syncTextBoundsIfNeeded(
 		element: TextElement,
 		localBounds: BoundingBox,
 	): void {
@@ -709,6 +709,10 @@ export class ElementRenderer {
 
 	public async ensureTextPaths(element: TextElement): Promise<void> {
 		return this.textRenderer.ensureTextPaths(element);
+	}
+
+	public getOutlineGlyphPaths(element: TextElement): Path[] | null {
+		return this.textRenderer.getOutlineGlyphPaths(element);
 	}
 
 	/**

@@ -40,6 +40,7 @@ export const en = {
 		ungroup: "Ungroup",
 		resetRotationAndZoom: "Reset Rotation & Zoom",
 		pixelPreview: "Pixel Preview",
+		outlineView: "Outline View",
 		lockGuides: "Lock Guides",
 		splitView: "Split View",
 		documentSettings: "Document Settings",

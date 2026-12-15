@@ -40,6 +40,7 @@ export const ja = {
 		ungroup: "グループ解除",
 		resetRotationAndZoom: "回転と拡大のリセット",
 		pixelPreview: "ピクセルプレビュー",
+		outlineView: "アウトライン表示",
 		lockGuides: "ガイドをロック",
 		splitView: "分割ビュー",
 		documentSettings: "ドキュメント設定",
