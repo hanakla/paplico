@@ -1,5 +1,5 @@
 import type { Paplico } from "@paplico/core";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useSnapshot } from "valtio";
 import { AUTO_SAVE_SLOW_INTERVAL_MS } from "@/configs";
 import { autoSaveState, shouldExtendInterval } from "@/stores/autoSave";
@@ -26,7 +26,7 @@ import { IS_TAURI_ENV } from "@/utils/platform";
  */
 export type UseAutoSaveOptions = {
 	onSaveEnd?: () => void;
-	onSaveStart?: () => Promise<void> | void;
+	onSaveStart?: () => void;
 };
 
 export function useAutoSave(
@@ -38,52 +38,38 @@ export function useAutoSave(
 	// A room's document is not the one the current id names, so it has no
 	// record to be saved under.
 	const documentId = source.kind === "room" ? null : currentDocumentId;
-	const sessionGenerationRef = useRef(0);
 
 	const saveRevisionNow = useEventCallback(async () => {
-		const targetPaplico = paplico;
-		const targetDocumentId = documentId;
-		if (!targetPaplico || !targetDocumentId || autoSaveState.isSaving) return;
+		if (!paplico || !documentId || autoSaveState.isSaving) return;
 		if (!autoSaveState.hasUnsavedChanges) {
 			markSaveAttempted();
 			return;
 		}
 
-		const generation = sessionGenerationRef.current;
+		// Cleared before exporting so edits made during the save mark the next one
+		autoSaveState.hasUnsavedChanges = false;
 		autoSaveState.isSaving = true;
+		onSaveStart?.();
+		const start = performance.now();
 
 		try {
-			await onSaveStart?.();
-			if (
-				generation !== sessionGenerationRef.current ||
-				activeSaveDocumentId() !== targetDocumentId ||
-				!autoSaveState.hasUnsavedChanges
-			) {
-				return;
-			}
-
-			// Cleared right before exporting so edits made while the toast was
-			// appearing are included, while edits during the export mark the next one
-			autoSaveState.hasUnsavedChanges = false;
-			const start = performance.now();
-
-			if (IS_TAURI_ENV) await saveToFile(targetPaplico);
+			if (IS_TAURI_ENV) await saveToFile(paplico);
 
 			const [doc, thumbnail] = await Promise.all([
-				targetPaplico.exportDocument(),
-				generateDocumentThumbnail(targetPaplico),
+				paplico.exportDocument(),
+				generateDocumentThumbnail(paplico),
 			]);
 
 			// The record a reload opens is written first, so a failed revision
 			// still leaves the latest content in it.
 			try {
-				await saveDocument(targetDocumentId, doc);
+				await saveDocument(documentId, doc);
 				resolveBanner("AUTOSAVE_FAILED");
 			} catch (cause) {
 				autoSaveState.hasUnsavedChanges = true;
 				reportError({ code: "AUTOSAVE_FAILED", channel: "banner", cause });
 			}
-			await saveRevision(targetDocumentId, doc, thumbnail);
+			await saveRevision(documentId, doc, thumbnail);
 
 			const elapsed = performance.now() - start;
 			if (shouldExtendInterval(elapsed) && !autoSaveState.isSlowDocument) {
@@ -128,7 +114,6 @@ export function useAutoSave(
 		scheduleNext();
 
 		return () => {
-			sessionGenerationRef.current++;
 			unsubscribe();
 			autoSaveState.hasUnsavedChanges = false;
 
@@ -156,10 +141,4 @@ function markSaveAttempted(): void {
 	const now = Date.now();
 	autoSaveState.lastSaveTimestamp = now;
 	autoSaveState.nextSaveAt = now + autoSaveState.intervalMs;
-}
-
-function activeSaveDocumentId(): string | null {
-	return documentSessionState.source.kind === "room"
-		? null
-		: documentManagerState.currentDocumentId;
 }

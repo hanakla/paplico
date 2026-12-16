@@ -32,7 +32,7 @@ import { ToastContainer } from "@/app/ToastContainer";
 import { ConfirmDialog } from "@/components/AlertDialog";
 import { Resizable } from "@/components/Resizable";
 import { ScrollArea } from "@/components/ScrollArea";
-import { toastManager, waitForToastDisplay } from "@/components/Toast";
+import { toastManager } from "@/components/Toast";
 import { PaplicoProvider } from "@/contexts/PaplicoContext";
 import {
 	CloseDocumentDialog,
@@ -196,13 +196,11 @@ export default function Page() {
 		layoutMode === "desktop" && appSnap.panelLayout === "together";
 	const notchSide = useNotchSide();
 	const t = useTranslation();
-	const handleAutoSaveStart = useEventCallback(async () => {
-		const toastId = toastManager.add({
+	const handleAutoSaveStart = useEventCallback(() => {
+		autoSaveToastIdRef.current = toastManager.add({
 			title: t("autoSave.saving"),
 			type: "loading",
 		});
-		autoSaveToastIdRef.current = toastId;
-		await waitForToastDisplay(toastId);
 	});
 	const handleAutoSaveEnd = useEventCallback(() => {
 		if (!autoSaveToastIdRef.current) return;

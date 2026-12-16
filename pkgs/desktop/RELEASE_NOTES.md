@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [26.12.5] - 2026-12-17
+
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
 ### ✨ Highlights / ハイライト
@@ -11,11 +13,6 @@
   Strokes and shapes now appear as they are being drawn in shared rooms and Connect Other Devices, instead of only after the pen lifts.
 
   共有ルームや「他の端末とつなぐ」で、ペンを離す前でも描いている途中の線や図形がその場で見えるようになりました。
-
-### 🛠️ Fixes / 不具合修正
-
-- 🛠️ Fix the app freezing during auto-save or file save before the "Auto-saving…" / "Saving…" notice appears on screen.
-  自動保存やファイルへの上書き保存が始まったときに、「自動保存しています…」「保存中…」の表示が出る前に画面が固まってしまう問題を修正しました。
 
 ## [26.12.4] - 2026-12-16
 

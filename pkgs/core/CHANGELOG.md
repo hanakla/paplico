@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-17
+
 ### Breaking API Changes
 
 - Remove `RendererState.transientElements`. Return `{ transientElements }` from a `DocumentEvaluator` registered with `paplico.addDocumentEvaluator` instead.

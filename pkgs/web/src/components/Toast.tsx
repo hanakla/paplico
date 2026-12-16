@@ -5,68 +5,13 @@
 
 import { Toast as BUIToast } from "@base-ui/react/toast";
 import { X } from "lucide-react";
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo } from "react";
 import { twm } from "@/utils/tailwind";
 import { Button } from "./Button";
 import type { PropsWithNativeClassName } from "./types";
 
 /** Singleton manager — use this to add toasts from anywhere, including outside React. */
 export const toastManager = BUIToast.createToastManager();
-
-/**
- * Waits until the toast with `toastId` is mounted, has finished its entry
- * transition, and has painted on screen, so subsequent main-thread work does
- * not freeze the UI before the toast is visible.
- */
-export async function waitForToastDisplay(toastId: string): Promise<void> {
-	if (
-		mountedProviderCount === 0 ||
-		typeof document === "undefined" ||
-		document.visibilityState === "hidden"
-	) {
-		return;
-	}
-
-	const abort = new AbortController();
-	const { signal } = abort;
-	const onHide = () => abort.abort();
-	const onVisibilityChange = () => {
-		if (document.visibilityState === "hidden") abort.abort();
-	};
-
-	let listeners = hideListeners.get(toastId);
-	if (!listeners) {
-		listeners = new Set();
-		hideListeners.set(toastId, listeners);
-	}
-	listeners.add(onHide);
-	document.addEventListener("visibilitychange", onVisibilityChange);
-	const timeoutId = setTimeout(() => abort.abort(), TOAST_DISPLAY_TIMEOUT_MS);
-
-	try {
-		const element = await waitForToastElement(toastId, signal);
-		if (!element || signal.aborted) return;
-
-		await waitForNextPaint(signal);
-		if (signal.aborted || !element.isConnected) return;
-
-		const animations = getFiniteAnimations(element);
-		if (animations.length > 0) {
-			await raceAbort(
-				Promise.allSettled(animations.map((animation) => animation.finished)),
-				signal,
-			);
-			if (signal.aborted || !element.isConnected) return;
-			await waitForNextPaint(signal);
-		}
-	} finally {
-		clearTimeout(timeoutId);
-		document.removeEventListener("visibilitychange", onVisibilityChange);
-		const activeListeners = hideListeners.get(toastId);
-		activeListeners?.delete(onHide);
-		if (activeListeners?.size === 0) hideListeners.delete(toastId);
-	}
-}
 
 export const Toast = {
 	Provider: memo(ToastProvider),
@@ -85,13 +30,6 @@ function ToastProvider({
 	children,
 	...props
 }: Omit<BUIToast.Provider.Props, "toastManager">) {
-	useLayoutEffect(() => {
-		mountedProviderCount++;
-		return () => {
-			mountedProviderCount--;
-		};
-	}, []);
-
 	return (
 		<BUIToast.Provider toastManager={toastManager} {...props}>
 			{children}
@@ -119,27 +57,8 @@ function ToastRoot({
 	children,
 	...props
 }: PropsWithNativeClassName<BUIToast.Root.Props>) {
-	const rootRef = useRef<HTMLDivElement | null>(null);
-	const toastId = props.toast.id;
-	const transitionStatus = props.toast.transitionStatus;
-
-	useLayoutEffect(() => {
-		const element = rootRef.current;
-		if (!element || transitionStatus === "starting") return;
-		if (transitionStatus === "ending") {
-			notifyToastHidden(toastId);
-			return;
-		}
-		notifyToastDisplayed(toastId, element);
-	}, [toastId, transitionStatus]);
-
-	useLayoutEffect(() => {
-		return () => notifyToastHidden(toastId);
-	}, [toastId]);
-
 	return (
 		<BUIToast.Root
-			ref={rootRef}
 			className={twm(
 				"[--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.08)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)+calc(var(--toast-index)*var(--gap))+var(--toast-swipe-movement-y))]",
 				"absolute inset-x-0 top-0 z-[calc(1000-var(--toast-index))] w-full origin-top",
@@ -259,111 +178,4 @@ function ToastClose({
 			{children ?? <X size={14} />}
 		</BUIToast.Close>
 	);
-}
-
-const TOAST_DISPLAY_TIMEOUT_MS = 1_000;
-
-let mountedProviderCount = 0;
-const displayedToasts = new Map<string, HTMLDivElement>();
-const displayWaiters = new Map<
-	string,
-	Set<(element: HTMLDivElement | null) => void>
->();
-const hideListeners = new Map<string, Set<() => void>>();
-
-function notifyToastDisplayed(toastId: string, element: HTMLDivElement): void {
-	displayedToasts.set(toastId, element);
-	const waiters = displayWaiters.get(toastId);
-	if (!waiters) return;
-	displayWaiters.delete(toastId);
-	for (const resolve of waiters) resolve(element);
-}
-
-function notifyToastHidden(toastId: string): void {
-	displayedToasts.delete(toastId);
-	const waiters = displayWaiters.get(toastId);
-	if (waiters) {
-		displayWaiters.delete(toastId);
-		for (const resolve of waiters) resolve(null);
-	}
-	const listeners = hideListeners.get(toastId);
-	if (listeners) {
-		hideListeners.delete(toastId);
-		for (const listener of listeners) listener();
-	}
-}
-
-function waitForToastElement(
-	toastId: string,
-	signal: AbortSignal,
-): Promise<HTMLDivElement | null> {
-	const existing = displayedToasts.get(toastId);
-	if (existing) return Promise.resolve(existing);
-	if (signal.aborted) return Promise.resolve(null);
-
-	return new Promise((resolve) => {
-		const finish = (element: HTMLDivElement | null) => {
-			signal.removeEventListener("abort", onAbort);
-			const waiters = displayWaiters.get(toastId);
-			waiters?.delete(finish);
-			if (waiters?.size === 0) displayWaiters.delete(toastId);
-			resolve(element);
-		};
-		const onAbort = () => finish(null);
-
-		let waiters = displayWaiters.get(toastId);
-		if (!waiters) {
-			waiters = new Set();
-			displayWaiters.set(toastId, waiters);
-		}
-		waiters.add(finish);
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-function waitForNextPaint(signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.resolve();
-
-	return new Promise((resolve) => {
-		let rafId: number | null = null;
-		let timerId: ReturnType<typeof setTimeout> | null = null;
-
-		const done = () => {
-			if (rafId !== null) cancelAnimationFrame(rafId);
-			if (timerId !== null) clearTimeout(timerId);
-			signal.removeEventListener("abort", done);
-			resolve();
-		};
-
-		signal.addEventListener("abort", done, { once: true });
-		rafId = requestAnimationFrame(() => {
-			rafId = null;
-			timerId = setTimeout(done, 0);
-		});
-	});
-}
-
-function getFiniteAnimations(element: HTMLDivElement): Animation[] {
-	return (
-		element.getAnimations?.().filter((animation) => {
-			const timing = animation.effect?.getTiming();
-			return (
-				timing?.duration !== Number.POSITIVE_INFINITY &&
-				timing?.iterations !== Number.POSITIVE_INFINITY
-			);
-		}) ?? []
-	);
-}
-
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.resolve();
-
-	return new Promise((resolve) => {
-		const done = () => {
-			signal.removeEventListener("abort", done);
-			resolve();
-		};
-		signal.addEventListener("abort", done, { once: true });
-		promise.then(done, done);
-	});
 }
