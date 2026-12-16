@@ -9,13 +9,13 @@
 - 🎉 **Outline View / アウトライン表示**
   Switch to Outline View from the View menu to inspect raw paths, text, images, meshes, and masks color-coded by object type without fills or effects in the way.
 
-  「ビュー」メニューに「アウトライン表示」を追加しました。<br />
+  「ビュー」メニューに「アウトライン表示」を追加しました。
   塗りや効果を除いた元のパス・テキスト・画像枠・メッシュ格子・マスクを、オブジェクトの種類ごとに色分けして確認できるようになりました。
 
 - ⚡️ **Connect Other Devices & Companion / 他の端末とつなぐ・コンパニオン**
   Devices connected through Connect Other Devices or Companion now talk directly to each other over WebRTC, and the list of your account's devices now shows which document each device has open.
 
-  「他の端末とつなぐ」と「コンパニオン」で、WebRTC接続を使って端末どうしが直接やり取りできるようになりました。<br />
+  「他の端末とつなぐ」と「コンパニオン」で、WebRTC接続を使って端末どうしが直接やり取りできるようになりました。
   また、同じアカウントの端末の一覧に、それぞれの端末が開いているドキュメントの名前が出るようになりました。
 
 ### 🛠️ Fixes / 不具合修正
