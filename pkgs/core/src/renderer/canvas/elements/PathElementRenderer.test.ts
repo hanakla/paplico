@@ -284,7 +284,10 @@ function createProbe({ pageHoldsGrownRect = true } = {}) {
 		getMaskBindGroup: () => ({}),
 		getRasterFrame: () => frame,
 		getGpuTransform: () => transform,
-		renderState: { currentTransformIndex: 0 },
+		renderState: {
+			currentTransformIndex: 0,
+			liveGeometryElementIds: new Set<string>(),
+		},
 		assetState: { currentResources: [] },
 		filterRenderer: { getHandler: () => undefined },
 		brushRenderer: {
