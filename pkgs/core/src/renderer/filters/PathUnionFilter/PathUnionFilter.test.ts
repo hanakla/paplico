@@ -6,7 +6,6 @@ import { resolveSegment } from "../../../utils/geometry/primitives/segment";
 import {
 	type PathUnionFilter,
 	PathUnionFilterHandler,
-	type PathUnionMode,
 } from "./PathUnionFilter";
 
 // ---------------------------------------------------------------------------
@@ -122,33 +121,6 @@ describe("PathUnionFilterHandler", () => {
 		it("difference with only one closed contour returns segments unchanged", () => {
 			const rect = makeCCWRect(0, 0, 100, 100);
 			const result = applyBool(rect, "difference");
-			expect(result).toBe(rect);
-		});
-
-		// --- 4b. minus-back mode ---
-
-		it("minus-back of overlapping rects matches B AND NOT A pixels", () => {
-			const a = makeCCWRect(0, 0, 100, 100);
-			const b = makeCCWRect(30, 30, 100, 100);
-			const input = [...a, ...b];
-			const result = applyBool(input, "minus-back");
-
-			assertBooleanPixels(a, b, result, "minus-back");
-		});
-
-		it("minus-back of 3 overlapping rects matches C AND NOT A AND NOT B pixels", () => {
-			const a = makeCCWRect(0, 0, 80, 80);
-			const b = makeCCWRect(20, 20, 80, 80);
-			const c = makeCCWRect(10, 10, 100, 100);
-			const input = [...a, ...b, ...c];
-			const result = applyBool(input, "minus-back");
-
-			assertBooleanPixelsMulti([a, b, c], result, "minus-back");
-		});
-
-		it("minus-back with only one closed contour returns segments unchanged", () => {
-			const rect = makeCCWRect(0, 0, 100, 100);
-			const result = applyBool(rect, "minus-back");
 			expect(result).toBe(rect);
 		});
 
@@ -327,26 +299,6 @@ describe("PathUnionFilterHandler", () => {
 				makeFilter("intersection"),
 			);
 			expect(intersection).not.toEqual(union);
-		});
-
-		it("should round intrinsic cornerRadius across multi-subpath inputs before boolean union", () => {
-			const handler = new PathUnionFilterHandler();
-			const roundedLeft = makeCCWRect(0, 0, 100, 100).map((seg) => ({
-				...seg,
-				cornerRadius: 20,
-			}));
-			const right = makeCCWRect(60, 0, 100, 60);
-			const united = handler.preProcess(
-				[...roundedLeft, ...right],
-				makeFilter("union"),
-			);
-			// Outer top-left (-50, 50) and bottom-left (-50, -50) corners of roundedLeft must be filleted.
-			expect(
-				united.some((s) => Math.hypot(s.end.x + 50, s.end.y - 50) < 1),
-			).toBe(false);
-			expect(
-				united.some((s) => Math.hypot(s.end.x + 50, s.end.y + 50) < 1),
-			).toBe(false);
 		});
 	});
 
@@ -661,7 +613,7 @@ function makeOpenLine(points: [number, number][]): CubicBezierSegment[] {
 	return segs;
 }
 
-type UnionMode = PathUnionMode;
+type UnionMode = "union" | "intersection" | "difference" | "xor";
 
 function makeFilter(mode: UnionMode): Filter {
 	return {
@@ -749,7 +701,7 @@ function assertBooleanPixels(
 	segA: CubicBezierSegment[],
 	segB: CubicBezierSegment[],
 	result: CubicBezierSegment[],
-	mode: PathUnionMode,
+	mode: "union" | "intersection" | "difference" | "xor",
 	maxDiffPercentage = 1,
 ): void {
 	const bbox = unifyBBox(segA, segB, result);
@@ -777,9 +729,6 @@ function assertBooleanPixels(
 				break;
 			case "difference":
 				expectedFilled = filledA && !filledB;
-				break;
-			case "minus-back":
-				expectedFilled = filledB && !filledA;
 				break;
 			case "xor":
 				expectedFilled = filledA !== filledB;
@@ -816,7 +765,7 @@ function assertBooleanPixels(
 function assertBooleanPixelsMulti(
 	inputs: CubicBezierSegment[][],
 	result: CubicBezierSegment[],
-	mode: PathUnionMode,
+	mode: "union" | "intersection" | "difference" | "xor",
 	maxDiffPercentage = 1,
 ): void {
 	const bbox = unifyBBox(...inputs, result);
@@ -844,10 +793,6 @@ function assertBooleanPixelsMulti(
 			case "difference":
 				// First minus all others: filled[0] AND NOT filled[1] AND NOT filled[2] ...
 				expectedFilled = filled[0] && filled.slice(1).every((f) => !f);
-				break;
-			case "minus-back":
-				expectedFilled =
-					Boolean(filled.at(-1)) && filled.slice(0, -1).every((f) => !f);
 				break;
 			case "xor":
 				// Odd number of filled inputs

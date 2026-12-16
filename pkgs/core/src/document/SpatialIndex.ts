@@ -109,13 +109,6 @@ import { CompoundPathCache } from "./elementGeometry/CompoundPathCache";
 import type { FilterCapabilityLookup } from "./elementGeometry/filterCapabilities";
 import { calculatePreFilteredElementBounds } from "./elementGeometry/filteredBounds";
 import {
-	filterGroupPassThroughChildren,
-	groupContainsText,
-	groupPassThroughPreFilters,
-	hasGroupPathUnion,
-	resolveGroupPathUnion,
-} from "./elementGeometry/groupGeometry";
-import {
 	findGuideOwner,
 	guideLocalOutlines,
 } from "./elementGeometry/guideOutlines";
@@ -270,10 +263,6 @@ export class SpatialIndex {
 
 	public setGuidesLocked(locked: boolean): void {
 		this.guidesLocked = locked;
-	}
-
-	public isGuidesLocked(): boolean {
-		return this.guidesLocked;
 	}
 
 	private parentGroupMap = new Map<string, string>();
@@ -2200,9 +2189,7 @@ export class SpatialIndex {
 				tolerance,
 				inheritedPreFilters,
 			);
-			return clipPath && isPath(clipPath) && !this.isElementLocked(clipPath.id)
-				? clipPath
-				: null;
+			return clipPath && isPath(clipPath) ? clipPath : null;
 		}
 		return this.findPathInChildren(
 			childIds,
@@ -2686,10 +2673,6 @@ export class SpatialIndex {
 		return this.findGuideOwnerOf(element) !== undefined;
 	}
 
-	private isLockedGuide(element: AnyArtObject): boolean {
-		return this.guidesLocked && this.isGuide(element);
-	}
-
 	/**
 	 * The id of the element that makes this one a guide: its own when it is
 	 * marked isGuide, otherwise that of the nearest container that is. Null
@@ -2915,81 +2898,11 @@ export class SpatialIndex {
 				);
 			}
 
-			if (isGroup(element)) {
-				const resolvedGroup = this.resolveAppearance(element);
-				const elementsMap = this.getElementsMapCached();
-				if (
-					hasGroupPathUnion(resolvedGroup) &&
-					!groupContainsText(resolvedGroup, elementsMap)
-				) {
-					const filterHandlers = this.filterHandlers ?? NO_FILTER_HANDLERS;
-					const resolved = resolveGroupPathUnion(
-						resolvedGroup,
-						elementsMap,
-						this.compoundPathCache,
-						filterHandlers,
-					);
-					if (resolved && resolved.segments.length > 0) {
-						const syntheticPath: Path = {
-							type: "path",
-							id: resolvedGroup.id,
-							opacity: resolvedGroup.opacity,
-							blendMode: resolvedGroup.blendMode,
-							segments: resolved.segments,
-							filters: [
-								...resolved.afterPreFilters,
-								...inheritedPreFilters,
-								...resolved.paintAppearances,
-							],
-							transform: IDENTITY_TRANSFORM,
-						};
-						const geometries = resolvePathGeometryVariants(
-							syntheticPath,
-							filterHandlers,
-						) ?? [resolved.segments];
-						if (
-							geometries.some((segments) =>
-								isPointOnPath(x, y, { ...syntheticPath, segments }, tolerance),
-							)
-						) {
-							return true;
-						}
-					}
-					const candidates = childIds
-						.filter((id) => id !== resolvedGroup.clipPathId)
-						.map((id) => this.store.document.objects[id])
-						.filter((c): c is AnyArtObject => c !== undefined);
-					const passThroughPreFilters =
-						groupPassThroughPreFilters(
-							resolvedGroup,
-							inheritedPreFilters,
-							filterHandlers,
-						) ?? [];
-					return filterGroupPassThroughChildren(
-						resolvedGroup,
-						candidates,
-						elementsMap,
-					).some(
-						(child) =>
-							isElementVisible(child) &&
-							!this.isLockedGuide(child) &&
-							this.isPointOnElement(
-								child,
-								x,
-								y,
-								tolerance,
-								passThroughPreFilters,
-							),
-					);
-				}
-			}
-
 			const hitChild = childIds.some((id) => {
 				const child = this.store.document.objects[id];
 				return (
 					child != null &&
 					isElementVisible(child) &&
-					!this.isLockedGuide(child) &&
 					this.isPointOnElement(
 						child,
 						x,
@@ -3140,8 +3053,7 @@ export class SpatialIndex {
 			const ly = asLocalCoord(local.y);
 			for (const id of repeat.sourceIds) {
 				const source = this.store.document.objects[id];
-				if (!source || !isElementVisible(source) || this.isLockedGuide(source))
-					continue;
+				if (!source || !isElementVisible(source)) continue;
 				if (this.isPointOnElement(source, lx, ly, tolerance, [])) return i;
 			}
 		}
@@ -3215,7 +3127,6 @@ export class SpatialIndex {
 				return (
 					child != null &&
 					isElementVisible(child) &&
-					!this.isLockedGuide(child) &&
 					this.isElementInRect(
 						child,
 						getTransform(child),

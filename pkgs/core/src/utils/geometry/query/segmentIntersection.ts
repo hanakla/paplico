@@ -5,6 +5,17 @@ function lerpVec2(a: Vec2, b: Vec2, t: number): Vec2 {
 	return [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
 }
 
+function boundingBoxesIntersect(bbox1: [Vec2, Vec2], bbox2: [Vec2, Vec2]) {
+	const [b1min, b1max] = bbox1;
+	const [b2min, b2max] = bbox2;
+	return !(
+		b1min[0] > b2max[0] ||
+		b1max[0] < b2min[0] ||
+		b1min[1] > b2max[1] ||
+		b1max[1] < b2min[1]
+	);
+}
+
 interface SegmentDrawReceiver {
 	moveTo: (x: number, y: number) => void;
 	lineTo: (x: number, y: number) => void;
@@ -693,228 +704,12 @@ function segmentLineIntersectSegmentCurve(
  * left out of the search, so a crossing inside them counts as that endpoint.
  */
 const SHARED_ENDPOINT_T_RADIUS = 1e-4;
-const SUBDIVIDE_T_TOL = 1 / 2048;
-const TANGENT_ARC_SEPARATION_TOL = 1e-5;
-const DISTINCT_ROOT_T_TOL = 1e-4;
-
-interface CurveHitBox {
-	t1L: number;
-	t1R: number;
-	t2L: number;
-	t2R: number;
-}
-
-function curveDerivative(curve: SegmentCurve, t: number): Vec2 {
-	const u = 1 - t;
-	const c0 = 3 * u * u;
-	const c1 = 6 * u * t;
-	const c2 = 3 * t * t;
-	const { p0, p1, p2, p3 } = curve;
-	return [
-		c0 * (p1[0] - p0[0]) + c1 * (p2[0] - p1[0]) + c2 * (p3[0] - p2[0]),
-		c0 * (p1[1] - p0[1]) + c1 * (p2[1] - p1[1]) + c2 * (p3[1] - p2[1]),
-	];
-}
-
-function refineCurveIntersection(
-	segA: SegmentCurve,
-	segB: SegmentCurve,
-	seedT1: number,
-	seedT2: number,
-): Vec2 {
-	let t1 = Math.min(1, Math.max(0, seedT1));
-	let t2 = Math.min(1, Math.max(0, seedT2));
-	let pA = segA.point(t1);
-	let pB = segB.point(t2);
-	let fx = pA[0] - pB[0];
-	let fy = pA[1] - pB[1];
-	let err2 = fx * fx + fy * fy;
-
-	for (let iter = 0; iter < 10; iter++) {
-		if (err2 === 0) break;
-		const [ax, ay] = curveDerivative(segA, t1);
-		const [bx, by] = curveDerivative(segB, t2);
-		const det = ay * bx - ax * by;
-		const scale = ax * ax + ay * ay + bx * bx + by * by;
-
-		let improved = false;
-		if (Math.abs(det) > 1e-12 * scale) {
-			const dt1 = (fx * by - fy * bx) / det;
-			const dt2 = (fx * ay - fy * ax) / det;
-			let step = 1;
-			for (let ls = 0; ls < 6; ls++) {
-				const nt1 = Math.min(1, Math.max(0, t1 + step * dt1));
-				const nt2 = Math.min(1, Math.max(0, t2 + step * dt2));
-				const npA = segA.point(nt1);
-				const npB = segB.point(nt2);
-				const nfx = npA[0] - npB[0];
-				const nfy = npA[1] - npB[1];
-				const nerr2 = nfx * nfx + nfy * nfy;
-				if (nerr2 < err2) {
-					t1 = nt1;
-					t2 = nt2;
-					pA = npA;
-					pB = npB;
-					fx = nfx;
-					fy = nfy;
-					err2 = nerr2;
-					improved = true;
-					break;
-				}
-				step *= 0.5;
-			}
-		}
-
-		if (!improved) {
-			// Tangential contact: alternating projection onto each curve tangent.
-			const lenA2 = ax * ax + ay * ay;
-			if (lenA2 > 0) {
-				const nt1 = Math.min(1, Math.max(0, t1 - (fx * ax + fy * ay) / lenA2));
-				const npA = segA.point(nt1);
-				const nfx = npA[0] - pB[0];
-				const nfy = npA[1] - pB[1];
-				const nerr2 = nfx * nfx + nfy * nfy;
-				if (nerr2 < err2) {
-					t1 = nt1;
-					pA = npA;
-					fx = nfx;
-					fy = nfy;
-					err2 = nerr2;
-					improved = true;
-				}
-			}
-			const lenB2 = bx * bx + by * by;
-			if (lenB2 > 0) {
-				const nt2 = Math.min(1, Math.max(0, t2 + (fx * bx + fy * by) / lenB2));
-				const npB = segB.point(nt2);
-				const nfx = pA[0] - npB[0];
-				const nfy = pA[1] - npB[1];
-				const nerr2 = nfx * nfx + nfy * nfy;
-				if (nerr2 < err2) {
-					t2 = nt2;
-					pB = npB;
-					fx = nfx;
-					fy = nfy;
-					err2 = nerr2;
-					improved = true;
-				}
-			}
-			if (!improved) break;
-		}
-	}
-
-	return [t1, t2];
-}
-
-function clusterCurveHitBoxes(boxes: CurveHitBox[]): CurveHitBox[] {
-	if (boxes.length <= 1) return boxes;
-	const pad = 2 * SUBDIVIDE_T_TOL;
-	const parent = Int32Array.from({ length: boxes.length }, (_, i) => i);
-	const find = (x: number): number => {
-		let r = x;
-		while (parent[r] !== r) r = parent[r];
-		while (parent[x] !== r) {
-			const next = parent[x];
-			parent[x] = r;
-			x = next;
-		}
-		return r;
-	};
-
-	const order = Array.from({ length: boxes.length }, (_, i) => i).sort(
-		(i, j) => boxes[i].t1L - boxes[j].t1L,
-	);
-	for (let oi = 0; oi < order.length; oi++) {
-		const i = order[oi];
-		const bi = boxes[i];
-		for (let oj = oi + 1; oj < order.length; oj++) {
-			const j = order[oj];
-			const bj = boxes[j];
-			if (bj.t1L > bi.t1R + pad) break;
-			if (bj.t2L <= bi.t2R + pad && bj.t2R >= bi.t2L - pad) {
-				const ri = find(i);
-				const rj = find(j);
-				if (ri !== rj) parent[rj] = ri;
-			}
-		}
-	}
-
-	const merged = new Map<number, CurveHitBox>();
-	for (let i = 0; i < boxes.length; i++) {
-		const root = find(i);
-		const b = boxes[i];
-		const cur = merged.get(root);
-		if (!cur) {
-			merged.set(root, { ...b });
-		} else {
-			cur.t1L = Math.min(cur.t1L, b.t1L);
-			cur.t1R = Math.max(cur.t1R, b.t1R);
-			cur.t2L = Math.min(cur.t2L, b.t2L);
-			cur.t2R = Math.max(cur.t2R, b.t2R);
-		}
-	}
-	return [...merged.values()];
-}
-
-function isSharedEndpointTangentTail(
-	segA: SegmentCurve,
-	segB: SegmentCurve,
-	sharedEndpoints: readonly Vec2[],
-	t1: number,
-	t2: number,
-): boolean {
-	for (const [tA, tB] of sharedEndpoints) {
-		if (
-			Math.abs(t1 - tA) <= SHARED_ENDPOINT_T_RADIUS &&
-			Math.abs(t2 - tB) <= SHARED_ENDPOINT_T_RADIUS
-		) {
-			return true;
-		}
-		let maxSep = 0;
-		for (const f of [0.25, 0.5, 0.75]) {
-			const pA = segA.point(tA + (t1 - tA) * f);
-			const pB = segB.point(tB + (t2 - tB) * f);
-			const d = Math.hypot(pA[0] - pB[0], pA[1] - pB[1]);
-			if (d > maxSep) maxSep = d;
-		}
-		if (maxSep <= TANGENT_ARC_SEPARATION_TOL) {
-			return true;
-		}
-	}
-	return false;
-}
 
 function segmentCurveIntersectSegmentCurve(
 	segA: SegmentCurve,
 	segB: SegmentCurve,
 	allowOutOfRange: boolean,
 ): SegmentTValuePairs | SegmentTRangePairs | null {
-	const a0x = segA.p0[0];
-	const a0y = segA.p0[1];
-	const a1x = segA.p1[0];
-	const a1y = segA.p1[1];
-	const a2x = segA.p2[0];
-	const a2y = segA.p2[1];
-	const a3x = segA.p3[0];
-	const a3y = segA.p3[1];
-	const b0x = segB.p0[0];
-	const b0y = segB.p0[1];
-	const b1x = segB.p1[0];
-	const b1y = segB.p1[1];
-	const b2x = segB.p2[0];
-	const b2y = segB.p2[1];
-	const b3x = segB.p3[0];
-	const b3y = segB.p3[1];
-
-	if (
-		Math.max(a0x, a1x, a2x, a3x) < Math.min(b0x, b1x, b2x, b3x) ||
-		Math.min(a0x, a1x, a2x, a3x) > Math.max(b0x, b1x, b2x, b3x) ||
-		Math.max(a0y, a1y, a2y, a3y) < Math.min(b0y, b1y, b2y, b3y) ||
-		Math.min(a0y, a1y, a2y, a3y) > Math.max(b0y, b1y, b2y, b3y)
-	) {
-		return null;
-	}
-
 	const geo = segA.geo;
 	const result = new SegmentTValuePairsBuilder(allowOutOfRange, geo);
 
@@ -935,229 +730,59 @@ function segmentCurveIntersectSegmentCurve(
 
 	// Curves lying on each other overlap in every subdivision below, so the
 	// search further down would never stop; they are reported as a range.
-	const overlap = curveOverlap(segA, segB);
-	if (overlap) return overlap;
+	if (sharedEndpoints.length > 0) {
+		const overlap = curveOverlap(segA, segB);
+		if (overlap) return overlap;
+	}
 
-	const hitBoxes: CurveHitBox[] = [];
-	const checkCurves = (
-		c1x0: number,
-		c1y0: number,
-		c1x1: number,
-		c1y1: number,
-		c1x2: number,
-		c1y2: number,
-		c1x3: number,
-		c1y3: number,
+	const nearSharedEndpoint = (
 		t1L: number,
 		t1R: number,
-		c2x0: number,
-		c2y0: number,
-		c2x1: number,
-		c2y1: number,
-		c2x2: number,
-		c2y2: number,
-		c2x3: number,
-		c2y3: number,
+		t2L: number,
+		t2R: number,
+	) =>
+		sharedEndpoints.some(
+			([tA, tB]) =>
+				Math.max(Math.abs(t1L - tA), Math.abs(t1R - tA)) <=
+					SHARED_ENDPOINT_T_RADIUS &&
+				Math.max(Math.abs(t2L - tB), Math.abs(t2R - tB)) <=
+					SHARED_ENDPOINT_T_RADIUS,
+		);
+
+	const checkCurves = (
+		c1: SegmentCurve,
+		t1L: number,
+		t1R: number,
+		c2: SegmentCurve,
 		t2L: number,
 		t2R: number,
 	) => {
-		if (
-			Math.max(c1x0, c1x1, c1x2, c1x3) < Math.min(c2x0, c2x1, c2x2, c2x3) ||
-			Math.min(c1x0, c1x1, c1x2, c1x3) > Math.max(c2x0, c2x1, c2x2, c2x3) ||
-			Math.max(c1y0, c1y1, c1y2, c1y3) < Math.min(c2y0, c2y1, c2y2, c2y3) ||
-			Math.min(c1y0, c1y1, c1y2, c1y3) > Math.max(c2y0, c2y1, c2y2, c2y3)
-		) {
+		if (nearSharedEndpoint(t1L, t1R, t2L, t2R)) return;
+
+		const bbox1 = c1.boundingBox();
+		const bbox2 = c2.boundingBox();
+
+		if (!boundingBoxesIntersect(bbox1, bbox2)) {
 			return;
 		}
 
-		if (t1R - t1L <= SUBDIVIDE_T_TOL && t2R - t2L <= SUBDIVIDE_T_TOL) {
-			hitBoxes.push({ t1L, t1R, t2L, t2R });
+		const t1M = (t1L + t1R) / 2;
+		const t2M = (t2L + t2R) / 2;
+
+		if (geo.snap0(t1R - t1L) === 0 && geo.snap0(t2R - t2L) === 0) {
+			result.add(t1M, t2M);
 			return;
 		}
 
-		const t1M = (t1L + t1R) * 0.5;
-		const a01x = (c1x0 + c1x1) * 0.5;
-		const a01y = (c1y0 + c1y1) * 0.5;
-		const a12x = (c1x1 + c1x2) * 0.5;
-		const a12y = (c1y1 + c1y2) * 0.5;
-		const a23x = (c1x2 + c1x3) * 0.5;
-		const a23y = (c1y2 + c1y3) * 0.5;
-		const a012x = (a01x + a12x) * 0.5;
-		const a012y = (a01y + a12y) * 0.5;
-		const a123x = (a12x + a23x) * 0.5;
-		const a123y = (a12y + a23y) * 0.5;
-		const amx = (a012x + a123x) * 0.5;
-		const amy = (a012y + a123y) * 0.5;
-
-		const t2M = (t2L + t2R) * 0.5;
-		const b01x = (c2x0 + c2x1) * 0.5;
-		const b01y = (c2y0 + c2y1) * 0.5;
-		const b12x = (c2x1 + c2x2) * 0.5;
-		const b12y = (c2y1 + c2y2) * 0.5;
-		const b23x = (c2x2 + c2x3) * 0.5;
-		const b23y = (c2y2 + c2y3) * 0.5;
-		const b012x = (b01x + b12x) * 0.5;
-		const b012y = (b01y + b12y) * 0.5;
-		const b123x = (b12x + b23x) * 0.5;
-		const b123y = (b12y + b23y) * 0.5;
-		const bmx = (b012x + b123x) * 0.5;
-		const bmy = (b012y + b123y) * 0.5;
-
-		checkCurves(
-			c1x0,
-			c1y0,
-			a01x,
-			a01y,
-			a012x,
-			a012y,
-			amx,
-			amy,
-			t1L,
-			t1M,
-			c2x0,
-			c2y0,
-			b01x,
-			b01y,
-			b012x,
-			b012y,
-			bmx,
-			bmy,
-			t2L,
-			t2M,
-		);
-		checkCurves(
-			amx,
-			amy,
-			a123x,
-			a123y,
-			a23x,
-			a23y,
-			c1x3,
-			c1y3,
-			t1M,
-			t1R,
-			c2x0,
-			c2y0,
-			b01x,
-			b01y,
-			b012x,
-			b012y,
-			bmx,
-			bmy,
-			t2L,
-			t2M,
-		);
-		checkCurves(
-			c1x0,
-			c1y0,
-			a01x,
-			a01y,
-			a012x,
-			a012y,
-			amx,
-			amy,
-			t1L,
-			t1M,
-			bmx,
-			bmy,
-			b123x,
-			b123y,
-			b23x,
-			b23y,
-			c2x3,
-			c2y3,
-			t2M,
-			t2R,
-		);
-		checkCurves(
-			amx,
-			amy,
-			a123x,
-			a123y,
-			a23x,
-			a23y,
-			c1x3,
-			c1y3,
-			t1M,
-			t1R,
-			bmx,
-			bmy,
-			b123x,
-			b123y,
-			b23x,
-			b23y,
-			c2x3,
-			c2y3,
-			t2M,
-			t2R,
-		);
+		const [c1L, c1R] = c1.split([0.5]);
+		const [c2L, c2R] = c2.split([0.5]);
+		checkCurves(c1L, t1L, t1M, c2L, t2L, t2M);
+		checkCurves(c1R, t1M, t1R, c2L, t2L, t2M);
+		checkCurves(c1L, t1L, t1M, c2R, t2M, t2R);
+		checkCurves(c1R, t1M, t1R, c2R, t2M, t2R);
 	};
 
-	checkCurves(
-		a0x,
-		a0y,
-		a1x,
-		a1y,
-		a2x,
-		a2y,
-		a3x,
-		a3y,
-		0,
-		1,
-		b0x,
-		b0y,
-		b1x,
-		b1y,
-		b2x,
-		b2y,
-		b3x,
-		b3y,
-		0,
-		1,
-	);
-
-	const accepted: Vec2[] = [];
-	for (const cluster of clusterCurveHitBoxes(hitBoxes)) {
-		let bestT1 = (cluster.t1L + cluster.t1R) * 0.5;
-		let bestT2 = (cluster.t2L + cluster.t2R) * 0.5;
-		let bestDist2 = Number.POSITIVE_INFINITY;
-		for (const s of [0.2, 0.5, 0.8]) {
-			const c1 = cluster.t1L + (cluster.t1R - cluster.t1L) * s;
-			for (const u of [0.2, 0.5, 0.8]) {
-				const c2 = cluster.t2L + (cluster.t2R - cluster.t2L) * u;
-				const pA = segA.point(c1);
-				const pB = segB.point(c2);
-				const dx = pA[0] - pB[0];
-				const dy = pA[1] - pB[1];
-				const d2 = dx * dx + dy * dy;
-				if (d2 < bestDist2) {
-					bestDist2 = d2;
-					bestT1 = c1;
-					bestT2 = c2;
-				}
-			}
-		}
-
-		const [t1, t2] = refineCurveIntersection(segA, segB, bestT1, bestT2);
-		const pA = segA.point(t1);
-		const pB = segB.point(t2);
-		if (!geo.isEqualVec2(pA, pB)) continue;
-		if (isSharedEndpointTangentTail(segA, segB, sharedEndpoints, t1, t2)) {
-			continue;
-		}
-		if (
-			accepted.some(
-				([e1, e2]) =>
-					Math.abs(e1 - t1) <= DISTINCT_ROOT_T_TOL &&
-					Math.abs(e2 - t2) <= DISTINCT_ROOT_T_TOL,
-			)
-		) {
-			continue;
-		}
-		accepted.push([t1, t2]);
-		result.add(t1, t2);
-	}
-
+	checkCurves(segA, 0, 1, segB, 0, 1);
 	return result.done();
 }
 

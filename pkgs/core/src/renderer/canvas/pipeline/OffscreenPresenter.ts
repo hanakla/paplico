@@ -10,10 +10,9 @@
 import { localAppearances } from "../../../document/appearancePresets";
 import { planBoundsOf } from "../../../document/elementGeometry/filteredBounds";
 import {
-	filterGroupPassThroughChildren,
-	groupPassThroughPreFilters,
-} from "../../../document/elementGeometry/groupGeometry";
-import { withInheritedPreFilters } from "../../../document/elementGeometry/preFilters";
+	geometryFilters,
+	withInheritedPreFilters,
+} from "../../../document/elementGeometry/preFilters";
 import {
 	type AnyArtObject,
 	type BoundingBox,
@@ -1506,17 +1505,10 @@ export class OffscreenPresenter {
 			.filter(
 				(el): el is AnyArtObject => el !== undefined && el.visible !== false,
 			);
-		const passThroughChildren = filterGroupPassThroughChildren(
-			group,
-			childElements,
-			elementsMap,
-		);
 
 		// Group-level pre-filters deform every child at render time; extract
 		// them up front so pre-rasterized children keep the deformation too.
-		const groupPreFilters =
-			groupPassThroughPreFilters(group, undefined, this.deps.filterRenderer) ??
-			[];
+		const groupPreFilters = geometryFilters(group, this.deps.filterRenderer);
 		// Child bounds come out in the group's space; the bakes below draw the
 		// children through their world transforms.
 		const childrenMatrix = placeElement(
@@ -1531,7 +1523,7 @@ export class OffscreenPresenter {
 		if (fixedDensityBake) {
 			this.densityCeiling = Math.min(savedCeiling, fixedDensityBake.density);
 		}
-		for (const child of passThroughChildren) {
+		for (const child of childElements) {
 			if (this.deps.isBackdropElement(child.id)) continue;
 			const childMasks = this.deps.getElementPostMasks(child.id);
 			const needsWashIsolation =
@@ -1859,7 +1851,7 @@ export class OffscreenPresenter {
 		);
 		const childrenPass = this.deps.renderElements(
 			beforePass,
-			passThroughChildren,
+			childElements,
 			childFilteredTextures,
 			elementsMap,
 			1.0,
@@ -3368,7 +3360,7 @@ export class OffscreenPresenter {
 		);
 		const childrenPass = this.deps.renderElements(
 			beforePass,
-			filterGroupPassThroughChildren(group, elements, elementsMap),
+			elements,
 			filteredTextures,
 			elementsMap,
 			alphaMultiplier,
@@ -3377,7 +3369,7 @@ export class OffscreenPresenter {
 			"offscreen",
 			offscreenCompositeContext,
 			localBoundsCache,
-			groupPassThroughPreFilters(group, undefined, this.deps.filterRenderer),
+			undefined,
 			isKnockoutGroup(group),
 		);
 		const finalPassEncoder = this.deps.renderGroupAppearances(

@@ -1175,13 +1175,6 @@ export interface Group extends ArtObject {
 
 export type BooleanOperation = "union" | "subtract" | "intersect" | "exclude";
 
-export type PathUnionMode =
-	| "union"
-	| "intersection"
-	| "difference"
-	| "minus-back"
-	| "xor";
-
 export interface CompoundPathSource {
 	id: string;
 	op: BooleanOperation;

@@ -14,6 +14,7 @@ import {
 	type Path,
 	type PathGeometry,
 } from "../../schema";
+import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
 import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange";
 import { composeTransforms } from "../../utils/geometry/space/coordinates";
 import {
@@ -33,8 +34,8 @@ import {
 	strokeToFill,
 } from "./geometricStroke";
 import {
-	bakeDrawnCompoundPathSegments,
 	resolveElementGeometry,
+	toCompoundSourceWorldPath,
 } from "./preFilters";
 
 /**
@@ -87,10 +88,10 @@ export function buildStrokeOutline(
 	const localSegments =
 		element.type === "path"
 			? element.segments
-			: bakeDrawnCompoundPathSegments(
+			: bakeCompoundPathSegments(
 					element,
 					(id) => deps.objects[id],
-					deps.filterRenderer,
+					(path) => toCompoundSourceWorldPath(path, deps.filterRenderer),
 				);
 	const entries = element.filters ?? [];
 	const passes = resolveAppearancePasses(

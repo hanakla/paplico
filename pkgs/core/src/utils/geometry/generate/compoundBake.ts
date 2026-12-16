@@ -3,11 +3,9 @@ import {
 	type CompoundPath,
 	type CubicBezierSegment,
 	getTransform,
-	isCompoundPath,
 	isPath,
 	type Path,
 } from "../../../schema";
-import { toWorldPath } from "../space/worldSegments";
 import { computeBooleanOperation } from "./pathOps";
 
 /**
@@ -32,16 +30,11 @@ export function bakeCompoundPathSegments(
 	compound: CompoundPath,
 	resolveElement: (id: string) => AnyArtObject | undefined,
 	toSourceWorldPath: (path: Path) => Path,
-	toCompoundWorldPath?: (
-		compound: CompoundPath,
-		segments: CubicBezierSegment[],
-	) => Path,
 ): CubicBezierSegment[] {
 	const { sources, pathMap } = collectCompoundSources(
 		compound,
 		resolveElement,
 		toSourceWorldPath,
-		toCompoundWorldPath,
 	);
 	if (sources.length === 0) return [];
 	return resolveCompoundBoolean({ ...compound, sources }, pathMap);
@@ -96,73 +89,21 @@ export function createCompoundPathFingerprint(
 }
 
 /**
- * The sources of a compound path that resolve to a path or nested compound
- * path, each as its world-space outline. Sources that are missing, cyclical,
- * or non-vector are left out.
+ * The sources of a compound path that resolve to a path, each as its
+ * world-space outline. Sources that are missing or not paths are left out.
  */
 export function collectCompoundSources(
 	compound: CompoundPath,
 	resolveElement: (id: string) => AnyArtObject | undefined,
 	toSourceWorldPath: (path: Path) => Path,
-	toCompoundWorldPath: (
-		compound: CompoundPath,
-		segments: CubicBezierSegment[],
-	) => Path = defaultCompoundWorldPath,
-	visitedIds?: ReadonlySet<string>,
 ): { sources: CompoundPath["sources"]; pathMap: Map<string, Path> } {
 	const pathMap = new Map<string, Path>();
 	const sources: CompoundPath["sources"] = [];
-	const nextVisited = new Set(visitedIds);
-	nextVisited.add(compound.id);
-
 	for (const source of compound.sources) {
 		const el = resolveElement(source.id);
-		if (!el) continue;
-		if (isPath(el)) {
-			pathMap.set(source.id, toSourceWorldPath(el));
-			sources.push(source);
-			continue;
-		}
-		if (isCompoundPath(el)) {
-			if (nextVisited.has(el.id)) continue;
-			if (el.visible === false) {
-				pathMap.set(source.id, toCompoundWorldPath(el, []));
-				sources.push(source);
-				continue;
-			}
-			const inner = collectCompoundSources(
-				el,
-				resolveElement,
-				toSourceWorldPath,
-				toCompoundWorldPath,
-				nextVisited,
-			);
-			const innerSegments =
-				inner.sources.length > 0
-					? resolveCompoundBoolean(
-							{ ...el, sources: inner.sources },
-							inner.pathMap,
-						)
-					: [];
-			pathMap.set(source.id, toCompoundWorldPath(el, innerSegments));
-			sources.push(source);
-		}
+		if (!el || !isPath(el)) continue;
+		pathMap.set(source.id, toSourceWorldPath(el));
+		sources.push(source);
 	}
 	return { sources, pathMap };
-}
-
-function defaultCompoundWorldPath(
-	compound: CompoundPath,
-	segments: CubicBezierSegment[],
-): Path {
-	return toWorldPath({
-		type: "path",
-		id: compound.id,
-		opacity: compound.opacity,
-		blendMode: compound.blendMode,
-		visible: compound.visible,
-		filters: compound.filters,
-		segments,
-		transform: compound.transform,
-	});
 }

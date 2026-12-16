@@ -465,16 +465,8 @@ export class PaplicoCommands {
 
 		const container = this.ctx.store.document.objects[targetContainerId];
 		if (!container) return;
-		// A compound path takes only paths or nested compound paths; anything else stays at the layer root.
-		if (isCompoundPath(container)) {
-			if (moved.type !== "path" && moved.type !== "compound-path") return;
-			if (
-				moved.type === "compound-path" &&
-				this.compoundContainsElement(moved.id, container.id)
-			) {
-				return;
-			}
-		}
+		// A compound path takes only paths; anything else stays at the layer root.
+		if (isCompoundPath(container) && moved.type !== "path") return;
 
 		const matrix = this.ctx.spatial.getChildrenMatrix(targetContainerId);
 		if (matrix && !isIdentityTransform(matrix)) {
@@ -1494,10 +1486,7 @@ export class PaplicoCommands {
 		const selectedPaths = this.ctx.store.selectedElementIds
 			.filter((id) => !this.isElementLocked(id))
 			.map((id) => this.ctx.store.document.objects[id])
-			.filter(
-				(el): el is Path | CompoundPath =>
-					el !== undefined && (isPath(el) || isCompoundPath(el)),
-			);
+			.filter((el): el is Path => el !== undefined && isPath(el));
 
 		if (selectedPaths.length < 2) {
 			console.warn("Need at least 2 paths to create compound path");
@@ -5903,21 +5892,6 @@ export class PaplicoCommands {
 				}
 			}
 		}, origin);
-	}
-
-	private compoundContainsElement(
-		rootId: string,
-		targetId: string,
-		visited = new Set<string>(),
-	): boolean {
-		if (rootId === targetId) return true;
-		if (visited.has(rootId)) return false;
-		visited.add(rootId);
-		const el = this.ctx.store.document.objects[rootId];
-		if (!el || !isCompoundPath(el)) return false;
-		return el.sources.some((s) =>
-			this.compoundContainsElement(s.id, targetId, visited),
-		);
 	}
 }
 

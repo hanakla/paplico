@@ -21,35 +21,34 @@ export function createCompoundPathRenderPath(
 	preFilters: readonly Filter[],
 	isMaskRender = false,
 ): Path {
-	const paintAppearances = localAppearances(compoundPath.filters).filter(
-		(f): f is FillAppearance | StrokeAppearance =>
-			(f.processor === "fill" || f.processor === "stroke") &&
-			f.enabled !== false,
-	);
+	const cpFill = (
+		localAppearances(compoundPath.filters).find(
+			(f) => f.processor === "fill" && f.enabled !== false,
+		) as FillAppearance | undefined
+	)?.paramData.params.fill;
+	const cpStroke = isMaskRender
+		? undefined
+		: (localAppearances(compoundPath.filters).find(
+				(f) => f.processor === "stroke" && f.enabled !== false,
+			) as StrokeAppearance | undefined);
+	const fill = isMaskRender ? (cpFill ?? MASK_FILL) : cpFill;
 
 	const filters: Filter[] = [...preFilters];
-	if (isMaskRender) {
-		const fills = paintAppearances.filter(
-			(f): f is FillAppearance => f.processor === "fill",
-		);
-		if (fills.length > 0) {
-			for (const fill of fills) {
-				filters.push({
-					...fill,
-					opacity: 1,
-					blendMode: "normal",
-				});
-			}
-		} else {
-			filters.push({
-				processor: "fill",
-				opacity: 1,
-				blendMode: "normal",
-				paramData: { version: "1", params: { fill: MASK_FILL } },
-			} as FillAppearance);
-		}
-	} else {
-		filters.push(...paintAppearances);
+	if (cpStroke) {
+		filters.push({
+			processor: "stroke",
+			opacity: 1,
+			blendMode: "normal",
+			paramData: { version: "1", params: cpStroke.paramData.params },
+		} as StrokeAppearance);
+	}
+	if (fill) {
+		filters.push({
+			processor: "fill",
+			opacity: 1,
+			blendMode: "normal",
+			paramData: { version: "1", params: { fill } },
+		} as FillAppearance);
 	}
 
 	return {

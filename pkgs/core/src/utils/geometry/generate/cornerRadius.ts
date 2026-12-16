@@ -33,36 +33,6 @@ export function applyCornerRadius(
 	});
 	if (!hasAnyRadius) return segments;
 
-	const hasMultipleSubPaths = segments.some((seg, i) => i > 0 && seg.isMoved);
-	if (!hasMultipleSubPaths) {
-		return applySingleSubPathCornerRadius(segments);
-	}
-
-	const subPaths: CubicBezierSegment[][] = [];
-	let current: CubicBezierSegment[] = [];
-	for (const seg of segments) {
-		if (seg.isMoved && current.length > 0) {
-			subPaths.push(current);
-			current = [];
-		}
-		current.push(seg);
-	}
-	if (current.length > 0) subPaths.push(current);
-
-	let changed = false;
-	const roundedSubPaths = subPaths.map((subPath) => {
-		const rounded = applySingleSubPathCornerRadius(subPath);
-		if (rounded !== subPath) changed = true;
-		return rounded;
-	});
-	return changed ? roundedSubPaths.flat() : segments;
-}
-
-function applySingleSubPathCornerRadius(
-	segments: CubicBezierSegment[],
-): CubicBezierSegment[] {
-	if (segments.length < 2) return segments;
-
 	const isClosed = segments[segments.length - 1].isClosed === true;
 
 	// Pass 1: Compute fillet info for all vertices using the original segment array

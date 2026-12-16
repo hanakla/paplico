@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
-import { resolveGroupPathUnion } from "../../../document/elementGeometry/groupGeometry";
 import { createIdentityTransform } from "../../../document/factory";
 import type {
 	AnyArtObject,
 	CubicBezierSegment,
-	FillAppearance,
-	Filter,
 	Group,
 	Path,
 } from "../../../schema";
 import {
-	mockCompoundPath,
 	mockGroup,
 	mockPath,
 	mockTextElement,
@@ -21,7 +16,6 @@ import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import { reverseSubPath } from "../../../utils/geometry/reshape/segment";
-import { PuckerBloatFilterHandler } from "../../filters/PuckerBloatFilter/PuckerBloatFilter";
 import {
 	collectGroupSegments,
 	type TextGlyphPathsResolver,
@@ -112,203 +106,6 @@ describe("collectGroupSegments", () => {
 		const areas = splitIntoSubPaths(segments).map(computeSubPathSignedArea);
 
 		expect(areas.map(Math.sign)).toEqual([1, 1, -1]);
-	});
-
-	it("should resolve child path geometry filters and nested compound path transforms when filterRenderer is supplied", () => {
-		const bloatHandler = new PuckerBloatFilterHandler();
-		const lookup: FilterCapabilityLookup = {
-			getHandler: (processor) =>
-				processor === "pucker-bloat" ? bloatHandler : undefined,
-		};
-		const bloatedChild = rectPath("bloated", 0, 0, 20, 20);
-		bloatedChild.filters = [
-			{
-				uid: "pb-1",
-				processor: "pucker-bloat",
-				opacity: 1,
-				blendMode: "normal",
-				paramData: { version: "1", params: { amount: 0.5 } },
-			} as Filter,
-		];
-		const source = rectPath("src", 0, 0, 10, 10);
-		const movedCompound = {
-			...mockCompoundPath("cp", [source.id]),
-			transform: { ...createIdentityTransform(), x: 100 },
-		};
-		const group = mockGroup("group", [bloatedChild.id, movedCompound.id]);
-		const segments = collectGroupSegments(
-			group,
-			new Map<string, AnyArtObject>([
-				[bloatedChild.id, bloatedChild],
-				[source.id, source],
-				[movedCompound.id, movedCompound],
-			]),
-			new CompoundPathCache(),
-			undefined,
-			lookup,
-		);
-
-		const xs = segments.flatMap((seg) => [
-			seg.start?.x ?? seg.end.x,
-			seg.end.x,
-		]);
-		expect(Math.max(...xs)).toBeCloseTo(110);
-		expect(segments.some((seg) => seg.cp1.x !== 0 || seg.cp1.y !== 0)).toBe(
-			true,
-		);
-	});
-
-	it("should subtract a deformed front child from the back child and inherit the back child's fill in resolveGroupPathUnion", () => {
-		const puckerHandler = new PuckerBloatFilterHandler();
-		const lookup: FilterCapabilityLookup = {
-			getHandler: (processor) =>
-				processor === "pucker-bloat" ? puckerHandler : undefined,
-		};
-		const backFill: FillAppearance = {
-			uid: "fill-back",
-			processor: "fill",
-			opacity: 1,
-			blendMode: "normal",
-			paramData: {
-				version: "1",
-				params: {
-					fill: {
-						type: "solid",
-						color: { type: "rgb", r: 1, g: 1, b: 1, a: 1 },
-					},
-				},
-			},
-		};
-		const frontFill: FillAppearance = {
-			uid: "fill-front",
-			processor: "fill",
-			opacity: 1,
-			blendMode: "normal",
-			paramData: {
-				version: "1",
-				params: {
-					fill: {
-						type: "solid",
-						color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
-					},
-				},
-			},
-		};
-		const back = ringPath("back", 0, false);
-		back.filters = [backFill];
-		const front = rectPath("front", 5, 0, 15, 10);
-		front.filters = [
-			frontFill,
-			{
-				uid: "pb-front",
-				processor: "pucker-bloat",
-				opacity: 1,
-				blendMode: "normal",
-				paramData: { version: "1", params: { amount: -0.5 } },
-			} as Filter,
-		];
-		const group: Group = {
-			...mockGroup("pf-group", [back.id, front.id]),
-			filters: [
-				{
-					uid: "pu-1",
-					processor: "path-union",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: { version: "1", params: { mode: "difference" } },
-				} as Filter,
-			],
-		};
-		const map = new Map<string, AnyArtObject>([
-			[group.id, group],
-			[back.id, back],
-			[front.id, front],
-		]);
-
-		const diffResolved = resolveGroupPathUnion(
-			group,
-			map,
-			new CompoundPathCache(),
-			lookup,
-		);
-		expect(diffResolved?.usesGroupOwnAppearances).toBe(false);
-		expect(diffResolved?.paintAppearances).toEqual([backFill]);
-		expect(diffResolved?.segments.length).toBeGreaterThan(0);
-
-		const intersectGroup: Group = {
-			...group,
-			filters: [
-				{
-					uid: "pu-2",
-					processor: "path-union",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: { version: "1", params: { mode: "intersection" } },
-				} as Filter,
-			],
-		};
-		const intersectResolved = resolveGroupPathUnion(
-			intersectGroup,
-			map,
-			new CompoundPathCache(),
-			lookup,
-		);
-		expect(intersectResolved?.paintAppearances).toEqual([frontFill]);
-		const xs = (intersectResolved?.segments ?? []).map((s) => s.end.x);
-		expect(Math.min(...xs)).toBeCloseTo(55 / 12, 2);
-		expect(Math.max(...xs)).toBeLessThanOrEqual(10.1);
-	});
-
-	it("should preserve intrinsic cornerRadius on negative-winding child paths under group path-union", () => {
-		const roundedBack = mockPath("rounded-back");
-		// Negative signed area triggers winding normalization in appendNormalized.
-		const negativeRect = reverseSubPath(closedRectSegments(0, 0, 100, 100));
-		if (computeSubPathSignedArea(negativeRect) >= 0) {
-			throw new Error("Expected negative signed area fixture");
-		}
-		roundedBack.segments = negativeRect.map((seg) => ({
-			...seg,
-			cornerRadius: 20,
-		}));
-		const bar = rectPath("bar", 50, 25, 150, 75);
-
-		const lookup: FilterCapabilityLookup = {
-			getHandler: () => undefined,
-		};
-		const group: Group = {
-			type: "group",
-			id: "group",
-			childIds: [roundedBack.id, bar.id],
-			opacity: 1,
-			blendMode: "normal",
-			transform: createIdentityTransform(),
-			filters: [
-				{
-					uid: "pu-round",
-					processor: "path-union",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: { version: "1", params: { mode: "union" } },
-				} as Filter,
-			],
-		};
-		const map = new Map<string, AnyArtObject>([
-			[group.id, group],
-			[roundedBack.id, roundedBack],
-			[bar.id, bar],
-		]);
-
-		const resolved = resolveGroupPathUnion(
-			group,
-			map,
-			new CompoundPathCache(),
-			lookup,
-		);
-		expect(resolved).not.toBeNull();
-		const endpoints = (resolved?.segments ?? []).map((s) => s.end);
-		// Sharp (0, 0) and (0, 100) corners must be trimmed away by radius 20.
-		expect(endpoints.some((p) => Math.hypot(p.x, p.y) < 1)).toBe(false);
-		expect(endpoints.some((p) => Math.hypot(p.x, p.y - 100) < 1)).toBe(false);
 	});
 });
 

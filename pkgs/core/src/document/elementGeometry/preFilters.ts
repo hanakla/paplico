@@ -10,7 +10,6 @@ import {
 	type Path,
 	type PathGeometry,
 } from "../../schema";
-import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
 import { applyCornerRadius } from "../../utils/geometry/generate/cornerRadius";
 import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange";
 import { toWorldPath } from "../../utils/geometry/space/worldSegments";
@@ -47,7 +46,7 @@ export function resolveElementGeometry(
  * A compound path source as it takes part in the boolean operation: the
  * outline it is drawn with, in world space.
  */
-function toCompoundSourceWorldPath(
+export function toCompoundSourceWorldPath(
 	path: Path,
 	filterRenderer: FilterCapabilityLookup,
 	ancestorTransform?: ElementTransform,
@@ -60,46 +59,6 @@ function toCompoundSourceWorldPath(
 			geometryFilters(path, filterRenderer),
 			filterRenderer,
 		),
-	);
-}
-
-function toNestedCompoundSourceWorldPath(
-	compound: CompoundPath,
-	segments: CubicBezierSegment[],
-	filterRenderer: FilterCapabilityLookup,
-	ancestorTransform?: ElementTransform,
-): Path {
-	return toWorldPath(
-		{
-			type: "path",
-			id: compound.id,
-			opacity: compound.opacity,
-			blendMode: compound.blendMode,
-			visible: compound.visible,
-			filters: compound.filters,
-			segments,
-			transform: compound.transform,
-		},
-		ancestorTransform,
-		resolveElementGeometry(
-			segments,
-			geometryFilters(compound, filterRenderer),
-			filterRenderer,
-		),
-	);
-}
-
-export function bakeDrawnCompoundPathSegments(
-	compound: CompoundPath,
-	resolveElement: (id: string) => AnyArtObject | undefined,
-	filterRenderer: FilterCapabilityLookup,
-): CubicBezierSegment[] {
-	return bakeCompoundPathSegments(
-		compound,
-		resolveElement,
-		(path) => toCompoundSourceWorldPath(path, filterRenderer),
-		(nested, segments) =>
-			toNestedCompoundSourceWorldPath(nested, segments, filterRenderer),
 	);
 }
 

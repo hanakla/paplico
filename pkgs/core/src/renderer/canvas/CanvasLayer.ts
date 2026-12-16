@@ -24,13 +24,9 @@ import {
 	calculatePreFilteredElementBounds,
 	planBoundsOf,
 } from "../../document/elementGeometry/filteredBounds";
-import {
-	filterGroupPassThroughChildren,
-	groupPassThroughPreFilters,
-	hasGroupPathUnion,
-} from "../../document/elementGeometry/groupGeometry";
 import { findGuideOwner } from "../../document/elementGeometry/guideOutlines";
 import {
+	childPreFilters,
 	geometryFilters,
 	subtreeHasPreFilter,
 	withInheritedPreFilters,
@@ -8654,15 +8650,10 @@ export class CanvasLayer {
 
 				// Extract group-level pre-filters to propagate to children.
 				// Nested groups apply child→parent order (innermost first).
-				const effectivePreFilters = groupPassThroughPreFilters(
+				const effectivePreFilters = childPreFilters(
 					element,
 					parentPreFilters,
 					this.filterRenderer,
-				);
-				const passThroughChildren = filterGroupPassThroughChildren(
-					element,
-					childElements,
-					elementsMap,
 				);
 
 				const canRenderClipped =
@@ -8686,11 +8677,10 @@ export class CanvasLayer {
 							pipelineType,
 							elementsMap,
 							compositeContext,
-							parentPreFilters,
 						);
 						activePass = this.renderElements(
 							activePass,
-							passThroughChildren,
+							childElements,
 							filteredTextures,
 							elementsMap,
 							childAlpha,
@@ -8709,7 +8699,6 @@ export class CanvasLayer {
 							pipelineType,
 							elementsMap,
 							compositeContext,
-							parentPreFilters,
 						);
 					} else {
 						const outerMasks = this.resolveSubtreeMasks(element.id);
@@ -8742,11 +8731,10 @@ export class CanvasLayer {
 					pipelineType,
 					elementsMap,
 					compositeContext,
-					parentPreFilters,
 				);
 				activePass = this.renderElements(
 					activePass,
-					passThroughChildren,
+					childElements,
 					filteredTextures,
 					elementsMap,
 					childAlpha,
@@ -8766,7 +8754,6 @@ export class CanvasLayer {
 					pipelineType,
 					elementsMap,
 					compositeContext,
-					parentPreFilters,
 				);
 			} else {
 				// Non-path, non-group elements: image, compound-path, text
@@ -9166,43 +9153,11 @@ export class CanvasLayer {
 		pipelineType: PipelineType,
 		elementsMap: Map<string, AnyArtObject>,
 		compositeContext: CompositeRenderContext | undefined,
-		inheritedPreFilters?: readonly Filter[],
 	): GPURenderPassEncoder {
-		if (hasGroupPathUnion(group)) {
-			const unionResult = this.cacheManager.groupPath.resolvePathUnion(
-				group,
-				elementsMap,
-				this.cacheManager.compoundPath,
-				this.filterRenderer,
-				(text) => this.elements.getOutlineGlyphPaths(text),
-			);
-			if (!unionResult || unionResult.segments.length === 0) return activePass;
-			const phaseAppearances = unionResult.usesGroupOwnAppearances
-				? splitGroupAppearances(localAppearances(group.filters))[phase]
-				: phase === "after"
-					? unionResult.paintAppearances
-					: [];
-			if (phaseAppearances.length === 0) return activePass;
-			return this.renderGroupAppearanceFilters(
-				activePass,
-				phaseAppearances,
-				unionResult.segments,
-				alpha,
-				pipelineType,
-				group.id,
-				[...unionResult.afterPreFilters, ...(inheritedPreFilters ?? [])],
-				compositeContext,
-			);
-		}
-
 		if (!hasGroupAppearances(group)) return activePass;
 		const appearances = localAppearances(group.filters);
 		const phaseAppearances = splitGroupAppearances(appearances)[phase];
 		if (phaseAppearances.length === 0) return activePass;
-		const preFilters = [
-			...appearances.filter((f) => isGeometryFilter(f, this.filterRenderer)),
-			...(inheritedPreFilters ?? []),
-		];
 		return this.renderGroupAppearanceFilters(
 			activePass,
 			phaseAppearances,
@@ -9211,12 +9166,11 @@ export class CanvasLayer {
 				elementsMap,
 				this.cacheManager.compoundPath,
 				(text) => this.elements.getOutlineGlyphPaths(text),
-				this.filterRenderer,
 			),
 			alpha,
 			pipelineType,
 			group.id,
-			preFilters,
+			appearances,
 			compositeContext,
 		);
 	}
@@ -9228,7 +9182,7 @@ export class CanvasLayer {
 		alpha: number,
 		pipelineType: PipelineType,
 		groupId: string,
-		preFilters: readonly Filter[],
+		groupFilters: Filter[] | undefined,
 		compositeContext: CompositeRenderContext | undefined,
 	): GPURenderPassEncoder {
 		if (appearances.length === 0 || combinedSegments.length === 0)
@@ -9238,9 +9192,16 @@ export class CanvasLayer {
 		this.renderState.currentTransformIndex =
 			this.viewportManager.getTransformIndex(groupId);
 
-		const paramHash = hashGroupAppearanceFingerprint(appearances, [
-			...preFilters,
-		]);
+		const paramHash = hashGroupAppearanceFingerprint(appearances, groupFilters);
+
+		// Extract top-level pre-filters (zigzag, etc.) from the group's filters.
+		const preFilters = (groupFilters ?? []).filter(
+			(f) =>
+				f.processor !== "fill" &&
+				f.processor !== "stroke" &&
+				f.processor !== "content" &&
+				f.enabled !== false,
+		);
 
 		// Render each appearance individually so per-appearance sub-filters
 		// (e.g., PathOffset on a fill) are applied correctly.
@@ -10844,7 +10805,7 @@ function hasSingleClippedDraw(
 	elementsMap: Map<string, AnyArtObject>,
 	countPathDraws: (path: Path) => number,
 ): boolean {
-	if (hasGroupAppearances(group) || hasGroupPathUnion(group)) return false;
+	if (hasGroupAppearances(group)) return false;
 	const childIds = group.childIds.filter((id) => id !== group.clipPathId);
 	if (childIds.length !== 1) return false;
 	const child = elementsMap.get(childIds[0]);

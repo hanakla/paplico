@@ -10,8 +10,8 @@ import {
 	hasImageCornerRadius,
 } from "../../../document/elementGeometry/imageGeometry";
 import {
-	bakeDrawnCompoundPathSegments,
 	resolveElementGeometry,
+	toCompoundSourceWorldPath,
 } from "../../../document/elementGeometry/preFilters";
 import type { FilterRenderer } from "../../../renderer/canvas/pipeline/FilterRenderer";
 import {
@@ -40,6 +40,7 @@ import {
 	type TextElement,
 } from "../../../schema";
 import type { OutlinedGlyphPath } from "../../../typography/TextRenderer";
+import { bakeCompoundPathSegments } from "../../../utils/geometry/generate/compoundBake";
 import { deviceScaleBucket } from "../../../utils/geometry/measure/curveTolerance";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
 import { expandBounds } from "../../../utils/geometry/primitives/box";
@@ -193,10 +194,10 @@ async function serializeVectorElement(
 		case "compound-path":
 			return serializePathLike(
 				element,
-				bakeDrawnCompoundPathSegments(
+				bakeCompoundPathSegments(
 					element,
 					(id) => ctx.document.objects[id],
-					ctx.filterResolver,
+					(path) => toCompoundSourceWorldPath(path, ctx.filterResolver),
 				),
 				ctx,
 				ancestor,
@@ -1054,10 +1055,10 @@ async function collectClipPathData(
 	}
 	if (clipSource.type === "compound-path") {
 		const d = bakeToD(
-			bakeDrawnCompoundPathSegments(
+			bakeCompoundPathSegments(
 				clipSource,
 				(id) => ctx.document.objects[id],
-				ctx.filterResolver,
+				(path) => toCompoundSourceWorldPath(path, ctx.filterResolver),
 			),
 		);
 		return d ? [d] : [];

@@ -629,7 +629,6 @@ export const ja = {
 		pathUnionModeUnion: "合体",
 		pathUnionModeIntersection: "交差",
 		pathUnionModeDifference: "型抜き",
-		pathUnionModeMinusBack: "背面で型抜き",
 		pathUnionModeXor: "排他",
 		strokeOutline: "パスのアウトライン",
 		noSettings: "項目なし",

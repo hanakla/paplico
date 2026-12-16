@@ -346,33 +346,6 @@ class Intersecter {
 		let B = seg2.start2();
 		const C = seg2.start();
 		if (seg2.pointOn(A)) {
-			if (seg1 instanceof SegmentCurve || seg2 instanceof SegmentCurve) {
-				let xEnd = Math.min(seg1.end()[0], seg2.end()[0]);
-				if (this.geo.snap0(xEnd - A[0]) > 0) {
-					const hit = segmentsIntersect(seg1, seg2, false);
-					if (hit?.kind === "tRangePairs") {
-						return 0;
-					}
-					if (hit?.kind === "tValuePairs") {
-						for (const [t1, t2] of hit.tValuePairs) {
-							const s1 = this.geo.snap01(t1);
-							const s2 = this.geo.snap01(t2);
-							if ((s1 > 0 && s1 < 1) || (s2 > 0 && s2 < 1)) {
-								const hx = seg1.point(s1)[0];
-								if (this.geo.snap0(hx - A[0]) > 0 && hx < xEnd) {
-									xEnd = hx;
-								}
-							}
-						}
-					}
-					const xMid = (A[0] + xEnd) * 0.5;
-					const y1 = this.segmentYAtX(seg1, xMid);
-					const y2 = this.segmentYAtX(seg2, xMid);
-					if (y1 !== false && y2 !== false && this.geo.snap0(y2 - y1) !== 0) {
-						return Math.sign(y2 - y1);
-					}
-				}
-			}
 			// A intersects seg2 somehow (possibly sharing a start point, or maybe just splitting it)
 			//
 			//   AC - - - - D
@@ -437,15 +410,6 @@ class Intersecter {
 		const [Bx, By] = B;
 		const [Cx, Cy] = C;
 		return Math.sign((Bx - Ax) * (Cy - Ay) - (By - Ay) * (Cx - Ax));
-	}
-
-	private segmentYAtX(seg: Segment, x: number): number | false {
-		if (seg instanceof SegmentCurve) {
-			return seg.mapXtoY(x, true);
-		}
-		const dx = seg.p1[0] - seg.p0[0];
-		if (this.geo.snap0(dx) === 0) return false;
-		return seg.p0[1] + ((seg.p1[1] - seg.p0[1]) * (x - seg.p0[0])) / dx;
 	}
 
 	private statusFindSurrounding(ev: EventBool) {

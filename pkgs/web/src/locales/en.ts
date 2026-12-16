@@ -628,7 +628,6 @@ export const en = {
 		pathUnionModeUnion: "Union",
 		pathUnionModeIntersection: "Intersection",
 		pathUnionModeDifference: "Difference",
-		pathUnionModeMinusBack: "Minus Back",
 		pathUnionModeXor: "Xor",
 		strokeOutline: "Outline Stroke",
 		noSettings: "No settings",
