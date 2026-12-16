@@ -47,6 +47,10 @@ export interface StrokeDrawInput {
 	settings: BrushSettings;
 	alphaMultiplier: number;
 	transformIndex: number;
+	/** Unique stroke appearance UID within `path.filters`, used to isolate per-appearance live dab slots. */
+	appearanceUid?: string;
+	/** True while the stroke's geometry is actively growing frame-to-frame. */
+	isTransient?: boolean;
 }
 
 /** Where a brush draw lands: the viewport uniform of the pass being encoded

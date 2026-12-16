@@ -282,7 +282,9 @@ function buildLayerElementsCache(
 		}
 		if (transientElements) {
 			for (const [, { layerId, element, topLevel }] of transientElements) {
-				if (topLevel !== false && layerId === layer.id) els.push(element);
+				if (topLevel !== false && layerId === layer.id) {
+					els.push(elementsMap.get(element.id) ?? element);
+				}
 			}
 		}
 		cache.set(layer.id, els);
@@ -923,7 +925,9 @@ export function extendFramePlanStructure(
 		[...transientElements.values()].map((entry) => entry.element.id),
 	);
 	for (const [layerId, entries] of byLayer) {
-		const added = entries.map((entry) => entry.element);
+		const added = entries
+			.filter((entry) => entry.topLevel !== false)
+			.map((entry) => elementsMap.get(entry.element.id) ?? entry.element);
 		layerElementsCache.set(layerId, [
 			...(base.layerElementsCache.get(layerId) ?? []),
 			...added,

@@ -1,5 +1,17 @@
 # Release Notes
 
+## [Unreleased]
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Live strokes across connected canvases / 描いている途中の線のリアルタイム表示**
+
+  Strokes and shapes now appear as they are being drawn in shared rooms and Connect Other Devices, instead of only after the pen lifts.
+
+  共有ルームや「他の端末とつなぐ」で、ペンを離す前でも描いている途中の線や図形がその場で見えるようになりました。
+
 ## [26.12.4] - 2026-12-16
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

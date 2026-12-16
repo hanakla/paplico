@@ -1,18 +1,25 @@
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import type { Awareness } from "y-protocols/awareness";
 import { Emitter } from "../utils/emitter";
 
 /**
  * Custom binary message types for collaboration protocol.
- * Yjs uses messageSync=0, messageAwareness=1.
- * Custom messages use type=3 with sub-types.
+ * Yjs uses messageSync=0, messageAwareness=1 (and y-websocket/y-partyserver
+ * reserve 2=auth and 3=queryAwareness).
+ * Custom control messages use type=3 from server to client; peer transient
+ * messages use type=4.
  */
 export const CollabMessage = {
 	Custom: 3,
+	Transient: 4,
 	Kick: 1,
 	Kicked: 2,
 	CloseRoom: 3,
 	RoomClosed: 4,
 } as const;
+
+export const MAX_TRANSIENT_MESSAGE_BYTES = 256 * 1024;
 
 export type CollaborationEventMap = {
 	synced: boolean;
@@ -27,6 +34,8 @@ export type CollaborationEventMap = {
 	syncTimeout: undefined;
 	/** A message from a peer could not be applied and was skipped. */
 	messageRejected: { cause: unknown };
+	/** Unpersisted transient payload (e.g. in-progress live stroke) from a peer. */
+	transientMessage: { clientId: number; payload: Uint8Array };
 };
 
 export interface ICollaboration extends Emitter<CollaborationEventMap> {
@@ -34,6 +43,7 @@ export interface ICollaboration extends Emitter<CollaborationEventMap> {
 	readonly localClientId: number;
 	updateCursor(x: number, y: number): void;
 	clearCursor(): void;
+	sendTransientMessage(payload: Uint8Array): void;
 	getAwarenessStates(): Map<number, unknown>;
 	disconnect(): void;
 	reconnect(): void;
@@ -61,6 +71,7 @@ export abstract class CollaborationBase
 	public abstract readonly isReadonly: boolean;
 	public abstract updateCursor(x: number, y: number): void;
 	public abstract clearCursor(): void;
+	public sendTransientMessage(_payload: Uint8Array): void {}
 	public abstract getAwarenessStates(): Map<number, unknown>;
 	public abstract disconnect(): void;
 	public abstract reconnect(): void;
@@ -104,3 +115,56 @@ export const USER_COLORS = [
 	"#F8B195",
 	"#C06C84",
 ];
+
+export type WsMessageHandlerList = Array<
+	(encoder: encoding.Encoder, decoder: decoding.Decoder, ...rest: any[]) => void
+>;
+
+export function registerWsTransientMessageHandler(
+	handlers: WsMessageHandlerList | undefined,
+	getLocalClientId: () => number,
+	onTransientMessage: (event: {
+		clientId: number;
+		payload: Uint8Array;
+	}) => void,
+): void {
+	if (!handlers) return;
+	handlers[CollabMessage.Transient] = (_encoder, decoder) => {
+		try {
+			const clientId = decoding.readVarUint(decoder);
+			const payload = decoding.readVarUint8Array(decoder);
+			if (
+				clientId === getLocalClientId() ||
+				payload.byteLength > MAX_TRANSIENT_MESSAGE_BYTES
+			) {
+				return;
+			}
+			onTransientMessage({ clientId, payload });
+		} catch {
+			// Ignore malformed or truncated transient frames from peers.
+		}
+	};
+}
+
+export function sendWsTransientFrame(
+	ws: WebSocket | null | undefined,
+	isReadonly: boolean,
+	localClientId: number,
+	payload: Uint8Array,
+): void {
+	if (
+		isReadonly ||
+		!ws ||
+		ws.readyState !== WebSocket.OPEN ||
+		payload.byteLength > MAX_TRANSIENT_MESSAGE_BYTES
+	) {
+		return;
+	}
+	const encoder = encoding.createEncoder();
+	encoding.writeVarUint(encoder, CollabMessage.Transient);
+	encoding.writeVarUint(encoder, localClientId);
+	encoding.writeVarUint8Array(encoder, payload);
+	const frame = encoding.toUint8Array(encoder);
+	if (frame.byteLength > MAX_TRANSIENT_MESSAGE_BYTES) return;
+	ws.send(frame);
+}

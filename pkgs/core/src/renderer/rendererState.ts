@@ -27,7 +27,6 @@ export function createRendererState(): RendererState {
 		currentLayerId: initialLayer.id,
 		canUndo: false,
 		canRedo: false,
-		transientElements: ref(new Map()),
 		selectedElementIds: [],
 		selectionBounds: null,
 		keyObjectId: null,

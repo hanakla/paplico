@@ -1,6 +1,6 @@
+import type { TransientElementEntry } from "../document/DocumentEvaluatorStack";
 import type { EditingScope } from "../document/editingScope";
 import type {
-	AnyArtObject,
 	BoundingBox,
 	Document,
 	RawRGBA,
@@ -28,11 +28,7 @@ export const HDR_EDR_HEADROOM = 1600 / HDR_MAX_NITS;
  * preview clone group) but are not appended to the layer's top-level
  * element list.
  */
-export interface TransientElementEntry {
-	layerId: string;
-	element: AnyArtObject;
-	topLevel?: boolean;
-}
+export type { TransientElementEntry };
 
 /**
  * Engine-side tool session info surfaced to React overlays (single slot).
@@ -158,7 +154,6 @@ export interface RendererState {
 	currentLayerId: string | null;
 	canUndo: boolean;
 	canRedo: boolean;
-	transientElements: Map<string, TransientElementEntry>;
 	selectedElementIds: string[];
 	selectionBounds: BoundingBox | null;
 	/** The key object within a multi-selection: the alignment reference the user

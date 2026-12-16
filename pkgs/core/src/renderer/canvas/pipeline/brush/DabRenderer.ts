@@ -16,7 +16,6 @@ import {
 	resolveOptionalSourceUid,
 	resolveScatterSourceUids,
 } from "../../../../brush/brushSource";
-import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../../../document/constants";
 import {
 	type BrushSettings,
 	BUILTIN_BRUSH_IDS,
@@ -143,16 +142,21 @@ export class DabRenderer {
 	/** Settings-object -> JSON fingerprint (settings are immutable). */
 	private readonly fingerprintCache = new WeakMap<object, string>();
 
-	/** Live-stroke dab residency: the preview path re-uses one grow-only
-	 *  buffer and uploads only newly committed dabs and the volatile tail per
-	 *  frame. Grown-out buffers wait one frame before destruction. */
-	private readonly live = {
-		accumulator: new LiveDabAccumulator(),
-		buffer: null as GPUBuffer | null,
-		capacityFloats: 0,
-		uploadedCommitted: 0,
-		retiredBuffers: [] as GPUBuffer[],
-	};
+	/** Per-stroke live dab residency: each uncommitted stroke re-uses its own
+	 *  grow-only buffer and uploads only newly committed dabs and the volatile
+	 *  tail per frame. Grown-out or ended buffers wait one frame before
+	 *  destruction. */
+	private readonly liveSlots = new Map<
+		string,
+		{
+			accumulator: LiveDabAccumulator;
+			buffer: GPUBuffer | null;
+			capacityFloats: number;
+			uploadedCommitted: number;
+			seenThisFrame: boolean;
+		}
+	>();
+	private readonly retiredLiveBuffers: GPUBuffer[] = [];
 
 	// Dab pipelines, keyed by tip mode / wet-seed / mixed-color variant
 	private readonly dabPipelines = new Map<string, DabPipelineEntry>();
@@ -215,8 +219,16 @@ export class DabRenderer {
 	 *  to this frame boundary so last frame's encoded draws kept their data. */
 	public beginFrame(): void {
 		this.dabStore.flushPendingReleases();
-		for (const buffer of this.live.retiredBuffers) buffer.destroy();
-		this.live.retiredBuffers.length = 0;
+		for (const buffer of this.retiredLiveBuffers) buffer.destroy();
+		this.retiredLiveBuffers.length = 0;
+		for (const [id, slot] of this.liveSlots) {
+			if (!slot.seenThisFrame) {
+				slot.buffer?.destroy();
+				this.liveSlots.delete(id);
+			} else {
+				slot.seenThisFrame = false;
+			}
+		}
 		this.lastBindGroup0 = null;
 	}
 
@@ -249,7 +261,10 @@ export class DabRenderer {
 		let dabCount: number;
 		let dabFirstInstance = 0;
 		if (canAccumulateLiveDabs(input, endLayerIndex)) {
-			const live = this.uploadLiveDabs(segments, settings, {
+			const liveSlotKey = input.appearanceUid
+				? `${path.id}:${input.appearanceUid}`
+				: path.id;
+			const live = this.uploadLiveDabs(liveSlotKey, segments, settings, {
 				textureAspectRatio,
 				variantCount,
 				startLayerIndex,
@@ -259,7 +274,7 @@ export class DabRenderer {
 			if (!live) return;
 			dabBuffer = live.buffer;
 			dabCount = live.count;
-		} else if (path.id === PREVIEW_ELEMENT_SENTINEL_ID) {
+		} else if (input.isTransient) {
 			// Whole-stroke inputs can revise the prefix every frame. Frame
 			// pooling avoids retaining these transient evaluations.
 			const dabs = evaluateDabs(segments, settings, {
@@ -496,13 +511,12 @@ export class DabRenderer {
 
 	public destroy(): void {
 		this.dabStore.destroy();
-		const { live } = this;
-		live.buffer?.destroy();
-		live.buffer = null;
-		live.capacityFloats = 0;
-		live.uploadedCommitted = 0;
-		for (const buffer of live.retiredBuffers) buffer.destroy();
-		live.retiredBuffers.length = 0;
+		for (const slot of this.liveSlots.values()) {
+			slot.buffer?.destroy();
+		}
+		this.liveSlots.clear();
+		for (const buffer of this.retiredLiveBuffers) buffer.destroy();
+		this.retiredLiveBuffers.length = 0;
 		this.dabPipelines.clear();
 		this.mixedStrokeMetaBindGroupLayout = null;
 		this.textureArrayBuilder?.destroy();
@@ -536,6 +550,7 @@ export class DabRenderer {
 	 * behind them every frame.
 	 */
 	private uploadLiveDabs(
+		strokeId: string,
 		segments: CubicBezierSegment[],
 		settings: BrushSettings,
 		options: {
@@ -546,7 +561,19 @@ export class DabRenderer {
 			strokeWidthsBaked: boolean | undefined;
 		},
 	): { buffer: GPUBuffer; count: number } | null {
-		const { live } = this;
+		let live = this.liveSlots.get(strokeId);
+		if (!live) {
+			live = {
+				accumulator: new LiveDabAccumulator(),
+				buffer: null,
+				capacityFloats: 0,
+				uploadedCommitted: 0,
+				seenThisFrame: true,
+			};
+			this.liveSlots.set(strokeId, live);
+		} else {
+			live.seenThisFrame = true;
+		}
 		const frame = live.accumulator.update(segments, settings, options);
 		if (frame.totalCount === 0) return null;
 		if (frame.reset || frame.committedCount < live.uploadedCommitted) {
@@ -555,7 +582,7 @@ export class DabRenderer {
 
 		const neededFloats = frame.totalCount * DAB_INSTANCE_FLOATS;
 		if (!live.buffer || live.capacityFloats < neededFloats) {
-			if (live.buffer) live.retiredBuffers.push(live.buffer);
+			if (live.buffer) this.retiredLiveBuffers.push(live.buffer);
 			live.capacityFloats = Math.max(
 				neededFloats * 2,
 				4096 * DAB_INSTANCE_FLOATS,
@@ -1075,7 +1102,7 @@ function canAccumulateLiveDabs(
 	const alongGradient =
 		input.strokeColor.type !== "solid" && input.strokeColor.mode === "along";
 	return (
-		path.id === PREVIEW_ELEMENT_SENTINEL_ID &&
+		input.isTransient === true &&
 		settings.paintMode !== "wash" &&
 		(path.distanceStart ?? 0) === 0 &&
 		(path.distanceEnd ?? 0) === 0 &&

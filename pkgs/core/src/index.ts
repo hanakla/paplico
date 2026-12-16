@@ -14,6 +14,7 @@ export type {
 	DocumentEvaluatorHandle,
 	ElementMutationContext,
 	ElementMutationInterceptor,
+	TransientElementEntry,
 } from "./document/DocumentEvaluatorStack";
 export type {
 	ExternalPixelSource,

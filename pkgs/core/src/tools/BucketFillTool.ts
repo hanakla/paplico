@@ -204,6 +204,7 @@ export class BucketFillTool implements Tool {
 	public readonly name = "bucket-fill";
 
 	private fillAreas: FillArea[] = [];
+	private previewPathId: string | null = null;
 	private dragState: DragState = { mode: "idle" };
 	private savedSelection: string[] = [];
 	private inFlightComputes = 0;
@@ -406,6 +407,7 @@ export class BucketFillTool implements Tool {
 	}
 
 	public onCancel(): void {
+		this.previewPathId = null;
 		this.context.previewUpdate(null);
 		this.updateBucketFillOverlay(null);
 		this.fillAreas = [];
@@ -510,6 +512,7 @@ export class BucketFillTool implements Tool {
 
 	/** Clear all session state (areas, previews, overlays, leak display). */
 	private resetSession(): void {
+		this.previewPathId = null;
 		this.context.previewUpdate(null);
 		this.updateBucketFillOverlay(null);
 		this.fillAreas = [];
@@ -943,6 +946,7 @@ export class BucketFillTool implements Tool {
 		const leaks = this.fillAreas.flatMap((a) => a.leakState?.leaks ?? []);
 
 		if (paths.length === 0) {
+			this.previewPathId = null;
 			this.context.previewUpdate(null);
 		} else {
 			const mergedSegments: PathSegment[] = [];
@@ -953,11 +957,15 @@ export class BucketFillTool implements Tool {
 				mergedSegments.push(...rest);
 			}
 
-			this.context.previewUpdate({
-				...paths[0],
-				id: "preview-merged",
-				segments: mergedSegments,
-			});
+			this.previewPathId ??= generateUid("obj");
+			this.context.previewUpdate(
+				{
+					...paths[0],
+					id: this.previewPathId,
+					segments: mergedSegments,
+				},
+				{ syncToPeers: false },
+			);
 		}
 
 		// Update bucket fill UI overlay (cut paths + leak markers)

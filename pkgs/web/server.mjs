@@ -29,6 +29,15 @@ const docs = new Map();
 
 const messageSync = 0;
 const messageAwareness = 1;
+const CollabMessage = {
+	Custom: 3,
+	Transient: 4,
+	Kick: 1,
+	Kicked: 2,
+	CloseRoom: 3,
+	RoomClosed: 4,
+};
+const MAX_TRANSIENT_MESSAGE_BYTES = 256 * 1024;
 const pingTimeout = 30000;
 
 const send = (doc, conn, m) => {
@@ -84,6 +93,20 @@ const messageListener = (conn, doc, message) => {
 					conn,
 				);
 				break;
+			case CollabMessage.Transient: {
+				if (message.byteLength > MAX_TRANSIENT_MESSAGE_BYTES) break;
+				const claimedClientId = decoding.readVarUint(decoder);
+				const payload = decoding.readVarUint8Array(decoder);
+				if (payload.byteLength > MAX_TRANSIENT_MESSAGE_BYTES) break;
+				const controlledIds = doc.conns.get(conn);
+				if (!controlledIds?.has(claimedClientId)) {
+					break;
+				}
+				doc.conns.forEach((_, c) => {
+					if (c !== conn) send(doc, c, message);
+				});
+				break;
+			}
 		}
 	} catch (err) {
 		console.error(err);
@@ -196,14 +219,6 @@ const setupWSConnection = (
 // ---------------------------------------------------------------------------
 // Application
 // ---------------------------------------------------------------------------
-
-const CollabMessage = {
-	Custom: 3,
-	Kick: 1,
-	Kicked: 2,
-	CloseRoom: 3,
-	RoomClosed: 4,
-};
 
 // roomId → { ownerConn, ownerId }
 const roomMeta = new Map();
@@ -364,6 +379,7 @@ app.prepare().then(() => {
 						}
 						const decoder = decoding.createDecoder(data);
 						const msgType = decoding.readVarUint(decoder);
+						if (msgType === CollabMessage.Transient) return;
 						if (msgType === 0 /* messageSync */) {
 							const syncType = decoding.readVarUint(decoder);
 							// Drop SyncStep2 (1) and Update (2) from readonly clients

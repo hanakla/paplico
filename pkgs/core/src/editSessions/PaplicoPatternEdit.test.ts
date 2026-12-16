@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { YjsProvider } from "../collaboration/YjsProvider";
+import { DocumentEvaluatorStack } from "../document/DocumentEvaluatorStack";
 import type { EditingScope } from "../document/editingScope";
 import { createIdentityTransform } from "../document/factory";
 import type { RendererState } from "../renderer/types";
 import type { RectPrimitive, UIOverlay } from "../renderer/ui/primitives";
-import type { AnyArtObject, DefEntry, Layer, Path } from "../schema";
+import type { AnyArtObject, DefEntry, Document, Layer, Path } from "../schema";
 import { TRANSIENT_LAYER_KIND } from "../schema";
 import {
 	addLayerOnTop,
@@ -186,16 +187,17 @@ describe("PaplicoPatternEdit", () => {
 			rootElementIds: [p.id],
 			tile: { width: 120, height: 80 },
 		};
-		const { patternEdit, store } = setup({
+		const { patternEdit, evaluatorStack } = setup({
 			defs: { [defEntry.id]: defEntry },
 			objects,
 		});
 
 		expect(patternEdit.enter(defEntry.id)).toBe(true);
 
-		expect(store.transientElements.size).toBe(8);
+		const transients = evaluatorStack.getTransientElements();
+		expect(transients.size).toBe(8);
 		const offsets = new Set<string>();
-		for (const [, { layerId, element }] of store.transientElements) {
+		for (const [, { layerId, element }] of transients) {
 			expect(layerId).toBe(patternEdit.getSession()?.transientLayerId);
 			expect(element.id).toContain("__pattern-edit-preview__:");
 			expect(element.opacity).toBeCloseTo(p.opacity * 0.32);
@@ -216,7 +218,7 @@ describe("PaplicoPatternEdit", () => {
 			rootElementIds: [p.id],
 			tile: { width: 100, height: 60 },
 		};
-		const { patternEdit, store } = setup({
+		const { patternEdit, store, evaluatorStack } = setup({
 			defs: { [defEntry.id]: defEntry },
 			objects,
 		});
@@ -224,18 +226,27 @@ describe("PaplicoPatternEdit", () => {
 		expect(patternEdit.enter(defEntry.id)).toBe(true);
 		const session = patternEdit.getSession();
 		if (!session) throw new Error("session should be active");
-		const movedRoot = store.document.objects[session.rootWorkingElementIds[0]];
-		if (!movedRoot) throw new Error("root clone should exist");
-		movedRoot.transform = {
-			...movedRoot.transform,
-			x: movedRoot.transform.x + 25,
-			y: movedRoot.transform.y - 15,
+		const rootId = session.rootWorkingElementIds[0];
+		const existingRoot = store.document.objects[rootId];
+		if (!existingRoot) throw new Error("root clone should exist");
+		const movedRoot: AnyArtObject = {
+			...existingRoot,
+			transform: {
+				...existingRoot.transform,
+				x: existingRoot.transform.x + 25,
+				y: existingRoot.transform.y - 15,
+			},
 		};
-
+		store.document.objects[rootId] = movedRoot;
+		evaluatorStack.applyAuthoringObjectsDelta({
+			added: new Map(),
+			updated: new Map([[rootId, movedRoot]]),
+			deleted: new Set(),
+		});
 		patternEdit.refreshSessionVisuals();
 
-		const preview = [...store.transientElements.values()].find(({ element }) =>
-			element.id.includes(":0:1:"),
+		const preview = [...evaluatorStack.getTransientElements().values()].find(
+			({ element }) => element.id.includes(":0:1:"),
 		);
 		expect(preview?.element.transform.x).toBe(movedRoot.transform.x + 100);
 		expect(preview?.element.transform.y).toBe(movedRoot.transform.y);
@@ -414,7 +425,6 @@ function setup(options: SetupOptions = {}) {
 			artboards: [],
 			brushPresets: [],
 		},
-		transientElements: new Map(),
 		uiOverlayState: {} as Record<string, unknown>,
 		patternEditSession: null,
 		canUndo: false,
@@ -500,14 +510,17 @@ function setup(options: SetupOptions = {}) {
 		ydoc: { clientID: 42 },
 	} as unknown as YjsProvider;
 
+	const evaluatorStack = new DocumentEvaluatorStack(store.document as Document);
 	const patternEdit = new PaplicoPatternEdit({
 		store,
 		yjsProvider,
+		addDocumentEvaluator: (evaluator) => evaluatorStack.addEvaluator(evaluator),
 		getViewportCenter: () => options.viewportCenter ?? null,
 		setOverlay,
 	});
 	return {
 		patternEdit,
+		evaluatorStack,
 		store,
 		overlays,
 		addObjectOnly,

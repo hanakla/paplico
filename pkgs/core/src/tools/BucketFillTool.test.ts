@@ -503,6 +503,10 @@ describe("BucketFillTool document-wide fill", () => {
 
 		// Window expanded beyond the initial viewport-sized request
 		expect(render.mock.calls.length).toBeGreaterThanOrEqual(2);
+		const previewCall = ctx.previewUpdate.mock.calls
+			.filter((c) => c[0] !== null)
+			.at(-1);
+		expect(previewCall?.[1]).toEqual({ syncToPeers: false });
 		const firstRegion = render.mock.calls[0][0];
 		expect(firstRegion.centerX).toBeCloseTo(0);
 		expect(firstRegion.worldWidth).toBeCloseTo(800);

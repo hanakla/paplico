@@ -17,7 +17,6 @@ import { setArtboardSelectionOverlay } from "./ui/overlaySink";
 
 type DocumentChangeSubscriberStoreKey =
 	| "document"
-	| "transientElements"
 	| "uiOverlayState"
 	| "editingScopeStack"
 	| "selectedArtboardId";
@@ -50,8 +49,6 @@ type RuntimeHooks = {
 
 const STORE_WATCH_ENTRIES: readonly StoreWatchEntry[] = [
 	{ key: "document", reason: "document" },
-	{ key: "transientElements", reason: "preview" },
-
 	{ key: "editingScopeStack", reason: "editingScope" },
 ];
 

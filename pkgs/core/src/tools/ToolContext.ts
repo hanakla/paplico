@@ -71,7 +71,10 @@ export type ToolContextOptions = {
 	scene3dController: Scene3DController | null;
 
 	strokeComplete: (path: Path) => void;
-	previewUpdate: (preview: Path | null) => void;
+	previewUpdate: (
+		preview: Path | null,
+		options?: { syncToPeers?: boolean },
+	) => void;
 	textPreviewUpdate: (preview: TextElement | null) => void;
 
 	eraseElement: (elementId: string) => void;

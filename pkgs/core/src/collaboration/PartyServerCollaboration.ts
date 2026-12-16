@@ -17,7 +17,10 @@ import {
 	CollabMessage,
 	CollaborationBase,
 	type CollaborationConfig,
+	registerWsTransientMessageHandler,
+	sendWsTransientFrame,
 	USER_COLORS,
+	type WsMessageHandlerList,
 } from "./ICollaboration";
 import { relayProtocolForPage } from "./relaySocket";
 
@@ -74,6 +77,15 @@ export class PartyServerCollaboration extends CollaborationBase {
 			protocol: relayProtocolForPage(),
 			params: Object.keys(params).length > 0 ? params : undefined,
 		});
+		registerWsTransientMessageHandler(
+			(
+				this.provider as unknown as {
+					messageHandlers?: WsMessageHandlerList;
+				}
+			).messageHandlers,
+			() => this.localClientId,
+			(event) => this.emit("transientMessage", event),
+		);
 
 		this.awareness = this.provider.awareness;
 
@@ -175,6 +187,15 @@ export class PartyServerCollaboration extends CollaborationBase {
 	public clearCursor(): void {
 		this.pendingCursor = null;
 		this.awareness.setLocalStateField("cursor", null);
+	}
+
+	public override sendTransientMessage(payload: Uint8Array): void {
+		sendWsTransientFrame(
+			this.provider.ws,
+			this.isReadonly,
+			this.localClientId,
+			payload,
+		);
 	}
 
 	public getAwarenessStates(): Map<number, unknown> {

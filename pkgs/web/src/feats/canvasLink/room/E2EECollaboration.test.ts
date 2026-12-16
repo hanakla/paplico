@@ -862,6 +862,98 @@ describe("E2EECollaboration", () => {
 			expect(host.ydoc.getMap("doc").get("title")).toBe("protected");
 		});
 	});
+
+	describe("transient messages", () => {
+		it("should relay encrypted transient messages from a guest through the host to other guests", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guestA = createPeer(relay, roomKey, { isOwner: false });
+			const guestB = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				expect(guestA.collab.getAwarenessStates().size).toBe(3);
+				expect(guestB.collab.getAwarenessStates().size).toBe(3);
+			});
+
+			const hostReceived: Array<{ clientId: number; payload: Uint8Array }> = [];
+			const guestBReceived: Array<{ clientId: number; payload: Uint8Array }> =
+				[];
+			host.collab.on("transientMessage", (msg) => hostReceived.push(msg));
+			guestB.collab.on("transientMessage", (msg) => guestBReceived.push(msg));
+
+			const payload = new Uint8Array([1, 2, 3, 4]);
+			guestA.collab.sendTransientMessage(payload);
+
+			await vi.waitFor(() => {
+				expect(hostReceived).toHaveLength(1);
+				expect(guestBReceived).toHaveLength(1);
+			});
+			expect(hostReceived[0].clientId).toBe(guestA.collab.localClientId);
+			expect(Array.from(hostReceived[0].payload)).toEqual([1, 2, 3, 4]);
+			expect(guestBReceived[0].clientId).toBe(guestA.collab.localClientId);
+			expect(Array.from(guestBReceived[0].payload)).toEqual([1, 2, 3, 4]);
+		});
+
+		it("should drop transient messages when roomReadonly is true", async () => {
+			const host = createPeer(relay, roomKey, {
+				isOwner: true,
+				roomReadonly: true,
+			});
+			const guest = createPeer(relay, roomKey, {
+				isOwner: false,
+				roomReadonly: true,
+			});
+
+			await vi.waitFor(() => {
+				expect(guest.collab.getAwarenessStates().size).toBe(2);
+			});
+
+			const hostReceived = vi.fn();
+			host.collab.on("transientMessage", hostReceived);
+			guest.collab.sendTransientMessage(new Uint8Array([9, 9]));
+			await finishPendingCrypto();
+			await relay.settle();
+
+			expect(hostReceived).not.toHaveBeenCalled();
+		});
+
+		it("should drop transient messages from an unannounced peer spoofing another clientId", async () => {
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+
+			await vi.waitFor(() => {
+				expect(host.collab.getAwarenessStates().size).toBe(2);
+			});
+
+			const hostReceived = vi.fn();
+			host.collab.on("transientMessage", hostReceived);
+
+			const rogue = new RtcStarTransport({
+				role: "guest",
+				roomKey,
+				createSocket: () => relay.createSocket(),
+				createPeerConnection: rtcNetwork.createPeerConnection,
+			});
+			await vi.waitFor(() => {
+				expect(rogue.connectedPeerCount).toBe(1);
+			});
+
+			// Kind 10 = RtcMessage.Transient, spoofing guest.collab.localClientId without announcing awareness
+			const packet = new Uint8Array(1 + 4 + 2);
+			packet[0] = 10;
+			new DataView(packet.buffer, 1, 4).setUint32(
+				0,
+				guest.collab.localClientId,
+			);
+			packet.set([7, 8], 5);
+			await rogue.broadcast(packet);
+			rogue.destroy();
+
+			await finishPendingCrypto();
+			await relay.settle();
+
+			expect(hostReceived).not.toHaveBeenCalled();
+		});
+	});
 	function createPeer(
 		relay: InMemoryRelay,
 		roomKey: CryptoKey,

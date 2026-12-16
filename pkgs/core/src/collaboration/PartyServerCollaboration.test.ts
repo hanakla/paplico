@@ -1,18 +1,30 @@
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
+import { CollabMessage } from "./ICollaboration";
 import { PartyServerCollaboration } from "./PartyServerCollaboration";
 
 const providerHandlers = vi.hoisted(
 	() => new Map<string, (payload: string) => void>(),
 );
+const wsSent = vi.hoisted(() => [] as Uint8Array[]);
 
 vi.mock("y-partyserver/provider", () => ({
 	// The real provider opens a socket. It sends one message per awareness
 	// update, so the updates are what the tests count.
 	default: class {
 		public awareness: Awareness;
-		public ws = undefined;
+		public messageHandlers: Array<
+			(encoder: encoding.Encoder, decoder: decoding.Decoder) => void
+		> = [];
+		public ws = {
+			readyState: WebSocket.OPEN,
+			send: (bytes: Uint8Array) => wsSent.push(bytes),
+			addEventListener: () => {},
+			close: () => {},
+		};
 
 		public constructor(_host: string, _room: string, ydoc: Y.Doc) {
 			this.awareness = new Awareness(ydoc);
@@ -34,6 +46,7 @@ describe("PartyServerCollaboration", () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers();
+		wsSent.length = 0;
 		collab = new PartyServerCollaboration(new Y.Doc(), {
 			roomId: "room",
 			relayHost: "localhost:1999",
@@ -116,6 +129,51 @@ describe("PartyServerCollaboration", () => {
 			vi.advanceTimersByTime(300);
 
 			expect(collab.awareness.getLocalState()?.cursor).toBeNull();
+		});
+	});
+
+	describe("transient messages", () => {
+		it("should encode and decode CollabMessage.Transient payloads", () => {
+			collab.sendTransientMessage(new Uint8Array([10, 20, 30]));
+			expect(wsSent).toHaveLength(1);
+
+			const received: Array<{ clientId: number; payload: Uint8Array }> = [];
+			collab.on("transientMessage", (msg) => received.push(msg));
+
+			const incoming = encoding.createEncoder();
+			encoding.writeVarUint(incoming, CollabMessage.Transient);
+			encoding.writeVarUint(incoming, collab.localClientId + 99);
+			encoding.writeVarUint8Array(incoming, new Uint8Array([42, 99]));
+
+			const decoder = decoding.createDecoder(encoding.toUint8Array(incoming));
+			const msgType = decoding.readVarUint(decoder);
+			const handler = (
+				collab as unknown as {
+					provider: {
+						messageHandlers: Array<
+							(enc: encoding.Encoder, dec: decoding.Decoder) => void
+						>;
+					};
+				}
+			).provider.messageHandlers[msgType];
+			handler(encoding.createEncoder(), decoder);
+
+			expect(received).toHaveLength(1);
+			expect(received[0].clientId).toBe(collab.localClientId + 99);
+			expect(Array.from(received[0].payload)).toEqual([42, 99]);
+
+			// Truncated VarUint8Array payload must be ignored without throwing
+			const truncated = new Uint8Array([
+				collab.localClientId + 55,
+				0x80,
+				0x80,
+				0x80,
+				0x40,
+			]);
+			expect(() =>
+				handler(encoding.createEncoder(), decoding.createDecoder(truncated)),
+			).not.toThrow();
+			expect(received).toHaveLength(1);
 		});
 	});
 });

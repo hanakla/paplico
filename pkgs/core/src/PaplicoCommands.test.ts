@@ -4153,7 +4153,7 @@ describe("PaplicoCommands", () => {
 				spatial,
 				isReadonly: () => false,
 				getAuthoringDocument: () => stack.getAuthoringDocument(),
-				getPreToolPreviewDocument: () => stack.getPreToolPreviewDocument(),
+				getPreOverrideDocument: () => stack.getPreOverrideDocument(),
 			});
 
 			const drawnPath: Path = {

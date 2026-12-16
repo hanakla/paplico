@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../document/constants";
-import { createDefaultDocument } from "../../document/factory";
+import {
+	createDefaultDocument,
+	createIdentityTransform,
+} from "../../document/factory";
 import type { Path, StrokeAppearance } from "../../schema";
 import recording from "../../testUtils/fixtures/slowContactStroke.json";
 import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
@@ -75,11 +77,11 @@ describe("Pen preview and committed ink", () => {
 							})),
 						},
 				async (i) => {
-					if (i > 0 && i % 40 === 0) await draw(latestPreview(context));
+					if (i > 0 && i % 40 === 0) await draw(latestPreview(context), true);
 				},
 			);
 			const preview = latestPreview(context);
-			const before = await draw(preview);
+			const before = await draw(preview, true);
 			pen.onPointerUp(
 				ev(630, 300, { pressure: 0, timeStamp: 1601 }),
 				testViewport,
@@ -87,7 +89,7 @@ describe("Pen preview and committed ink", () => {
 				testCanvasHeight,
 			);
 			const committed = context.strokeComplete.mock.calls[0][0];
-			const after = await draw(committed);
+			const after = await draw(committed, false);
 			expect(before.some((value, i) => i % 4 !== 3 && value < 200)).toBe(true);
 			// The committed path drops the preview's input knots, which moves
 			// dab placement by a fraction of a pixel; the ink must stay put.
@@ -101,11 +103,34 @@ describe("Pen preview and committed ink", () => {
 			renderer.destroy();
 		}
 
-		async function draw(path: Path): Promise<Uint8Array> {
+		async function draw(path: Path, isPreview: boolean): Promise<Uint8Array> {
 			if (!device) throw new Error("Missing GPU device");
 			const doc = createDefaultDocument("pen-preview");
+			const layer = expectLayer(layerNodeAt(doc, 0));
+			if (isPreview) {
+				const texture = await renderer.renderViewportToTexture(
+					testViewport,
+					doc,
+					800,
+					600,
+					{ r: 1, g: 1, b: 1, a: 1 },
+					undefined,
+					new Map([
+						[path.id, { layerId: layer.id, element: path, liveGeometry: true }],
+					]),
+				);
+				if (!texture) throw new Error("renderViewportToTexture returned null");
+				const pixels = await captureTexturePixels(
+					device,
+					texture,
+					texture.width,
+					texture.height,
+				);
+				texture.destroy();
+				return pixels;
+			}
 			doc.objects = { [path.id]: path };
-			expectLayer(layerNodeAt(doc, 0)).elementIds = [path.id];
+			layer.elementIds = [path.id];
 			const texture = await renderWithViewport(
 				renderer,
 				canvas,
@@ -122,6 +147,109 @@ describe("Pen preview and committed ink", () => {
 			return pixels;
 		}
 	});
+
+	it("should keep multi-appearance dab strokes isolated in live preview", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("Missing GPU device");
+		try {
+			const outerRed = pressureAppearance();
+			outerRed.uid = "outer-red";
+			outerRed.paramData.params.strokeColor = {
+				type: "solid",
+				color: { type: "rgb", r: 1, g: 0, b: 0, a: 1 },
+			};
+			if (!outerRed.paramData.params.brushSettings) {
+				throw new Error("Missing outerRed brushSettings");
+			}
+			outerRed.paramData.params.brushSettings.properties.size = { base: 60 };
+
+			const innerBlue = pressureAppearance();
+			innerBlue.uid = "inner-blue";
+			innerBlue.paramData.params.strokeColor = {
+				type: "solid",
+				color: { type: "rgb", r: 0, g: 0, b: 1, a: 1 },
+			};
+			if (!innerBlue.paramData.params.brushSettings) {
+				throw new Error("Missing innerBlue brushSettings");
+			}
+			innerBlue.paramData.params.brushSettings.properties.size = { base: 18 };
+
+			const path: Path = {
+				type: "path",
+				id: "multi-appearance-live",
+				segments: [
+					{
+						start: { x: -120, y: 0 },
+						cp1: { x: 80, y: 0 },
+						cp2: { x: -80, y: 0 },
+						end: { x: 120, y: 0 },
+						startPressure: 0.8,
+						endPressure: 0.8,
+						startTiltX: 0,
+						startTiltY: 0,
+						endTiltX: 0,
+						endTiltY: 0,
+						startDeltaTime: 0,
+						endDeltaTime: 32,
+						isMoved: true,
+					},
+				],
+				opacity: 1,
+				blendMode: "normal",
+				visible: true,
+				locked: false,
+				filters: [outerRed, innerBlue],
+				transform: createIdentityTransform(),
+			};
+
+			const doc = createDefaultDocument("multi-app-doc");
+			const layer = expectLayer(layerNodeAt(doc, 0));
+			const previewTex = await renderer.renderViewportToTexture(
+				testViewport,
+				doc,
+				800,
+				600,
+				{ r: 1, g: 1, b: 1, a: 1 },
+				undefined,
+				new Map([
+					[path.id, { layerId: layer.id, element: path, liveGeometry: true }],
+				]),
+			);
+			if (!previewTex) throw new Error("renderViewportToTexture returned null");
+			const previewPixels = await captureTexturePixels(
+				device,
+				previewTex,
+				previewTex.width,
+				previewTex.height,
+			);
+			previewTex.destroy();
+
+			doc.objects = { [path.id]: path };
+			layer.elementIds = [path.id];
+			const committedTex = await renderWithViewport(
+				renderer,
+				canvas,
+				doc,
+				testViewport,
+			);
+			const committedPixels = await captureTexturePixels(
+				device,
+				committedTex,
+				committedTex.width,
+				committedTex.height,
+			);
+			committedTex.destroy();
+
+			let diffCount = 0;
+			for (let i = 0; i < previewPixels.length; i++) {
+				if (Math.abs(previewPixels[i] - committedPixels[i]) > 4) diffCount++;
+			}
+			expect(diffCount).toBe(0);
+		} finally {
+			renderer.destroy();
+		}
+	});
 });
 
 function latestPreview(
@@ -129,7 +257,7 @@ function latestPreview(
 ): Path {
 	const path = context.previewUpdate.mock.calls.at(-1)?.[0];
 	if (!path) throw new Error("Missing preview");
-	return { ...path, id: PREVIEW_ELEMENT_SENTINEL_ID };
+	return path;
 }
 
 function pressureAppearance(): StrokeAppearance {

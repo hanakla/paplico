@@ -20,7 +20,6 @@
  * exporter can drop it and peers can GC stale residue from crashed sessions.
  */
 
-import { ref } from "valtio";
 import type { UndoManager } from "yjs";
 import {
 	beginUndoGroup,
@@ -28,6 +27,12 @@ import {
 	stopUndoCapture,
 } from "../collaboration/undoGroup";
 import type { YjsProvider } from "../collaboration/YjsProvider";
+import {
+	type DocumentEvaluator,
+	type DocumentEvaluatorHandle,
+	SESSION_EVALUATOR_PRIORITY,
+	type TransientElementEntry,
+} from "../document/DocumentEvaluatorStack";
 import {
 	collectLayersInDrawOrder,
 	findLayer,
@@ -42,6 +47,7 @@ import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";
 import {
 	type AnyArtObject,
 	type BoundingBox,
+	type Document,
 	generateUid,
 	type Layer,
 	TRANSIENT_LAYER_KIND,
@@ -87,6 +93,9 @@ interface PatternEditSession {
 interface PaplicoPatternEditOptions {
 	store: RendererState;
 	yjsProvider: YjsProvider;
+	addDocumentEvaluator: (
+		evaluator: DocumentEvaluator,
+	) => DocumentEvaluatorHandle;
 	getViewportCenter?: () => { x: number; y: number } | null;
 	/** Write the tile-guide overlay into the generic overlay channel. */
 	setOverlay: (key: OverlayKey, overlay: UIOverlay | null) => void;
@@ -99,6 +108,9 @@ interface PaplicoPatternEditOptions {
 export class PaplicoPatternEdit {
 	private readonly store: RendererState;
 	private readonly yjsProvider: YjsProvider;
+	private readonly addDocumentEvaluator: (
+		evaluator: DocumentEvaluator,
+	) => DocumentEvaluatorHandle;
 	private readonly getViewportCenter:
 		| (() => { x: number; y: number } | null)
 		| null;
@@ -108,6 +120,18 @@ export class PaplicoPatternEdit {
 	) => void;
 	private session: PatternEditSession | null = null;
 	private previousCurrentLayerId: string | null = null;
+	private previewEvaluatorHandle: DocumentEvaluatorHandle | null = null;
+	private previewMemo: {
+		transientLayerId: string;
+		tileWidth: number;
+		tileHeight: number;
+		rootIds: readonly string[];
+		sources: ReadonlyArray<{
+			element: AnyArtObject;
+			transform: AnyArtObject["transform"];
+		}>;
+		transients: ReadonlyMap<string, TransientElementEntry>;
+	} | null = null;
 
 	/**
 	 * Session-scoped UndoManager that only tracks `PATTERN_EDIT_ORIGIN`
@@ -123,6 +147,7 @@ export class PaplicoPatternEdit {
 	public constructor(options: PaplicoPatternEditOptions) {
 		this.store = options.store;
 		this.yjsProvider = options.yjsProvider;
+		this.addDocumentEvaluator = options.addDocumentEvaluator;
 		this.getViewportCenter = options.getViewportCenter ?? null;
 		this.setOverlay = options.setOverlay;
 		this.focusCanvas = options.focusCanvas;
@@ -309,6 +334,7 @@ export class PaplicoPatternEdit {
 			transientLayerId,
 			expansionOffset: { x: vx, y: vy },
 		};
+		this.ensurePreviewEvaluator();
 		this.updateOverlay();
 		this.focusCanvas?.();
 		return true;
@@ -395,6 +421,7 @@ export class PaplicoPatternEdit {
 
 		this.teardownSessionUndoManager();
 		this.session = null;
+		this.disposePreviewEvaluator();
 		this.updateOverlay();
 		return true;
 	}
@@ -434,6 +461,7 @@ export class PaplicoPatternEdit {
 		this.restoreCurrentLayerId();
 		this.teardownSessionUndoManager();
 		this.session = null;
+		this.disposePreviewEvaluator();
 		this.updateOverlay();
 		return true;
 	}
@@ -472,18 +500,16 @@ export class PaplicoPatternEdit {
 		}
 
 		if (!s) {
-			this.syncPreviewTransients(null);
+			this.disposePreviewEvaluator();
 			this.setOverlay(PATTERN_EDIT_OVERLAY_KEY, null);
 			return;
 		}
 		const doc = this.store.document;
 		const entry = doc.defs?.[s.defId];
 		if (!entry?.tile) {
-			this.syncPreviewTransients(null);
 			this.setOverlay(PATTERN_EDIT_OVERLAY_KEY, null);
 			return;
 		}
-		this.syncPreviewTransients(entry);
 		const rootBounds = this.getSessionRootBounds();
 		const centerX = rootBounds
 			? (rootBounds.minX + rootBounds.maxX) / 2
@@ -572,40 +598,79 @@ export class PaplicoPatternEdit {
 		this.syncUndoRedoState();
 	}
 
-	private syncPreviewTransients(
-		entry: { tile?: { width: number; height: number } } | null,
-	): void {
-		const next = new Map(
-			[...this.store.transientElements].filter(
-				([id]) => !id.startsWith(PATTERN_PREVIEW_ID_PREFIX),
-			),
-		);
+	private ensurePreviewEvaluator(): void {
+		if (this.previewEvaluatorHandle) return;
+		this.previewEvaluatorHandle = this.addDocumentEvaluator({
+			priority: SESSION_EVALUATOR_PRIORITY,
+			evaluate: (inputDoc) => {
+				const transients = this.evaluatePreviewTransients(inputDoc);
+				return transients && transients.size > 0
+					? { transientElements: transients }
+					: null;
+			},
+		});
+	}
+
+	private disposePreviewEvaluator(): void {
+		this.previewMemo = null;
+		this.previewEvaluatorHandle?.dispose();
+		this.previewEvaluatorHandle = null;
+	}
+
+	private evaluatePreviewTransients(
+		inputDoc: Document,
+	): ReadonlyMap<string, TransientElementEntry> | null {
 		const s = this.session;
-		const tile = entry?.tile;
-		const liveRootIds = this.getLiveRootElementIds();
+		if (!s) {
+			this.previewMemo = null;
+			return null;
+		}
+		const tile = inputDoc.defs?.[s.defId]?.tile;
+		if (!tile || !(tile.width > 0) || !(tile.height > 0)) {
+			this.previewMemo = null;
+			return null;
+		}
+		const layer = findLayer(inputDoc.layerNodes, s.transientLayerId);
+		if (!layer) {
+			this.previewMemo = null;
+			return null;
+		}
+		const liveRootIds = layer.elementIds.filter(
+			(id) => inputDoc.objects[id] != null,
+		);
+		if (liveRootIds.length === 0) {
+			this.previewMemo = null;
+			return null;
+		}
+
+		const subtreeIds = collectSubtreeIds(liveRootIds, inputDoc.objects);
+		const sources: AnyArtObject[] = [];
+		for (const id of subtreeIds) {
+			const obj = inputDoc.objects[id];
+			if (obj) sources.push(obj);
+		}
+		if (sources.length === 0) {
+			this.previewMemo = null;
+			return null;
+		}
+
+		const memo = this.previewMemo;
 		if (
-			!s ||
-			!tile ||
-			!(tile.width > 0) ||
-			!(tile.height > 0) ||
-			liveRootIds.length === 0
+			memo &&
+			memo.transientLayerId === s.transientLayerId &&
+			memo.tileWidth === tile.width &&
+			memo.tileHeight === tile.height &&
+			sameArrayItems(memo.rootIds, liveRootIds) &&
+			sameSourceSnapshots(memo.sources, sources)
 		) {
-			this.store.transientElements = ref(next);
-			return;
+			return memo.transients;
 		}
 
 		// Deep-clone the working subtree per neighbor cell with deterministic,
 		// cell-scoped IDs. Previews must NOT share child IDs with the working
 		// copies: the renderer's transform registry resolves each element's
 		// parent by ID, so shared children would all snap to a single cell.
-		const objects = this.store.document.objects;
-		const subtreeIds = collectSubtreeIds(liveRootIds, objects);
-		const sources: AnyArtObject[] = [];
-		for (const id of subtreeIds) {
-			const obj = objects[id];
-			if (obj) sources.push(obj);
-		}
-
+		const next = new Map<string, TransientElementEntry>();
 		for (let row = -1; row <= 1; row++) {
 			for (let col = -1; col <= 1; col++) {
 				if (row === 0 && col === 0) continue;
@@ -635,7 +700,18 @@ export class PaplicoPatternEdit {
 			}
 		}
 
-		this.store.transientElements = ref(next);
+		this.previewMemo = {
+			transientLayerId: s.transientLayerId,
+			tileWidth: tile.width,
+			tileHeight: tile.height,
+			rootIds: liveRootIds,
+			sources: sources.map((element) => ({
+				element,
+				transform: element.transform,
+			})),
+			transients: next,
+		};
+		return next;
 	}
 }
 
@@ -690,4 +766,28 @@ function collectSubtreeIds(
 		}
 	}
 	return memberIds;
+}
+
+function sameArrayItems<T>(a: readonly T[], b: readonly T[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function sameSourceSnapshots(
+	a: ReadonlyArray<{
+		element: AnyArtObject;
+		transform: AnyArtObject["transform"];
+	}>,
+	b: readonly AnyArtObject[],
+): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].element !== b[i] || a[i].transform !== b[i].transform) {
+			return false;
+		}
+	}
+	return true;
 }

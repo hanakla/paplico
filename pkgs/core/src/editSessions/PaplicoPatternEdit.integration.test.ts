@@ -4,10 +4,11 @@ import {
 	YjsProvider,
 	type YjsProviderCallbacks,
 } from "../collaboration/YjsProvider";
+import { DocumentEvaluatorStack } from "../document/DocumentEvaluatorStack";
 import type { EditingScope } from "../document/editingScope";
 import { createIdentityTransform } from "../document/factory";
 import type { RendererState } from "../renderer/types";
-import type { DefEntry, Path } from "../schema";
+import type { DefEntry, Document, Path } from "../schema";
 import { expectLayer } from "../testUtils/mockElements";
 import { PATTERN_EDIT_ORIGIN, PaplicoPatternEdit } from "./PaplicoPatternEdit";
 
@@ -212,7 +213,6 @@ function setup() {
 		selectedElementIds: [] as string[],
 		selectionBounds: null,
 		document: extractDocumentFromYDoc(provider.ydoc),
-		transientElements: new Map(),
 		uiOverlayState: {},
 		patternEditSession: null,
 		canUndo: false,
@@ -228,9 +228,11 @@ function setup() {
 		store.document = extractDocumentFromYDoc(provider.ydoc);
 	};
 
+	const evaluatorStack = new DocumentEvaluatorStack(store.document as Document);
 	const patternEdit = new PaplicoPatternEdit({
 		store,
 		yjsProvider: provider,
+		addDocumentEvaluator: (evaluator) => evaluatorStack.addEvaluator(evaluator),
 		setOverlay: () => {},
 	});
 

@@ -96,6 +96,7 @@ type DragState =
 	| { mode: "idle" }
 	| {
 			mode: "drawing";
+			strokeId: string;
 			session: BrushStrokeSession;
 			/** Appearances resolved once at pen-down; every preview and the commit share them. */
 			filters: Filter[];
@@ -204,6 +205,7 @@ export class PenTool implements Tool {
 
 		this.dragState = {
 			mode: "drawing",
+			strokeId: generateUid("obj"),
 			session,
 			filters,
 			widthProfile: new StrokeWidthProfileBuilder(),
@@ -398,7 +400,7 @@ export class PenTool implements Tool {
 		const path = this.createStrokePath(
 			this.dragState.session.getCommitSegments(),
 			points,
-			generateUid("obj"),
+			this.dragState.strokeId,
 		);
 		if (!path) {
 			this.dragState = { mode: "idle" };
@@ -511,7 +513,7 @@ export class PenTool implements Tool {
 			this.createStrokePath(
 				segments,
 				this.dragState.session.rawPoints,
-				"preview",
+				this.dragState.strokeId,
 			),
 		);
 	}

@@ -69,6 +69,7 @@ export class PathTool implements Tool {
 	private anchors: AnchorNode[] = [];
 	private currentMouseWorld: { x: number; y: number } | null = null;
 	private pathId = generateUid("obj");
+	private previewPathId = generateUid("obj");
 	private hasDraftPath = false;
 	private draftPathLayerId: string | null = null;
 
@@ -946,6 +947,7 @@ export class PathTool implements Tool {
 		this.dragStartWorld = null;
 		this.pendingHandleOut = null;
 		this.pathId = generateUid("obj");
+		this.previewPathId = generateUid("obj");
 		this.displayingEditTarget = false;
 		this.context.previewUpdate(null);
 		this.updatePathEditOverlay(null);
@@ -987,8 +989,8 @@ export class PathTool implements Tool {
 		}
 
 		if (previewSegments && previewSegments.length > 0) {
-			const preview = this.createPath(previewSegments, "preview");
-			this.context.previewUpdate(preview);
+			const preview = this.createPath(previewSegments, this.previewPathId);
+			this.context.previewUpdate(preview, { syncToPeers: false });
 		} else {
 			this.context.previewUpdate(null);
 		}

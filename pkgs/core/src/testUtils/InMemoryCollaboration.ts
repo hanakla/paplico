@@ -40,6 +40,16 @@ export class InMemoryRoom {
 		}
 
 		this.peers.add(peer);
+
+		// Announce the joining peer's own initial awareness to existing peers
+		const joiningClients = Array.from(peer.awareness.getStates().keys());
+		if (joiningClients.length > 0) {
+			const joiningAwareness = encodeAwarenessUpdate(
+				peer.awareness,
+				joiningClients,
+			);
+			this.broadcastAwareness(peer, joiningAwareness);
+		}
 	}
 
 	public leave(peer: InMemoryCollaboration): void {
@@ -69,6 +79,16 @@ export class InMemoryRoom {
 		for (const peer of this.peers) {
 			if (peer === sender) continue;
 			peer._receiveAwarenessUpdate(update);
+		}
+	}
+
+	public broadcastTransient(
+		sender: InMemoryCollaboration,
+		payload: Uint8Array,
+	): void {
+		for (const peer of this.peers) {
+			if (peer === sender) continue;
+			peer._receiveTransientMessage(sender.localClientId, payload);
 		}
 	}
 
@@ -183,6 +203,11 @@ export class InMemoryCollaboration extends CollaborationBase {
 		this.awareness.setLocalStateField("cursor", null);
 	}
 
+	public override sendTransientMessage(payload: Uint8Array): void {
+		if (!this.connected || this.isReadonly) return;
+		this.room.broadcastTransient(this, payload);
+	}
+
 	public getAwarenessStates(): Map<number, unknown> {
 		return this.awareness.getStates();
 	}
@@ -240,6 +265,14 @@ export class InMemoryCollaboration extends CollaborationBase {
 	public _receiveAwarenessUpdate(update: Uint8Array): void {
 		if (!this.connected) return;
 		applyAwarenessUpdate(this.awareness, update, "remote");
+	}
+
+	public _receiveTransientMessage(clientId: number, payload: Uint8Array): void {
+		if (!this.connected) return;
+		this.emit("transientMessage", {
+			clientId,
+			payload: new Uint8Array(payload),
+		});
 	}
 
 	public _notifyKicked(): void {

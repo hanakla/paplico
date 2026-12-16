@@ -136,11 +136,14 @@ describe("PathTool", () => {
 			testCanvasHeight,
 		);
 
-		const lastArg = (
+		const lastCall = (
 			ctx.previewUpdate as ReturnType<typeof vi.fn>
-		).mock.calls.at(-1)?.[0];
+		).mock.calls.at(-1);
+		const lastArg = lastCall?.[0];
 		expect(lastArg).not.toBeNull();
+		expect(lastArg.id).not.toBe("preview");
 		expect(lastArg.segments).toHaveLength(1);
+		expect(lastCall?.[1]).toEqual({ syncToPeers: false });
 	});
 
 	it("deletes draft path when backspace removes all committed vertices", () => {

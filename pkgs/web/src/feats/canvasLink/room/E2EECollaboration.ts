@@ -15,6 +15,7 @@ import {
 	CollaborationBase,
 	type CollaborationConfig,
 	createPartyRelaySocket,
+	MAX_TRANSIENT_MESSAGE_BYTES,
 	type RelaySocket,
 	USER_COLORS,
 } from "@paplico/core/collaboration";
@@ -82,6 +83,8 @@ const RtcMessage = {
 	StateResponse: 8,
 	/** A guest asking the host to save the document to its file. */
 	SaveRequest: 9,
+	/** Unpersisted transient peer message (e.g. live stroke preview). */
+	Transient: 10,
 } as const;
 
 /**
@@ -218,6 +221,21 @@ export class E2EECollaboration extends CollaborationBase {
 
 	public clearCursor(): void {
 		this.awareness.setLocalStateField("cursor", null);
+	}
+
+	public override sendTransientMessage(payload: Uint8Array): void {
+		if (
+			this.destroyed ||
+			this.isReadonly ||
+			this.rtc.connectedPeerCount === 0 ||
+			payload.byteLength > MAX_TRANSIENT_MESSAGE_BYTES
+		) {
+			return;
+		}
+		const body = new Uint8Array(4 + payload.byteLength);
+		new DataView(body.buffer).setUint32(0, this.localClientId);
+		body.set(payload, 4);
+		void this.broadcastPacket(RtcMessage.Transient, body);
 	}
 
 	public getAwarenessStates(): Map<number, unknown> {
@@ -506,6 +524,34 @@ export class E2EECollaboration extends CollaborationBase {
 					void this.rtc.broadcast(packet, fromPeerId);
 				}
 				break;
+
+			case RtcMessage.Transient: {
+				if (this.isOwner && this.roomReadonly) return;
+				if (
+					body.byteLength < 4 ||
+					body.byteLength > MAX_TRANSIENT_MESSAGE_BYTES
+				)
+					return;
+				const clientId = new DataView(
+					body.buffer,
+					body.byteOffset,
+					body.byteLength,
+				).getUint32(0);
+				if (this.isOwner) {
+					const peerClients = this.peerAwarenessClients.get(fromPeerId);
+					if (!peerClients?.has(clientId)) return;
+				}
+				if (clientId !== this.localClientId) {
+					this.emit("transientMessage", {
+						clientId,
+						payload: body.subarray(4),
+					});
+				}
+				if (this.isOwner) {
+					void this.rtc.broadcast(packet, fromPeerId);
+				}
+				break;
+			}
 
 			case RtcMessage.StateRequest:
 				if (this.isOwner && this.serving) {

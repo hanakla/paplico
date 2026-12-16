@@ -14,6 +14,8 @@ import {
 	CollabMessage,
 	CollaborationBase,
 	type CollaborationConfig,
+	registerWsTransientMessageHandler,
+	sendWsTransientFrame,
 	USER_COLORS,
 } from "./ICollaboration";
 
@@ -57,6 +59,11 @@ export class Collaboration extends CollaborationBase {
 			resyncInterval: 30_000,
 			params,
 		});
+		registerWsTransientMessageHandler(
+			this.wsProvider.messageHandlers,
+			() => this.localClientId,
+			(event) => this.emit("transientMessage", event),
+		);
 
 		this.awareness = this.wsProvider.awareness;
 
@@ -132,6 +139,15 @@ export class Collaboration extends CollaborationBase {
 
 	public clearCursor(): void {
 		this.awareness.setLocalStateField("cursor", null);
+	}
+
+	public override sendTransientMessage(payload: Uint8Array): void {
+		sendWsTransientFrame(
+			this.wsProvider.ws,
+			this.isReadonly,
+			this.localClientId,
+			payload,
+		);
 	}
 
 	public getAwarenessStates(): Map<number, unknown> {

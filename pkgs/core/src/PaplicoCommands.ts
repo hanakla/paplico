@@ -336,7 +336,7 @@ interface CommandContext {
 		evaluator: DocumentEvaluator,
 	) => DocumentEvaluatorHandle;
 	getAuthoringDocument?: () => Document;
-	getPreToolPreviewDocument?: () => Document;
+	getPreOverrideDocument?: () => Document;
 }
 
 /** World-space gap kept between an auto-placed artboard copy and its neighbours. */
@@ -3692,7 +3692,7 @@ export class PaplicoCommands {
 		const worldDeform = (x: number, y: number) => projectViaH(x, y, H);
 
 		const sourceObjects = (
-			this.ctx.getPreToolPreviewDocument?.() ?? this.ctx.store.document
+			this.ctx.getPreOverrideDocument?.() ?? this.ctx.store.document
 		).objects;
 		const getElement = (id: string): AnyArtObject | null =>
 			sourceObjects[id] ?? null;

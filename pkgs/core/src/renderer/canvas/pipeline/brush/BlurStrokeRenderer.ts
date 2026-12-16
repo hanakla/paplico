@@ -51,6 +51,7 @@ interface BlurStrokeRendererDeps {
 	getRasterScale: () => number;
 	/** Where the stroke is drawn: its bounds through the containers above it. */
 	getWorldBounds: (element: AnyArtObject) => WorldBBox;
+	isLiveGeometry?: (elementId: string) => boolean;
 }
 
 /**
@@ -271,6 +272,8 @@ export class BlurStrokeRenderer implements BackdropEffectDriver {
 				settings,
 				alphaMultiplier: 1,
 				transformIndex: this.deps.getTransformIndex(element.id),
+				appearanceUid: filter.uid,
+				isTransient: this.deps.isLiveGeometry?.(element.id) ?? false,
 			},
 			{
 				uniformBuffer: uniformEntry.buffer,

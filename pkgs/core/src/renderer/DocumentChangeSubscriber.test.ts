@@ -31,7 +31,6 @@ beforeAll(async () => {
 function createStore(): DocumentChangeSubscriberStore {
 	return proxy<DocumentChangeSubscriberStore>({
 		document: testDoc,
-		transientElements: new Map(),
 		uiOverlayState: {
 			overlays: {},
 		},
@@ -77,21 +76,9 @@ describe("DocumentChangeSubscriber", () => {
 		const updates: Array<{
 			key: keyof DocumentChangeSubscriberStore;
 			value: unknown;
-			expectedReason:
-				| "document"
-				| "preview"
-				| "selection"
-				| "cursor"
-				| "editingScope";
+			expectedReason: "document" | "selection" | "cursor" | "editingScope";
 		}> = [
 			{ key: "document", value: { updated: true }, expectedReason: "document" },
-			{
-				key: "transientElements",
-				value: new Map([
-					["test", { layerId: "layer-1", element: { id: "test" } }],
-				]),
-				expectedReason: "preview",
-			},
 			{
 				key: "uiOverlayState",
 				value: { "sys/selection": { zIndex: 10, primitives: [] } },

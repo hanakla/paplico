@@ -67,7 +67,9 @@ Each transport exposes a Yjs `awareness`. The engine reports the local pointer t
 
 A transport extends `CollaborationBase` and syncs the Y.Doc however you like. When it has received the room's state, it emits `"synced"` with `true`. The engine then merges and migrates the document before it reports `collaborationReady`.
 
-Here are two engines on one page, joined by a transport built on `BroadcastChannel`. Draw in one window, and the stroke shows up in the other. Open this page in a second tab, and that tab joins too.
+To show strokes and shapes on other peers' canvases while they are still being drawn, override `sendTransientMessage(payload)` to relay those unpersisted bytes and emit `"transientMessage"` with `{ clientId, payload }` when one arrives from a peer. Nothing in those messages is written to the Y.Doc. Leaving `sendTransientMessage` as `CollaborationBase`'s default no-op still syncs every stroke as soon as the pen lifts.
+
+Here are two engines on one page, joined by a transport built on `BroadcastChannel`. Draw in one window, and the stroke shows up in the other as you draw. Open this page in a second tab, and that tab joins too.
 
 <CollabDemo />
 

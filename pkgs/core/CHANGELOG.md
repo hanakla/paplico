@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- Remove `RendererState.transientElements`. Return `{ transientElements }` from a `DocumentEvaluator` registered with `paplico.addDocumentEvaluator` instead.
+- `ICollaboration` requires `sendTransientMessage(payload: Uint8Array): void` (`CollaborationBase` provides a no-op default).
+
+### Features
+
+- **Document**
+  - `DocumentEvaluationPatch.transientElements` adds uncommitted `TransientElementEntry` elements rendered on their target layers without entering `Document.objects` or hit testing.
+  - `ICollaboration.sendTransientMessage` and the `"transientMessage"` event relay unpersisted peer payloads, and connected collaborators see strokes and shapes being drawn live before they are committed.
+
 ## [0.21.0] - 2026-12-16
 
 ### Features

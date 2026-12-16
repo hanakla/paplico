@@ -134,6 +134,47 @@ export function decodeStrokeWidths(stored: unknown): StrokeWidthPoint[] {
 	return points;
 }
 
+export function segmentsEqual(a: PathSegment, b: PathSegment): boolean {
+	if (a === b) return true;
+	return (
+		pointsEqual(a.start, b.start) &&
+		pointsEqual(a.cp1, b.cp1) &&
+		pointsEqual(a.cp2, b.cp2) &&
+		pointsEqual(a.end, b.end) &&
+		Object.is(a.startPressure, b.startPressure) &&
+		Object.is(a.endPressure, b.endPressure) &&
+		Object.is(a.startTiltX, b.startTiltX) &&
+		Object.is(a.startTiltY, b.startTiltY) &&
+		Object.is(a.endTiltX, b.endTiltX) &&
+		Object.is(a.endTiltY, b.endTiltY) &&
+		Object.is(a.startTwist, b.startTwist) &&
+		Object.is(a.endTwist, b.endTwist) &&
+		Object.is(a.startDeltaTime, b.startDeltaTime) &&
+		Object.is(a.endDeltaTime, b.endDeltaTime) &&
+		a.isMoved === b.isMoved &&
+		(a.isClosed ?? false) === (b.isClosed ?? false) &&
+		Object.is(a.cornerRadius, b.cornerRadius) &&
+		Object.is(a.cornerSuperellipseN, b.cornerSuperellipseN)
+	);
+}
+
+export function pointsEqual(
+	a: BezierPoint | undefined,
+	b: BezierPoint | undefined,
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		Object.is(a.x, b.x) &&
+		Object.is(a.y, b.y) &&
+		Object.is(a.pressure, b.pressure) &&
+		Object.is(a.tiltX, b.tiltX) &&
+		Object.is(a.tiltY, b.tiltY) &&
+		Object.is(a.twist, b.twist) &&
+		Object.is(a.deltaTime, b.deltaTime)
+	);
+}
+
 function allocate(count: number, stride: number): Float64Array {
 	const data = new Float64Array(HEADER_SLOTS + count * stride);
 	data[0] = FORMAT_VERSION;

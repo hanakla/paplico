@@ -6,6 +6,30 @@ import type { ObjectsChangeDelta } from "./objectsChangeDelta";
 
 export const HOST_EVALUATOR_PRIORITY = 0;
 export const SESSION_EVALUATOR_PRIORITY = 100;
+export const TOOL_PREVIEW_EVALUATOR_PRIORITY = 200;
+
+/**
+ * A transient (uncommitted, frame-only) element rendered within a layer.
+ * Entries with `topLevel: false` are resolvable by ID (e.g. children of a
+ * preview clone group) but are not appended to the layer's top-level
+ * element list.
+ */
+export interface TransientElementEntry {
+	layerId: string;
+	element: AnyArtObject;
+	topLevel?: boolean;
+	/**
+	 * True when the element's path geometry is actively growing frame-to-frame
+	 * (local tool stroke preview and remote live strokes). Routes dab brushes
+	 * through incremental live accumulation instead of persistent `StampCache`.
+	 */
+	liveGeometry?: boolean;
+	/**
+	 * True when this preview belongs to a local tool gesture inside the active
+	 * container editing scope, so container isolation draws it undimmed.
+	 */
+	inEditingScope?: boolean;
+}
 
 export interface DocumentEvaluationPatch {
 	/**
@@ -17,6 +41,11 @@ export interface DocumentEvaluationPatch {
 	readonly layerNodes?: Record<string, LayerNode>;
 	/** Optional artboard projection (e.g. active composition dimensions). */
 	readonly artboards?: Artboard[];
+	/**
+	 * Uncommitted transient elements rendered on their target layers without
+	 * entering the evaluated document's `objects`, UI store, or `SpatialIndex`.
+	 */
+	readonly transientElements?: ReadonlyMap<string, TransientElementEntry>;
 	/**
 	 * Element IDs actively changing frame-to-frame (playback interpolation,
 	 * live slider drag, tool drag preview). Render caches skip storing persistent
@@ -66,7 +95,8 @@ export interface EvaluatedChangeNotification {
 	readonly layerTreeChanged: boolean;
 	readonly artboardsChanged: boolean;
 	readonly volatileChanged: boolean;
-	readonly isToolPreviewOnly: boolean;
+	readonly transientChanged: boolean;
+	readonly isElementOverrideOnly: boolean;
 }
 
 interface DocumentEvaluatorStackCallbacks {
@@ -79,33 +109,38 @@ interface StageEntry {
 	readonly evaluator: DocumentEvaluator;
 	inputDoc: Document;
 	outputDoc: Document;
+	transientElements: ReadonlyMap<string, TransientElementEntry>;
 	volatileIds: ReadonlySet<string>;
 }
 
 const EMPTY_VOLATILE_SET: ReadonlySet<string> = new Set();
+const EMPTY_TRANSIENT_MAP: ReadonlyMap<string, TransientElementEntry> =
+	new Map();
 
 // 2. Main class
 
 export class DocumentEvaluatorStack {
 	private authoringDoc: Document;
-	/** Output of the highest external/session stage (below `toolPreviews`). */
-	private preToolPreviewDoc: Document;
+	/** Output of the highest external/session stage (below `elementOverrides`). */
+	private preOverrideDoc: Document;
 	private stagesVolatileIds: ReadonlySet<string> = EMPTY_VOLATILE_SET;
 	private evaluatedDoc: Document;
 	private volatileIds: ReadonlySet<string> = EMPTY_VOLATILE_SET;
+	private transientElements: ReadonlyMap<string, TransientElementEntry> =
+		EMPTY_TRANSIENT_MAP;
 	private stages: StageEntry[] = [];
 	private nextStageId = 1;
 
-	/** Dedicated top-of-stack overlay for uncommitted tool drag previews. */
-	private readonly toolPreviews = new Map<string, AnyArtObject>();
-	private readonly silentDroppedToolIds = new Set<string>();
+	/** Dedicated top-of-stack overlay for uncommitted existing-element overrides. */
+	private readonly elementOverrides = new Map<string, AnyArtObject>();
+	private readonly silentDroppedOverrideIds = new Set<string>();
 
 	public constructor(
 		initialDoc: Document,
 		private readonly callbacks: DocumentEvaluatorStackCallbacks = {},
 	) {
 		this.authoringDoc = initialDoc;
-		this.preToolPreviewDoc = initialDoc;
+		this.preOverrideDoc = initialDoc;
 		this.evaluatedDoc = initialDoc;
 	}
 
@@ -118,16 +153,20 @@ export class DocumentEvaluatorStack {
 	}
 
 	/**
-	 * Returns the document state below the internal tool-preview overlay
-	 * (Authoring + Host/Session evaluators). Tools read this so an active tool's
-	 * own uncommitted drag preview never echoes back as its base geometry.
+	 * Returns the document state below the element-override overlay
+	 * (Authoring + registered evaluators). Tools read this so an active tool's
+	 * own uncommitted override never echoes back as its base geometry.
 	 */
-	public getPreToolPreviewDocument(): Document {
-		return this.preToolPreviewDoc;
+	public getPreOverrideDocument(): Document {
+		return this.preOverrideDoc;
 	}
 
 	public getVolatileIds(): ReadonlySet<string> {
 		return this.volatileIds;
+	}
+
+	public getTransientElements(): ReadonlyMap<string, TransientElementEntry> {
+		return this.transientElements;
 	}
 
 	public addEvaluator(evaluator: DocumentEvaluator): DocumentEvaluatorHandle {
@@ -139,6 +178,7 @@ export class DocumentEvaluatorStack {
 			evaluator,
 			inputDoc: this.authoringDoc,
 			outputDoc: this.authoringDoc,
+			transientElements: EMPTY_TRANSIENT_MAP,
 			volatileIds: EMPTY_VOLATILE_SET,
 		};
 
@@ -171,94 +211,101 @@ export class DocumentEvaluatorStack {
 		};
 	}
 
-	// --- Built-in tool preview overlay (replaces legacy elementOverrides) ---
+	// --- Built-in existing-element override overlay ---
 
-	public hasToolPreview(elementId: string): boolean {
-		return this.toolPreviews.has(elementId);
+	public hasElementOverride(elementId: string): boolean {
+		return this.elementOverrides.has(elementId);
 	}
 
-	public setToolPreview(elementId: string, element: AnyArtObject): void {
-		const prev = this.toolPreviews.get(elementId);
-		if (prev === element && !this.silentDroppedToolIds.has(elementId)) return;
-		this.toolPreviews.set(elementId, element);
+	public setElementOverride(element: AnyArtObject): void {
+		const elementId = element.id;
+		const prev = this.elementOverrides.get(elementId);
+		if (prev === element && !this.silentDroppedOverrideIds.has(elementId)) {
+			return;
+		}
+		this.elementOverrides.set(elementId, element);
 		const candidateIds = this.consumeSilentDropsWith([elementId]);
-		this.recomputeToolOverlayAndNotify(candidateIds);
+		this.recomputeOverrideOverlayAndNotify(candidateIds);
 	}
 
-	public setToolPreviews(
-		entries: Iterable<readonly [string, AnyArtObject]>,
-	): void {
+	public setElementOverrides(elements: Iterable<AnyArtObject>): void {
 		const touched: string[] = [];
-		for (const [id, element] of entries) {
+		for (const element of elements) {
+			const id = element.id;
 			if (
-				this.toolPreviews.get(id) === element &&
-				!this.silentDroppedToolIds.has(id)
+				this.elementOverrides.get(id) === element &&
+				!this.silentDroppedOverrideIds.has(id)
 			) {
 				continue;
 			}
-			this.toolPreviews.set(id, element);
+			this.elementOverrides.set(id, element);
 			touched.push(id);
 		}
-		if (touched.length === 0 && this.silentDroppedToolIds.size === 0) return;
+		if (touched.length === 0 && this.silentDroppedOverrideIds.size === 0) {
+			return;
+		}
 		const candidateIds = this.consumeSilentDropsWith(touched);
-		this.recomputeToolOverlayAndNotify(candidateIds);
+		this.recomputeOverrideOverlayAndNotify(candidateIds);
 	}
 
-	public clearToolPreview(elementId: string): boolean {
-		const removed = this.toolPreviews.delete(elementId);
-		if (!removed && !this.silentDroppedToolIds.has(elementId)) return false;
+	public clearElementOverride(elementId: string): boolean {
+		const removed = this.elementOverrides.delete(elementId);
+		if (!removed && !this.silentDroppedOverrideIds.has(elementId)) return false;
 		const candidateIds = this.consumeSilentDropsWith([elementId]);
-		this.recomputeToolOverlayAndNotify(candidateIds);
+		this.recomputeOverrideOverlayAndNotify(candidateIds);
 		return removed;
 	}
 
-	public clearToolPreviews(elementIds: Iterable<string>): boolean {
+	public clearElementOverrides(elementIds: Iterable<string>): boolean {
 		const removedIds: string[] = [];
 		for (const id of elementIds) {
-			if (this.toolPreviews.delete(id)) {
+			if (this.elementOverrides.delete(id)) {
 				removedIds.push(id);
 			}
 		}
-		if (removedIds.length === 0 && this.silentDroppedToolIds.size === 0) {
+		if (removedIds.length === 0 && this.silentDroppedOverrideIds.size === 0) {
 			return false;
 		}
 		const candidateIds = this.consumeSilentDropsWith(removedIds);
-		this.recomputeToolOverlayAndNotify(candidateIds);
+		this.recomputeOverrideOverlayAndNotify(candidateIds);
 		return removedIds.length > 0;
 	}
 
-	public clearAllToolPreviews(): boolean {
-		if (this.toolPreviews.size === 0 && this.silentDroppedToolIds.size === 0) {
+	public clearAllElementOverrides(): boolean {
+		if (
+			this.elementOverrides.size === 0 &&
+			this.silentDroppedOverrideIds.size === 0
+		) {
 			return false;
 		}
-		const removedIds = [...this.toolPreviews.keys()];
-		this.toolPreviews.clear();
+		const removedIds = [...this.elementOverrides.keys()];
+		this.elementOverrides.clear();
 		const candidateIds = this.consumeSilentDropsWith(removedIds);
-		this.recomputeToolOverlayAndNotify(candidateIds);
+		this.recomputeOverrideOverlayAndNotify(candidateIds);
 		return removedIds.length > 0;
 	}
 
 	/**
-	 * Drops tool preview entries immediately before a synchronous commit to Yjs
-	 * so the authoring delta transitions directly from preview -> committed in a
+	 * Drops element overrides immediately before a synchronous commit to Yjs so
+	 * the authoring delta transitions directly from override -> committed in a
 	 * single pass, flushing any silent drops in `finally` if the commit was
 	 * intercepted or skipped.
 	 */
-	public commitWithDroppedToolPreviews<T>(
+	public commitDroppingElementOverrides<T>(
 		elementIds: Iterable<string>,
 		fn: () => T,
 	): T {
 		for (const id of elementIds) {
-			if (this.toolPreviews.delete(id)) {
-				this.silentDroppedToolIds.add(id);
+			if (this.elementOverrides.delete(id)) {
+				this.silentDroppedOverrideIds.add(id);
 			}
 		}
 		try {
 			return fn();
 		} finally {
-			if (this.silentDroppedToolIds.size > 0) {
+			if (this.silentDroppedOverrideIds.size > 0) {
 				const candidateIds = this.consumeSilentDropsWith([]);
-				this.recomputeToolOverlayAndNotify(candidateIds);
+				this.recomputeOverrideOverlayAndNotify(candidateIds);
 			}
 		}
 	}
@@ -267,11 +314,11 @@ export class DocumentEvaluatorStack {
 
 	public setAuthoringDocument(doc: Document): Document {
 		this.authoringDoc = doc;
-		this.silentDroppedToolIds.clear();
-		if (this.toolPreviews.size > 0) {
-			for (const id of [...this.toolPreviews.keys()]) {
+		this.silentDroppedOverrideIds.clear();
+		if (this.elementOverrides.size > 0) {
+			for (const id of [...this.elementOverrides.keys()]) {
 				if (!(id in doc.objects)) {
-					this.toolPreviews.delete(id);
+					this.elementOverrides.delete(id);
 				}
 			}
 		}
@@ -284,6 +331,7 @@ export class DocumentEvaluatorStack {
 	): EvaluatedChangeNotification {
 		const prevEvaluated = this.evaluatedDoc;
 		const prevVolatile = this.volatileIds;
+		const prevTransient = this.transientElements;
 		this.authoringDoc = {
 			...this.authoringDoc,
 			artboards,
@@ -292,8 +340,10 @@ export class DocumentEvaluatorStack {
 		return buildEvaluatedChangeNotification(
 			prevEvaluated,
 			prevVolatile,
+			prevTransient,
 			this.evaluatedDoc,
 			this.volatileIds,
+			this.transientElements,
 			false,
 			true,
 		);
@@ -305,6 +355,7 @@ export class DocumentEvaluatorStack {
 	): EvaluatedChangeNotification {
 		const prevEvaluated = this.evaluatedDoc;
 		const prevVolatile = this.volatileIds;
+		const prevTransient = this.transientElements;
 		this.authoringDoc = {
 			...this.authoringDoc,
 			layerNodes,
@@ -314,8 +365,10 @@ export class DocumentEvaluatorStack {
 		return buildEvaluatedChangeNotification(
 			prevEvaluated,
 			prevVolatile,
+			prevTransient,
 			this.evaluatedDoc,
 			this.volatileIds,
+			this.transientElements,
 			false,
 			false,
 			true,
@@ -325,10 +378,13 @@ export class DocumentEvaluatorStack {
 	public applyAuthoringObjectsDelta(
 		authoringDelta: ObjectsChangeDelta,
 	): EvaluatedChangeNotification {
+		const prevAuthoring = this.authoringDoc;
+		const prevPreOverride = this.preOverrideDoc;
 		const prevEvaluated = this.evaluatedDoc;
 		const prevVolatile = this.volatileIds;
-		const hadToolOverlay =
-			this.toolPreviews.size > 0 || this.silentDroppedToolIds.size > 0;
+		const prevTransient = this.transientElements;
+		const hadOverrideOverlay =
+			this.elementOverrides.size > 0 || this.silentDroppedOverrideIds.size > 0;
 
 		const nextAuthoringObjects = createNullProtoRecord(
 			this.authoringDoc.objects,
@@ -341,7 +397,7 @@ export class DocumentEvaluatorStack {
 		}
 		for (const id of authoringDelta.deleted) {
 			delete nextAuthoringObjects[id];
-			this.toolPreviews.delete(id);
+			this.elementOverrides.delete(id);
 		}
 		this.authoringDoc = {
 			...this.authoringDoc,
@@ -349,14 +405,16 @@ export class DocumentEvaluatorStack {
 		};
 
 		const silentDrops = this.consumeSilentDropsWith([]);
+		this.recomputeStagesFrom(0);
+		const transientChanged = this.transientElements !== prevTransient;
 
-		// Fast O(M) path when no external/session evaluators are stacked.
-		if (this.stages.length === 0) {
-			this.preToolPreviewDoc = this.authoringDoc;
-			this.stagesVolatileIds = EMPTY_VOLATILE_SET;
-			this.applyToolOverlay();
-
-			if (!hadToolOverlay && this.toolPreviews.size === 0) {
+		// Fast O(M) path when no stage rewrites document objects/layers/artboards
+		// (including when active stages only emit transientElements).
+		if (
+			prevPreOverride === prevAuthoring &&
+			this.preOverrideDoc === this.authoringDoc
+		) {
+			if (!hadOverrideOverlay && this.elementOverrides.size === 0) {
 				const hasObjectChanges =
 					authoringDelta.added.size > 0 ||
 					authoringDelta.updated.size > 0 ||
@@ -372,8 +430,9 @@ export class DocumentEvaluatorStack {
 					previousLayerNodes: null,
 					layerTreeChanged: false,
 					artboardsChanged: false,
-					volatileChanged: false,
-					isToolPreviewOnly: false,
+					volatileChanged: !setsEqual(prevVolatile, this.volatileIds),
+					transientChanged,
+					isElementOverrideOnly: false,
 				};
 			}
 
@@ -397,16 +456,18 @@ export class DocumentEvaluatorStack {
 				layerTreeChanged: false,
 				artboardsChanged: false,
 				volatileChanged: !setsEqual(prevVolatile, this.volatileIds),
-				isToolPreviewOnly: false,
+				transientChanged,
+				isElementOverrideOnly: false,
 			};
 		}
 
-		this.recomputeStagesFrom(0);
 		return buildEvaluatedChangeNotification(
 			prevEvaluated,
 			prevVolatile,
+			prevTransient,
 			this.evaluatedDoc,
 			this.volatileIds,
+			this.transientElements,
 			false,
 		);
 	}
@@ -454,7 +515,7 @@ export class DocumentEvaluatorStack {
 
 		// Block virtual elements injected by an evaluator stage while letting
 		// elements newly added in the current Y.Doc transaction pass through.
-		if (!authoringElement && elementId in this.preToolPreviewDoc.objects) {
+		if (!authoringElement && elementId in this.preOverrideDoc.objects) {
 			return null;
 		}
 
@@ -464,21 +525,21 @@ export class DocumentEvaluatorStack {
 	// --- Private helpers ---
 
 	private consumeSilentDropsWith(extraIds: readonly string[]): Set<string> {
-		if (this.silentDroppedToolIds.size === 0) {
+		if (this.silentDroppedOverrideIds.size === 0) {
 			return new Set(extraIds);
 		}
-		const merged = new Set(this.silentDroppedToolIds);
-		this.silentDroppedToolIds.clear();
+		const merged = new Set(this.silentDroppedOverrideIds);
+		this.silentDroppedOverrideIds.clear();
 		for (const id of extraIds) merged.add(id);
 		return merged;
 	}
 
-	private recomputeToolOverlayAndNotify(
+	private recomputeOverrideOverlayAndNotify(
 		candidateIds: ReadonlySet<string>,
 	): void {
 		const prevEvaluated = this.evaluatedDoc;
 		const prevVolatile = this.volatileIds;
-		this.applyToolOverlay();
+		this.applyOverrideOverlay();
 
 		const { delta, hasChanges, transformOnly } = diffObjectsForIds(
 			prevEvaluated.objects,
@@ -497,21 +558,25 @@ export class DocumentEvaluatorStack {
 			layerTreeChanged: false,
 			artboardsChanged: false,
 			volatileChanged,
-			isToolPreviewOnly: true,
+			transientChanged: false,
+			isElementOverrideOnly: true,
 		});
 	}
 
 	private recomputeStagesAndNotify(startIndex: number): void {
 		const prevEvaluated = this.evaluatedDoc;
 		const prevVolatile = this.volatileIds;
-		this.silentDroppedToolIds.clear();
+		const prevTransient = this.transientElements;
+		this.silentDroppedOverrideIds.clear();
 		this.recomputeStagesFrom(startIndex);
 
 		const notification = buildEvaluatedChangeNotification(
 			prevEvaluated,
 			prevVolatile,
+			prevTransient,
 			this.evaluatedDoc,
 			this.volatileIds,
+			this.transientElements,
 			false,
 		);
 		if (
@@ -519,7 +584,8 @@ export class DocumentEvaluatorStack {
 			notification.previousLayerNodes === null &&
 			!notification.layerTreeChanged &&
 			!notification.artboardsChanged &&
-			!notification.volatileChanged
+			!notification.volatileChanged &&
+			!notification.transientChanged
 		) {
 			return;
 		}
@@ -528,9 +594,10 @@ export class DocumentEvaluatorStack {
 
 	private recomputeStagesFrom(startIndex: number): void {
 		if (this.stages.length === 0) {
-			this.preToolPreviewDoc = this.authoringDoc;
+			this.preOverrideDoc = this.authoringDoc;
 			this.stagesVolatileIds = EMPTY_VOLATILE_SET;
-			this.applyToolOverlay();
+			this.transientElements = EMPTY_TRANSIENT_MAP;
+			this.applyOverrideOverlay();
 			return;
 		}
 
@@ -549,6 +616,10 @@ export class DocumentEvaluatorStack {
 			} catch (error) {
 				console.error("DocumentEvaluator evaluate failed:", error);
 			}
+			stage.transientElements =
+				patch?.transientElements && patch.transientElements.size > 0
+					? new Map(patch.transientElements)
+					: EMPTY_TRANSIENT_MAP;
 			stage.volatileIds =
 				patch?.volatileIds && patch.volatileIds.size > 0
 					? patch.volatileIds
@@ -557,14 +628,18 @@ export class DocumentEvaluatorStack {
 			runningDoc = stage.outputDoc;
 		}
 
-		this.preToolPreviewDoc = runningDoc;
+		this.preOverrideDoc = runningDoc;
 		this.stagesVolatileIds = mergeStageVolatileSets(this.stages);
-		this.applyToolOverlay();
+		const mergedTransients = mergeStageTransientMaps(this.stages);
+		if (!transientMapsEqual(this.transientElements, mergedTransients)) {
+			this.transientElements = mergedTransients;
+		}
+		this.applyOverrideOverlay();
 	}
 
-	private applyToolOverlay(): void {
-		const baseDoc = this.preToolPreviewDoc;
-		if (this.toolPreviews.size === 0) {
+	private applyOverrideOverlay(): void {
+		const baseDoc = this.preOverrideDoc;
+		if (this.elementOverrides.size === 0) {
 			this.evaluatedDoc = baseDoc;
 			this.volatileIds = this.stagesVolatileIds;
 			return;
@@ -572,7 +647,7 @@ export class DocumentEvaluatorStack {
 
 		const nextObjects = overrideObjectsRecord(
 			baseDoc.objects,
-			this.toolPreviews,
+			this.elementOverrides,
 		);
 		this.evaluatedDoc =
 			nextObjects !== baseDoc.objects
@@ -580,7 +655,7 @@ export class DocumentEvaluatorStack {
 				: baseDoc;
 		this.volatileIds = mergeVolatileSets([
 			this.stagesVolatileIds,
-			new Set(this.toolPreviews.keys()),
+			new Set(this.elementOverrides.keys()),
 		]);
 	}
 }
@@ -590,9 +665,11 @@ export class DocumentEvaluatorStack {
 function buildEvaluatedChangeNotification(
 	prevEvaluated: Document,
 	prevVolatile: ReadonlySet<string>,
+	prevTransient: ReadonlyMap<string, TransientElementEntry>,
 	nextEvaluated: Document,
 	nextVolatile: ReadonlySet<string>,
-	isToolPreviewOnly: boolean,
+	nextTransient: ReadonlyMap<string, TransientElementEntry>,
+	isElementOverrideOnly: boolean,
 	forceArtboardsChanged = false,
 	forceLayersChanged = false,
 ): EvaluatedChangeNotification {
@@ -608,6 +685,7 @@ function buildEvaluatedChangeNotification(
 		forceArtboardsChanged ||
 		prevEvaluated.artboards !== nextEvaluated.artboards;
 	const volatileChanged = !setsEqual(prevVolatile, nextVolatile);
+	const transientChanged = prevTransient !== nextTransient;
 
 	return {
 		evaluatedDoc: nextEvaluated,
@@ -618,7 +696,8 @@ function buildEvaluatedChangeNotification(
 		layerTreeChanged,
 		artboardsChanged,
 		volatileChanged,
-		isToolPreviewOnly,
+		transientChanged,
+		isElementOverrideOnly,
 	};
 }
 
@@ -670,6 +749,47 @@ function applyEvaluationPatch(
 		layerNodes: nextLayerNodes,
 		artboards: nextArtboards,
 	};
+}
+
+function mergeStageTransientMaps(
+	stages: readonly StageEntry[],
+): ReadonlyMap<string, TransientElementEntry> {
+	let single: ReadonlyMap<string, TransientElementEntry> | null = null;
+	let merged: Map<string, TransientElementEntry> | null = null;
+
+	for (const stage of stages) {
+		const map = stage.transientElements;
+		if (map.size === 0) continue;
+		if (!single && !merged) {
+			single = map;
+		} else {
+			merged ??= new Map(single ?? []);
+			single = null;
+			for (const [id, entry] of map) merged.set(id, entry);
+		}
+	}
+
+	return merged ?? single ?? EMPTY_TRANSIENT_MAP;
+}
+
+function transientMapsEqual(
+	a: ReadonlyMap<string, TransientElementEntry>,
+	b: ReadonlyMap<string, TransientElementEntry>,
+): boolean {
+	if (a === b) return true;
+	if (a.size !== b.size) return false;
+	for (const [id, entryA] of a) {
+		const entryB = b.get(id);
+		if (
+			!entryB ||
+			entryA.layerId !== entryB.layerId ||
+			entryA.element !== entryB.element ||
+			entryA.topLevel !== entryB.topLevel
+		) {
+			return false;
+		}
+	}
+	return true;
 }
 
 function mergeStageVolatileSets(

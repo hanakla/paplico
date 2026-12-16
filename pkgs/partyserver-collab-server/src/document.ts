@@ -18,11 +18,14 @@ import { verifyRoomToken } from "./roomToken";
 
 const CollabMessage = {
 	Custom: 3,
+	Transient: 4,
 	Kick: 1,
 	Kicked: 2,
 	CloseRoom: 3,
 	RoomClosed: 4,
 } as const;
+
+const MAX_TRANSIENT_MESSAGE_BYTES = 256 * 1024;
 
 /**
  * Asks every client to send its awareness again. The string travels as one of
@@ -219,7 +222,26 @@ export class DocumentServer extends YServer {
 	}
 
 	public onMessage(sender: Connection, message: WSMessage) {
-		if (!isCustomMessage(message)) {
+		const header = readBinaryMessageType(message);
+		if (header?.type === CollabMessage.Transient) {
+			if (this.isReadOnly(sender)) return;
+			if (header.bytes.byteLength > MAX_TRANSIENT_MESSAGE_BYTES) return;
+			try {
+				const claimedClientId = decoding.readVarUint(header.decoder);
+				const payload = decoding.readVarUint8Array(header.decoder);
+				if (payload.byteLength > MAX_TRANSIENT_MESSAGE_BYTES) return;
+				const knownClientId = connectionState(sender).presence?.clientId;
+				if (knownClientId === undefined || claimedClientId !== knownClientId) {
+					return;
+				}
+				this.broadcast(header.bytes, [sender.id]);
+			} catch {
+				// Drop truncated or malformed transient frames.
+			}
+			return;
+		}
+
+		if (header?.type !== CollabMessage.Custom) {
 			// y-partyserver takes every client an awareness message names as the
 			// sender's own and removes them all when the sender leaves. A client
 			// speaks for itself only, so a message naming several is dropped.
@@ -231,12 +253,10 @@ export class DocumentServer extends YServer {
 		// Only owner can send custom control messages
 		if (!connectionState(sender).isOwner) return;
 
-		const decoder = decoding.createDecoder(new Uint8Array(message));
-		decoding.readVarUint(decoder);
-		const subType = decoding.readVarUint(decoder);
+		const subType = decoding.readVarUint(header.decoder);
 
 		if (subType === CollabMessage.Kick) {
-			const targetClientId = decoding.readVarUint(decoder);
+			const targetClientId = decoding.readVarUint(header.decoder);
 			// Find connection by clientId and kick
 			for (const conn of this.getConnections()) {
 				if (connectionState(conn).presence?.clientId === targetClientId) {
@@ -319,13 +339,26 @@ export class DocumentServer extends YServer {
 
 // --- Message and snapshot helpers ---
 
-/** A binary frame whose first varuint is our control type, not a Yjs one. */
-function isCustomMessage(message: WSMessage): message is ArrayBuffer {
-	if (!(message instanceof ArrayBuffer) || message.byteLength < 2) return false;
-	return (
-		decoding.readVarUint(decoding.createDecoder(new Uint8Array(message))) ===
-		CollabMessage.Custom
-	);
+function readBinaryMessageType(message: WSMessage): {
+	bytes: Uint8Array;
+	decoder: decoding.Decoder;
+	type: number;
+} | null {
+	if (typeof message === "string") return null;
+	const bytes = toUint8Array(message);
+	if (bytes.byteLength < 2) return null;
+	try {
+		const decoder = decoding.createDecoder(bytes);
+		return { bytes, decoder, type: decoding.readVarUint(decoder) };
+	} catch {
+		return null;
+	}
+}
+
+function toUint8Array(message: ArrayBuffer | ArrayBufferView): Uint8Array {
+	return message instanceof ArrayBuffer
+		? new Uint8Array(message)
+		: new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
 }
 
 function connectionState(conn: Connection): ConnectionState {
@@ -335,11 +368,7 @@ function connectionState(conn: Connection): ConnectionState {
 /** How many clients an awareness message carries, or 0 for any other message. */
 function awarenessClientCount(message: WSMessage): number {
 	if (typeof message === "string") return 0;
-	const decoder = decoding.createDecoder(
-		message instanceof ArrayBuffer
-			? new Uint8Array(message)
-			: new Uint8Array(message.buffer, message.byteOffset, message.byteLength),
-	);
+	const decoder = decoding.createDecoder(toUint8Array(message));
 	if (decoding.readVarUint(decoder) !== AWARENESS_MESSAGE) return 0;
 	return decoding.readVarUint(
 		decoding.createDecoder(decoding.readVarUint8Array(decoder)),

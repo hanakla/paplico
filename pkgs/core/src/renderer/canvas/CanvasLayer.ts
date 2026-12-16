@@ -10,7 +10,6 @@ import {
 	resolveElementsMapAppearance,
 } from "../../document/appearancePresets";
 import { ClipPathStrokeCache } from "../../document/clipPathStroke";
-import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../document/constants";
 import type { EditingScope } from "../../document/editingScope";
 import {
 	collectDrawableAppearances,
@@ -799,6 +798,8 @@ export class CanvasLayer {
 		currentZoom: 1,
 		currentTransformIndex: 0,
 		currentMaskBindGroup: null!,
+		transientElementIds: EMPTY_ID_SET,
+		liveGeometryElementIds: EMPTY_ID_SET,
 	};
 
 	/** BG3 adapter for planner-approved inline-leaf masks and mesh transients. */
@@ -1261,6 +1262,8 @@ export class CanvasLayer {
 			getMaskBindGroup: () => this.renderState.currentMaskBindGroup,
 			getRasterScale: () => this.getRasterScale(),
 			getWorldBounds: this.worldBoundsOf,
+			isLiveGeometry: (elementId) =>
+				this.renderState.liveGeometryElementIds.has(elementId),
 		});
 		this.backdropDrivers = [
 			...[...this.filterRenderer.getHandlers().values()]
@@ -2964,13 +2967,25 @@ export class CanvasLayer {
 		// reuses every unchanged element's bake. Preview overrides/transients
 		// bypass the cache per element instead of disabling the frame, so
 		// dragging one element keeps every other filtered element's bake hot.
-		const overrideIds: ReadonlySet<string> =
-			volatileElementIds?.size || transientElements?.size
-				? new Set<string>([
-						...(volatileElementIds ?? []),
-						...(transientElements?.keys() ?? []),
-					])
-				: EMPTY_ID_SET;
+		let overrideIds: ReadonlySet<string> = EMPTY_ID_SET;
+		let liveGeometryIds: ReadonlySet<string> = EMPTY_ID_SET;
+		if (volatileElementIds?.size || transientElements?.size) {
+			const allOverrides = new Set<string>(volatileElementIds);
+			let liveSet: Set<string> | null = null;
+			if (transientElements) {
+				for (const entry of transientElements.values()) {
+					allOverrides.add(entry.element.id);
+					if (entry.liveGeometry) {
+						liveSet ??= new Set<string>();
+						liveSet.add(entry.element.id);
+					}
+				}
+			}
+			overrideIds = allOverrides;
+			liveGeometryIds = liveSet ?? EMPTY_ID_SET;
+		}
+		this.renderState.transientElementIds = overrideIds;
+		this.renderState.liveGeometryElementIds = liveGeometryIds;
 		this.filterCacheFrame =
 			!elementFilter &&
 			!editingScopeStack?.length &&
@@ -4933,7 +4948,7 @@ export class CanvasLayer {
 								({ layerId, topLevel }) =>
 									topLevel !== false && layerId === scopedLayer.id,
 							)
-							.map(({ element }) => element)
+							.map(({ element }) => ctx.elementsMap.get(element.id) ?? element)
 					: [];
 			if (scopedLayer || isolatedElement || scopeElement) {
 				// Capture current canvas (full-opacity render)
@@ -5118,20 +5133,25 @@ export class CanvasLayer {
 					ctx.transientElements
 				) {
 					const previews = [...ctx.transientElements.values()]
-						.filter(({ topLevel }) => topLevel !== false)
-						.map(({ element }) => element);
-					dimPass = this.renderElements(
-						dimPass,
-						previews,
-						ctx.filteredTextures,
-						ctx.elementsMap,
-						ancestorOpacity * (scopeElement.opacity ?? 1.0),
-						null,
-						undefined,
-						"main",
-						ctx.mainCompositeContext,
-						ctx.localBoundsCache,
-					);
+						.filter(
+							({ topLevel, inEditingScope }) =>
+								topLevel !== false && inEditingScope === true,
+						)
+						.map(({ element }) => ctx.elementsMap.get(element.id) ?? element);
+					if (previews.length > 0) {
+						dimPass = this.renderElements(
+							dimPass,
+							previews,
+							ctx.filteredTextures,
+							ctx.elementsMap,
+							ancestorOpacity * (scopeElement.opacity ?? 1.0),
+							null,
+							undefined,
+							"main",
+							ctx.mainCompositeContext,
+							ctx.localBoundsCache,
+						);
+					}
 				}
 				dimPass.end();
 			}
@@ -6642,7 +6662,14 @@ export class CanvasLayer {
 		// Wash isolation (dab render + erosion + pyramid blur) is expensive
 		// and, being fixed-R/DPI-scaled, zoom-independent: reuse the committed
 		// result until the element's content changes.
-		const washCacheKey = this.washResults.keyFor(fp, rasterScale);
+		const isTransientElement = this.renderState.transientElementIds.has(
+			fp.element.id,
+		);
+		const washCacheKey = this.washResults.keyFor(
+			fp,
+			rasterScale,
+			isTransientElement,
+		);
 		if (washCacheKey) {
 			const hit = this.washResults.get(fp.element.id, washCacheKey);
 			if (hit) return hit;
@@ -6655,12 +6682,8 @@ export class CanvasLayer {
 		let isolationBounds: WorldBBox = fp.textureBounds;
 		let isolationScale = rasterScale;
 		const isTransientWash =
-			plans.some((plan) => plan.washStrokeOpacity != null) &&
-			(fp.element.id === PREVIEW_ELEMENT_SENTINEL_ID ||
-				(this.lastTransientElements != null &&
-					[...this.lastTransientElements.values()].some(
-						(entry) => entry.element.id === fp.element.id,
-					)));
+			isTransientElement &&
+			plans.some((plan) => plan.washStrokeOpacity != null);
 		if (isTransientWash) {
 			const padWorld = plans.reduce(
 				(pad, plan) =>
@@ -6976,6 +6999,7 @@ export class CanvasLayer {
 		elementId: string,
 		bounds: BoundingBox,
 	): string | null {
+		if (this.renderState.transientElementIds.has(elementId)) return null;
 		const plan = this.activeFramePlan;
 		if (!plan) return null;
 		const boundsCache = this.elementHierarchy.localBounds;

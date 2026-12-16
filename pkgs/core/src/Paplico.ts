@@ -11,20 +11,20 @@ import {
 	type CollaborationDocumentMode,
 } from "./collaboration/attachCollaboration";
 import type { ICollaboration } from "./collaboration/ICollaboration";
+import { LiveStrokeSync } from "./collaboration/liveStroke";
 import { YjsProvider } from "./collaboration/YjsProvider";
 import { buildSoftProofLut } from "./color/ColorEngine";
 import type { BuiltinIccProfileId, ProofProfileRef } from "./color/types";
 import { localAppearances } from "./document/appearancePresets";
-import {
-	PAPLICO_MIN_ZOOM_SCALE,
-	PREVIEW_ELEMENT_SENTINEL_ID,
-} from "./document/constants";
+import { PAPLICO_MIN_ZOOM_SCALE } from "./document/constants";
 import { DefIndex } from "./document/DefIndex";
 import {
 	type DocumentEvaluator,
 	type DocumentEvaluatorHandle,
 	DocumentEvaluatorStack,
 	type EvaluatedChangeNotification,
+	TOOL_PREVIEW_EVALUATOR_PRIORITY,
+	type TransientElementEntry,
 } from "./document/DocumentEvaluatorStack";
 import { collectEditablePaths } from "./document/editablePaths";
 import { isUsableAsSubFilter } from "./document/elementGeometry/filterCapabilities";
@@ -392,6 +392,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private toolContext!: ToolContext;
 	private yjsProvider!: YjsProvider;
 	private collaboration: ICollaboration | null = null;
+	private liveStrokeSync: LiveStrokeSync | null = null;
 	/** Aborted when the current collaboration connection is dropped. */
 	private collaborationAbort: AbortController | null = null;
 	/** The joined room was written by a newer client, so it is only viewed. */
@@ -400,6 +401,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private valtioUnsubscribes: Array<() => void> = [];
 	private readonly renderChangeSubscriber: DocumentChangeSubscriber;
 	private readonly evaluatorStack: DocumentEvaluatorStack;
+	private localStrokePreview: TransientElementEntry | null = null;
+	private readonly localStrokePreviewEvaluatorHandle: DocumentEvaluatorHandle;
 	private readonly defIndex = new DefIndex();
 	private readonly textDepIndex = new TextDependencyIndex();
 	private readonly textInteraction = new TextInteraction({
@@ -510,6 +513,16 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				onEvaluatedChange: (event) => this.handleEvaluatedChange(event),
 			},
 		);
+		this.localStrokePreviewEvaluatorHandle = this.evaluatorStack.addEvaluator({
+			priority: TOOL_PREVIEW_EVALUATOR_PRIORITY,
+			evaluate: (inputDoc) => {
+				const entry = this.localStrokePreview;
+				if (!entry || entry.element.id in inputDoc.objects) return null;
+				return {
+					transientElements: new Map([[entry.element.id, entry]]),
+				};
+			},
+		});
 		this.renderChangeSubscriber = new DocumentChangeSubscriber(
 			this.rendererStore,
 			(reason, _source, changes) => this.markDirty(reason, changes),
@@ -1070,13 +1083,15 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.patternEdit?.isActive() ? this.patternEdit : null,
 			addDocumentEvaluator: (evaluator) => this.addDocumentEvaluator(evaluator),
 			getAuthoringDocument: () => this.evaluatorStack.getAuthoringDocument(),
-			getPreToolPreviewDocument: () =>
-				this.evaluatorStack.getPreToolPreviewDocument(),
+			getPreOverrideDocument: () =>
+				this.evaluatorStack.getPreOverrideDocument(),
 		});
 		(this as { patternEdit: PaplicoPatternEdit }).patternEdit =
 			new PaplicoPatternEdit({
 				store: this.rendererStore,
 				yjsProvider: this.yjsProvider,
+				addDocumentEvaluator: (evaluator) =>
+					this.addDocumentEvaluator(evaluator),
 				getViewportCenter: () => this.getActiveViewportCenter(),
 				setOverlay: (key, overlay) => this.setUIOverlay(key, overlay),
 				focusCanvas: () => this.ui?.focusCanvas(),
@@ -1154,8 +1169,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.removeCanvasTarget(id);
 			}
 			this.renderer.destroy();
-			this.collaboration?.destroy();
-			this.collaboration = null;
+			this.destroyCollaboration();
 			this.yjsProvider.destroy();
 
 			// 3. Rebuild renderer with new code
@@ -1316,7 +1330,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return new RenderScheduler(
 			render,
 			() =>
-				this.rendererStore.transientElements.size > 0 ||
+				this.evaluatorStack.getTransientElements().size > 0 ||
 				this.evaluatorStack.getVolatileIds().size > 0,
 			// Keep what the last frame drew, so returning to the same view after
 			// a pause does not re-allocate its working set.
@@ -1335,39 +1349,43 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		yield* this.renderOutputTargets.values();
 	}
 
-	private setElementOverride(elementId: string, element: AnyArtObject): void {
-		this.evaluatorStack.setToolPreview(elementId, element);
+	private setElementOverride(element: AnyArtObject): void {
+		this.evaluatorStack.setElementOverride(element);
 	}
 
 	private clearElementOverride(elementId: string): void {
-		this.evaluatorStack.clearToolPreview(elementId);
+		this.evaluatorStack.clearElementOverride(elementId);
 	}
 
-	private addTransientElement(layerId: string, element: AnyArtObject): void {
-		// Replace the map with a fresh ref rather than mutating in place: the
-		// frame-plan structure cache keys transient elements by map identity, so
-		// an in-place set would leave the live preview frozen at its first frame.
-		const next = new Map(this.rendererStore.transientElements);
-		next.set(element.id, { layerId, element });
-		this.rendererStore.transientElements = ref(next);
-		this.markDirty("preview");
-	}
-
-	private clearTransientElement(elementId: string): void {
-		if (!this.rendererStore.transientElements.has(elementId)) return;
-		const next = new Map(this.rendererStore.transientElements);
-		next.delete(elementId);
-		this.rendererStore.transientElements = ref(next);
-		this.markDirty("preview");
-	}
-
-	private clearAllOverrides(): void {
-		const hadTransients = this.rendererStore.transientElements.size > 0;
-		this.evaluatorStack.clearAllToolPreviews();
-		if (hadTransients) {
-			this.rendererStore.transientElements = ref(new Map());
-			this.markDirty("preview");
+	private setLocalStrokePreview(
+		layerId: string,
+		element: AnyArtObject,
+		syncToPeers = true,
+	): void {
+		this.localStrokePreview = {
+			layerId,
+			element,
+			liveGeometry: true,
+			inEditingScope: true,
+		};
+		this.localStrokePreviewEvaluatorHandle.invalidate();
+		if (syncToPeers && element.type === "path") {
+			this.liveStrokeSync?.updateLocalPreview(layerId, element);
+		} else {
+			this.liveStrokeSync?.finishLocalPreview("cancel");
 		}
+	}
+
+	private clearLocalStrokePreview(mode: "commit" | "cancel" = "cancel"): void {
+		this.liveStrokeSync?.finishLocalPreview(mode);
+		if (!this.localStrokePreview) return;
+		this.localStrokePreview = null;
+		this.localStrokePreviewEvaluatorHandle.invalidate();
+	}
+
+	private clearAllOverrides(strokeMode: "commit" | "cancel" = "cancel"): void {
+		this.evaluatorStack.clearAllElementOverrides();
+		this.clearLocalStrokePreview(strokeMode);
 	}
 
 	// ===== Scene3D subsystem =====
@@ -2218,6 +2236,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.renderer.setCanvasTarget(target);
 
 		const volatileIds = this.evaluatorStack.getVolatileIds();
+		const transientElements = this.evaluatorStack.getTransientElements();
 
 		return this.renderer.render(
 			{
@@ -2237,9 +2256,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					: null,
 				volatileElementIds: volatileIds.size > 0 ? volatileIds : undefined,
 				transientElements:
-					this.rendererStore.transientElements.size > 0
-						? this.rendererStore.transientElements
-						: undefined,
+					transientElements.size > 0 ? transientElements : undefined,
 				// Soft proof and HDR exposure are mutually exclusive: print
 				// simulation is inherently SDR, so soft proof suppresses the
 				// HDR exposure pass.
@@ -2495,8 +2512,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		if (event.hasObjectChanges) {
 			this.applyEvaluatedObjectsDelta(event.delta, {
 				transformOnly: event.transformOnly,
-				refreshActiveTool: !event.isToolPreviewOnly,
+				refreshActiveTool: !event.isElementOverrideOnly,
 			});
+		} else if (event.transientChanged) {
+			this.markDirty("preview");
 		} else if (
 			event.volatileChanged &&
 			!event.artboardsChanged &&
@@ -2656,7 +2675,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			if (obj.flow?.nextTextElementId) continue;
 			// Skip the element being edited (override active): its layout is in
 			// flux and recomputing it here races the editor's own extraction
-			if (this.evaluatorStack.hasToolPreview(obj.id)) continue;
+			if (this.evaluatorStack.hasElementOverride(obj.id)) continue;
 			try {
 				const state = await textRenderer.getOverflowState(obj);
 				if (!state.hasOverflow) continue;
@@ -2931,9 +2950,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		{ document }: { document: CollaborationDocumentMode },
 	): T {
 		this.clearAllOverrides();
-		this.collaboration?.destroy();
-		this.collaboration = null;
-		this.collaborationAbort?.abort();
+		this.destroyCollaboration();
 		this.collaborationAbort = new AbortController();
 		this.roomSchemaNewer = false;
 
@@ -2943,11 +2960,17 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			signal: this.collaborationAbort.signal,
 			onRoomSchemaNewer: () => {
 				this.roomSchemaNewer = true;
+				this.clearAllOverrides();
 				this.emit("collaborationChanged", undefined);
 			},
 			onReady: () => this.emit("collaborationReady", undefined),
 		});
 		this.collaboration = collab;
+		this.liveStrokeSync = new LiveStrokeSync(
+			collab,
+			(evaluator) => this.addDocumentEvaluator(evaluator),
+			{ isReadonly: () => this.isReadonly },
+		);
 		this.emit("collaborationChanged", undefined);
 		return collab;
 	}
@@ -2955,12 +2978,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public clearCollaboration(): void {
 		if (!this.collaboration) return;
 
-		this.collaboration.destroy();
+		this.destroyCollaboration();
+		this.roomSchemaNewer = false;
+		this.emit("collaborationChanged", undefined);
+	}
+
+	private destroyCollaboration(): void {
+		this.liveStrokeSync?.destroy();
+		this.liveStrokeSync = null;
+		this.collaboration?.destroy();
 		this.collaboration = null;
 		this.collaborationAbort?.abort();
 		this.collaborationAbort = null;
-		this.roomSchemaNewer = false;
-		this.emit("collaborationChanged", undefined);
 	}
 
 	// ===== Public Query Methods =====
@@ -3245,8 +3274,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			scene3dController: this.scene3dController,
 
 			strokeComplete: (path) => {
-				this.clearAllOverrides();
 				this.commands.addPath(path);
+				const committed = path.id in this.rendererStore.document.objects;
+				this.clearAllOverrides(committed ? "commit" : "cancel");
+				if (!committed) return;
 				this.spatialIndex.invalidateBounds(path.id);
 
 				if (this.toolSettings.selectStrokeAfterDraw) {
@@ -3255,16 +3286,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.refreshSelectionUIForCurrentTool();
 				}
 			},
-			previewUpdate: (path) => {
+			previewUpdate: (path, options) => {
 				if (path) {
 					const layerId = this.rendererStore.currentLayerId;
-					if (layerId)
-						this.addTransientElement(layerId, {
-							...path,
-							id: PREVIEW_ELEMENT_SENTINEL_ID,
-						});
+					if (layerId) {
+						this.setLocalStrokePreview(
+							layerId,
+							path,
+							options?.syncToPeers !== false,
+						);
+					}
 				} else {
-					this.clearTransientElement(PREVIEW_ELEMENT_SENTINEL_ID);
+					this.clearLocalStrokePreview();
 				}
 			},
 			textPreviewUpdate: (text) => {
@@ -3278,7 +3311,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						this.renderer.invalidateTextCache(prevId);
 					}
 					this.activeTextPreviewId = text.id;
-					this.setElementOverride(text.id, text);
+					this.setElementOverride(text);
 					this.renderer.invalidateTextCache(text.id);
 				} else if (this.activeTextPreviewId) {
 					const prevId = this.activeTextPreviewId;
@@ -3291,7 +3324,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			eraseElement: (id) => this.commands.deleteElements([id]),
 			updateElement: (elementId, updates) => {
 				const layerId = this.rendererStore.currentLayerId ?? "";
-				this.evaluatorStack.commitWithDroppedToolPreviews([elementId], () => {
+				this.evaluatorStack.commitDroppingElementOverrides([elementId], () => {
 					this.commands.updateElement(layerId, elementId, updates);
 				});
 			},
@@ -3303,7 +3336,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			transact: (fn) => this.commands.transact(fn),
 			getCurrentLayer: () => this.getCurrentLayer(),
 			getLayerList: () => this.rendererStore.document,
-			getObjects: () => this.evaluatorStack.getPreToolPreviewDocument().objects,
+			getObjects: () => this.evaluatorStack.getPreOverrideDocument().objects,
 
 			elementSelect: (id, bounds) => {
 				this.selection.selectElement(id, bounds);
@@ -3317,7 +3350,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				const currentLayerId = this.rendererStore.currentLayerId;
 				if (!currentLayerId) return;
 
-				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
 					this.renderChangeSubscriber.withTransformOnlyChange(() => {
 						this.commands.moveElements(
 							ids.map((id) => ({ layerId: currentLayerId, elementId: id })),
@@ -3338,17 +3371,17 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				}
 			},
 			elementsResize: (ids, frame, newBounds, flip) => {
-				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
 					this.commands.resizeElements(ids, frame, newBounds, flip);
 				});
 			},
 			elementsReflect: (ids, origin, angle) => {
-				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
 					this.commands.reflectElements(ids, origin, angle);
 				});
 			},
 			elementsRotate: (ids, angleDeg, cx, cy) => {
-				this.evaluatorStack.commitWithDroppedToolPreviews(ids, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
 					this.commands.rotateElements(ids, angleDeg, cx, cy);
 				});
 			},
@@ -3441,7 +3474,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				}),
 			isReadonly: () => this.isReadonly,
 			getElement: (id) =>
-				this.evaluatorStack.getPreToolPreviewDocument().objects[id] ?? null,
+				this.evaluatorStack.getPreOverrideDocument().objects[id] ?? null,
 			resolveElementAppearance: (element) =>
 				this.spatialIndex.resolveAppearance(element),
 			getBounds: (id) => this.spatialIndex.getWorldBounds(id),
@@ -3488,9 +3521,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.clearElementOverride(elementId);
 				} else {
 					const element =
-						this.evaluatorStack.getPreToolPreviewDocument().objects[elementId];
+						this.evaluatorStack.getPreOverrideDocument().objects[elementId];
 					if (element && isScene3D(element)) {
-						this.setElementOverride(elementId, { ...element, camera });
+						this.setElementOverride({ ...element, camera });
 					}
 				}
 			},
@@ -3520,7 +3553,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 			pathSelect: (id) => this.selection.selectElement(id),
 			pathUpdate: (pathId, segments) => {
-				this.evaluatorStack.commitWithDroppedToolPreviews([pathId], () => {
+				this.evaluatorStack.commitDroppingElementOverrides([pathId], () => {
 					this.commands.updateElement("", pathId, { segments });
 				});
 				// Blend spine ↔ keys sync: editing the spine redistributes the keys;
@@ -3534,7 +3567,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					elementId: pathId,
 					updates: { segments },
 				}));
-				this.evaluatorStack.commitWithDroppedToolPreviews(pathIds, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(pathIds, () => {
 					this.yjsProvider.batchUpdateElements(updates);
 				});
 				for (const pathId of pathIds) {
@@ -3544,9 +3577,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			previewSegments: (pathId, segments) => {
 				const obj =
-					this.evaluatorStack.getPreToolPreviewDocument().objects[pathId];
+					this.evaluatorStack.getPreOverrideDocument().objects[pathId];
 				if (obj?.type !== "path") return;
-				this.setElementOverride(pathId, {
+				this.setElementOverride({
 					...obj,
 					segments,
 				} satisfies Path);
@@ -3657,8 +3690,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 
 			shapeComplete: (path) => {
-				this.clearAllOverrides();
 				this.commands.addPath(path);
+				const committed = path.id in this.rendererStore.document.objects;
+				this.clearAllOverrides(committed ? "commit" : "cancel");
+				if (!committed) return;
 				this.spatialIndex.invalidateBounds(path.id);
 				this.selection.selectElement(path.id);
 				this.selection.updateSelectionBounds();
@@ -3754,7 +3789,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.activeTextPreviewId = null;
 				}
 				if (newUndoStep) this.commands.stopUndoCapture();
-				this.evaluatorStack.commitWithDroppedToolPreviews([text.id], () => {
+				this.evaluatorStack.commitDroppingElementOverrides([text.id], () => {
 					this.renderer.invalidateTextCache(text.id);
 					this.commands.updateElement(
 						layerId,
@@ -3796,7 +3831,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					return;
 				}
 
-				this.evaluatorStack.commitWithDroppedToolPreviews([text.id], () => {
+				this.evaluatorStack.commitDroppingElementOverrides([text.id], () => {
 					this.renderer.invalidateTextCache(text.id);
 					this.commands.updateElement(
 						currentLayerId,
@@ -3833,7 +3868,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (this.activeTextPreviewId === textElement.id) {
 					this.activeTextPreviewId = null;
 				}
-				this.evaluatorStack.commitWithDroppedToolPreviews(
+				this.evaluatorStack.commitDroppingElementOverrides(
 					[textElement.id],
 					() => {
 						this.commands.updateElement(
@@ -3955,7 +3990,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			updateFill: (fill) => {
 				const selectedIds = this.rendererStore.selectedElementIds;
-				this.evaluatorStack.commitWithDroppedToolPreviews(selectedIds, () => {
+				this.evaluatorStack.commitDroppingElementOverrides(selectedIds, () => {
 					this.commands.updateGradientTargetFill(fill);
 				});
 			},
@@ -3998,23 +4033,23 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			previewDeformation: (updates) => {
 				const baseObjects =
-					this.evaluatorStack.getPreToolPreviewDocument().objects;
-				const entries: Array<readonly [string, AnyArtObject]> = [];
+					this.evaluatorStack.getPreOverrideDocument().objects;
+				const elements: AnyArtObject[] = [];
 				for (const { elementId, updates: elUpdates } of updates) {
 					const obj = baseObjects[elementId];
 					if (obj) {
-						entries.push([elementId, { ...obj, ...elUpdates } as AnyArtObject]);
+						elements.push({ ...obj, ...elUpdates } as AnyArtObject);
 					}
 				}
-				if (entries.length > 0) {
-					this.evaluatorStack.setToolPreviews(entries);
+				if (elements.length > 0) {
+					this.evaluatorStack.setElementOverrides(elements);
 				}
 			},
 			clearDeformationPreview: (elementIds) => {
-				this.evaluatorStack.clearToolPreviews(elementIds);
+				this.evaluatorStack.clearElementOverrides(elementIds);
 			},
 			applyDeformation: (updates) => {
-				this.evaluatorStack.commitWithDroppedToolPreviews(
+				this.evaluatorStack.commitDroppingElementOverrides(
 					updates.map(({ elementId }) => elementId),
 					() => {
 						for (const { elementId, layerId, updates: elUpdates } of updates) {
@@ -4026,7 +4061,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				);
 			},
 			restoreOriginal: (updates) => {
-				this.evaluatorStack.clearToolPreviews(
+				this.evaluatorStack.clearElementOverrides(
 					updates.map(({ elementId }) => elementId),
 				);
 			},
@@ -4996,8 +5031,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.pendingInvalidatedProviderIds.clear();
 
 		this.renderer.destroy();
-		this.collaboration?.destroy();
-		this.collaboration = null;
+		this.destroyCollaboration();
 		this.yjsProvider.destroy();
 		this.tool = null;
 

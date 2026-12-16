@@ -179,6 +179,10 @@ export interface RenderState {
 	currentTransformIndex: number;
 	/** Current element's clip mask bind group. Set before rendering each element. */
 	currentMaskBindGroup: GPUBindGroup;
+	/** Element IDs actively changing or uncommitted this frame (skip persistent texture caches). */
+	transientElementIds: ReadonlySet<string>;
+	/** Element IDs whose path geometry is actively streaming frame-to-frame (use live dab accumulation). */
+	liveGeometryElementIds: ReadonlySet<string>;
 }
 
 export interface CompositeRenderContext {

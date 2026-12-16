@@ -51,6 +51,7 @@ export class ShapeTool implements Tool {
 	private context: ToolContext;
 	private options: ShapeToolOptions;
 	private dragStartWorld: { x: number; y: number } | null = null;
+	private activeShapeId: string | null = null;
 	private isDragging = false;
 	private shiftKeyPressed = false;
 	/** Pointer direction when Shift took effect, which an upright shape's Shift lean counts from. */
@@ -91,6 +92,7 @@ export class ShapeTool implements Tool {
 		this.updateSnapLineOverlay(snapped.snapLines);
 
 		this.dragStartWorld = snapped.point;
+		this.activeShapeId = nanoid();
 		this.isDragging = true;
 		this.shiftKeyPressed = event.shiftKey;
 	}
@@ -126,7 +128,7 @@ export class ShapeTool implements Tool {
 		const previewPath = this.createShapePath(
 			this.dragStartWorld,
 			snapped.point,
-			"preview",
+			this.activeShapeId ?? nanoid(),
 		);
 		this.context.previewUpdate(previewPath);
 	}
@@ -169,7 +171,7 @@ export class ShapeTool implements Tool {
 		const path = this.createShapePath(
 			this.dragStartWorld,
 			snapped.point,
-			nanoid(),
+			this.activeShapeId ?? nanoid(),
 		);
 		this.context.shapeComplete(path);
 		this.reset();
@@ -196,6 +198,7 @@ export class ShapeTool implements Tool {
 
 	private reset(): void {
 		this.dragStartWorld = null;
+		this.activeShapeId = null;
 		this.isDragging = false;
 		this.shiftKeyPressed = false;
 		this.shiftBaseAngle = null;

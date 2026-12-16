@@ -11,6 +11,8 @@ import {
 	decodeStrokeWidths,
 	encodeSegments,
 	encodeStrokeWidths,
+	pointsEqual,
+	segmentsEqual,
 } from "./pathFieldCodec";
 
 let testDoc: Document;
@@ -171,6 +173,71 @@ describe("pathFieldCodec", () => {
 
 	it("should refuse a stored value that is neither binary nor JSON", () => {
 		expect(() => decodeSegments(undefined)).toThrow();
+	});
+
+	it("should detect inequality for every field of PathSegment and BezierPoint", () => {
+		const point = (base: number): Required<BezierPoint> => ({
+			x: base + 1,
+			y: base + 2,
+			pressure: base + 3,
+			tiltX: base + 4,
+			tiltY: base + 5,
+			twist: base + 6,
+			deltaTime: base + 7,
+		});
+		const base: Required<PathSegment> = {
+			start: point(0),
+			cp1: point(10),
+			cp2: point(20),
+			end: point(30),
+			startPressure: 41,
+			endPressure: 42,
+			startTiltX: 43,
+			startTiltY: 44,
+			endTiltX: 45,
+			endTiltY: 46,
+			startTwist: 47,
+			endTwist: 48,
+			startDeltaTime: 49,
+			endDeltaTime: 50,
+			isMoved: true,
+			isClosed: true,
+			cornerRadius: 51,
+			cornerSuperellipseN: 52,
+		};
+
+		expect(segmentsEqual(base, { ...base })).toBe(true);
+		expect(pointsEqual(base.start, { ...base.start })).toBe(true);
+
+		for (const key of Object.keys(base.start) as Array<keyof BezierPoint>) {
+			const mutatedPoint = {
+				...base.start,
+				[key]: (base.start[key] as number) + 1,
+			};
+			expect(pointsEqual(base.start, mutatedPoint)).toBe(false);
+			expect(segmentsEqual(base, { ...base, start: mutatedPoint })).toBe(false);
+		}
+
+		for (const key of [
+			"startPressure",
+			"endPressure",
+			"startTiltX",
+			"startTiltY",
+			"endTiltX",
+			"endTiltY",
+			"startTwist",
+			"endTwist",
+			"startDeltaTime",
+			"endDeltaTime",
+			"cornerRadius",
+			"cornerSuperellipseN",
+		] as const) {
+			expect(segmentsEqual(base, { ...base, [key]: base[key] + 1 })).toBe(
+				false,
+			);
+		}
+		expect(segmentsEqual(base, { ...base, isMoved: false })).toBe(false);
+		expect(segmentsEqual(base, { ...base, isClosed: false })).toBe(false);
 	});
 });
 

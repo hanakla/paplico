@@ -508,7 +508,17 @@ describe("ShapeTool", () => {
 			const previewPath = (opts.previewUpdate as ReturnType<typeof vi.fn>).mock
 				.calls[0][0];
 			expect(previewPath).not.toBeNull();
-			expect(previewPath.id).toBe("preview");
+			expect(previewPath.id).toBeTruthy();
+
+			tool.onPointerUp(
+				ev(500, 200),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const committedPath = (opts.shapeComplete as ReturnType<typeof vi.fn>)
+				.mock.calls[0][0];
+			expect(previewPath.id).toBe(committedPath.id);
 		});
 
 		it("should not call previewUpdate on move without prior pointer down", () => {

@@ -108,7 +108,10 @@ interface MixStrokeRendererDeps {
 export class MixStrokeRenderer implements BackdropEffectDriver {
 	private readonly deps: MixStrokeRendererDeps;
 	private mixPass: MixPass | null = null;
-	private liveSession: LiveMixSession | null = null;
+	private readonly liveSessions = new Map<
+		string,
+		LiveMixSession & { seenThisFrame: boolean }
+	>();
 	/** Dropped session resources, freed a frame late: this frame's commands
 	 *  still reference them and have not been submitted yet. */
 	private retiredSessions: Array<{
@@ -393,13 +396,19 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 			Math.floor(dabs.count / MIX_CHUNK_SIZE) * MIX_CHUNK_SIZE - MIX_CHUNK_SIZE,
 		);
 		const sessionKey = `${keys?.stableKey ?? ""}:${texW}x${texH}`;
+		const existingSession = this.liveSessions.get(element.id);
 		const session =
-			this.liveSession?.elementId === element.id &&
-			this.liveSession.key === sessionKey &&
-			this.liveSession.frozenDabs <= dabs.count
-				? this.liveSession
+			existingSession &&
+			existingSession.key === sessionKey &&
+			existingSession.frozenDabs <= dabs.count
+				? existingSession
 				: null;
-		if (!session) this.disposeLiveSession();
+		if (existingSession && !session) {
+			this.disposeLiveSession(element.id);
+		}
+		if (session) {
+			session.seenThisFrame = true;
+		}
 		const startDab = session?.frozenDabs ?? 0;
 		if (session) {
 			encoder.copyTextureToTexture(
@@ -572,9 +581,9 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 			frozenDabs: number;
 		},
 	): void {
-		const current = this.liveSession;
+		const current = this.liveSessions.get(args.elementId);
 		const reusable = current?.texW === args.texW && current?.texH === args.texH;
-		if (current && !reusable) this.disposeLiveSession();
+		if (current && !reusable) this.disposeLiveSession(args.elementId);
 
 		const texture =
 			(reusable ? current?.texture : null) ??
@@ -597,7 +606,7 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 			{ width: args.texW, height: args.texH, depthOrArrayLayers: 1 },
 		);
 		encoder.copyBufferToBuffer(args.bucket, 0, bucket, 0, 16);
-		this.liveSession = {
+		this.liveSessions.set(args.elementId, {
 			elementId: args.elementId,
 			key: args.key,
 			texW: args.texW,
@@ -605,17 +614,24 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 			texture,
 			bucket,
 			frozenDabs: args.frozenDabs,
-		};
+			seenThisFrame: true,
+		});
 	}
 
-	private disposeLiveSession(): void {
-		if (this.liveSession) {
-			this.frameRetiredSessions.push({
-				texture: this.liveSession.texture,
-				bucket: this.liveSession.bucket,
-			});
+	private disposeLiveSession(elementId: string): void {
+		const session = this.liveSessions.get(elementId);
+		if (!session) return;
+		this.frameRetiredSessions.push({
+			texture: session.texture,
+			bucket: session.bucket,
+		});
+		this.liveSessions.delete(elementId);
+	}
+
+	private disposeAllLiveSessions(): void {
+		for (const elementId of [...this.liveSessions.keys()]) {
+			this.disposeLiveSession(elementId);
 		}
-		this.liveSession = null;
 	}
 
 	/** BlitLayer over a resolved stroke texture the caller does not own. */
@@ -699,6 +715,13 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 	public flushRemaining(): void {}
 
 	public releaseFrame(release: (texture: GPUTexture) => void): void {
+		for (const [elementId, session] of this.liveSessions) {
+			if (!session.seenThisFrame) {
+				this.disposeLiveSession(elementId);
+			} else {
+				session.seenThisFrame = false;
+			}
+		}
 		for (const dropped of this.retiredSessions) {
 			dropped.texture.destroy();
 			dropped.bucket.destroy();
@@ -718,7 +741,7 @@ export class MixStrokeRenderer implements BackdropEffectDriver {
 	}
 
 	public destroy(): void {
-		this.disposeLiveSession();
+		this.disposeAllLiveSessions();
 		for (const dropped of [
 			...this.retiredSessions,
 			...this.frameRetiredSessions,

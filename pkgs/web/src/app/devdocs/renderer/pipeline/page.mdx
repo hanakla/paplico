@@ -67,7 +67,7 @@ graph TD
 5. prebuf をキャンバスへ転写する最終 blit
 6. 完成した prebuf の合成フレームキャッシュへのコピー
 
-描画中プレビューは専用のパスを持たない。既存要素のドラッグプレビューは `DocumentEvaluatorStack` の内部プレビュー段が評価済みドキュメントへ反映し、`FrameRequest.volatileElementIds` でキャッシュ汚染を防ぐ。新規描画中の一時要素は `FrameRequest.transientElements` で渡し、どちらも通常の要素描画に合流する。
+描画中プレビューは専用のパスを持たない。既存要素のドラッグ上書き（`ElementOverride`）も、未確定の新規要素（ローカルの描画中ストローク・他ユーザーのライブストローク・パターン編集の隣接タイル）も、すべて `DocumentEvaluatorStack` の評価段から出力される。評価結果のうちキャッシュ迂回が必要な要素 ID は `FrameRequest.volatileElementIds`、ドキュメント本体へ入れずに描画する未確定要素は `FrameRequest.transientElements` として `CanvasLayer` に渡り、どちらも通常の要素描画に合流する。
 
 主要なプロパティとして `ViewportManager`, `CompositeRenderer`, `OffscreenPresenter`, `DocumentCache`, `TexturePool`, `UniformScope`, `ClipMaskAtlas`, `BackdropEffectCoordinator`, `StripFrame`, `BrushRenderer` を所有する。`BackdropCaptureManager`・`RenderCacheManager`・`FilterRenderer` は RenderOrchestrator が生成して渡す。GPU パイプライン（stroke, fill, blit, composite 等）とバインドグループレイアウトもコンストラクタで受け取り保持する。
 

@@ -284,6 +284,10 @@ export class PathElementRenderer {
 							settings,
 							alphaMultiplier: appAlpha,
 							transformIndex: this.deps.renderState.currentTransformIndex,
+							appearanceUid: strokeApp.uid,
+							isTransient: this.deps.renderState.liveGeometryElementIds.has(
+								path.id,
+							),
 						},
 						this.deps.getBrushDrawBindings(),
 					);

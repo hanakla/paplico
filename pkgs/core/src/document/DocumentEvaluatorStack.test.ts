@@ -5,6 +5,8 @@ import {
 	type EvaluatedChangeNotification,
 	HOST_EVALUATOR_PRIORITY,
 	SESSION_EVALUATOR_PRIORITY,
+	TOOL_PREVIEW_EVALUATOR_PRIORITY,
+	type TransientElementEntry,
 } from "./DocumentEvaluatorStack";
 import { createDefaultDocument, createIdentityTransform } from "./factory";
 
@@ -97,7 +99,7 @@ describe("DocumentEvaluatorStack", () => {
 		);
 	});
 
-	it("should keep getPreToolPreviewDocument clean of tool previews while reflecting host/session stages", () => {
+	it("should keep getPreOverrideDocument clean of element overrides while reflecting host/session stages", () => {
 		const p1 = makePath("p1", 0, 0);
 		const stack = new DocumentEvaluatorStack(makeDoc({ p1 }));
 
@@ -116,18 +118,18 @@ describe("DocumentEvaluatorStack", () => {
 			}),
 		});
 
-		const toolPreviewPath: Path = {
+		const overridePath: Path = {
 			...(stack.getEvaluatedDocument().objects.p1 as Path),
 			transform: { ...createIdentityTransform(), x: 999 },
 		};
-		stack.setToolPreview("p1", toolPreviewPath);
+		stack.setElementOverride(overridePath);
 
 		expect(stack.getEvaluatedDocument().objects.p1.transform.x).toBe(999);
-		expect(stack.getPreToolPreviewDocument().objects.p1.transform.x).toBe(50);
+		expect(stack.getPreOverrideDocument().objects.p1.transform.x).toBe(50);
 		expect(stack.getAuthoringDocument().objects.p1.transform.x).toBe(0);
 		expect(stack.getVolatileIds().has("p1")).toBe(true);
 
-		stack.clearToolPreview("p1");
+		stack.clearElementOverride("p1");
 		expect(stack.getEvaluatedDocument().objects.p1.transform.x).toBe(50);
 		expect(stack.getVolatileIds().size).toBe(0);
 	});
@@ -246,7 +248,7 @@ describe("DocumentEvaluatorStack", () => {
 		expect([...(events.at(-1)?.delta.deleted ?? [])]).toEqual(["virtual-1"]);
 	});
 
-	it("should keep tool previews above high-priority evaluators, batch setToolPreviews, and block virtual element writes", () => {
+	it("should keep element overrides above high-priority evaluators, batch setElementOverrides, and block virtual element writes", () => {
 		const p1 = makePath("p1", 0, 0);
 		const p2 = makePath("p2", 10, 10);
 		const virtualEl = makePath("virtual-1", 50, 50);
@@ -272,16 +274,16 @@ describe("DocumentEvaluatorStack", () => {
 		});
 
 		events.length = 0;
-		stack.setToolPreviews([
-			["p1", { ...p1, transform: { ...p1.transform, x: 999 } }],
-			["p2", { ...p2, transform: { ...p2.transform, y: 888 } }],
+		stack.setElementOverrides([
+			{ ...p1, transform: { ...p1.transform, x: 999 } },
+			{ ...p2, transform: { ...p2.transform, y: 888 } },
 		]);
 
 		// Batch emits a single notification
 		expect(events).toHaveLength(1);
-		expect(events[0].isToolPreviewOnly).toBe(true);
-		// Pre-tool-preview document still reflects the priority:500 stage (x=100), not tool preview (x=999)
-		expect(stack.getPreToolPreviewDocument().objects.p1.transform.x).toBe(100);
+		expect(events[0].isElementOverrideOnly).toBe(true);
+		// Pre-override document still reflects the priority:500 stage (x=100), not element override (x=999)
+		expect(stack.getPreOverrideDocument().objects.p1.transform.x).toBe(100);
 		expect(stack.getEvaluatedDocument().objects.p1.transform.x).toBe(999);
 		expect(stack.getEvaluatedDocument().objects.p2.transform.y).toBe(888);
 
@@ -303,7 +305,7 @@ describe("DocumentEvaluatorStack", () => {
 				]),
 			}),
 		});
-		stack.clearAllToolPreviews();
+		stack.clearAllElementOverrides();
 		const abResult = stack.setAuthoringArtboards([
 			{
 				id: "ab-1",
@@ -406,18 +408,18 @@ describe("DocumentEvaluatorStack", () => {
 		}
 	});
 
-	it("should preserve active tool previews across authoring updates and drop them only on deletion", () => {
+	it("should preserve active element overrides across authoring updates and drop them only on deletion", () => {
 		const p1 = makePath("p1", 0, 0);
 		const stack = new DocumentEvaluatorStack(makeDoc({ p1 }));
 		const previewP1 = makePath("p1", 500, 0);
-		stack.setToolPreview("p1", previewP1);
+		stack.setElementOverride(previewP1);
 
 		const updatedNotification = stack.applyAuthoringObjectsDelta({
 			added: new Map(),
 			updated: new Map([["p1", { ...p1, opacity: 0.5 }]]),
 			deleted: new Set(),
 		});
-		expect(stack.hasToolPreview("p1")).toBe(true);
+		expect(stack.hasElementOverride("p1")).toBe(true);
 		expect(updatedNotification.evaluatedDoc.objects.p1).toBe(previewP1);
 
 		const deletedNotification = stack.applyAuthoringObjectsDelta({
@@ -425,7 +427,7 @@ describe("DocumentEvaluatorStack", () => {
 			updated: new Map(),
 			deleted: new Set(["p1"]),
 		});
-		expect(stack.hasToolPreview("p1")).toBe(false);
+		expect(stack.hasElementOverride("p1")).toBe(false);
 		expect(deletedNotification.evaluatedDoc.objects.p1).toBeUndefined();
 	});
 
@@ -443,7 +445,7 @@ describe("DocumentEvaluatorStack", () => {
 			Object.getPrototypeOf(stack.getEvaluatedDocument().objects),
 		).toBeNull();
 
-		stack.setToolPreview("p1", makePath("p1", 30, 40));
+		stack.setElementOverride(makePath("p1", 30, 40));
 		expect(
 			Object.getPrototypeOf(stack.getEvaluatedDocument().objects),
 		).toBeNull();
@@ -462,6 +464,78 @@ describe("DocumentEvaluatorStack", () => {
 		expect("valueOf" in stack.getEvaluatedDocument().objects).toBe(false);
 		const key: string = "toString";
 		expect(stack.getEvaluatedDocument().objects[key]?.id).toBe("toString");
+	});
+
+	it("should merge transientElements across stages without mutating evaluatedDoc.objects and drop them when committed", () => {
+		const baseDoc = makeDoc({});
+		const layerId = Object.keys(baseDoc.layerNodes)[0];
+		const events: EvaluatedChangeNotification[] = [];
+		const stack = new DocumentEvaluatorStack(baseDoc, {
+			onEvaluatedChange: (ev) => events.push(ev),
+		});
+
+		let remoteStroke: Path | null = makePath("remote-1", 10, 20);
+		const remoteHandle = stack.addEvaluator({
+			priority: SESSION_EVALUATOR_PRIORITY,
+			evaluate: (input) => {
+				if (!remoteStroke || remoteStroke.id in input.objects) return null;
+				return {
+					transientElements: new Map<string, TransientElementEntry>([
+						[remoteStroke.id, { layerId, element: remoteStroke }],
+					]),
+				};
+			},
+		});
+
+		let localStroke: Path | null = makePath("local-1", 30, 40);
+		const localHandle = stack.addEvaluator({
+			priority: TOOL_PREVIEW_EVALUATOR_PRIORITY,
+			evaluate: (input) => {
+				if (!localStroke || localStroke.id in input.objects) return null;
+				return {
+					transientElements: new Map<string, TransientElementEntry>([
+						[localStroke.id, { layerId, element: localStroke }],
+					]),
+				};
+			},
+		});
+
+		expect(stack.getTransientElements().size).toBe(2);
+		expect(stack.getEvaluatedDocument().objects["remote-1"]).toBeUndefined();
+		expect(stack.getEvaluatedDocument().objects["local-1"]).toBeUndefined();
+		expect(events.at(-1)?.transientChanged).toBe(true);
+		expect(events.at(-1)?.hasObjectChanges).toBe(false);
+
+		const prevMapRef = stack.getTransientElements();
+		// Re-invalidating with identical entries preserves Map reference identity
+		localHandle.invalidate();
+		expect(stack.getTransientElements()).toBe(prevMapRef);
+
+		// Updating local stroke produces a fresh Map reference
+		localStroke = makePath("local-1", 35, 45);
+		localHandle.invalidate();
+		expect(stack.getTransientElements()).not.toBe(prevMapRef);
+		expect(
+			stack.getTransientElements().get("local-1")?.element.transform.x,
+		).toBe(35);
+
+		// Committing remote-1 to authoringDoc drops it from transientElements in the same delta
+		const committedRemote = makePath("remote-1", 10, 20);
+		const commitNotif = stack.applyAuthoringObjectsDelta({
+			added: new Map([["remote-1", committedRemote]]),
+			updated: new Map(),
+			deleted: new Set(),
+		});
+		expect(commitNotif.hasObjectChanges).toBe(true);
+		expect(commitNotif.transientChanged).toBe(true);
+		expect(stack.getTransientElements().has("remote-1")).toBe(false);
+		expect(stack.getTransientElements().has("local-1")).toBe(true);
+
+		remoteStroke = null;
+		remoteHandle.dispose();
+		localStroke = null;
+		localHandle.dispose();
+		expect(stack.getTransientElements().size).toBe(0);
 	});
 });
 

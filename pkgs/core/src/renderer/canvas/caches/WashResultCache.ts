@@ -1,5 +1,4 @@
 import { localAppearances } from "../../../document/appearancePresets";
-import { PREVIEW_ELEMENT_SENTINEL_ID } from "../../../document/constants";
 import { hashSegmentsWithMetadata } from "../../../utils/geometry/measure/segmentHash";
 import type { WorldBBox } from "../../../utils/geometry/primitives/box";
 import type { BlitUVRect, FilteredTextureInfo } from "../CanvasLayerTypes";
@@ -64,10 +63,14 @@ export class WashResultCache {
 	}
 
 	/** Content key of a cacheable wash plan, or null when not cacheable
-	 *  (non-wash plans, previews, non-path elements). */
-	public keyFor(fp: ElementFilterPlan, rasterScale: number): string | null {
+	 *  (non-wash plans, transient previews, non-path elements). */
+	public keyFor(
+		fp: ElementFilterPlan,
+		rasterScale: number,
+		isTransient = false,
+	): string | null {
+		if (isTransient) return null;
 		const element = fp.element;
-		if (element.id === PREVIEW_ELEMENT_SENTINEL_ID) return null;
 		if (element.type !== "path") return null;
 		if (!fp.allAppearancePlans?.some((p) => p.washStrokeOpacity != null)) {
 			return null;

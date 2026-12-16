@@ -10,7 +10,8 @@ import * as Y from "yjs";
 type Message =
 	| { type: "hello"; state: Uint8Array }
 	| { type: "update"; update: Uint8Array }
-	| { type: "awareness"; update: Uint8Array };
+	| { type: "awareness"; update: Uint8Array }
+	| { type: "transient"; clientId: number; payload: Uint8Array };
 
 /**
  * A collaboration transport with no server: every Paplico instance on the
@@ -46,6 +47,10 @@ export class BroadcastChannelCollaboration extends CollaborationBase {
 
 	public clearCursor(): void {
 		this.awareness.setLocalStateField("cursor", null);
+	}
+
+	public override sendTransientMessage(payload: Uint8Array): void {
+		this.post({ type: "transient", clientId: this.localClientId, payload });
 	}
 
 	public getAwarenessStates(): Map<number, unknown> {
@@ -108,6 +113,15 @@ export class BroadcastChannelCollaboration extends CollaborationBase {
 			}
 			case "awareness": {
 				applyAwarenessUpdate(this.awareness, message.update, this);
+				return;
+			}
+			case "transient": {
+				if (message.clientId !== this.localClientId) {
+					this.emit("transientMessage", {
+						clientId: message.clientId,
+						payload: message.payload,
+					});
+				}
 				return;
 			}
 		}

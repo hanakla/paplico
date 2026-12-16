@@ -4,6 +4,7 @@ export {
 	CollaborationBase,
 	type CollaborationConfig,
 	type ICollaboration,
+	MAX_TRANSIENT_MESSAGE_BYTES,
 	USER_COLORS,
 } from "./ICollaboration";
 export {
