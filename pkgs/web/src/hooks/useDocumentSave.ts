@@ -1,6 +1,7 @@
 import type { Paplico } from "@paplico/core";
 import type React from "react";
-import { toastManager } from "@/components/Toast";
+import { useRef } from "react";
+import { toastManager, waitForToastDisplay } from "@/components/Toast";
 import { SaveOptionsDialog } from "@/dialogs/SaveOptionsDialog";
 import { isEncryptedRoomGuest, requestHostSave } from "@/hooks/useCollab";
 import { type FileHandle, FileSystem, nativePathOf } from "@/infra/filesystem";
@@ -97,28 +98,47 @@ export function useDocumentSave(paplicoRef: React.RefObject<Paplico | null>): {
 		await saveToPickedFile(false);
 	});
 
-	const handleSaveToOpenFile = useEventCallback(async () => {
+	const openFileSaveRef = useRef<Promise<boolean> | null>(null);
+
+	const handleSaveToOpenFile = useEventCallback(() => {
+		if (openFileSaveRef.current) return openFileSaveRef.current;
+
 		const p = paplicoRef.current;
 		const handle = documentSessionState.fileHandle;
-		if (!p || !handle) return false;
+		if (!p || !handle) return Promise.resolve(false);
 
-		const toastId = toastManager.add({
-			title: t("menubar.savingDocument"),
-			type: "loading",
-		});
-
-		try {
-			await overwriteDocumentFile(p, handle);
-			toastManager.update(toastId, {
-				title: t("menubar.documentSaved", { name: handle.file.name }),
-				type: "success",
+		const promise = (async () => {
+			const toastId = toastManager.add({
+				title: t("menubar.savingDocument"),
+				type: "loading",
 			});
-			return true;
-		} catch (error) {
-			toastManager.close(toastId);
-			reportError({ code: "SAVE_FAILED", cause: error });
-			return false;
-		}
+
+			try {
+				await waitForToastDisplay(toastId);
+				if (
+					paplicoRef.current !== p ||
+					documentSessionState.fileHandle !== handle
+				) {
+					toastManager.close(toastId);
+					return false;
+				}
+				await overwriteDocumentFile(p, handle);
+				toastManager.update(toastId, {
+					title: t("menubar.documentSaved", { name: handle.file.name }),
+					type: "success",
+				});
+				return true;
+			} catch (error) {
+				toastManager.close(toastId);
+				reportError({ code: "SAVE_FAILED", cause: error });
+				return false;
+			} finally {
+				openFileSaveRef.current = null;
+			}
+		})();
+
+		openFileSaveRef.current = promise;
+		return promise;
 	});
 
 	return { handleSave, handleSaveCopy, handleSaveToOpenFile };
