@@ -202,6 +202,44 @@ describe("collectEditablePaths", () => {
 			expect(result.ancestorTransform).toBeNull();
 		});
 	});
+
+	describe("lock and guide filtering", () => {
+		it("should exclude hidden, locked, and locked guide paths when excludeLocked is set", () => {
+			const doc = mockDocument(
+				[
+					mockPath("open"),
+					{ ...mockPath("hidden"), visible: false },
+					{ ...mockPath("locked"), locked: true },
+					{ ...mockPath("guide"), isGuide: true },
+					{ ...mockGroup("guide-group", ["in-guide-group"]), isGuide: true },
+					mockPath("in-guide-group"),
+				],
+				[
+					mockLayer("layer-0", [
+						"open",
+						"hidden",
+						"locked",
+						"guide",
+						"guide-group",
+					]),
+				],
+			);
+
+			expect(
+				collectEditablePaths(doc, null, {
+					excludeLocked: true,
+					guidesLocked: true,
+				}).map((r) => r.path.id),
+			).toEqual(["open"]);
+
+			expect(
+				collectEditablePaths(doc, null, {
+					excludeLocked: true,
+					guidesLocked: false,
+				}).map((r) => r.path.id),
+			).toEqual(["open", "guide", "in-guide-group"]);
+		});
+	});
 });
 
 // --- Test helpers ---

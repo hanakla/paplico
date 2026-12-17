@@ -6522,6 +6522,144 @@ describe("PathEditTool", () => {
 			return batch.find(([id]) => id === pathId)?.[1] ?? [];
 		}
 	});
+
+	describe("locked path exclusion", () => {
+		const lockedGuide: Path = {
+			...cloneTestPath(),
+			id: "locked-guide",
+			isGuide: true,
+		};
+		const unlockedPath: Path = {
+			...cloneTestPath(),
+			id: "unlocked-path",
+			segments: [
+				{
+					...cloneTestPath().segments[0],
+					start: { x: 100, y: 0 },
+					end: { x: 200, y: 0 },
+					cp1: { x: 30, y: 0 },
+					cp2: { x: -30, y: 0 },
+					isClosed: false,
+				},
+			],
+		};
+
+		it("should skip locked paths during marquee selection", () => {
+			ctx.pathEditGetSelectionMode.mockReturnValue("rectangle");
+			ctx.getAllEditablePaths.mockReturnValue([
+				{ path: lockedGuide, ancestorTransform: null },
+				{ path: unlockedPath, ancestorTransform: null },
+			]);
+			ctx.isElementLocked.mockImplementation((id) => id === lockedGuide.id);
+
+			// Drag a marquee covering both paths' anchors (world x=-10..210, y=-50..50)
+			tool.onPointerDown(
+				ev(350, 250),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(650, 350),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(650, 350),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(tool.getVertexSelectedElementIds()).toEqual([unlockedPath.id]);
+		});
+
+		it("should skip locked paths during lasso selection", () => {
+			ctx.pathEditGetSelectionMode.mockReturnValue("lasso");
+			ctx.getAllEditablePaths.mockReturnValue([
+				{ path: lockedGuide, ancestorTransform: null },
+				{ path: unlockedPath, ancestorTransform: null },
+			]);
+			ctx.isElementLocked.mockImplementation((id) => id === lockedGuide.id);
+
+			tool.onPointerDown(
+				ev(350, 250),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(650, 250),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(650, 350),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(350, 350),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(350, 350),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const selected = ctx.pathEditUpdateSelectedAnchors.mock.calls.at(-1)?.[0];
+			expect(selected?.map((a) => a.pathId)).not.toContain(lockedGuide.id);
+			expect(selected?.map((a) => a.pathId)).toContain(unlockedPath.id);
+		});
+
+		it("should skip locked paths on Cmd+A select all", () => {
+			ctx.getAllEditablePaths.mockReturnValue([
+				{ path: lockedGuide, ancestorTransform: null },
+				{ path: unlockedPath, ancestorTransform: null },
+			]);
+			ctx.isElementLocked.mockImplementation((id) => id === lockedGuide.id);
+
+			tool.onKeyDown(
+				new KeyboardEvent("keydown", { code: "KeyA", ctrlKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			expect(tool.getVertexSelectedElementIds()).toEqual([unlockedPath.id]);
+		});
+
+		it("should drop a selected path from PathEditTool when it becomes locked and refreshUI runs", () => {
+			ctx.getViewport.mockReturnValue({
+				viewport: testViewport,
+				canvasWidth: testCanvasWidth,
+				canvasHeight: testCanvasHeight,
+			});
+			ctx.getPathById.mockImplementation((id) =>
+				id === lockedGuide.id ? lockedGuide : null,
+			);
+			tool.initWithSelectedPaths(
+				[lockedGuide],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			ctx.isElementLocked.mockImplementation((id) => id === lockedGuide.id);
+			tool.refreshUI();
+
+			const selected = ctx.pathEditUpdateSelectedAnchors.mock.calls.at(-1)?.[0];
+			expect(selected).toEqual([]);
+			expect(lastOverlayCall(ctx, HANDLES_KEY)).toBeNull();
+		});
+	});
 });
 
 /** Hover rings drawn at a world point in the last path-edit handles overlay. */

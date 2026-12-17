@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- **Tools**
+  - Fix locked guides remaining selectable in `PathEditTool` marquee, lasso, select-all, and anchor/curve checks, through regular groups or repeat sources, and on bound-text axis paths, and drop newly locked guides from active `PathEditTool` selections.
+
 ## [0.22.0] - 2026-12-17
 
 ### Breaking API Changes

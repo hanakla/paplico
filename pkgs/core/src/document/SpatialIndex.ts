@@ -265,6 +265,10 @@ export class SpatialIndex {
 		this.guidesLocked = locked;
 	}
 
+	public isGuidesLocked(): boolean {
+		return this.guidesLocked;
+	}
+
 	private parentGroupMap = new Map<string, string>();
 
 	/** Cached elementsMap (preset refs resolved); rebuilt when document.objects or appearancePresets change. */
@@ -2189,7 +2193,9 @@ export class SpatialIndex {
 				tolerance,
 				inheritedPreFilters,
 			);
-			return clipPath && isPath(clipPath) ? clipPath : null;
+			return clipPath && isPath(clipPath) && !this.isElementLocked(clipPath.id)
+				? clipPath
+				: null;
 		}
 		return this.findPathInChildren(
 			childIds,
@@ -2673,6 +2679,10 @@ export class SpatialIndex {
 		return this.findGuideOwnerOf(element) !== undefined;
 	}
 
+	private isLockedGuide(element: AnyArtObject): boolean {
+		return this.guidesLocked && this.isGuide(element);
+	}
+
 	/**
 	 * The id of the element that makes this one a guide: its own when it is
 	 * marked isGuide, otherwise that of the nearest container that is. Null
@@ -2903,6 +2913,7 @@ export class SpatialIndex {
 				return (
 					child != null &&
 					isElementVisible(child) &&
+					!this.isLockedGuide(child) &&
 					this.isPointOnElement(
 						child,
 						x,
@@ -3053,7 +3064,8 @@ export class SpatialIndex {
 			const ly = asLocalCoord(local.y);
 			for (const id of repeat.sourceIds) {
 				const source = this.store.document.objects[id];
-				if (!source || !isElementVisible(source)) continue;
+				if (!source || !isElementVisible(source) || this.isLockedGuide(source))
+					continue;
 				if (this.isPointOnElement(source, lx, ly, tolerance, [])) return i;
 			}
 		}
@@ -3127,6 +3139,7 @@ export class SpatialIndex {
 				return (
 					child != null &&
 					isElementVisible(child) &&
+					!this.isLockedGuide(child) &&
 					this.isElementInRect(
 						child,
 						getTransform(child),

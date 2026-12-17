@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix locked guides still being selectable with the Path Edit tool or through groups and repeats.
+  ガイドをロックしていても、頂点編集ツールでの選択やグループ・リピート経由で選択できてしまう問題を修正しました。
+
 ## [26.12.5] - 2026-12-17
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

@@ -439,15 +439,15 @@ export class PathEditTool implements Tool {
 			const element = this.context.getElement(id);
 			if (!element) continue;
 			if (isPath(element)) {
-				paths.push(element);
+				if (this.isElementEditable(element)) paths.push(element);
 				continue;
 			}
 			if (isMesh(element)) {
-				meshes.push(element);
+				if (this.isElementEditable(element)) meshes.push(element);
 				continue;
 			}
 			if (element.type === "image") {
-				images.push(element);
+				if (this.isElementEditable(element)) images.push(element);
 				continue;
 			}
 			if (element.type !== "text" || !element.axisBinding) continue;
@@ -456,7 +456,7 @@ export class PathEditTool implements Tool {
 			);
 			if (
 				axisPath &&
-				!this.context.isElementLocked(axisPath.id) &&
+				this.isElementEditable(axisPath) &&
 				!paths.some((p) => p.id === axisPath.id)
 			) {
 				paths.push(axisPath);
@@ -677,7 +677,7 @@ export class PathEditTool implements Tool {
 		const around = this.context
 			.getAllEditablePaths()
 			.filter(({ path, ancestorTransform }) => {
-				if (path.visible === false || this.context.isElementLocked(path.id)) {
+				if (!this.isElementEditable(path)) {
 					return false;
 				}
 				const elementT = getTransform(path);
@@ -1800,6 +1800,7 @@ export class PathEditTool implements Tool {
 				path,
 				ancestorTransform,
 			} of this.context.getAllEditablePaths()) {
+				if (!this.isElementEditable(path)) continue;
 				const worldSegs = getWorldSegments(
 					path,
 					ancestorTransform ?? undefined,
@@ -1892,6 +1893,7 @@ export class PathEditTool implements Tool {
 				path,
 				ancestorTransform,
 			} of this.context.getAllEditablePaths()) {
+				if (!this.isElementEditable(path)) continue;
 				const worldSegs = getWorldSegments(
 					path,
 					ancestorTransform ?? undefined,
@@ -2414,6 +2416,7 @@ export class PathEditTool implements Tool {
 				path,
 				ancestorTransform,
 			} of this.context.getAllEditablePaths()) {
+				if (!this.isElementEditable(path)) continue;
 				this.selectedPaths.set(path.id, path);
 				this.pathAncestorTransforms.set(path.id, ancestorTransform);
 			}
@@ -2777,8 +2780,8 @@ export class PathEditTool implements Tool {
 		segmentIndex: number;
 		position: PathCutPosition;
 	} | null {
-		const editable = candidates.filter(
-			({ path }) => !this.context.isElementLocked(path.id),
+		const editable = candidates.filter(({ path }) =>
+			this.isElementEditable(path),
 		);
 
 		let best: {
@@ -2987,7 +2990,9 @@ export class PathEditTool implements Tool {
 			path,
 			ancestorTransform,
 		} of this.context.getAllEditablePaths()) {
-			if (this.selectedPaths.has(path.id)) continue;
+			if (this.selectedPaths.has(path.id) || path.visible === false) {
+				continue;
+			}
 			for (const handle of this.unselectedPathAnchors(
 				path,
 				ancestorTransform,
@@ -2997,6 +3002,7 @@ export class PathEditTool implements Tool {
 				if (
 					distSq <= tolSq &&
 					distSq < bestDistSq &&
+					!this.context.isElementLocked(path.id) &&
 					this.context.isPointInsideAncestorClips(
 						path.id,
 						handle.worldX,
@@ -4081,14 +4087,11 @@ export class PathEditTool implements Tool {
 	}
 
 	public refreshUI(): void {
-		const vp = this.context.getViewport();
-		if (!vp) return;
-
-		// Re-fetch selected paths from document so undo/redo changes are reflected
+		// Re-fetch selected paths from document so undo/redo and lock changes are reflected
 		for (const pathId of this.selectedPaths.keys()) this.reloadPath(pathId);
 		for (const meshId of this.selectedMeshes.keys()) {
 			const latest = this.context.getElement(meshId);
-			if (latest && isMesh(latest)) {
+			if (latest && isMesh(latest) && this.isElementEditable(latest)) {
 				this.selectedMeshes.set(meshId, latest);
 			} else {
 				this.selectedMeshes.delete(meshId);
@@ -4102,7 +4105,7 @@ export class PathEditTool implements Tool {
 		}
 		for (const imageId of this.selectedImages.keys()) {
 			const latest = this.context.getElement(imageId);
-			if (latest && latest.type === "image") {
+			if (latest && latest.type === "image" && this.isElementEditable(latest)) {
 				this.selectedImages.set(imageId, latest);
 			} else {
 				this.selectedImages.delete(imageId);
@@ -4112,7 +4115,16 @@ export class PathEditTool implements Tool {
 				}
 			}
 		}
+		if (
+			this.hover.elementId &&
+			this.context.isElementLocked(this.hover.elementId)
+		) {
+			this.hover = NO_HOVER;
+		}
 		this.cachedControlPoints.clear();
+
+		const vp = this.context.getViewport();
+		if (!vp) return;
 
 		this.updatePathEditUI(vp.viewport, vp.canvasWidth, vp.canvasHeight);
 	}
@@ -4171,11 +4183,20 @@ export class PathEditTool implements Tool {
 	}
 
 	/** Re-read a selected path and its ancestor transform after a commit. */
+	private isElementEditable(element: AnyArtObject): boolean {
+		return (
+			element.visible !== false && !this.context.isElementLocked(element.id)
+		);
+	}
+
 	private reloadPath(pathId: string): void {
 		const latest = this.context.getPathById(pathId);
-		if (!latest) {
+		if (!latest || !this.isElementEditable(latest)) {
 			this.selectedPaths.delete(pathId);
 			this.pathAncestorTransforms.delete(pathId);
+			for (const key of this.selectedHandles) {
+				if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
+			}
 			return;
 		}
 		this.selectedPaths.set(pathId, latest);

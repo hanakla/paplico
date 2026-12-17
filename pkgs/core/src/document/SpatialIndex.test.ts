@@ -2021,6 +2021,48 @@ describe("SpatialIndex", () => {
 				idx.findElementsInRect("layer-1", -30, -30, 30, 30).map((el) => el.id),
 			).toEqual(expect.arrayContaining(["guide", "guide-group"]));
 		});
+
+		it("should not pick a regular group through its locked guide child", () => {
+			const childGuide = {
+				...makeImage("child-guide", 0, 0, 40, 40),
+				isGuide: true,
+			};
+			const artBase = makeClosedPath("art");
+			const art: Path = {
+				...artBase,
+				segments: artBase.segments.map((s) => ({
+					...s,
+					start: s.start ? { x: s.start.x + 200, y: s.start.y } : undefined,
+					end: { x: s.end.x + 200, y: s.end.y },
+				})),
+			};
+			const group = makeGroup("regular-group", ["child-guide", "art"]);
+			const layer = makeLayer("layer-1", ["regular-group"]);
+			const idx = new SpatialIndex(
+				makeStore([layer], {
+					"child-guide": childGuide,
+					art,
+					"regular-group": group,
+				}),
+			);
+			idx.rebuildAllIndices();
+			idx.setGuidesLocked(true);
+
+			// x=20, y=0 is on child-guide's outline, far from art.
+			expect(idx.findElementAtPoint("layer-1", 20, 0)).toBeNull();
+			expect(idx.findElementsInRect("layer-1", -30, -30, 30, 30)).toEqual([]);
+
+			// The non-guide sibling still picks the group (x=250, y=0 is on its right edge).
+			expect(idx.findElementAtPoint("layer-1", 250, 0)?.id).toBe(
+				"regular-group",
+			);
+
+			// Unlocking guides restores picking via the guide child.
+			idx.setGuidesLocked(false);
+			expect(idx.findElementAtPoint("layer-1", 20, 0)?.id).toBe(
+				"regular-group",
+			);
+		});
 	});
 
 	describe("blend intermediate hit-testing", () => {
