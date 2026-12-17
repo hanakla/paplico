@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Tools**
+  - `selectCurrentLayerOnly` also restricts `PathEditTool` picking, marquee, lasso, select-all, and anchor queries to the current layer while outside an editing scope, and editing scopes take precedence over current-layer filtering in both `SelectTool` and `PathEditTool`.
+
 ### Fixes
 
 - **Tools**

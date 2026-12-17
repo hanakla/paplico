@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Select within current layer in Path Edit / 頂点編集ツールでも現在のレイヤー内で選択**
+
+  The "Select within current layer" option is now available in the Path Edit tool too, sharing its toggle with the Select tool.
+
+  頂点編集ツールでも「現在のレイヤー内で選択」が使えるようになりました（選択ツールと設定を共有します）。
+
 ### 🛠️ Fixes / 不具合修正
 
 - 🛠️ Fix locked guides still being selectable with the Path Edit tool or through groups and repeats.

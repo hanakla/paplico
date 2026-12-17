@@ -25,6 +25,8 @@ type EditablePath = {
  * all visible/unlocked layers are walked.
  */
 export interface CollectEditablePathsOptions {
+	/** When non-null and outside an editing scope, restrict to this layer only. */
+	onlyLayerId?: string | null;
 	/** Skip hidden elements, locked elements/containers, and (when guidesLocked) guides. */
 	excludeLocked?: boolean;
 	/** Treat guide elements and containers as locked when excludeLocked is set. */
@@ -38,6 +40,7 @@ export function collectEditablePaths(
 ): EditablePath[] {
 	const results: EditablePath[] = [];
 	const objects = document.objects;
+	const onlyLayerId = options?.onlyLayerId ?? null;
 	const excludeLocked = options?.excludeLocked === true;
 	const guidesLocked = options?.guidesLocked === true;
 
@@ -85,6 +88,9 @@ export function collectEditablePaths(
 
 	const seedScope = editingScopeId == null;
 	for (const layer of collectEditableLayers(document)) {
+		if (seedScope && onlyLayerId != null && layer.id !== onlyLayerId) {
+			continue;
+		}
 		// Layer-scoped editing (e.g. pattern-edit drops a transient layer at
 		// the top of the document and pushes its id onto editingScopeStack)
 		// also enters the scope so every element inside that layer is

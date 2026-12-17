@@ -203,6 +203,47 @@ describe("collectEditablePaths", () => {
 		});
 	});
 
+	describe("current layer restriction", () => {
+		it("should return only paths in onlyLayerId when not in an editing scope", () => {
+			const doc = mockDocument(
+				[mockPath("p0"), mockPath("p1")],
+				[mockLayer("layer-0", ["p0"]), mockLayer("layer-1", ["p1"])],
+			);
+
+			expect(
+				collectEditablePaths(doc, null, { onlyLayerId: "layer-1" }).map(
+					(r) => r.path.id,
+				),
+			).toEqual(["p1"]);
+		});
+
+		it("should return paths from all layers when onlyLayerId is null", () => {
+			const doc = mockDocument(
+				[mockPath("p0"), mockPath("p1")],
+				[mockLayer("layer-0", ["p0"]), mockLayer("layer-1", ["p1"])],
+			);
+
+			expect(
+				collectEditablePaths(doc, null, { onlyLayerId: null }).map(
+					(r) => r.path.id,
+				),
+			).toEqual(["p0", "p1"]);
+		});
+
+		it("should keep editingScopeId taking precedence over onlyLayerId", () => {
+			const doc = mockDocument(
+				[mockGroup("g0", ["p0"]), mockPath("p0"), mockPath("p1")],
+				[mockLayer("layer-0", ["g0"]), mockLayer("layer-1", ["p1"])],
+			);
+
+			expect(
+				collectEditablePaths(doc, "g0", { onlyLayerId: "layer-1" }).map(
+					(r) => r.path.id,
+				),
+			).toEqual(["p0"]);
+		});
+	});
+
 	describe("lock and guide filtering", () => {
 		it("should exclude hidden, locked, and locked guide paths when excludeLocked is set", () => {
 			const doc = mockDocument(
