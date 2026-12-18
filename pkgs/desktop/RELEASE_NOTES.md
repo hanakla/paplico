@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [26.12.6] - 2026-12-19
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
 ### ✨ Highlights / ハイライト
 
 - ⚡️ **Path Union on groups & richer Compound Paths / グループのパスユニオン対応と複合パスの強化**
@@ -23,6 +27,8 @@
   ガイドをロックしていても、頂点編集ツールでの選択やグループ・リピート経由で選択できてしまう問題を修正しました。
 - 🛠️ Fix rounded corners disappearing when combining shapes with Path Union or reversing path direction.
   パスユニオンでの図形結合時やパスの方向反転時に、頂点の角丸が消えてしまう問題を修正しました。
+- 🛠️ Fix Path Union freezing or dropping parts of a shape when curved outlines meet at the same angle or at a sharp spike.
+  パスユニオンで曲線どうしが同じ角度で接する箇所や尖った角がある図形を結合したとき、動作が止まったり一部が欠けたりする問題を修正しました。
 
 ## [26.12.5] - 2026-12-17
 

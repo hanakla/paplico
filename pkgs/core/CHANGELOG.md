@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-19
+
 ### Features
 
 - **Tools**
@@ -18,6 +20,7 @@
 - **Renderer**
   - Fix group-level fill and stroke appearances ignoring child path geometry filters and nested compound path transforms.
   - Fix vertex `cornerRadius` disappearing under `PathUnionFilter`, multi-subpath `applyCornerRadius`, and `reverseSubPath`.
+  - Fix `PathUnionFilter` hanging or dropping shapes when curved paths meet along a shared tangent or cusp.
 
 ## [0.22.0] - 2026-12-17
 

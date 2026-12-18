@@ -1,7 +1,7 @@
 {
 	"name": "paplico-root",
 	"private": true,
-	"version": "26.12.5",
+	"version": "26.12.6",
 	"license": "SEE LICENSE IN LICENSE",
 	"packageManager": "yarn@4.17.1",
 	"workspaces": [
