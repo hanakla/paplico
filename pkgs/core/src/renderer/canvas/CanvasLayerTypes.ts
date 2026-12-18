@@ -382,6 +382,7 @@ export type RenderGroupAppearancesFn = (
 	pipelineType: PipelineType,
 	elementsMap: Map<string, AnyArtObject>,
 	compositeContext: CompositeRenderContext | undefined,
+	inheritedPreFilters?: readonly Filter[],
 ) => GPURenderPassEncoder;
 
 /** Signature of CanvasLayer.dispatchElementDirect — injected into OffscreenPresenter. */

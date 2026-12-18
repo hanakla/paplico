@@ -12,7 +12,6 @@ import {
 	calculatePlacedBounds,
 	type LocalBoundsCache,
 } from "../../utils/geometry/elementBounds";
-import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
 import {
 	brandWorldBBox,
 	type WorldBBox,
@@ -21,16 +20,27 @@ import {
 	applyTransformToPoint,
 	placeElement,
 } from "../../utils/geometry/space/coordinates";
+import { createIdentityTransform } from "../factory";
+import { CompoundPathCache } from "./CompoundPathCache";
 import type { FilterCapabilityLookup } from "./filterCapabilities";
+import {
+	filterGroupPassThroughChildren,
+	groupContainsText,
+	groupPassThroughPreFilters,
+	hasGroupPathUnion,
+	resolveGroupPathUnion,
+} from "./groupGeometry";
 import { resolveImageGeometry } from "./imageGeometry";
 import {
+	bakeDrawnCompoundPathSegments,
 	geometryFilters,
 	resolveCompoundDrawnShape,
 	resolvePathGeometryVariants,
 	subtreeHasPreFilter,
-	toCompoundSourceWorldPath,
 	withInheritedPreFilters,
 } from "./preFilters";
+
+const boundsCompoundPathCache = new CompoundPathCache();
 
 /**
  * Collect filter plans and backdrop entries for all elements in a layer.
@@ -133,6 +143,71 @@ function calculatePreFilteredLocalBounds(
 		const cached = preFilteredLocalBoundsCache.get(element);
 		if (cached) return cached;
 
+		if (
+			hasGroupPathUnion(element) &&
+			!groupContainsText(element, elementsMap)
+		) {
+			const resolved = resolveGroupPathUnion(
+				element,
+				elementsMap,
+				boundsCompoundPathCache,
+				filterRenderer,
+			);
+			const nonEmptyBoxes: BoundingBox[] = [];
+			if (resolved && resolved.segments.length > 0) {
+				const syntheticPath = {
+					type: "path" as const,
+					id: element.id,
+					opacity: element.opacity,
+					blendMode: element.blendMode,
+					segments: resolved.segments,
+					filters: [...resolved.afterPreFilters, ...resolved.paintAppearances],
+					transform: createIdentityTransform(),
+				};
+				const variants = resolvePathGeometryVariants(
+					syntheticPath,
+					filterRenderer,
+				) ?? [resolved.segments];
+				for (const segments of variants) {
+					nonEmptyBoxes.push(
+						calculateLocalElementBounds(
+							{ ...syntheticPath, segments },
+							elementsMap,
+						),
+					);
+				}
+			}
+			const passThroughPreFilters = groupPassThroughPreFilters(
+				element,
+				undefined,
+				filterRenderer,
+			);
+			const childCandidates = element.childIds
+				.filter((id) => id !== element.clipPathId)
+				.map((id) => elementsMap.get(id))
+				.filter((c): c is AnyArtObject => c !== undefined);
+			for (const child of filterGroupPassThroughChildren(
+				element,
+				childCandidates,
+				elementsMap,
+			)) {
+				nonEmptyBoxes.push(
+					planBoundsOf(
+						withInheritedPreFilters(child, passThroughPreFilters),
+						elementsMap,
+						filterRenderer,
+						localBoundsCache,
+						null,
+						preFilterAnswers,
+					),
+				);
+			}
+			const deformed =
+				nonEmptyBoxes.length > 0 ? nonEmptyBoxes.reduce(unionBoxes) : flat;
+			preFilteredLocalBoundsCache.set(element, deformed);
+			return deformed;
+		}
+
 		const groupPreFilters = geometryFilters(element, filterRenderer);
 		// Children live in group-local space (own transforms applied, the
 		// group's own transform not yet), so union the deformed bounds there.
@@ -172,10 +247,10 @@ function calculatePreFilteredLocalBounds(
 
 		const { path, geometries } = resolveCompoundDrawnShape(
 			element,
-			bakeCompoundPathSegments(
+			bakeDrawnCompoundPathSegments(
 				element,
 				(id) => elementsMap.get(id),
-				(source) => toCompoundSourceWorldPath(source, filterRenderer),
+				filterRenderer,
 			),
 			filterRenderer,
 			false,

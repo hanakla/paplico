@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { GeometryEpsilon, type Vec2 } from "../primitives/bezier";
-import { SegmentLine } from "../query/segmentIntersection";
+import {
+	SegmentCurve,
+	SegmentLine,
+	segmentsIntersect,
+} from "../query/segmentIntersection";
 import { booleanOp } from "./booleanOp";
 
 describe("booleanOp", () => {
@@ -46,6 +50,41 @@ describe("booleanOp", () => {
 		]);
 
 		expect(() => booleanOp([a], [b], "union")).not.toThrow();
+	});
+
+	it("should collapse shared-endpoint tangent curve grazing to the shared endpoint without splitting loops", () => {
+		const geo = new GeometryEpsilon();
+		const segA = new SegmentCurve(
+			[585.3359375000246, 1045.274414062488],
+			[587.109604855445, 1044.4147283544926],
+			[588.2898520787518, 1042.6740491808434],
+			[588.4320360891147, 1040.7081552082668],
+			geo,
+		);
+		const segB = new SegmentCurve(
+			[585.3359375000001, 1045.2744140625],
+			[585.5341796875003, 1045.1782226562498],
+			[585.7499999999998, 1045.12939453125],
+			[585.978515625, 1045.12939453125],
+			geo,
+		);
+
+		const hit = segmentsIntersect(segA, segB, false);
+		expect(hit).toEqual({ kind: "tValuePairs", tValuePairs: [[0, 0]] });
+
+		const contourA = [
+			segA,
+			new SegmentLine(segA.p3, [585, 1040], geo),
+			new SegmentLine([585, 1040], segA.p0, geo),
+		];
+		const contourB = [
+			segB,
+			new SegmentLine(segB.p3, [586, 1043], geo),
+			new SegmentLine([586, 1043], segB.p0, geo),
+		];
+		expect(booleanOp([contourA], [contourB], "union").length).toBeGreaterThan(
+			0,
+		);
 	});
 });
 

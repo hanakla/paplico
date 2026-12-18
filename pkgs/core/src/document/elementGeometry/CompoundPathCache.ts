@@ -4,12 +4,9 @@ import type {
 	CubicBezierSegment,
 	Path,
 } from "../../schema";
-import {
-	bakeCompoundPathSegments,
-	resolveCompoundBoolean,
-} from "../../utils/geometry/generate/compoundBake";
+import { resolveCompoundBoolean } from "../../utils/geometry/generate/compoundBake";
 import type { FilterCapabilityLookup } from "./filterCapabilities";
-import { toCompoundSourceWorldPath } from "./preFilters";
+import { bakeDrawnCompoundPathSegments } from "./preFilters";
 
 /**
  * Boolean results of compound paths for the renderer and the spatial index.
@@ -30,8 +27,10 @@ export class CompoundPathCache {
 		resolveElement: (id: string) => AnyArtObject | undefined,
 		filterRenderer: FilterCapabilityLookup,
 	): CubicBezierSegment[] {
-		return bakeCompoundPathSegments(compoundPath, resolveElement, (path) =>
-			toCompoundSourceWorldPath(path, filterRenderer),
+		return bakeDrawnCompoundPathSegments(
+			compoundPath,
+			resolveElement,
+			filterRenderer,
 		);
 	}
 }

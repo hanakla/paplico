@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment, PathSegment } from "../../../schema";
+import { reverseSubPath } from "../reshape/segment";
 import { applyCornerRadius } from "./cornerRadius";
 
 /**
@@ -288,6 +289,40 @@ describe("applyCornerRadius", () => {
 					);
 				}
 			}
+		});
+
+		it("rounds every closed subpath independently in multi-subpath segment lists", () => {
+			const first = withCornerRadius(makeRectSegments(), [0, 1, 2, 3], 20);
+			const second = withCornerRadius(
+				makeRectSegments().map((seg) => ({
+					...seg,
+					...(seg.start && {
+						start: { x: seg.start.x + 200, y: seg.start.y },
+					}),
+					end: { x: seg.end.x + 200, y: seg.end.y },
+				})),
+				[0, 1, 2, 3],
+				15,
+			);
+			const result = applyCornerRadius([...first, ...second]);
+			expect(result).toHaveLength(16);
+			expect(result.filter((seg) => seg.isMoved)).toHaveLength(2);
+			expect(result.filter((seg) => seg.isClosed)).toHaveLength(2);
+		});
+
+		it("preserves vertex cornerRadius and cornerSuperellipseN across reverseSubPath", () => {
+			const original = withCornerRadius(makeRectSegments(), [0], 25, 4);
+			// seg[0].end is TR(100, 100); after reversing, TR must still carry radius 25 and n=4.
+			const reversed = reverseSubPath(original);
+			const roundedOriginal = applyCornerRadius(original);
+			const roundedReversed = applyCornerRadius(reversed);
+			expect(roundedReversed).toHaveLength(roundedOriginal.length);
+			// Sharp TR(100, 100) must be trimmed in the reversed subpath while TL/BR/BL remain sharp.
+			const ends = roundedReversed.map((s) => s.end);
+			expect(ends.some((p) => Math.hypot(p.x - 100, p.y - 100) < 1)).toBe(
+				false,
+			);
+			expect(ends.some((p) => Math.hypot(p.x, p.y - 100) < 1)).toBe(true);
 		});
 	});
 });
