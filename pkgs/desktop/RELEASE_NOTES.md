@@ -9,14 +9,12 @@
 ### ✨ Highlights / ハイライト
 
 - ⚡️ **Path Union on groups & richer Compound Paths / グループのパスユニオン対応と複合パスの強化**
-
   Path Union now combines shapes across a group and adds a Minus Back mode, and Compound Paths keep multiple fills and strokes with their own opacity, blend modes, and effects as well as nested compound paths.
 
-  「パスユニオン」をグループ全体にかけて図形同士を合体・型抜きできるようになり、「背面で型抜き」モードも追加しました。<br />
+  「パスユニオン」をグループ全体にかけて図形同士を合体・型抜きできるようになり、「背面で型抜き」モードも追加しました。
   複合パスでも複数の塗りや線・個別の不透明度や描画モード・塗りごとの効果・複合パス同士の入れ子に対応しました。
 
 - ⚡️ **Select within current layer in Path Edit / 頂点編集ツールでも現在のレイヤー内で選択**
-
   The "Select within current layer" option is now available in the Path Edit tool too, sharing its toggle with the Select tool.
 
   頂点編集ツールでも「現在のレイヤー内で選択」が使えるようになりました（選択ツールと設定を共有します）。
