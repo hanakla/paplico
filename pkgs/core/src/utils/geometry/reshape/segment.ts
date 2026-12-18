@@ -1,4 +1,4 @@
-import type { CubicBezierSegment } from "../../../schema";
+import type { CubicBezierSegment, PathSegment } from "../../../schema";
 import { splitBezierAtT } from "../primitives/bezier";
 import {
 	resolveSegment,
@@ -72,13 +72,20 @@ export function reverseSubPath(
 	segments: CubicBezierSegment[],
 ): CubicBezierSegment[] {
 	const reversed: CubicBezierSegment[] = [];
+	const isClosed = segments.at(-1)?.isClosed === true;
 
 	for (let i = segments.length - 1; i >= 0; i--) {
 		const seg = segments[i];
 		const prevEnd = i > 0 ? segments[i - 1].end : undefined;
 		const resolved = resolveSegment(seg, prevEnd);
+		const cornerSource: PathSegment | undefined =
+			i > 0
+				? (segments[i - 1] as PathSegment)
+				: isClosed
+					? (segments[segments.length - 1] as PathSegment)
+					: undefined;
 
-		const newSeg: CubicBezierSegment = {
+		const newSeg: PathSegment = {
 			// cp1 is relative to start: old cp2 (relative to old end) becomes new cp1
 			cp1: {
 				x: seg.cp2.x,
@@ -105,6 +112,12 @@ export function reverseSubPath(
 			startDeltaTime: seg.endDeltaTime ?? 0,
 			endDeltaTime: seg.startDeltaTime ?? 0,
 			isMoved: false,
+			...(cornerSource?.cornerRadius !== undefined && {
+				cornerRadius: cornerSource.cornerRadius,
+			}),
+			...(cornerSource?.cornerSuperellipseN !== undefined && {
+				cornerSuperellipseN: cornerSource.cornerSuperellipseN,
+			}),
 		};
 
 		if (i === segments.length - 1) {

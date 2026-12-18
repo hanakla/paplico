@@ -217,7 +217,7 @@ Paplicoには以下のフィルターが組み込まれている。それぞれ�
 | `zigzag` | `ZigzagFilterHandler` | pre | パスを弧長パラメータ化し、法線方向に三角波でオフセットしてジグザグ変形 |
 | `transform` | `TransformFilterHandler` | pre | 拡大縮小・移動・回転・反転を基準点まわりに適用し、累積コピーを配置する。`preProcessAppearance` でコピーごとの線幅スケールとパターン追従を返す |
 | `path-offset` | `PathOffsetFilterHandler` | pre | パスを法線方向に指定距離オフセット。適応的分割 + Tiller-Hanson 法。接合は miter / round / bevel から選べる。内向きオフセットで生じる自己交差ループは検出して取り除く |
-| `path-union` | `PathUnionFilterHandler` | pre | 重なり合う閉じたサブパスにブーリアン演算（union / intersection / difference / xor）をかける。3次ベジェを直接扱うスイープラインで、曲線を多角形に近似しない |
+| `path-union` | `PathUnionFilterHandler` | pre | 重なり合う閉じたサブパスやグループ内のベクター子要素にブーリアン演算（union / intersection / difference / minus-back / xor）をかける。3次ベジェを直接扱うスイープラインで、曲線を多角形に近似しない |
 | `pucker-bloat` | `PuckerBloatFilterHandler` | pre | アンカーとハンドルをサブパスの重心に対して近づけ・遠ざけて、収縮（星形）と膨張（風船形）を作る |
 | `scribble` | `ScribbleFilterHandler` | pre | 塗りの範囲を、角度と間隔を決めたジグザグの線で埋め、線幅の輪郭にして塗りで描かせる。線に掛けると、線が覆う帯を埋めて線の色で塗る。VectorCraft から MIT License で移植 |
 

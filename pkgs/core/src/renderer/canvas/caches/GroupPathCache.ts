@@ -1,64 +1,47 @@
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import {
-	type AnyArtObject,
-	type CubicBezierSegment,
-	type Group,
-	getTransform,
-	isCompoundPath,
-	isGroup,
-	isPath,
-	isText,
-	type Path,
-} from "../../../schema";
-import {
-	collectCompoundSources,
-	createCompoundPathFingerprint,
-} from "../../../utils/geometry/generate/compoundBake";
+import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
 import {
 	collectGroupSegments,
+	createGroupContentFingerprint,
+	type ResolvedGroupPathUnion,
+	resolveGroupPathUnion,
 	type TextGlyphPathsResolver,
-} from "../pipeline/GroupAppearanceCollector";
+} from "../../../document/elementGeometry/groupGeometry";
+import type {
+	AnyArtObject,
+	CubicBezierSegment,
+	Group,
+	Path,
+} from "../../../schema";
 
-/**
- * Caches combined path segments for groups with fill/stroke appearances.
- * Self-validating via JSON fingerprint of child paths' geometry and transforms.
- */
 export class GroupPathCache {
 	private cache = new Map<
 		string,
 		{ fingerprint: string; segments: CubicBezierSegment[] }
+	>();
+	private pathUnionCache = new Map<
+		string,
+		{ fingerprint: string; result: ResolvedGroupPathUnion | null }
 	>();
 	private segmentStamps = new WeakMap<readonly CubicBezierSegment[], number>();
 	private nextSegmentStamp = 1;
 
 	public resolve(
 		group: Group,
-		elementsMap: Map<string, AnyArtObject>,
+		elementsMap: ReadonlyMap<string, AnyArtObject>,
 		compoundPathCache: CompoundPathCache,
 		getTextGlyphPaths?: TextGlyphPathsResolver,
+		filterRenderer?: FilterCapabilityLookup,
 	): CubicBezierSegment[] {
-		let resolvedTextGlyphs:
-			| Map<string, readonly Pick<Path, "segments">[] | null>
-			| undefined;
-		const resolveGlyphs: TextGlyphPathsResolver | undefined = getTextGlyphPaths
-			? (text) => {
-					if (resolvedTextGlyphs?.has(text.id)) {
-						return resolvedTextGlyphs.get(text.id) ?? null;
-					}
-					const paths = getTextGlyphPaths(text);
-					resolvedTextGlyphs ??= new Map();
-					resolvedTextGlyphs.set(text.id, paths);
-					return paths;
-				}
-			: undefined;
-
-		const fingerprint = createGroupFingerprint(
+		const resolveGlyphs = this.memoizeGlyphResolver(getTextGlyphPaths);
+		const fingerprint = createGroupContentFingerprint(
 			group,
 			elementsMap,
 			resolveGlyphs,
 			(segments) => this.stampSegments(segments),
 		);
-		const cached = this.cache.get(group.id);
+		const key = filterRenderer ? `${group.id}:filtered` : group.id;
+		const cached = this.cache.get(key);
 		if (cached?.fingerprint === fingerprint) {
 			return cached.segments;
 		}
@@ -68,13 +51,46 @@ export class GroupPathCache {
 			elementsMap,
 			compoundPathCache,
 			resolveGlyphs,
+			filterRenderer,
 		);
-		this.cache.set(group.id, { fingerprint, segments });
+		this.cache.set(key, { fingerprint, segments });
 		return segments;
+	}
+
+	public resolvePathUnion(
+		group: Group,
+		elementsMap: ReadonlyMap<string, AnyArtObject>,
+		compoundPathCache: CompoundPathCache,
+		filterRenderer: FilterCapabilityLookup,
+		getTextGlyphPaths?: TextGlyphPathsResolver,
+	): ResolvedGroupPathUnion | null {
+		const resolveGlyphs = this.memoizeGlyphResolver(getTextGlyphPaths);
+		const contentFingerprint = createGroupContentFingerprint(
+			group,
+			elementsMap,
+			resolveGlyphs,
+			(segments) => this.stampSegments(segments),
+		);
+		const fingerprint = `${contentFingerprint}|${JSON.stringify(group.filters ?? null)}`;
+		const cached = this.pathUnionCache.get(group.id);
+		if (cached?.fingerprint === fingerprint) {
+			return cached.result;
+		}
+
+		const result = resolveGroupPathUnion(
+			group,
+			elementsMap,
+			compoundPathCache,
+			filterRenderer,
+			resolveGlyphs,
+		);
+		this.pathUnionCache.set(group.id, { fingerprint, result });
+		return result;
 	}
 
 	public clear(): void {
 		this.cache.clear();
+		this.pathUnionCache.clear();
 	}
 
 	public size(): number {
@@ -82,11 +98,33 @@ export class GroupPathCache {
 	}
 
 	public deleteMany(ids: readonly string[]): void {
-		for (const id of ids) this.cache.delete(id);
+		for (const id of ids) {
+			this.cache.delete(id);
+			this.cache.delete(`${id}:filtered`);
+			this.pathUnionCache.delete(id);
+		}
 	}
 
 	public keys(): MapIterator<string> {
 		return this.cache.keys();
+	}
+
+	private memoizeGlyphResolver(
+		getTextGlyphPaths?: TextGlyphPathsResolver,
+	): TextGlyphPathsResolver | undefined {
+		if (!getTextGlyphPaths) return undefined;
+		let resolvedTextGlyphs:
+			| Map<string, readonly Pick<Path, "segments">[] | null>
+			| undefined;
+		return (text) => {
+			if (resolvedTextGlyphs?.has(text.id)) {
+				return resolvedTextGlyphs.get(text.id) ?? null;
+			}
+			const paths = getTextGlyphPaths(text);
+			resolvedTextGlyphs ??= new Map();
+			resolvedTextGlyphs.set(text.id, paths);
+			return paths;
+		};
 	}
 
 	private stampSegments(segments: readonly CubicBezierSegment[]): number {
@@ -97,96 +135,4 @@ export class GroupPathCache {
 		}
 		return stamp;
 	}
-}
-
-function createGroupFingerprint(
-	group: Group,
-	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	getTextGlyphPaths: TextGlyphPathsResolver | undefined,
-	stampSegments: (segments: readonly CubicBezierSegment[]) => number,
-): string {
-	return JSON.stringify({
-		id: group.id,
-		children: buildChildFingerprints(
-			group,
-			elementsMap,
-			getTextGlyphPaths,
-			stampSegments,
-		),
-	});
-}
-
-function buildChildFingerprints(
-	group: Group,
-	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	getTextGlyphPaths: TextGlyphPathsResolver | undefined,
-	stampSegments: (segments: readonly CubicBezierSegment[]) => number,
-): unknown[] {
-	return group.childIds.map((childId) => {
-		const child = elementsMap.get(childId);
-		if (!child) return { id: childId, missing: true };
-
-		if (isPath(child)) {
-			return {
-				id: child.id,
-				type: "path",
-				visible: child.visible,
-				segments: child.segments,
-				transform: getTransform(child),
-			};
-		}
-
-		if (isCompoundPath(child)) {
-			const { pathMap } = collectCompoundSources(
-				child,
-				(id) => elementsMap.get(id),
-				(path) => path,
-			);
-			return {
-				id: child.id,
-				type: "compound-path",
-				visible: child.visible,
-				sources: createCompoundPathFingerprint(child, pathMap),
-				transform: getTransform(child),
-			};
-		}
-
-		if (isText(child)) {
-			if (child.visible === false) {
-				return { id: child.id, type: "text", visible: false };
-			}
-			const glyphPaths = getTextGlyphPaths?.(child) ?? null;
-			return {
-				id: child.id,
-				type: "text",
-				visible: child.visible,
-				transform: getTransform(child),
-				glyphs: glyphPaths
-					? glyphPaths.map((g) => [
-							stampSegments(g.segments),
-							g.segments.length,
-						])
-					: null,
-			};
-		}
-
-		if (isGroup(child)) {
-			return {
-				id: child.id,
-				type: "group",
-				visible: child.visible,
-				clipPathId: child.clipPathId,
-				transform: getTransform(child),
-				children: buildChildFingerprints(
-					child,
-					elementsMap,
-					getTextGlyphPaths,
-					stampSegments,
-				),
-			};
-		}
-
-		// ImageObject, Blend, Repeat, Mesh, Scene3DElement — not contributing to path cache
-		return { id: child.id, type: child.type, skipped: true };
-	});
 }

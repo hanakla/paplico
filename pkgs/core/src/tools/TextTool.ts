@@ -2152,7 +2152,7 @@ export class TextTool implements Tool {
 		viewport: Viewport,
 	): boolean {
 		const path = this.context.findPathAtPoint(worldPos.x, worldPos.y, 5, true);
-		if (!path || path.locked) return false;
+		if (!path || this.context.isElementLocked(path.id)) return false;
 
 		const worldSegments = this.context.getElementWorldSegments(path.id);
 		if (!worldSegments || worldSegments.length === 0) return false;

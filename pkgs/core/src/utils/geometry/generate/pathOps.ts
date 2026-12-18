@@ -4,8 +4,10 @@ import {
 	type CubicBezierSegment,
 	generateUid,
 	type Path,
+	type PathUnionMode,
 	type StrokeWidthPoint,
 } from "../../../schema";
+import { hashSegments } from "../measure/segmentHash";
 import { GeometryEpsilon } from "../primitives/bezier";
 import { splitIntoSubPaths } from "../primitives/segment";
 import { measureSegmentsLength } from "../primitives/strokeRange";
@@ -73,9 +75,95 @@ export function computeBooleanOperation(
 }
 
 function pathToContours(path: Path, geo: GeometryEpsilon): Segment[][] {
-	return splitIntoSubPaths(applyCornerRadius(path.segments))
+	return segmentsToContours(path.segments, geo);
+}
+
+function segmentsToContours(
+	segments: CubicBezierSegment[],
+	geo: GeometryEpsilon,
+): Segment[][] {
+	return splitIntoSubPaths(applyCornerRadius(segments))
 		.map((subPath) => cubicSegmentsToContour(subPath, geo))
 		.filter((contour) => contour.length > 0);
+}
+
+/**
+ * Combine multiple multi-subpath operand regions under one PathUnionMode.
+ * Each region keeps its own internal holes under nonzero winding before
+ * combining with sibling regions.
+ */
+const REGION_BOOL_CACHE_LIMIT = 32;
+const regionBoolCache = new Map<string, CubicBezierSegment[]>();
+
+function hashRegionsKey(
+	regions: readonly CubicBezierSegment[][],
+	mode: PathUnionMode,
+): string {
+	let h = regions.length | 0;
+	for (const region of regions) {
+		h = (h * 31 + hashSegments(region)) | 0;
+		h = (h * 31 + region.length) | 0;
+	}
+	return `${h}:${regions.length}:${mode}`;
+}
+
+export function combineRegionsByPathUnionMode(
+	regions: readonly CubicBezierSegment[][],
+	mode: PathUnionMode,
+): CubicBezierSegment[] {
+	const nonEmpty = regions.filter((region) => region.length > 0);
+	if (nonEmpty.length === 0) return [];
+	const roundedRegions = nonEmpty.map((region) => applyCornerRadius(region));
+	if (roundedRegions.length === 1) return [...roundedRegions[0]];
+
+	const cacheKey = hashRegionsKey(roundedRegions, mode);
+	const cached = regionBoolCache.get(cacheKey);
+	if (cached) {
+		regionBoolCache.delete(cacheKey);
+		regionBoolCache.set(cacheKey, cached);
+		return [...cached];
+	}
+
+	const geo = new GeometryEpsilon();
+	const operands = roundedRegions
+		.map((region) => segmentsToContours(region, geo))
+		.filter((contours) => contours.length > 0);
+	if (operands.length === 0) return [];
+	if (operands.length === 1) return operands[0].flatMap(contourToCubicSegments);
+
+	try {
+		let result: Segment[][];
+		if (mode === "minus-back") {
+			result = operands[operands.length - 1];
+			for (let i = 0; i < operands.length - 1; i++) {
+				result = booleanOp(result, operands[i], "difference");
+				if (result.length === 0) break;
+			}
+		} else {
+			const opMap: Record<Exclude<PathUnionMode, "minus-back">, BooleanOp> = {
+				union: "union",
+				intersection: "intersect",
+				difference: "difference",
+				xor: "xor",
+			};
+			const op = opMap[mode];
+			result = operands[0];
+			for (let i = 1; i < operands.length; i++) {
+				result = booleanOp(result, operands[i], op);
+				if (result.length === 0) break;
+			}
+		}
+		const combined =
+			result.length === 0 ? [] : result.flatMap(contourToCubicSegments);
+		regionBoolCache.set(cacheKey, combined);
+		if (regionBoolCache.size > REGION_BOOL_CACHE_LIMIT) {
+			const oldest = regionBoolCache.keys().next().value;
+			if (oldest !== undefined) regionBoolCache.delete(oldest);
+		}
+		return [...combined];
+	} catch {
+		return roundedRegions.flat();
+	}
 }
 
 /** A straight segment continuing the current subpath from `from` to `to`. */

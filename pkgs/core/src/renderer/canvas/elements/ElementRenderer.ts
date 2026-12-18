@@ -6,6 +6,12 @@ import type {
 } from "../../../document/elementGeometry/appearancePasses";
 import { bakeShapeFilters } from "../../../document/elementGeometry/appearancePasses";
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
+import {
+	filterGroupPassThroughChildren,
+	groupPassThroughPreFilters,
+	hasGroupPathUnion,
+	resolveGroupPathUnion,
+} from "../../../document/elementGeometry/groupGeometry";
 import { geometryFilters } from "../../../document/elementGeometry/preFilters";
 import {
 	type AnyArtObject,
@@ -606,16 +612,55 @@ export class ElementRenderer {
 
 			case "group": {
 				const childElements = element.childIds
+					.filter((id) => id !== element.clipPathId)
 					.map((id) => elementsMap.get(id))
 					.filter((el): el is AnyArtObject => el !== undefined);
-				for (const child of childElements) {
+				if (hasGroupPathUnion(element)) {
+					const resolved = resolveGroupPathUnion(
+						element,
+						elementsMap,
+						this.deps.getCompoundPathGeometryCache(),
+						this.deps.filterRenderer,
+						(text) => this.getOutlineGlyphPaths(text),
+					);
+					if (resolved && resolved.segments.length > 0) {
+						const syntheticPath: Path = {
+							type: "path",
+							id: element.id,
+							opacity: element.opacity,
+							blendMode: element.blendMode,
+							segments: resolved.segments,
+							filters: resolved.paintAppearances,
+							transform: element.transform,
+						};
+						this.renderSilhouette(
+							passEncoder,
+							syntheticPath,
+							elementsMap,
+							preFilters
+								? [...resolved.afterPreFilters, ...preFilters]
+								: resolved.afterPreFilters,
+							alpha,
+						);
+					}
+				}
+				const passThroughPreFilters = groupPassThroughPreFilters(
+					element,
+					preFilters,
+					this.deps.filterRenderer,
+				);
+				for (const child of filterGroupPassThroughChildren(
+					element,
+					childElements,
+					elementsMap,
+				)) {
 					this.renderSilhouette(
 						passEncoder,
 						child,
 						elementsMap,
-						preFilters && [
+						passThroughPreFilters && [
 							...geometryFilters(child, this.deps.filterRenderer),
-							...preFilters,
+							...passThroughPreFilters,
 						],
 						alpha,
 					);

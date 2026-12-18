@@ -9,6 +9,7 @@ import { appConfig } from "@/hooks/useAppConfig";
 import { useTranslation } from "@/locales";
 import { PathEditCutModeToggle } from "@/organisms/PathEditCutModeToggle";
 import { useEventCallback } from "@/utils/hooks";
+import { SelectCurrentLayerOnlyField } from "./SelectCurrentLayerOnlyField";
 import { StrokeSmoothingFields } from "./StrokeSmoothingFields";
 
 export const PathEditToolControls = memo(function PathEditToolControls() {
@@ -104,6 +105,8 @@ export const PathEditToolControls = memo(function PathEditToolControls() {
 					</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			</div>
+
+			<SelectCurrentLayerOnlyField />
 
 			<div className="flex gap-1">
 				<Tooltip content={t("actionsPanel.pathEditMerge")} side="bottom">

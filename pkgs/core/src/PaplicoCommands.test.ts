@@ -1519,6 +1519,26 @@ describe("PaplicoCommands", () => {
 			expect(group.childIds).toEqual(["clip", compoundId]);
 			expect(group.clipPathId).toBe("clip");
 		});
+
+		it("should combine an existing compound path with another path as a nested source", () => {
+			const { provider, store, commands, sync } = createProviderCommands();
+			for (const id of ["a", "b", "c"]) {
+				provider.addElement("layer", createPath(id));
+			}
+			sync();
+
+			store.selectedElementIds = ["a", "b"];
+			const innerId = commands.createCompoundPathFromSelection("union");
+			sync();
+			expect(innerId).not.toBeNull();
+
+			store.selectedElementIds = [innerId!, "c"];
+			const outerId = commands.createCompoundPathFromSelection("subtract");
+			sync();
+
+			const outer = store.document.objects[outerId ?? ""] as CompoundPath;
+			expect(outer.sources.map((s) => s.id)).toEqual([innerId, "c"]);
+		});
 	});
 
 	describe("extractChildFromBlend / reorderBlendChildren", () => {

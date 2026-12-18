@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-19
+
+### Features
+
+- **Tools**
+  - `selectCurrentLayerOnly` also restricts `PathEditTool` picking, marquee, lasso, select-all, and anchor queries to the current layer while outside an editing scope, and editing scopes take precedence over current-layer filtering in both `SelectTool` and `PathEditTool`.
+- **Elements**
+  - `CompoundPath` preserves multiple fill and stroke appearances in stack order with their own `opacity`, `blendMode`, and `subFilters`, and accepts nested `CompoundPath` elements as sources.
+- **Filters**
+  - `PathUnionFilter` (`path-union`) adds `"minus-back"` mode and combines vector children across a `Group`, inheriting fill and stroke appearances from the base or frontmost child when the group has none of its own.
+
+### Fixes
+
+- **Tools**
+  - Fix locked guides remaining selectable in `PathEditTool` marquee, lasso, select-all, and anchor/curve checks, through regular groups or repeat sources, and on bound-text axis paths, and drop newly locked guides from active `PathEditTool` selections.
+- **Renderer**
+  - Fix group-level fill and stroke appearances ignoring child path geometry filters and nested compound path transforms.
+  - Fix vertex `cornerRadius` disappearing under `PathUnionFilter`, multi-subpath `applyCornerRadius`, and `reverseSubPath`.
+  - Fix `PathUnionFilter` hanging or dropping shapes when curved paths meet along a shared tangent or cusp.
+
 ## [0.22.0] - 2026-12-17
 
 ### Breaking API Changes

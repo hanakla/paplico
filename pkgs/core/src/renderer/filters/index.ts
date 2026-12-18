@@ -140,6 +140,7 @@ export type {
 } from "./PathOffsetFilter/PathOffsetFilter";
 export type {
 	PathUnionFilter,
+	PathUnionMode,
 	PathUnionParams,
 } from "./PathUnionFilter/PathUnionFilter";
 export type {

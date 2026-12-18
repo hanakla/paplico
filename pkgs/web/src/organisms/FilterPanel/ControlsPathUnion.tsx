@@ -1,4 +1,4 @@
-import type { PathUnionFilter } from "@paplico/core/filters";
+import type { PathUnionFilter, PathUnionMode } from "@paplico/core/filters";
 import { memo, useMemo } from "react";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { useTranslation } from "@/locales";
@@ -25,6 +25,10 @@ export const PathUnionFilterControls = memo(function PathUnionFilterControls({
 				label: t("filterPanel.pathUnionModeDifference"),
 				value: "difference",
 			},
+			{
+				label: t("filterPanel.pathUnionModeMinusBack"),
+				value: "minus-back",
+			},
 			{ label: t("filterPanel.pathUnionModeXor"), value: "xor" },
 		],
 		[t],
@@ -41,7 +45,7 @@ export const PathUnionFilterControls = memo(function PathUnionFilterControls({
 				value={filter.paramData.params.mode ?? "union"}
 				onValueChange={(value) =>
 					handleUpdate({
-						mode: value as "union" | "intersection" | "difference" | "xor",
+						mode: value as PathUnionMode,
 					})
 				}
 			/>

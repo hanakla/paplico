@@ -130,6 +130,44 @@ describe("bakeCompoundPathSegments", () => {
 
 		expect(after.maxX).toBeLessThan(before.maxX);
 	});
+
+	it("should resolve nested compound paths as sources with their own transforms and cycle protection", () => {
+		const inner: CompoundPath = {
+			...mockCompoundPath("inner-compound", ["a", "b"]),
+			transform: { ...mockCompoundPath("t", []).transform, x: 20, y: 0 },
+		};
+		const outer: CompoundPath = {
+			...mockCompoundPath("outer-compound", [inner.id, "c"]),
+			sources: [
+				{ id: inner.id, op: "union" },
+				{ id: "c", op: "subtract" },
+			],
+		};
+		const elements = elementsOf(
+			square("a", 0),
+			square("b", 20),
+			square("c", 50),
+			inner,
+			outer,
+		);
+
+		const bounds = calculateElementBounds(outer, elements);
+		expect(bounds.minX).toBeCloseTo(0);
+		expect(bounds.maxX).toBeCloseTo(30);
+
+		const cyclicInner: CompoundPath = {
+			...inner,
+			sources: [
+				{ id: "a", op: "union" },
+				{ id: outer.id, op: "union" },
+			],
+		};
+		const cyclicBounds = calculateElementBounds(
+			outer,
+			elementsOf(square("a", 0), square("c", 50), cyclicInner, outer),
+		);
+		expect(Number.isFinite(cyclicBounds.width)).toBe(true);
+	});
 });
 
 // Helpers

@@ -24,12 +24,25 @@ type EditablePath = {
  * that element's subtree so paths outside the scope are excluded; otherwise
  * all visible/unlocked layers are walked.
  */
+export interface CollectEditablePathsOptions {
+	/** When non-null and outside an editing scope, restrict to this layer only. */
+	onlyLayerId?: string | null;
+	/** Skip hidden elements, locked elements/containers, and (when guidesLocked) guides. */
+	excludeLocked?: boolean;
+	/** Treat guide elements and containers as locked when excludeLocked is set. */
+	guidesLocked?: boolean;
+}
+
 export function collectEditablePaths(
 	document: Document,
 	editingScopeId: string | null,
+	options?: CollectEditablePathsOptions,
 ): EditablePath[] {
 	const results: EditablePath[] = [];
 	const objects = document.objects;
+	const onlyLayerId = options?.onlyLayerId ?? null;
+	const excludeLocked = options?.excludeLocked === true;
+	const guidesLocked = options?.guidesLocked === true;
 
 	/** `parentMatrix` is the chain the element's ancestors place it under. */
 	const collectPaths = (
@@ -39,6 +52,14 @@ export function collectEditablePaths(
 	) => {
 		const obj = objects[elementId];
 		if (!obj) return;
+		if (
+			excludeLocked &&
+			(obj.visible === false ||
+				obj.locked === true ||
+				(guidesLocked && obj.isGuide === true))
+		) {
+			return;
+		}
 		const scoped = inEditingScope || elementId === editingScopeId;
 		if (isPath(obj)) {
 			if (!scoped) return;
@@ -67,6 +88,9 @@ export function collectEditablePaths(
 
 	const seedScope = editingScopeId == null;
 	for (const layer of collectEditableLayers(document)) {
+		if (seedScope && onlyLayerId != null && layer.id !== onlyLayerId) {
+			continue;
+		}
 		// Layer-scoped editing (e.g. pattern-edit drops a transient layer at
 		// the top of the document and pushes its id onto editingScopeStack)
 		// also enters the scope so every element inside that layer is

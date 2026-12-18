@@ -11,6 +11,10 @@ import { localAppearances } from "../../../document/appearancePresets";
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import { isGeometryFilter } from "../../../document/elementGeometry/filterCapabilities";
 import {
+	hasGroupPathUnion,
+	resolveGroupPathUnion,
+} from "../../../document/elementGeometry/groupGeometry";
+import {
 	buildImageRoundedOutline,
 	hasImageCornerRadius,
 } from "../../../document/elementGeometry/imageGeometry";
@@ -1406,22 +1410,45 @@ export function collectGroupExtrudeOutline(
 	// apply to that combined geometry. Extrude that rendered shape instead of
 	// raw child outlines.
 	if (shouldUseCombinedGroupShape) {
-		const combined = collectGroupSegments(
-			group,
-			elementsMap,
-			compoundPathCache,
-			(text) => {
-				const cached = resolveTextOutline(text);
-				if (!cached) {
-					requestTextOutline(text);
-					return null;
-				}
-				return resolveOffsetTextGlyphs(cached, text);
-			},
-		);
-		if (combined.length === 0) return [];
-		const flat = applyPreFilters(combined, groupPreFilters, filterRenderer);
-		// `combined` already has each child's own transform folded in (group-local
+		const textGlyphResolver = (text: TextElement) => {
+			const cached = resolveTextOutline(text);
+			if (!cached) {
+				requestTextOutline(text);
+				return null;
+			}
+			return resolveOffsetTextGlyphs(cached, text);
+		};
+		let flat: CubicBezierSegment[];
+		let outlineFilters = localAppearances(group.filters);
+		if (hasGroupPathUnion(group)) {
+			const resolved = resolveGroupPathUnion(
+				group,
+				elementsMap,
+				compoundPathCache,
+				filterRenderer,
+				textGlyphResolver,
+			);
+			if (!resolved || resolved.segments.length === 0) return [];
+			flat = applyPreFilters(
+				resolved.segments,
+				resolved.afterPreFilters,
+				filterRenderer,
+			);
+			if (!resolved.usesGroupOwnAppearances) {
+				outlineFilters = resolved.paintAppearances;
+			}
+		} else {
+			const combined = collectGroupSegments(
+				group,
+				elementsMap,
+				compoundPathCache,
+				textGlyphResolver,
+				filterRenderer,
+			);
+			if (combined.length === 0) return [];
+			flat = applyPreFilters(combined, groupPreFilters, filterRenderer);
+		}
+		// `flat` already has each child's own transform folded in (group-local
 		// space), which is the space `childrenMatrix` maps to world.
 		const combinedPath: Path = {
 			type: "path",
@@ -1432,9 +1459,7 @@ export function collectGroupExtrudeOutline(
 			transform: createIdentityTransform(),
 		};
 		const world = toWorldPath(combinedPath, childrenMatrix);
-		append(
-			buildExtrudeOutline(localAppearances(group.filters), world.segments),
-		);
+		append(buildExtrudeOutline(outlineFilters, world.segments));
 		return result;
 	}
 

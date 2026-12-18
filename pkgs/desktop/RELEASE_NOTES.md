@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [26.12.6] - 2026-12-19
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Path Union on groups & richer Compound Paths / グループのパスユニオン対応と複合パスの強化**
+  Path Union now combines shapes across a group and adds a Minus Back mode, and Compound Paths keep multiple fills and strokes with their own opacity, blend modes, and effects as well as nested compound paths.
+
+  「パスユニオン」をグループ全体にかけて図形同士を合体・型抜きできるようになり、「背面で型抜き」モードも追加しました。
+  複合パスでも複数の塗りや線・個別の不透明度や描画モード・塗りごとの効果・複合パス同士の入れ子に対応しました。
+
+- ⚡️ **Select within current layer in Path Edit / 頂点編集ツールでも現在のレイヤー内で選択**
+  The "Select within current layer" option is now available in the Path Edit tool too, sharing its toggle with the Select tool.
+
+  頂点編集ツールでも「現在のレイヤー内で選択」が使えるようになりました（選択ツールと設定を共有します）。
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix locked guides still being selectable with the Path Edit tool or through groups and repeats.
+  ガイドをロックしていても、頂点編集ツールでの選択やグループ・リピート経由で選択できてしまう問題を修正しました。
+- 🛠️ Fix rounded corners disappearing when combining shapes with Path Union or reversing path direction.
+  パスユニオンでの図形結合時やパスの方向反転時に、頂点の角丸が消えてしまう問題を修正しました。
+- 🛠️ Fix Path Union freezing or dropping parts of a shape when curved outlines meet at the same angle or at a sharp spike.
+  パスユニオンで曲線どうしが同じ角度で接する箇所や尖った角がある図形を結合したとき、動作が止まったり一部が欠けたりする問題を修正しました。
+
 ## [26.12.5] - 2026-12-17
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

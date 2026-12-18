@@ -2135,9 +2135,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const keptIds = selectedIds.filter(
 			(id) => this.spatialIndex.findGuideOwnerId(id) === null,
 		);
-		if (keptIds.length === selectedIds.length) return;
-		if (keptIds.length === 0) this.selection.clear();
-		else this.selection.selectMultiple(keptIds);
+		if (keptIds.length !== selectedIds.length) {
+			if (keptIds.length === 0) this.selection.clear();
+			else this.selection.selectMultiple(keptIds);
+		}
+		this.tool?.refreshUI?.();
 	}
 
 	public async setSoftProof(enabled: boolean): Promise<boolean> {
@@ -3225,13 +3227,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.pickableLayersTopmostFirst().flatMap((layer) => find(layer.id));
 	}
 
-	/** The layers the tools pick elements from; the select tool may narrow them to the current layer. */
+	private shouldRestrictToCurrentLayer(): boolean {
+		return (
+			(this.tool instanceof SelectTool || this.tool instanceof PathEditTool) &&
+			this.toolSettings.selectCurrentLayerOnly &&
+			this.rendererStore.editingScopeStack.length === 0
+		);
+	}
+
+	/** The layers the tools pick elements from; select and path-edit tools may narrow them to the current layer. */
 	private pickableLayersTopmostFirst(): Layer[] {
 		const { document, currentLayerId } = this.rendererStore;
-		if (
-			!(this.tool instanceof SelectTool) ||
-			!this.toolSettings.selectCurrentLayerOnly
-		) {
+		if (!this.shouldRestrictToCurrentLayer()) {
 			return filterPickableLayersTopmostFirst(document, null);
 		}
 		// With no current layer, "current layer only" leaves nothing to pick.
@@ -3607,7 +3614,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 							this.rendererStore.document.objects[
 								element.axisBinding.pathObjectId
 							];
-						if (axisPath?.type === "path" && !axisPath.locked) {
+						if (
+							axisPath?.type === "path" &&
+							!this.spatialIndex.isElementLocked(axisPath.id)
+						) {
 							return axisPath;
 						}
 					}
@@ -3641,11 +3651,21 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				const obj = this.rendererStore.document.objects[pathId];
 				return obj?.type === "path" ? obj : null;
 			},
-			getAllEditablePaths: () =>
-				collectEditablePaths(
+			getAllEditablePaths: () => {
+				const restrict =
+					this.tool instanceof PathEditTool &&
+					this.shouldRestrictToCurrentLayer();
+				if (restrict && this.rendererStore.currentLayerId == null) return [];
+				return collectEditablePaths(
 					this.rendererStore.document,
 					this.rendererStore.editingScopeStack.at(-1)?.id ?? null,
-				),
+					{
+						onlyLayerId: restrict ? this.rendererStore.currentLayerId : null,
+						excludeLocked: true,
+						guidesLocked: this.spatialIndex.isGuidesLocked(),
+					},
+				);
+			},
 			isPointInsideAncestorClips: (elementId, x, y) =>
 				this.spatialIndex.isPointInsideAncestorClips(elementId, x, y),
 

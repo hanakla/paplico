@@ -473,6 +473,67 @@ describe("createCompoundPathRenderPath", () => {
 
 		expect(localAppearances(renderPath.filters)).toContain(zigzag);
 	});
+
+	it("preserves multiple fills and strokes in stack order with opacity, blendMode, and subFilters", () => {
+		const compoundPath = createCompoundPath();
+		const subOffset = {
+			uid: "offset-1",
+			processor: "path-offset",
+			opacity: 1,
+			blendMode: "normal",
+			paramData: {
+				version: "1",
+				params: { offset: 4, joinType: "round", miterLimit: 4 },
+			},
+		} as Filter;
+		const backFill: FillAppearance = {
+			uid: "fill-back",
+			processor: "fill",
+			opacity: 0.4,
+			blendMode: "multiply",
+			subFilters: [subOffset],
+			paramData: {
+				version: "1",
+				params: {
+					fill: {
+						type: "solid",
+						color: { type: "rgb", r: 1, g: 0, b: 0, a: 1 },
+					},
+				},
+			},
+		};
+		const frontFill: FillAppearance = {
+			uid: "fill-front",
+			processor: "fill",
+			opacity: 0.8,
+			blendMode: "screen",
+			paramData: {
+				version: "1",
+				params: {
+					fill: {
+						type: "solid",
+						color: { type: "rgb", r: 0, g: 0, b: 1, a: 1 },
+					},
+				},
+			},
+		};
+		const existingStroke = localAppearances(compoundPath.filters).find(
+			(f): f is StrokeAppearance => f.processor === "stroke",
+		)!;
+		compoundPath.filters = [backFill, existingStroke, frontFill];
+
+		const renderPath = createCompoundPathRenderPath(
+			compoundPath,
+			createSimpleSegments(),
+			[],
+		);
+
+		expect(localAppearances(renderPath.filters)).toEqual([
+			backFill,
+			existingStroke,
+			frontFill,
+		]);
+	});
 });
 
 describe("computeDotGridPhase", () => {

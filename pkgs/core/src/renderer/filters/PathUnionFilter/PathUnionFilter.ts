@@ -8,7 +8,12 @@
  * approximation.
  */
 
-import type { Appearance, CubicBezierSegment, Filter } from "../../../schema";
+import type {
+	Appearance,
+	CubicBezierSegment,
+	Filter,
+	PathUnionMode,
+} from "../../../schema";
 import {
 	type BooleanOp,
 	booleanOp,
@@ -16,14 +21,17 @@ import {
 	cubicSegmentsToContour,
 	signedContourArea,
 } from "../../../utils/geometry/generate/booleanOp";
+import { applyCornerRadius } from "../../../utils/geometry/generate/cornerRadius";
 import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { GeometryEpsilon } from "../../../utils/geometry/primitives/bezier";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import type { Segment } from "../../../utils/geometry/query/segmentIntersection";
 import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
 
+export type { PathUnionMode };
+
 export interface PathUnionParams {
-	mode: "union" | "intersection" | "difference" | "xor";
+	mode: PathUnionMode;
 }
 
 export interface PathUnionFilter extends Appearance<PathUnionParams> {
@@ -52,10 +60,11 @@ export class PathUnionFilterHandler implements FilterHandler {
 		segments: CubicBezierSegment[],
 		filter: Filter,
 	): CubicBezierSegment[] {
+		const rounded = applyCornerRadius(segments);
 		const mode = (filter.paramData.params as { mode?: string }).mode ?? "union";
 		// Keyed by content, not filter uid — a blend calls one filter uid with
 		// each instance's segments in turn, which would thrash a per-uid slot.
-		const key = `${hashSegments(segments)}:${segments.length}:${mode}`;
+		const key = `${hashSegments(rounded)}:${rounded.length}:${mode}`;
 		const cached = this.resultCache.get(key);
 		if (cached) {
 			// Refresh recency, and hand out a copy so callers can't mutate the
@@ -64,14 +73,11 @@ export class PathUnionFilterHandler implements FilterHandler {
 			this.resultCache.set(key, cached);
 			return [...cached];
 		}
-		const result = applyPathBoolFilter(
-			segments,
-			mode as "union" | "intersection" | "difference" | "xor",
-		);
+		const result = applyPathBoolFilter(rounded, mode as PathUnionMode);
 		// No-op passthrough (single subpath, too few closed contours, boolean-op
 		// failure): keep the reference-identity contract and memoize nothing —
 		// there is no computed result to save, and a failure should retry.
-		if (result === segments) return segments;
+		if (result === rounded) return rounded;
 		this.resultCache.set(key, result);
 		if (this.resultCache.size > RESULT_CACHE_LIMIT) {
 			const oldest = this.resultCache.keys().next().value;
@@ -106,7 +112,7 @@ export class PathUnionFilterHandler implements FilterHandler {
 
 function applyPathBoolFilter(
 	segments: CubicBezierSegment[],
-	mode: "union" | "intersection" | "difference" | "xor",
+	mode: PathUnionMode,
 ): CubicBezierSegment[] {
 	if (segments.length === 0) return segments;
 
@@ -123,7 +129,7 @@ function applyPathBoolFilter(
 		}
 	}
 
-	if (mode === "difference") {
+	if (mode === "difference" || mode === "minus-back") {
 		if (closedContours.length < 2) return segments;
 	} else {
 		if (closedContours.length <= 1) return segments;
@@ -133,6 +139,16 @@ function applyPathBoolFilter(
 	try {
 		if (mode === "union") {
 			resultContours = uniteSubPaths(closedContours);
+		} else if (mode === "minus-back") {
+			resultContours = [closedContours[closedContours.length - 1]];
+			for (let i = 0; i < closedContours.length - 1; i++) {
+				resultContours = booleanOp(
+					resultContours,
+					[closedContours[i]],
+					"difference",
+				);
+				if (resultContours.length === 0) break;
+			}
 		} else {
 			// The other modes are operations BETWEEN sub-paths (first minus the
 			// rest, the common area, the exclusive area), so each contour stays its
