@@ -31,6 +31,7 @@ import {
 	buildPassPlan,
 	type PartialRedrawState,
 	planPartialRedraw,
+	type TexelRect,
 } from "./RenderPlanner";
 
 describe("RenderPlanner frame planning", () => {
@@ -767,6 +768,89 @@ describe("planPartialRedraw", () => {
 		expect(plan).toBeNull();
 	});
 
+	it("should redraw each replaced bake as a region of its own", () => {
+		const plan = plan_({
+			changed: { upserted: new Set(), deleted: new Set() },
+			state: {
+				replacedBakes: new Map([
+					["a", box(10, 10, 20, 20)],
+					["b", box(70, 70, 80, 80)],
+				]),
+			},
+		});
+
+		expect(plan?.drawRegions).toEqual([box(2, 2, 28, 28), box(62, 62, 88, 88)]);
+		expect(plan?.scissor).toEqual({ x: 2, y: 12, width: 86, height: 86 });
+	});
+
+	it("should restore every cached texel outside the replaced bakes", () => {
+		const plan = plan_({
+			changed: { upserted: new Set(), deleted: new Set() },
+			state: {
+				replacedBakes: new Map([
+					["a", box(10, 10, 20, 20)],
+					["b", box(70, 70, 80, 80)],
+				]),
+			},
+		});
+
+		const restoredArea = plan?.restoreBands.reduce(
+			(area, band) => area + band.width * band.height,
+			0,
+		);
+		expect(restoredArea).toBe(100 * 100 - 2 * 26 * 26);
+		expect(
+			plan?.restoreBands.filter(
+				(band) =>
+					overlaps(band, { x: 2, y: 72, width: 26, height: 26 }) ||
+					overlaps(band, { x: 62, y: 12, width: 26, height: 26 }),
+			),
+		).toEqual([]);
+	});
+
+	it("should redraw a replaced bake together with a change", () => {
+		const plan = plan_({
+			state: { replacedBakes: new Map([["b", box(70, 70, 80, 80)]]) },
+		});
+
+		expect(plan?.drawRegions).toEqual([
+			box(32, 32, 58, 58),
+			box(62, 62, 88, 88),
+		]);
+	});
+
+	it("should leave out a replaced bake the cache does not hold", () => {
+		const plan = plan_({
+			changed: { upserted: new Set(), deleted: new Set() },
+			target: box(0, 0, 50, 100),
+			state: {
+				bakedWorldBounds: box(0, 0, 50, 100),
+				replacedBakes: new Map([
+					["a", box(10, 10, 20, 20)],
+					["b", box(70, 70, 80, 80)],
+				]),
+			},
+		});
+
+		expect(plan?.drawRegions).toEqual([box(2, 2, 28, 28)]);
+	});
+
+	it("should return null when a group around a replaced bake reads its backdrop", () => {
+		const plan = plan_({
+			changed: { upserted: new Set(), deleted: new Set() },
+			elements: pathInGroup(),
+			structure: {
+				candidates: [{ backdropEntry: { element: { id: "g" } } }],
+			},
+			state: {
+				parentOf: (id) => (id === "a" ? "g" : undefined),
+				replacedBakes: new Map([["a", box(10, 10, 20, 20)]]),
+			},
+		});
+
+		expect(plan).toBeNull();
+	});
+
 	function plan_(
 		options: {
 			changed?: { upserted: Set<string>; deleted: Set<string> };
@@ -786,6 +870,7 @@ describe("planPartialRedraw", () => {
 			capturedStoreBounds: storeBox,
 			capturedStoreDensity: 1,
 			backdropReads: [],
+			replacedBakes: new Map(),
 			previousWorldBoundsOf: () => null,
 			currentWorldBoundsOf: () => box(40, 40, 50, 50),
 			parentOf: () => undefined,
@@ -816,6 +901,15 @@ function pathInGroup() {
 		["a", mockPath("a")],
 		["g", mockGroup("g", ["a"])],
 	]);
+}
+
+function overlaps(a: TexelRect, b: TexelRect): boolean {
+	return (
+		a.x < b.x + b.width &&
+		b.x < a.x + a.width &&
+		a.y < b.y + b.height &&
+		b.y < a.y + a.height
+	);
 }
 
 function box(

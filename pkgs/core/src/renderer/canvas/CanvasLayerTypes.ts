@@ -96,8 +96,12 @@ export interface ViewportState {
 	 *  frames, the dirty rect on partial redraws, unset (= bounds) on
 	 *  full-store bakes. Element culling and the interactive bake clamp read
 	 *  this so the store margin / restored region costs no CPU or bake area. */
-	drawRegion?: BoundingBox | null;
+	drawRegion?: DrawRegion | null;
 }
+
+/** The world region a frame draws. `parts`, when set, are the rects inside
+ *  it the frame draws: an element outside all of them is skipped. */
+export type DrawRegion = BoundingBox & { parts?: readonly BoundingBox[] };
 
 /** Cached Scene3D render result. The hash encodes every render input. */
 export interface Scene3DTextureCacheEntry {

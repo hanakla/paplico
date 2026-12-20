@@ -152,6 +152,7 @@ import {
 	type CompositeState,
 	type CoveredSurface,
 	createEmptyCompositeState,
+	type DrawRegion,
 	type FilteredTextureInfo,
 	FULL_BLIT_UV_RECT,
 	type GradientState,
@@ -640,6 +641,15 @@ export class CanvasLayer {
 	/** Whether images loaded since the cache drew them still wait for a
 	 *  frame that redraws them. */
 	private imageRedrawPending = false;
+	/** The elements the cached composite drew from a filter bake coarser than
+	 *  the frame asked for, with the world rect each was drawn in and the
+	 *  bytes of the bake that replaces it. */
+	private readonly staleBakeDraws = new Map<
+		string,
+		{ bounds: BoundingBox; rebakeBytes: number }
+	>();
+	/** The ones of them this frame re-bakes and redraws. */
+	private staleBakeRedraws: ReadonlySet<string> = EMPTY_ID_SET;
 	/** Scene3D subsystem access, injected post-construction by the orchestrator. */
 	private scene3dContextProvider: (() => Scene3DRenderContext | null) | null =
 		null;
@@ -2367,6 +2377,7 @@ export class CanvasLayer {
 					? this.isReanchorOnHold() ||
 						!this.storeDriftExceeds(STORE_REANCHOR_STEP_PX)
 					: !this.progressiveBakeDeferred &&
+						this.staleBakeDraws.size === 0 &&
 						!this.storeFillPending &&
 						!this.imageRedrawPending &&
 						!this.hasExternalImageStateDrift(document) &&
@@ -2642,16 +2653,25 @@ export class CanvasLayer {
 					(this.storeFillPending && this.lastFrameWasPartial)) &&
 				!this.cachedFrameCoversStore();
 		}
+		// A stale bake the cache drew is replaced by frames that each re-bake
+		// some and redraw only where those were drawn. The view-first frame and
+		// the strips cut content at their edges, which a frame of the whole
+		// store draws a few texels differently, so the frame that replaced the
+		// last stale bake asks for one such frame, as any other deferred bake
+		// does.
 		if (this.storeFillPending || this.imageRedrawPending) {
 			if (strategy !== RenderStrategy.viewportBlit) {
 				this.onRequestPartialRender?.();
 			}
 		} else if (
-			this.progressiveBakeDeferred &&
 			this.captureCompositeFrameThisFrame &&
 			strategy !== RenderStrategy.viewportBlit
 		) {
-			this.onRequestRender?.();
+			this.dropUncachedStaleBakeDraws();
+			if (this.staleBakeDraws.size > 0) this.onRequestPartialRender?.();
+			else if (this.progressiveBakeDeferred || this.staleBakeRedraws.size > 0) {
+				this.onRequestRender?.();
+			}
 		}
 		return transaction;
 	}
@@ -2816,6 +2836,7 @@ export class CanvasLayer {
 			? Number.POSITIVE_INFINITY
 			: PROGRESSIVE_BAKE_BYTES_PER_FRAME;
 		this.progressiveBakeDeferred = false;
+		this.staleBakeRedraws = EMPTY_ID_SET;
 		this.gradient.drawIndex = 0;
 		this.brushRenderer.beginFrame();
 		// Reset each backdrop-composite driver's per-frame pools + inline-composed
@@ -3159,7 +3180,7 @@ export class CanvasLayer {
 		// Declared before the Canvas Clear pass so its deferred execute closure
 		// can see the plan chosen after the pass plan is built.
 		let partialPlan: PartialRedrawPlan | null = null;
-		let prebufViewportBounds =
+		let prebufViewportBounds: DrawRegion | null =
 			disableViewportCulling || realViewportBounds == null
 				? null
 				: {
@@ -3724,6 +3745,11 @@ export class CanvasLayer {
 			// like a changed element. Only as many as fit a part of the store
 			// are taken per frame; the rest wait for the next one.
 			const arrivedImages = this.takeArrivedImages(mergedElementsMap, storeBox);
+			// A frame filling the store keeps its re-bake budget for the strip it
+			// draws.
+			const staleBakes = this.storeFillPending
+				? null
+				: this.takeStaleBakeDraws(storeBox);
 			partialPlan = planPartialRedraw(
 				fg.changedElements && arrivedImages.taken.size > 0
 					? {
@@ -3761,6 +3787,7 @@ export class CanvasLayer {
 					capturedStoreBounds: this.compositeFrameCache.storeBounds,
 					capturedStoreDensity: this.compositeFrameCache.storeDensity,
 					backdropReads,
+					replacedBakes: staleBakes?.drawn ?? new Map(),
 					// Local bounds are cached by id for the current document, so an
 					// element the capture knew no bounds for measures into a map of
 					// its own.
@@ -3801,9 +3828,24 @@ export class CanvasLayer {
 				// culling and the offscreen bake clamp all follow viewportState
 				// .bounds, so everything outside it is skipped on the CPU.
 				this.partialRedrawStoreRegion = prebufViewportBounds;
-				prebufViewportBounds = partialPlan.dirtyWorld;
+				prebufViewportBounds =
+					partialPlan.drawRegions.length > 1
+						? { ...partialPlan.dirtyWorld, parts: partialPlan.drawRegions }
+						: partialPlan.dirtyWorld;
 				this.imageTextures.continueLastFrame();
+				if (staleBakes) {
+					this.staleBakeRedraws = new Set(staleBakes.drawn.keys());
+					this.progressiveBakeBudget -= staleBakes.rebakeBytes;
+					for (const id of staleBakes.drawn.keys()) {
+						this.staleBakeDraws.delete(id);
+					}
+				}
 			}
+		}
+		// A frame that redraws all it captures leaves no stale draw behind but
+		// the ones it makes itself.
+		if (this.captureCompositeFrameThisFrame && !partialPlan) {
+			this.staleBakeDraws.clear();
 		}
 		// The previous composite is read by the partial-redraw restore and
 		// rewritten by the capture, so it is declared once for both.
@@ -3937,6 +3979,7 @@ export class CanvasLayer {
 				elements: readonly AnyArtObject[],
 			): boolean => {
 				if (prebufViewportBounds == null) return true;
+				const { parts } = prebufViewportBounds;
 				for (const element of elements) {
 					if (element.visible === false) continue;
 					const bounds =
@@ -3956,7 +3999,8 @@ export class CanvasLayer {
 							cull.minX > prebufViewportBounds.maxX ||
 							cull.maxY < prebufViewportBounds.minY ||
 							cull.minY > prebufViewportBounds.maxY
-						)
+						) &&
+						(parts?.some((part) => boundsIntersect(cull, part)) ?? true)
 					) {
 						return true;
 					}
@@ -5463,7 +5507,13 @@ export class CanvasLayer {
 						entry.density !== cacheDensity;
 					if (
 						differsOnlyInDensity &&
-						this.shouldUseStaleBake(entry, entry.contentHash, cacheDensity)
+						this.shouldUseStaleBake(
+							element.id,
+							entry,
+							entry.contentHash,
+							cacheDensity,
+							fp.textureBounds,
+						)
 					) {
 						filteredTextures.set(
 							element.id,
@@ -5495,6 +5545,8 @@ export class CanvasLayer {
 						!differsOnlyInDensity &&
 						this.fullStoreBakeThisFrame &&
 						!this.takeProgressiveBakeBudget(
+							element.id,
+							fp.textureBounds,
 							Math.ceil(keptBake.bake.width * cacheDensity) *
 								Math.ceil(keptBake.bake.height * cacheDensity) *
 								bytesPerTexel(this.canvasFormat),
@@ -5826,27 +5878,82 @@ export class CanvasLayer {
 	}
 
 	private shouldUseStaleBake(
+		elementId: string,
 		entry: FilteredElementCacheEntry,
 		contentHash: string,
 		density: number,
+		bounds: BoundingBox,
 	): boolean {
 		if (entry.contentHash !== contentHash || entry.density === density)
 			return false;
 		return !this.takeProgressiveBakeBudget(
+			elementId,
+			unionBoundingBoxes(bounds, entry.bounds)!,
 			entry.byteSize * (density / entry.density) ** 2,
 		);
 	}
 
-	/** Spend this frame's re-bake budget on a bake of `bytes`, or leave it to
-	 *  a follow-up frame when the budget is gone. The first bake of a frame
-	 *  always fits, so every frame makes progress. */
-	private takeProgressiveBakeBudget(bytes: number): boolean {
+	/** Spend this frame's re-bake budget on a bake of `bytes` for the element,
+	 *  or leave it to a follow-up frame when the budget is gone. The first
+	 *  bake of a frame always fits, so every frame makes progress. A bake left
+	 *  for later draws the element coarser inside `drawnBounds`, which a
+	 *  captured frame remembers for the frame that replaces it. */
+	private takeProgressiveBakeBudget(
+		elementId: string,
+		drawnBounds: BoundingBox,
+		bytes: number,
+	): boolean {
+		// Paid for when the frame chose to redraw it.
+		if (this.staleBakeRedraws.has(elementId)) return true;
 		if (this.progressiveBakeBudget > 0) {
 			this.progressiveBakeBudget -= bytes;
 			return true;
 		}
 		this.progressiveBakeDeferred = true;
+		if (this.captureCompositeFrameThisFrame) {
+			this.staleBakeDraws.set(elementId, {
+				bounds: drawnBounds,
+				rebakeBytes: bytes,
+			});
+		}
 		return false;
+	}
+
+	/**
+	 * The stale bakes this frame replaces, as many as its re-bake budget
+	 * holds, each with the world rect the cached composite drew it in.
+	 */
+	private takeStaleBakeDraws(storeBox: BoundingBox): {
+		drawn: ReadonlyMap<string, BoundingBox>;
+		rebakeBytes: number;
+	} {
+		this.dropUncachedStaleBakeDraws();
+		const drawn = new Map<string, BoundingBox>();
+		let rebakeBytes = 0;
+		for (const [id, draw] of this.staleBakeDraws) {
+			if (this.progressiveBakeBudget - rebakeBytes <= 0) break;
+			// The store moved off it, and the capture keeps only what the store
+			// holds.
+			if (!boundsIntersect(draw.bounds, storeBox)) {
+				this.staleBakeDraws.delete(id);
+				continue;
+			}
+			drawn.set(id, draw.bounds);
+			rebakeBytes += draw.rebakeBytes;
+		}
+		return { drawn, rebakeBytes };
+	}
+
+	/** Forget the stale bake draws the cached composite no longer holds. */
+	private dropUncachedStaleBakeDraws(): void {
+		const baked = this.compositeFrameCache.valid
+			? this.compositeFrameCache.bakedWorldBounds
+			: null;
+		for (const [id, draw] of this.staleBakeDraws) {
+			if (!baked || !boundsIntersect(draw.bounds, baked)) {
+				this.staleBakeDraws.delete(id);
+			}
+		}
 	}
 
 	/** Content hash for a cached filtered bake. Push invalidation (element
@@ -6388,7 +6495,13 @@ export class CanvasLayer {
 					if (
 						cacheContentHash != null &&
 						entry &&
-						this.shouldUseStaleBake(entry, cacheContentHash, rasterScale)
+						this.shouldUseStaleBake(
+							elementId,
+							entry,
+							cacheContentHash,
+							rasterScale,
+							bounds,
+						)
 					) {
 						filteredTextures.set(
 							elementId,
@@ -8097,16 +8210,20 @@ export class CanvasLayer {
 			// content off the current view but inside the offscreen target — e.g. a
 			// group extrude's children outside the viewport vanished from its bake,
 			// which read as a zoom-dependent partial clip of the solid.
-			const viewportBounds =
-				this.viewportState.drawRegion ?? this.viewportState.bounds;
+			const drawRegion = this.viewportState.drawRegion;
+			const viewportBounds = drawRegion ?? this.viewportState.bounds;
 			const intersectsViewport =
 				viewportBounds == null ||
-				!(
+				(!(
 					cullBounds.maxX < viewportBounds.minX ||
 					cullBounds.minX > viewportBounds.maxX ||
 					cullBounds.maxY < viewportBounds.minY ||
 					cullBounds.minY > viewportBounds.maxY
-				);
+				) &&
+					(drawRegion?.parts?.some((part) =>
+						boundsIntersect(cullBounds, part),
+					) ??
+						true));
 			if (!intersectsViewport) {
 				continue;
 			}

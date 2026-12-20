@@ -1112,16 +1112,18 @@ export interface TexelRect {
 	height: number;
 }
 
-/** A qualified partial redraw. `dirtyWorld` is the rect this frame
- *  re-renders, snapped to the store's texel grid, and `scissor` is the same
- *  rect in prebuf texels. It reaches past the region that actually changed
- *  by the footprint of the backdrop reads there, so those reads see freshly
- *  drawn pixels. Once the frame is drawn, `restoreBands` — every texel
- *  outside the changed region that the cache holds — are copied back from
- *  the cache, which also undoes any pass that drew past the scissor. */
+/** A qualified partial redraw. `drawRegions` are the rects this frame
+ *  re-renders, snapped to the store's texel grid: an element outside all of
+ *  them is not drawn. `dirtyWorld` is the rect holding them all, and
+ *  `scissor` is that rect in prebuf texels. Each region reaches past what
+ *  actually changed there by the footprint of the backdrop reads, so those
+ *  reads see freshly drawn pixels. Once the frame is drawn, `restoreBands` —
+ *  every texel outside the changed regions that the cache holds — are copied
+ *  back from the cache, which also undoes any pass that drew past a region. */
 export interface PartialRedrawPlan {
 	dirtyWorld: BoundingBox;
 	scissor: TexelRect;
+	drawRegions: BoundingBox[];
 	restoreBands: TexelRect[];
 	/** Offset from a store texel to the cache texel holding the same world
 	 *  point: the store may re-anchor by whole texels since the capture. */
@@ -1148,6 +1150,10 @@ export interface PartialRedrawState {
 	/** Store texels per world unit at capture time. */
 	capturedStoreDensity: number;
 	backdropReads: readonly PartialRedrawBackdropRead[];
+	/** The elements whose filter bake this frame replaces, with the world
+	 *  rect the captured frame drew each in: the pixels there change though
+	 *  no element did. */
+	replacedBakes: ReadonlyMap<string, BoundingBox>;
 	/** The element's world bounds in the captured frame, or null when that
 	 *  frame did not hold it. */
 	previousWorldBoundsOf(id: string): BoundingBox | null;
@@ -1161,9 +1167,9 @@ export interface PartialRedrawState {
  * Decide whether a frame can redraw only part of the store and restore the
  * rest from the cached composite. The redrawn part covers the tracked
  * content change and whatever of `targetRegion` (the region the frame must
- * leave complete) the cache does not hold. Returns null to fall back to the
- * plain full render. The fallbacks are deliberately broad: correctness
- * first.
+ * leave complete) the cache does not hold, as one region, and each replaced
+ * bake as a region of its own. Returns null to fall back to the plain full
+ * render. The fallbacks are deliberately broad: correctness first.
  */
 export function planPartialRedraw(
 	changedElements: FrameRequest["changedElements"],
@@ -1205,6 +1211,25 @@ export function planPartialRedraw(
 		toStoreTexelRect(b, storeBox, prebufWidth, prebufHeight, prebufZoom, snap);
 	const toWorld = (r: TexelRect): BoundingBox =>
 		texelRectToWorld(r, storeBox, prebufZoom);
+	// The texels of a region whose pixels change, and of what the frame draws
+	// for it: null when the store holds none of it.
+	const regionTexels = (
+		changedBounds: BoundingBox,
+		inputReach: number,
+	): { dirty: TexelRect; drawn: TexelRect } | null => {
+		const clipped = boundsIntersectionBox(changedBounds, storeBox);
+		if (!clipped) return null;
+		const guard = backdropGuard(clipped, state.backdropReads);
+		const drawnBounds = boundsIntersectionBox(
+			expandBounds(clipped, guard + inputReach),
+			storeBox,
+		);
+		const dirtyRect = toTexels(clipped);
+		const drawnRect = drawnBounds && toTexels(drawnBounds);
+		return dirtyRect && drawnRect
+			? { dirty: dirtyRect, drawn: drawnRect }
+			: null;
+	};
 	// A full render records the viewport it drew, which cuts texels at its
 	// edges. The screen showed those texels as captured, so they are reused
 	// whole instead of falling between the scissor and the restore.
@@ -1223,42 +1248,72 @@ export function planPartialRedraw(
 		changed && spreadByBackdropReads(changed.bounds, state.backdropReads),
 		uncoveredBounds(targetRegion, reusable, halfTexel),
 	);
-	if (!dirty) return null;
-	const clipped = boundsIntersectionBox(dirty, storeBox);
-	// Entirely outside the store: nothing visible changes, but the plain
-	// path keeps the bookkeeping (bounds map, capture) coherent.
-	if (!clipped) return null;
-	const guard = backdropGuard(clipped, state.backdropReads);
-	const drawn = boundsIntersectionBox(
-		expandBounds(clipped, guard + (changed?.inputReach ?? 0)),
-		storeBox,
-	);
-	if (!drawn) return null;
-	// Past this ratio a full redraw costs about the same and re-bakes the
-	// whole store for later pans.
-	const storeArea = storeBox.width * storeBox.height;
-	if (drawn.width * drawn.height > storeArea * 0.4) return null;
-	const dirtyTexels = toTexels(clipped);
-	const drawnTexels = toTexels(drawn);
 	// Inward, so a restore band never copies a texel the cache does not hold.
 	const reusableTexels = toTexels(reusable, "inward");
-	if (!dirtyTexels || !drawnTexels || !reusableTexels) return null;
+	if (!reusableTexels) return null;
+	const regions: { dirty: TexelRect; drawn: TexelRect }[] = [];
+	if (dirty) {
+		const region = regionTexels(dirty, changed?.inputReach ?? 0);
+		// Entirely outside the store: nothing visible changes, but the plain
+		// path keeps the bookkeeping (bounds map, capture) coherent.
+		if (!region) return null;
+		regions.push(region);
+	}
+	const bakedUnion = dirty
+		? (rectangularUnion(toWorld(reusableTexels), toWorld(regions[0].dirty)) ??
+			boundsIntersectionBox(targetRegion, storeBox) ??
+			toWorld(regions[0].dirty))
+		: toWorld(reusableTexels);
+	// A replaced bake changes pixels only where the capture drew it. A bake
+	// laid on a coarser texel grid reaches a little past its bounds.
+	const bakeSlack = 8 / prebufZoom;
+	const filtered =
+		state.replacedBakes.size > 0 ? filteredCandidatesOf(planStructure) : null;
+	for (const [id, drawnBounds] of state.replacedBakes) {
+		const reach =
+			filtered &&
+			filteredAncestorReach(
+				id,
+				elementsMap,
+				filtered.filterPlans,
+				filtered.backdropIds,
+				state,
+			);
+		if (reach == null) return null;
+		const held = boundsIntersectionBox(
+			expandBounds(drawnBounds, reach + bakeSlack),
+			reusable,
+		);
+		const region =
+			held &&
+			regionTexels(spreadByBackdropReads(held, state.backdropReads), reach);
+		if (region) regions.push(region);
+	}
+	if (regions.length === 0) return null;
 	const storeTexels = { x: 0, y: 0, width: prebufWidth, height: prebufHeight };
-	const restoreBands = subtractTexelRect(storeTexels, dirtyTexels).flatMap(
-		(band) => {
+	const drawnTexels = regions.map((region) => region.drawn);
+	// Past this ratio a full redraw costs about the same and re-bakes the
+	// whole store for later pans.
+	const storeArea = prebufWidth * prebufHeight;
+	const undrawnArea = subtractTexelRects(storeTexels, drawnTexels).reduce(
+		(area, band) => area + band.width * band.height,
+		0,
+	);
+	if (storeArea - undrawnArea > storeArea * 0.4) return null;
+	const scissor = drawnTexels.reduce(unionTexelRects);
+	return {
+		dirtyWorld: toWorld(scissor),
+		scissor,
+		drawRegions: drawnTexels.map(toWorld),
+		restoreBands: subtractTexelRects(
+			storeTexels,
+			regions.map((region) => region.dirty),
+		).flatMap((band) => {
 			const kept = intersectTexelRects(band, reusableTexels);
 			return kept ? [kept] : [];
-		},
-	);
-	return {
-		dirtyWorld: toWorld(drawnTexels),
-		scissor: drawnTexels,
-		restoreBands,
+		}),
 		cacheOffset,
-		bakedUnion:
-			rectangularUnion(toWorld(reusableTexels), toWorld(dirtyTexels)) ??
-			boundsIntersectionBox(targetRegion, storeBox) ??
-			toWorld(dirtyTexels),
+		bakedUnion,
 	};
 }
 
@@ -1336,16 +1391,7 @@ function changedRegionOf(
 	if (changedIds.size === 0) return null;
 	// Elements whose rendered output extends past their bounds (filter
 	// margins, backdrop capture) need expansion math this path skips.
-	const filterPlans = new Map<string, ElementFilterPlan>();
-	const backdropIds = new Set<string>();
-	for (const candidate of planStructure.candidates) {
-		if (candidate.filterPlan) {
-			filterPlans.set(candidate.filterPlan.elementId, candidate.filterPlan);
-		}
-		if (candidate.backdropEntry) {
-			backdropIds.add(candidate.backdropEntry.element.id);
-		}
-	}
+	const { filterPlans, backdropIds } = filteredCandidatesOf(planStructure);
 	// The render closure: containers relocate descendants, so an edited
 	// group dirties every descendant's region (and vice versa). Deleted ids
 	// are gone from the elements map, so the closure walk drops them — union
@@ -1384,6 +1430,25 @@ function changedRegionOf(
 		bounds: expandBounds(dirty, reach + 8 / prebufZoom),
 		inputReach: reach,
 	};
+}
+
+/** The filter plans of a frame's candidates by element id, and the ids of
+ *  the candidates that read their backdrop. */
+function filteredCandidatesOf(planStructure: FramePlanStructure): {
+	filterPlans: Map<string, ElementFilterPlan>;
+	backdropIds: Set<string>;
+} {
+	const filterPlans = new Map<string, ElementFilterPlan>();
+	const backdropIds = new Set<string>();
+	for (const candidate of planStructure.candidates) {
+		if (candidate.filterPlan) {
+			filterPlans.set(candidate.filterPlan.elementId, candidate.filterPlan);
+		}
+		if (candidate.backdropEntry) {
+			backdropIds.add(candidate.backdropEntry.element.id);
+		}
+	}
+	return { filterPlans, backdropIds };
 }
 
 /**
@@ -1576,6 +1641,32 @@ function subtractTexelRect(outer: TexelRect, inner: TexelRect): TexelRect[] {
 			height: inner.height,
 		},
 	].filter((r) => r.width > 0 && r.height > 0);
+}
+
+/** `outer` minus every rect of `inners`, as rects that do not overlap. */
+function subtractTexelRects(
+	outer: TexelRect,
+	inners: readonly TexelRect[],
+): TexelRect[] {
+	return inners.reduce(
+		(bands, inner) =>
+			bands.flatMap((band) => {
+				const cut = intersectTexelRects(band, inner);
+				return cut ? subtractTexelRect(band, cut) : [band];
+			}),
+		[outer],
+	);
+}
+
+function unionTexelRects(a: TexelRect, b: TexelRect): TexelRect {
+	const x = Math.min(a.x, b.x);
+	const y = Math.min(a.y, b.y);
+	return {
+		x,
+		y,
+		width: Math.max(a.x + a.width, b.x + b.width) - x,
+		height: Math.max(a.y + a.height, b.y + b.height) - y,
+	};
 }
 
 function intersectTexelRects(a: TexelRect, b: TexelRect): TexelRect | null {
