@@ -2,11 +2,6 @@
 
 ## [Unreleased]
 
-### Performance
-
-- **Renderer**
-  - A long stroke with a width profile no longer takes disproportionately longer to draw as its point count grows.
-
 ## [0.23.0] - 2026-12-19
 
 ### Features

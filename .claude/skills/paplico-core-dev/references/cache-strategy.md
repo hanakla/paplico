@@ -228,6 +228,34 @@ Sources: `typography/TextRenderer.ts`, `renderer/canvas/elements/TextElementRend
   lifetime. By contrast, `BlurFilterHandler` creates pass-local uniforms and
   sampler resources; that is intentionally not a cache.
 
+### Filtered element bakes
+
+`FilteredElementCache` keeps one finished bake per element id: a cache-owned
+copy of the texture the element's filter route produced. `CanvasLayer`
+compares the entry's hash every frame; the cache itself never validates.
+
+| Bake | Hash | Density |
+| --- | --- | --- |
+| Post-filter chain (`executeFilterPlans`) | Density, rounded texture bounds, underlay or bake, post filters, paint hash | Display zoom bucket; an export caps it at the raster scale |
+| Per-appearance accumulator (`renderIsolatedAppearances`) | `appearances:` marker, the same content hash, every local appearance | Raster scale, so a pan or a zoom reuses it |
+| Masked element (`applyPostMasks`) | Raster scale, rounded bounds, mask fingerprints, paint hash | Raster scale |
+
+- A per-appearance bake is kept only when the frame baked it at the raster
+  scale over the element's whole texture bounds: no pass culled, none shrunk
+  to a texture limit, the target no coarser than the raster scale, and no
+  text layout or brush texture still loading. A coarser target gets a coarser
+  bake, which stays frame-local. Washes use `WashResultCache`; wet strokes
+  and backdrop-reading filters stay frame-local.
+- `evictChanged` drops an entry when a document delta touches the element, a
+  container above it, or anything in its `dependencyIds`.
+- Budget eviction is LRU and skips the entries the current frame used. An
+  evicted texture is destroyed by `flushPendingDestroy` after the submit.
+
+Sources: `renderer/canvas/caches/FilteredElementCache.ts`,
+`renderer/canvas/CanvasLayer.ts` (`executeFilterPlans`,
+`computeIsolatedAppearancesBakeKey`, `renderIsolatedAppearances`,
+`applyPostMasks`).
+
 ### Extrude3D
 
 Extrude uses `AppearanceCache` in two layers:

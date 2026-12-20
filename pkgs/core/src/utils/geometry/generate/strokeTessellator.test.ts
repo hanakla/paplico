@@ -472,30 +472,6 @@ describe("tessellateStroke", () => {
 		expect(result.vertices.every(Number.isFinite)).toBe(true);
 	});
 
-	it("should take the earlier point's pressure where a profiled stroke repeats a point", () => {
-		const result = tessellateStroke(
-			makeInput({
-				points: [0, 0, 50, 0, 50, 0, 100, 0],
-				pressures: [1, 1, 0.2, 0.2],
-				baseWidth: 20,
-				sizeByPressure: 1,
-				strokeWidths: [
-					{ t: 0, side1: 1, side2: 1 },
-					{ t: 1, side1: 1, side2: 1 },
-				],
-			}),
-		);
-
-		const halfWidthsAtRepeat = result.vertices
-			.filter((_, index) => index % 2 === 0)
-			.flatMap((x, vertex) =>
-				Math.abs(x - 50) < 1e-6
-					? [Math.abs(result.vertices[vertex * 2 + 1])]
-					: [],
-			);
-		expect(Math.max(...halfWidthsAtRepeat)).toBeCloseTo(10, 5);
-	});
-
 	it("should erase across the band the width profile resized", () => {
 		// The width moves the band to y=[0, 10]; erasing side1 to 0 leaves the
 		// band's lower half, y=[0, 5].

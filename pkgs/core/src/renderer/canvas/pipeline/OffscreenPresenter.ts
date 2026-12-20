@@ -2364,6 +2364,22 @@ export class OffscreenPresenter {
 	}
 
 	/**
+	 * Density above which a bake drawn into the current target gains nothing:
+	 * the target's own density when it is coarser than the screen, unlimited
+	 * otherwise and for exports.
+	 */
+	public resolveTargetDensityLimit(): number {
+		const zoom = this.deps.viewportState.current?.zoom ?? 1.0;
+		const targetZoom = Math.min(
+			this.deps.getRasterFrame().viewport.zoom,
+			this.densityCeiling,
+		);
+		return targetZoom < zoom && !this.deps.renderState.isExport
+			? targetZoom
+			: Number.POSITIVE_INFINITY;
+	}
+
+	/**
 	 * Creates a render pass targeting an offscreen texture that covers the
 	 * full textureBounds. The texture always represents the complete element
 	 * region (element bounds + filter expansion margin) so that downstream
@@ -2479,15 +2495,9 @@ export class OffscreenPresenter {
 					? Math.min(rasterZoom, zoomBucket)
 					: zoomBucket
 				: rasterZoom;
-		const targetZoom = Math.min(
-			this.deps.getRasterFrame().viewport.zoom,
-			this.densityCeiling,
-		);
 		const bakeZoom = fixedDensityBake
 			? fixedDensityBake.density
-			: targetZoom < zoom && !this.deps.renderState.isExport
-				? Math.min(ownZoom, targetZoom)
-				: ownZoom;
+			: Math.min(ownZoom, this.resolveTargetDensityLimit());
 
 		// A filter bake, clamped to the viewport or covering its element, is
 		// snapped outward to the world-space texel grid of its density, so

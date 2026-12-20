@@ -6,18 +6,19 @@ import {
 	createDefaultTransform,
 	createStrokeBrushSettings,
 } from "../../document/factory";
-import type {
-	Document,
-	Extrude3DAppearance,
-	FillAppearance,
-	Filter,
-	Group,
-	Path,
-	PathSegment,
-	RawRGBA,
-	StrokeAlign,
-	StrokeAppearance,
-	Viewport,
+import {
+	createDefaultContentAppearance,
+	type Document,
+	type Extrude3DAppearance,
+	type FillAppearance,
+	type Filter,
+	type Group,
+	type Path,
+	type PathSegment,
+	type RawRGBA,
+	type StrokeAlign,
+	type StrokeAppearance,
+	type Viewport,
 } from "../../schema";
 import {
 	expectLayer,
@@ -43,6 +44,7 @@ const BLURRED_ID = "blurred-rect";
 const GLASS_GROUP_ID = "glass-group";
 const GUIDE_GROUP_ID = "guide-group";
 const SCOPE_GROUP_ID = "scope-group";
+const CONTENT_GROUP_ID = "content-group";
 const UNCHANGED: ChangedElements = { upserted: new Set(), deleted: new Set() };
 const BASE_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 
@@ -539,6 +541,89 @@ describe("editing scope isolation", () => {
 	});
 });
 
+/**
+ * A fill that carries its own filter is baked at the document's raster scale,
+ * so its bake outlives a zoom and is dropped when its element changes.
+ */
+describe("fill with its own filter", () => {
+	it("should not run the fill's filter again when only the zoom changes", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const blurPasses = trackPassLabel(device, "Blur Filter Pass (Horizontal)");
+		const doc = createSoftFillDocument(2, 100);
+
+		renderZoomed(renderer, doc, 1);
+		await device.queue.onSubmittedWorkDone();
+		expect(blurPasses.count).toBeGreaterThan(0);
+
+		blurPasses.count = 0;
+		renderZoomed(renderer, doc, 0.5);
+		await device.queue.onSubmittedWorkDone();
+		const zoomedPixels = await capturePresented(renderer, canvas);
+
+		expect(blurPasses.count).toBe(0);
+		const firstFramePixels = await renderZoomsPresented(doc, [0.5]);
+		expect(countDifferingPixels(zoomedPixels, firstFramePixels)).toBe(0);
+	}, 240_000);
+
+	it("should draw a group's filtered child as a first frame does after a zoom", async () => {
+		const doc = createSoftContentGroupDocument();
+
+		const zoomedPixels = await renderZoomsPresented(doc, [1, 0.5]);
+
+		const firstFramePixels = await renderZoomsPresented(doc, [0.5]);
+		expect(countDifferingPixels(zoomedPixels, firstFramePixels)).toBe(0);
+	}, 240_000);
+
+	it("should draw a clipped fill as a first frame does after a zoom", async () => {
+		const doc = createClippedSoftFillDocument();
+
+		const zoomedPixels = await renderZoomsPresented(doc, [1, 0.5]);
+
+		const firstFramePixels = await renderZoomsPresented(doc, [0.5]);
+		expect(countDifferingPixels(zoomedPixels, firstFramePixels)).toBe(0);
+	}, 240_000);
+
+	it("should draw the new blur after the filter's radius changes", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const edited = createSoftFillDocument(24, 100);
+
+		renderFrame(renderer, createSoftFillDocument(8, 100), UNCHANGED);
+		await device.queue.onSubmittedWorkDone();
+		renderFrame(renderer, edited, {
+			upserted: new Set([BLURRED_ID]),
+			deleted: new Set(),
+		});
+		await device.queue.onSubmittedWorkDone();
+		const editedPixels = await capturePresented(renderer, canvas);
+
+		const firstFramePixels = await renderPresented(edited);
+		expect(countDifferingPixels(editedPixels, firstFramePixels)).toBe(0);
+	}, 240_000);
+
+	it("should draw the new outline after the path's shape changes", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const edited = createSoftFillDocument(8, 160);
+
+		renderFrame(renderer, createSoftFillDocument(8, 100), UNCHANGED);
+		await device.queue.onSubmittedWorkDone();
+		renderFrame(renderer, edited, {
+			upserted: new Set([BLURRED_ID]),
+			deleted: new Set(),
+		});
+		await device.queue.onSubmittedWorkDone();
+		const editedPixels = await capturePresented(renderer, canvas);
+
+		const firstFramePixels = await renderPresented(edited);
+		expect(countDifferingPixels(editedPixels, firstFramePixels)).toBe(0);
+	}, 240_000);
+});
+
 // Helpers
 
 function renderFrame(
@@ -591,6 +676,22 @@ function renderPan(
 	);
 }
 
+function renderZoomed(
+	renderer: RenderOrchestrator,
+	doc: Document,
+	zoom: number,
+): void {
+	renderer.render(
+		{
+			viewport: { ...BASE_VIEWPORT, zoom },
+			document: doc,
+			strategy: "full",
+			changedElements: UNCHANGED,
+		},
+		{},
+	);
+}
+
 /** Read back the simulated swapchain texture the frame presented to. */
 async function capturePresented(
 	renderer: RenderOrchestrator,
@@ -611,6 +712,22 @@ async function renderPresented(doc: Document): Promise<Uint8Array> {
 	if (!device) throw new Error("no GPU device");
 	renderFrame(renderer, doc, UNCHANGED);
 	await device.queue.onSubmittedWorkDone();
+	return capturePresented(renderer, canvas);
+}
+
+/** Render `doc` at each zoom in turn on a fresh renderer and read the last
+ *  frame back. */
+async function renderZoomsPresented(
+	doc: Document,
+	zooms: number[],
+): Promise<Uint8Array> {
+	const { renderer, canvas } = await createTestRenderer();
+	const device = renderer.getDevice();
+	if (!device) throw new Error("no GPU device");
+	for (const zoom of zooms) {
+		renderZoomed(renderer, doc, zoom);
+		await device.queue.onSubmittedWorkDone();
+	}
 	return capturePresented(renderer, canvas);
 }
 
@@ -1080,6 +1197,97 @@ function createScopeGroupDocument(): Document {
 	};
 	document.objects[square.id] = square;
 	document.objects[group.id] = group;
+	layer.elementIds.push(group.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** A red rect, `halfWidth` wide to each side, whose fill carries a blur. */
+function createSoftFillPath(radius: number, halfWidth: number): Path {
+	return {
+		id: BLURRED_ID,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-halfWidth, halfWidth, -50, 50),
+		filters: [
+			{ ...fill({ r: 1, g: 0, b: 0, a: 1 }), subFilters: [blur(radius)] },
+		],
+	};
+}
+
+function createSoftFillDocument(radius: number, halfWidth: number): Document {
+	const document = createDefaultDocument("soft-fill");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const path = createSoftFillPath(radius, halfWidth);
+	document.objects[path.id] = path;
+	layer.elementIds.push(path.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** A group whose content appearance carries a blur, around a red rect that
+ *  is blurred as a whole element. */
+function createSoftContentGroupDocument(): Document {
+	const document = createDefaultDocument("soft-content-group");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const child: Path = {
+		id: BLURRED_ID,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-100, 100, -50, 50),
+		filters: [fill({ r: 1, g: 0, b: 0, a: 1 }), blur(6)],
+	};
+	const group: Group = {
+		id: CONTENT_GROUP_ID,
+		type: "group",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		childIds: [child.id],
+		filters: [
+			{
+				...createDefaultContentAppearance(),
+				subFilters: [{ ...blur(4), uid: "blur-2" }],
+			},
+		],
+	};
+	document.objects[child.id] = child;
+	document.objects[group.id] = group;
+	layer.elementIds.push(group.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** The soft fill inside a clip group whose clip path cuts off its right
+ *  half. */
+function createClippedSoftFillDocument(): Document {
+	const document = createDefaultDocument("clipped-soft-fill");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const path = createSoftFillPath(8, 100);
+	const clipPath: Path = {
+		id: CLIP_ID,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-140, 0, -90, 90),
+	};
+	const group: Group = {
+		id: CLIP_GROUP_ID,
+		type: "group",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		childIds: [path.id],
+		clipPathId: clipPath.id,
+	};
+	for (const object of [path, clipPath, group]) {
+		document.objects[object.id] = object;
+	}
 	layer.elementIds.push(group.id);
 	Object.assign(document, flatLayerList([layer]));
 	return document;

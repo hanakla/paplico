@@ -269,14 +269,12 @@ function samplePolyline(
 	pathT: number,
 ): { x: number; y: number; baseHalfWidth: number } {
 	const targetLength = pathT * totalArcLength;
-	// The first segment whose end reaches the target, or the last segment when
-	// none does; arc lengths never decrease.
 	let index = 0;
-	let last = arcLengths.length - 2;
-	while (index < last) {
-		const mid = (index + last) >> 1;
-		if (arcLengths[mid + 1] < targetLength) index = mid + 1;
-		else last = mid;
+	while (
+		index < arcLengths.length - 2 &&
+		arcLengths[index + 1] < targetLength
+	) {
+		index++;
 	}
 
 	while (

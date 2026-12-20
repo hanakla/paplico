@@ -328,6 +328,12 @@ interface ActiveDefs {
 }
 
 /** A wet-enabled dab stroke appearance, resolved for the wet layer. */
+/** What names a per-appearance bake in the filtered-element cache. */
+type IsolatedAppearancesBakeKey = Pick<
+	FilteredElementCacheEntry,
+	"hash" | "contentHash" | "dependencyIds"
+>;
+
 interface WetStroke {
 	settings: BrushSettings;
 	strokeColor: StrokeColor;
@@ -5316,12 +5322,27 @@ export class CanvasLayer {
 				if (fp.allAppearancePlans) {
 					// Per-appearance accumulator path: each appearance rendered
 					// individually in array order with sub-filters applied.
+					const keptBakeKey = this.computeIsolatedAppearancesBakeKey(
+						fp,
+						elementsMap,
+						rasterScale,
+					);
+					const keptEntry =
+						keptBakeKey && this.cacheManager.filteredElement.get(element.id);
+					if (keptEntry && keptEntry.hash === keptBakeKey.hash) {
+						filteredTextures.set(
+							element.id,
+							buildCachedFilteredTextureInfo(keptEntry, fp),
+						);
+						continue;
+					}
 					this.executePerAppearanceFilterPlan(
 						encoder,
 						filteredTextures,
 						fp,
 						elementsMap,
 						rasterScale,
+						keptBakeKey,
 					);
 					continue;
 				}
@@ -6633,14 +6654,73 @@ export class CanvasLayer {
 		fp: ElementFilterPlan,
 		elementsMap: Map<string, AnyArtObject>,
 		rasterScale: number,
+		keptBakeKey: IsolatedAppearancesBakeKey | null,
 	): void {
 		const info = this.renderIsolatedAppearances(
 			encoder,
 			fp,
 			elementsMap,
 			rasterScale,
+			keptBakeKey,
 		);
 		if (info) filteredTextures.set(fp.element.id, info);
+	}
+
+	/**
+	 * Identity of a per-appearance bake that later frames may reuse, or null
+	 * when the bake has to stay frame-local. The accumulator covers the
+	 * element's whole texture bounds at the document's raster scale, so the
+	 * identity holds no viewport state. Washes keep their own cache, a wet
+	 * stroke or a backdrop-reading filter depends on what lies beneath, and a
+	 * target coarser than the raster scale takes a coarser bake.
+	 */
+	private computeIsolatedAppearancesBakeKey(
+		fp: ElementFilterPlan,
+		elementsMap: Map<string, AnyArtObject>,
+		rasterScale: number,
+	): IsolatedAppearancesBakeKey | null {
+		const element = fp.element;
+		const plans = fp.allAppearancePlans;
+		if (
+			!plans ||
+			this.filterCacheFrame == null ||
+			this.activeFramePlan?.filterPlans.get(element.id) !== fp ||
+			this.filterCacheFrame.blockedIds.has(element.id) ||
+			this.activeFramePlan.backdropHostIds?.has(element.id) ||
+			plans.some(
+				(plan) =>
+					plan.washStrokeOpacity != null ||
+					CanvasLayer.wetStrokeOf(plan.appearance) != null,
+			) ||
+			[...fp.postFilters, ...plans.flatMap((plan) => plan.postSubFilters)].some(
+				(f) =>
+					resolveRenderConfigure(this.filterRenderer.getHandler(f.processor), f)
+						.needsBackdrop,
+			) ||
+			this.offscreen.resolveTargetDensityLimit() < rasterScale ||
+			!this.bakeWithinCacheBudget(fp.textureBounds, rasterScale)
+		) {
+			return null;
+		}
+		const dependencyIds = expandRenderFilter(
+			new Set([element.id]),
+			elementsMap,
+		);
+		if (setsIntersect(dependencyIds, this.filterCacheFrame.overrideIds)) {
+			return null;
+		}
+		// The paint hash reads fill and stroke appearances only; content
+		// appearances and the element's geometry filters shape this bake too.
+		const contentHash = `appearances:${this.computeFilteredElementContentHash(
+			fp,
+			element,
+			elementsMap,
+		)}:${JSON.stringify(localAppearances(element.filters))}`;
+		return {
+			hash: `${rasterScale}:${contentHash}`,
+			contentHash,
+			dependencyIds,
+		};
 	}
 
 	private hasIsolatedWashAppearances(elementId: string): boolean {
@@ -6662,6 +6742,8 @@ export class CanvasLayer {
 		fp: ElementFilterPlan,
 		elementsMap: Map<string, AnyArtObject>,
 		rasterScale: number,
+		/** Keeps the result for later frames under this identity. */
+		keptBakeKey: IsolatedAppearancesBakeKey | null = null,
 	): FilteredTextureInfo | null {
 		// Wash isolation (dab render + erosion + pyramid blur) is expensive
 		// and, being fixed-R/DPI-scaled, zoom-independent: reuse the committed
@@ -6766,6 +6848,11 @@ export class CanvasLayer {
 			rotation: 0,
 		};
 
+		// A kept bake has to be the picture every frame would draw: no pass
+		// culled against this frame's region, none shrunk to fit a texture
+		// limit or baked coarser for a coarser target.
+		let bakedAtRasterScale = matchesDensity(effectiveZoom, isolationScale);
+
 		for (let i = 0; i < plans.length; i++) {
 			const plan = plans[i];
 
@@ -6818,7 +6905,14 @@ export class CanvasLayer {
 						elementsMap,
 						isolationScale,
 					);
-			if (!appResult) continue;
+			if (!appResult) {
+				bakedAtRasterScale = false;
+				continue;
+			}
+			bakedAtRasterScale &&= matchesDensity(
+				appResult.effectiveZoom,
+				isolationScale,
+			);
 			const appTexture = appResult.texture.texture;
 
 			// Apply sub-filters if any (same shared encoder)
@@ -6964,6 +7058,23 @@ export class CanvasLayer {
 				textureBounds: fp.textureBounds,
 				bytes: accWidth * accHeight * 4,
 			});
+		}
+
+		// A stroke whose brush texture is still loading is left out of this
+		// bake, and the bake's identity does not tell.
+		if (keptBakeKey && bakedAtRasterScale && !this.isLoadingResources) {
+			this.storeFilteredElementBake(
+				encoder,
+				fp.element.id,
+				keptBakeKey.hash,
+				keptBakeKey.contentHash,
+				rasterScale,
+				keptBakeKey.dependencyIds,
+				accTexture,
+				isolationBounds,
+				accBlitUvRect,
+				isolationBounds,
+			);
 		}
 
 		// accTexture contains the final result (applyFilters writes back via copyTextureToTexture)
@@ -11064,6 +11175,12 @@ function subtreeContainsScene3D(
 		const child = elementsMap.get(childId);
 		return child != null && subtreeContainsScene3D(child, elementsMap);
 	});
+}
+
+/** Whether a bake ran at `density`, apart from the rounding of the texel
+ *  size its zoom was derived from. */
+function matchesDensity(zoom: number, density: number): boolean {
+	return Math.abs(zoom - density) <= density * 1e-6;
 }
 
 /**
