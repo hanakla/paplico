@@ -624,6 +624,45 @@ describe("fill with its own filter", () => {
 	}, 240_000);
 });
 
+describe("filter bakes left stale by a zoom", () => {
+	it("should replace them by redrawing only where they were drawn, then draw the whole store once", async () => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const partialPasses = trackPartialPasses(device);
+		const followUps: string[] = [];
+		renderer.setOnRequestRender(() => followUps.push("whole store"));
+		renderer.setOnRequestPartialRender(() => followUps.push("partial"));
+		const doc = createSoftStripStacksDocument();
+		const firstFramePixels = await renderZoomsPresented(doc, [4]);
+
+		renderSettle(renderer, doc, 1, "viewportSettle");
+		await device.queue.onSubmittedWorkDone();
+		renderSettle(renderer, doc, 4, "viewportSettle");
+		await device.queue.onSubmittedWorkDone();
+		const stalePixels = await capturePresented(renderer, canvas);
+		expect(followUps).toEqual(["partial"]);
+		expect(countDifferingPixels(stalePixels, firstFramePixels)).toBeGreaterThan(
+			0,
+		);
+
+		partialPasses.count = 0;
+		for (let drawn = 0; drawn < followUps.length && drawn < 20; drawn++) {
+			if (followUps[drawn] === "whole store")
+				renderer.invalidateDocumentCache();
+			renderSettle(renderer, doc, 4, "overlayOnly");
+			await device.queue.onSubmittedWorkDone();
+		}
+		const settledPixels = await capturePresented(renderer, canvas);
+
+		expect(followUps.indexOf("whole store")).toBe(followUps.length - 1);
+		expect(partialPasses.count).toBeGreaterThan(0);
+		const differing = countDifferingPixels(settledPixels, firstFramePixels);
+		if (differing > 0) logDiffBBox(settledPixels, firstFramePixels);
+		expect(differing).toBe(0);
+	}, 240_000);
+});
+
 // Helpers
 
 function renderFrame(
@@ -686,6 +725,25 @@ function renderZoomed(
 			viewport: { ...BASE_VIEWPORT, zoom },
 			document: doc,
 			strategy: "full",
+			changedElements: UNCHANGED,
+		},
+		{},
+	);
+}
+
+/** Render a frame no document change asked for: the one that ends a zoom
+ *  gesture, or a follow-up the renderer requested. */
+function renderSettle(
+	renderer: RenderOrchestrator,
+	doc: Document,
+	zoom: number,
+	strategy: "viewportSettle" | "overlayOnly",
+): void {
+	renderer.render(
+		{
+			viewport: { ...BASE_VIEWPORT, zoom },
+			document: doc,
+			strategy,
 			changedElements: UNCHANGED,
 		},
 		{},
@@ -1223,6 +1281,33 @@ function createSoftFillDocument(radius: number, halfWidth: number): Document {
 	const path = createSoftFillPath(radius, halfWidth);
 	document.objects[path.id] = path;
 	layer.elementIds.push(path.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/**
+ * Two stacks of wide strips, each strip blurred as a whole element. A strip
+ * reaches far past the view at zoom 4, so re-baking them all for that zoom
+ * is more than one frame re-bakes, while the two stacks together cover a
+ * small part of what the frame draws.
+ */
+function createSoftStripStacksDocument(): Document {
+	const document = createDefaultDocument("soft-strip-stacks");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	for (let index = 0; index < 16; index++) {
+		const centerY = index % 2 === 0 ? 45 : -45;
+		const path: Path = {
+			id: `strip-${index}`,
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: rectSegments(-600, 600, centerY - 15, centerY + 15),
+			filters: [fill({ r: 1, g: 0, b: 0, a: 0.5 }), blur(1)],
+		};
+		document.objects[path.id] = path;
+		layer.elementIds.push(path.id);
+	}
 	Object.assign(document, flatLayerList([layer]));
 	return document;
 }
