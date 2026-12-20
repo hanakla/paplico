@@ -246,6 +246,13 @@ compares the entry's hash every frame; the cache itself never validates.
   text layout or brush texture still loading. A coarser target gets a coarser
   bake, which stays frame-local. Washes use `WashResultCache`; wet strokes
   and backdrop-reading filters stay frame-local.
+- A zoom leaves the post-filter and masked bakes at another density. A frame
+  re-bakes them up to `PROGRESSIVE_BAKE_BYTES_PER_FRAME` and draws the rest
+  from the stale entry, which a captured frame remembers in `staleBakeDraws`.
+  Each follow-up frame re-bakes as many of those as the same budget holds and
+  redraws only the rects they were drawn in (`replacedBakes` of
+  `planPartialRedraw`); the previous composite gives back everything else.
+  The frame that replaced the last one asks for one frame of the whole store.
 - `evictChanged` drops an entry when a document delta touches the element, a
   container above it, or anything in its `dependencyIds`.
 - Budget eviction is LRU and skips the entries the current frame used. An
