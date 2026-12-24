@@ -194,11 +194,7 @@ export class BackdropSnapshot {
 	/** Report that `bounds` of the captured target was drawn into. */
 	public noteDraw(bounds: BoundingBox): void {
 		for (const batch of this.batches.values()) {
-			batch.dirtyBounds = mergeOverlapping(
-				[...batch.dirtyBounds, bounds],
-				boundsIntersect,
-				uniteBounds,
-			);
+			addApart(batch.dirtyBounds, bounds, boundsIntersect, uniteBounds);
 		}
 	}
 
@@ -869,19 +865,31 @@ function mergeOverlapping<T>(
 	overlaps: (a: T, b: T) => boolean,
 	unite: (a: T, b: T) => T,
 ): T[] {
-	const pending = [...items];
 	const merged: T[] = [];
-	for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
-		const current = item;
-		const index = merged.findIndex((other) => overlaps(other, current));
-		if (index === -1) {
-			merged.push(current);
+	for (const item of items) addApart(merged, item, overlaps, unite);
+	return merged;
+}
+
+/** Add `item` to `items`, none of which overlap, and keep them that way. */
+function addApart<T>(
+	items: T[],
+	item: T,
+	overlaps: (a: T, b: T) => boolean,
+	unite: (a: T, b: T) => T,
+): void {
+	let united = item;
+	for (let i = 0; i < items.length; ) {
+		if (!overlaps(items[i], united)) {
+			i++;
 			continue;
 		}
-		const [other] = merged.splice(index, 1);
-		pending.push(unite(other, current));
+		united = unite(items[i], united);
+		items[i] = items[items.length - 1];
+		items.pop();
+		// It grew, so it can reach items that were apart before.
+		i = 0;
 	}
-	return merged;
+	items.push(united);
 }
 
 function uniteBounds(a: BoundingBox, b: BoundingBox): BoundingBox {

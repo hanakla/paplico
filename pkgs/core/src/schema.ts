@@ -868,7 +868,7 @@ export interface Material3D {
 }
 
 /** Rounded bevel applied to the extrusion cap edges. */
-export interface ExtrudeBevel {
+interface ExtrudeBevel {
 	/** Bevel radius in world units (clamped to half the depth at render time). */
 	size: number;
 }
