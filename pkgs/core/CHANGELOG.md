@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Performance
+
+- **Renderer**
+  - A redraw that shows many elements no longer stalls in a document with a `frost-glass` filter or another one that reads the backdrop.
+
 ## [0.24.0] - 2026-12-25
 
 ### Features
