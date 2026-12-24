@@ -37,7 +37,6 @@ import type { LoadedFont } from "./fonts/FontLoader";
 import type { FontManager } from "./fonts/FontManager";
 import { rotateAnchorAroundPivot } from "./glyphQuad";
 import { canBreakBetween } from "./lineBreak";
-import { loadTextFonts } from "./loadTextFonts";
 import {
 	flattenClosedSubpaths,
 	intervalsForBand,
@@ -262,7 +261,7 @@ export class TextLayoutEngine {
 		const { content, defaultStyle, layout, axisBinding } = element;
 
 		// フォントをプリロード
-		await loadTextFonts(this.fontManager, [{ content, defaultStyle }]);
+		await this.preloadFonts(content, defaultStyle);
 
 		// パス配置の場合
 		if (axisBinding?.mode === "onPath") {
@@ -313,7 +312,7 @@ export class TextLayoutEngine {
 		regions: TextFlowRegion[],
 	): Promise<Map<string, LayoutResult>> {
 		const results = new Map<string, LayoutResult>();
-		await loadTextFonts(this.fontManager, [head]);
+		await this.preloadFonts(head.content, head.defaultStyle);
 		const shaped = await this.shapeContent(head.content, head.defaultStyle);
 
 		let cursor: FlowCursor | null = { p: 0, idx: 0, mid: false };
@@ -396,6 +395,35 @@ export class TextLayoutEngine {
 		}
 
 		return results;
+	}
+
+	/**
+	 * 必要なフォントをプリロード
+	 */
+	private async preloadFonts(
+		content: TextContent,
+		defaultStyle: TextStyle,
+	): Promise<void> {
+		// loadFont dedupes in-flight/cached loads internally
+		// (GoogleFontsLoader.loadingPromises), so a reference-level Set is enough
+		// here — no JSON value-key round-trip needed.
+		const sources = new Set([defaultStyle.fontSource]);
+		for (const para of content.paragraphs) {
+			for (const run of para.runs) {
+				if (run.style?.fontSource) sources.add(run.style.fontSource);
+			}
+		}
+
+		// Individual failures (e.g. a nonexistent font-family) must not abort the
+		// whole layout — getRunFont draws the run with the fallback font.
+		await Promise.all(
+			[...sources].map((source) =>
+				this.fontManager.loadFont(source).catch((err) => {
+					console.warn("[TextLayoutEngine] Font preload failed:", source, err);
+					return null;
+				}),
+			),
+		);
 	}
 
 	/**

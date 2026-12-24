@@ -10,7 +10,6 @@ import type { FontManager } from "../../typography/fonts/FontManager";
 import { TextLayoutEngine } from "../../typography/TextLayoutEngine";
 import { TextRenderer } from "../../typography/TextRenderer";
 import { isTranslationOnly } from "../../utils/geometry/space/coordinates";
-import { needsWholeDocumentMigration } from "./index";
 
 /** What a migration needs that the document does not carry. */
 export interface MigrationContext {
@@ -28,20 +27,12 @@ export interface MigrationContext {
  * lays it out. An upright text is placed the same under any pivot and a
  * path-bound text pivots on its estimate, so neither is measured. A text
  * whose fonts are out of reach is left to the estimate too.
- *
- * Only whole-document migrations read the measurements, and laying texts out
- * waits for their fonts, so a document with none of those pending is not
- * measured at all.
  */
 export async function prepareMigrationContext(
 	doc: Document,
 	fonts: FontManager,
 ): Promise<MigrationContext> {
 	const textLayoutBounds = new Map<string, BoundingBox>();
-	if (!needsWholeDocumentMigration(doc.schemaVersion ?? 0)) {
-		return { textLayoutBounds };
-	}
-
 	const texts = turnedTexts(doc);
 	if (texts.length === 0) return { textLayoutBounds };
 

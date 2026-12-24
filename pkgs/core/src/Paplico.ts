@@ -134,7 +134,6 @@ import {
 	isAppearancePresetRef,
 	isBinaryResource,
 	isScene3D,
-	isText,
 	type Layer,
 	type Path,
 	type RawRGBA,
@@ -183,7 +182,6 @@ import {
 } from "./tools/toolSettings";
 import type { FontLoader } from "./typography/fonts/FontLoader";
 import { FontManager } from "./typography/fonts/FontManager";
-import { loadTextFonts } from "./typography/loadTextFonts";
 import { TextInteraction } from "./typography/TextInteraction";
 import {
 	DocumentPointerDispatcher,
@@ -3146,18 +3144,20 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public async importDocument(
 		source: Blob | Document,
 	): Promise<Record<string, unknown> | null> {
-		this.assertNotCollaborating();
+		if (this.collaboration) {
+			throw new PaplicoError(
+				"DOCUMENT_OPEN_WHILE_CONNECTED",
+				"Cannot replace the document while a collaboration transport is attached",
+			);
+		}
 
 		const { doc, appData } =
 			source instanceof Blob
 				? await readDocumentFile(source, this.fonts)
 				: { doc: source, appData: null };
 
-		// The canvas would otherwise show the texts empty until their fonts load.
-		await loadTextFonts(this.fonts, Object.values(doc.objects).filter(isText));
-
-		// A transport may have been attached while the file and the fonts loaded.
-		this.assertNotCollaborating();
+		// Disconnect collaboration before replacing document to avoid broadcasting empty document
+		this.clearCollaboration();
 
 		this.stopRendering();
 
@@ -3211,14 +3211,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.setupBrushSettingsSubscription();
 
 		return appData;
-	}
-
-	private assertNotCollaborating(): void {
-		if (!this.collaboration) return;
-		throw new PaplicoError(
-			"DOCUMENT_OPEN_WHILE_CONNECTED",
-			"Cannot replace the document while a collaboration transport is attached",
-		);
 	}
 
 	// ===== Tool Management =====

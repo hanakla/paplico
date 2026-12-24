@@ -9,7 +9,6 @@
  * standalone renders.
  */
 
-import { TextDependencyIndex } from "../document/TextDependencyIndex";
 import {
 	type AnyArtObject,
 	type Document,
@@ -18,7 +17,7 @@ import {
 	isContainer,
 	isIdentityTransform,
 	isPath,
-	isText,
+	type TextElement,
 } from "../schema";
 import {
 	composeAncestorMatrix,
@@ -40,9 +39,6 @@ export function buildDocumentTextResolver(
 			parentOf.set(childId, id);
 		}
 	}
-
-	const textDependencies = new TextDependencyIndex();
-	textDependencies.rebuild(document);
 
 	/** The chain the element's ancestors place it under, or null at top level. */
 	function ancestorTransform(id: string): ElementTransform | null {
@@ -67,9 +63,13 @@ export function buildDocumentTextResolver(
 		getGeometryRevision: () => 0,
 
 		findFlowSource: (textId) => {
-			const sourceId = textDependencies.findFlowSourceId(textId);
-			const source = sourceId ? objects[sourceId] : null;
-			return source && isText(source) ? source : null;
+			let source: TextElement | null = null;
+			for (const el of Object.values(objects)) {
+				if (el.type === "text" && el.flow?.nextTextElementId === textId) {
+					if (!source || el.id < source.id) source = el;
+				}
+			}
+			return source;
 		},
 
 		getTextTransform: (element) => {

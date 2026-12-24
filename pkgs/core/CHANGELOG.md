@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-25
+
 ### Features
 
 - **Filters**
@@ -14,13 +16,12 @@
 
 ### Performance
 
-- **Document**
-  - Opening a document that holds many texts and tens of thousands of elements no longer stalls for tens of seconds. It is shown once its fonts have loaded or failed.
 - **Renderer**
   - A frame with many translucent groups, clip groups or filtered elements draws in fewer render passes.
   - Panning, zooming and editing no longer drop to a few frames per second in a document with tens of thousands of elements.
   - Drawing a stroke no longer gets slower as the document grows.
   - A long stroke with a width profile no longer takes disproportionately longer to draw as its point count grows.
+  - After a zoom, filtered elements regain their sharpness sooner in a document that holds many of them.
 
 ### Fixes
 

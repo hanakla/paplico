@@ -40,8 +40,6 @@ export interface Migration {
 	/**
 	 * Apply migration to the document. Mutates in place. `context` carries
 	 * what the migration cannot read off the document (see MigrationContext).
-	 * It is measured only for documents with a `wholeDocument` migration
-	 * pending, so a migration that reads it has to be one.
 	 */
 	migrate(doc: Document, context?: MigrationContext): void;
 }

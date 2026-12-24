@@ -47,7 +47,6 @@ import {
 	renameDocument,
 	saveDocument,
 } from "@/stores/documentStore";
-import { whileLoadingDocument } from "@/stores/uiStore";
 import { reportError } from "@/utils/errorReporting";
 import { useEventCallback } from "@/utils/hooks";
 import { IS_TAURI_ENV } from "@/utils/platform";
@@ -82,12 +81,6 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 	const { revisions: expandedRevisions, data: expandedDocData } =
 		useDocumentHistories(expandedDocId);
 
-	// Opening waits for the fonts of the document. Without the loading dialog
-	// the user could draw on the outgoing document meanwhile and lose it.
-	const showDocument = useEventCallback((document: DocumentData["document"]) =>
-		whileLoadingDocument(() => replaceDocument(document)),
-	);
-
 	const handleOpenDocument = useEventCallback(async (id: string) => {
 		if (!paplico || !(await confirmCloseDocument(paplico))) return;
 
@@ -100,7 +93,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 			await saveDocument(currentId, await paplico.exportDocument());
 		}
 
-		await showDocument(data.document);
+		await replaceDocument(data.document);
 		documentManagerState.currentDocumentId = id;
 		setInternalDocumentSession(id);
 		setLastDocumentId(id);
@@ -110,7 +103,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 	const handleOpenRevision = useEventCallback(
 		async (snapshot: DocumentSnapshot) => {
 			if (!paplico || !(await confirmCloseDocument(paplico))) return;
-			await showDocument(snapshot.document);
+			await replaceDocument(snapshot.document);
 			setSnapshotDocumentSession();
 			onOpenChange(false);
 		},
@@ -153,7 +146,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		const data = await loadDocumentData(newId);
 		if (!data) return;
 
-		await showDocument(data.document);
+		await replaceDocument(data.document);
 		documentManagerState.currentDocumentId = newId;
 		setInternalDocumentSession(newId);
 		setLastDocumentId(newId);
@@ -176,7 +169,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 			if (remaining.length > 0) {
 				const data = await loadDocumentData(remaining[0].id);
 				if (data) {
-					await showDocument(data.document);
+					await replaceDocument(data.document);
 					documentManagerState.currentDocumentId = remaining[0].id;
 					setInternalDocumentSession(remaining[0].id);
 					setLastDocumentId(remaining[0].id);
@@ -186,7 +179,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 				const newId = await createDocument(t("documentList.untitled"));
 				const data = await loadDocumentData(newId);
 				if (data) {
-					await showDocument(data.document);
+					await replaceDocument(data.document);
 					documentManagerState.currentDocumentId = newId;
 					setInternalDocumentSession(newId);
 					setLastDocumentId(newId);
