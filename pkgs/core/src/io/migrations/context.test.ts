@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../../document/factory";
 import type { Document, Group, Path, TextElement } from "../../schema";
 import {
@@ -6,6 +6,7 @@ import {
 	createTestTextElement,
 } from "../../testUtils/typographyFixtures";
 import { prepareMigrationContext } from "./context";
+import { LATEST_SCHEMA_VERSION } from "./index";
 
 const TURNED = { ...createIdentityTransform(), rotation: 0.4 };
 
@@ -74,6 +75,21 @@ describe("prepareMigrationContext", () => {
 		);
 
 		expect(textLayoutBounds.size).toBe(0);
+	});
+
+	it("should not lay out texts when no whole-document migration is pending", async () => {
+		const text = createTestTextElement("Hello", { id: "t" });
+		text.transform = TURNED;
+		const fonts = createMockFontManager();
+		const loadFont = vi.spyOn(fonts, "loadFont");
+
+		const { textLayoutBounds } = await prepareMigrationContext(
+			{ ...makeDoc([text]), schemaVersion: LATEST_SCHEMA_VERSION },
+			fonts,
+		);
+
+		expect(textLayoutBounds.size).toBe(0);
+		expect(loadFont).not.toHaveBeenCalled();
 	});
 });
 

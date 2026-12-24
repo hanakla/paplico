@@ -4,7 +4,9 @@ import type { ExportContext, IExporter } from "./io/export/types";
 import { serializeDocument } from "./io/papf/writer";
 import { Paplico } from "./Paplico";
 import type { Document } from "./schema";
+import { createTestTextElement } from "./testUtils/typographyFixtures";
 import type { TimelapseData } from "./timelapse/types";
+import { FontLoader } from "./typography/fonts/FontLoader";
 
 type PaplicoOptions = Parameters<typeof Paplico.create>[1];
 
@@ -194,7 +196,63 @@ describe("Paplico.exportDocument", () => {
 	});
 });
 
+describe("Paplico.importDocument", () => {
+	it("should keep the current document until the fonts of the new one have loaded", async () => {
+		const font = Promise.withResolvers<null>();
+		const paplico = createTestPaplico({
+			fontLoaders: [new PendingFontLoader(font.promise)],
+		});
+		const outgoingId = paplico.uiState.document.id;
+
+		const importing = paplico.importDocument(createDocumentWithText());
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(paplico.uiState.document.id).toBe(outgoingId);
+
+		font.resolve(null);
+		await importing;
+		expect(paplico.uiState.document.id).toBe("doc-with-text");
+	});
+
+	it("should leave a transport attached while the fonts load connected", async () => {
+		const font = Promise.withResolvers<null>();
+		const paplico = createTestPaplico({
+			fontLoaders: [new PendingFontLoader(font.promise)],
+		});
+		const outgoingId = paplico.uiState.document.id;
+		const transport = { destroy: vi.fn() };
+
+		const importing = paplico.importDocument(createDocumentWithText());
+		(paplico as unknown as TestPaplicoInternals).collaboration = transport;
+		font.resolve(null);
+
+		await expect(importing).rejects.toMatchObject({
+			code: "DOCUMENT_OPEN_WHILE_CONNECTED",
+		});
+		expect(transport.destroy).not.toHaveBeenCalled();
+		expect(paplico.uiState.document.id).toBe(outgoingId);
+	});
+});
+
+/** Offers one font whose file arrives when `file` settles. */
+class PendingFontLoader extends FontLoader {
+	public readonly id = "pending";
+	public readonly label = "Pending";
+
+	public constructor(private readonly file: Promise<null>) {
+		super();
+	}
+
+	public async queryFonts() {
+		return [];
+	}
+
+	protected fetchFont() {
+		return this.file;
+	}
+}
+
 interface TestPaplicoInternals {
+	collaboration: { destroy: ReturnType<typeof vi.fn> } | null;
 	initYjsProvider(): void;
 	renderer: {
 		setColorSpace: ReturnType<typeof vi.fn>;
@@ -300,5 +358,24 @@ function createDocumentWithTimelapse(): Document {
 		appearancePresets: [],
 		units: "px",
 		timelapse,
+	};
+}
+
+function createDocumentWithText(): Document {
+	const text = createTestTextElement("Hi", { id: "text" });
+	text.defaultStyle = {
+		...text.defaultStyle,
+		fontSource: { loaderId: "pending", fontId: "font" },
+	};
+	const layer = {
+		...createDefaultLayer("layer-1", "Layer 1"),
+		elementIds: [text.id],
+	};
+	return {
+		...createDocumentWithTimelapse(),
+		id: "doc-with-text",
+		objects: { [text.id]: text },
+		layerNodes: { [layer.id]: layer },
+		timelapse: undefined,
 	};
 }
