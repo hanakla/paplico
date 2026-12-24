@@ -3,7 +3,7 @@
 // across sequential draw calls (all usages are create → fill → toFloat32Array
 // → writeBuffer → discard, never overlapping).
 
-import { UNIFIED_VERTEX_FLOATS } from "../pipeline/unifiedVertexLayout";
+import { UNIFIED_VERTEX_FLOATS } from "../00_gpu/unifiedVertexLayout";
 
 // Module-scope scratch buffers for u32<->f32 bit-reinterpret (elementIndex encoding)
 const _u32Scratch = new Uint32Array(1);

@@ -113,9 +113,9 @@ Paplico（`strokeTessellator.ts`）では、この倍率が **`miterLimit`（標
 | --- | --- | --- | --- |
 | 線の太さ付け・3種の角つなぎ・破線分割 (CPU) | `pkgs/core/src/utils/geometry/generate/strokeTessellator.ts` | `tessellateStroke`, `emitMiterJoin`, `emitRoundJoin`, `emitBevelJoin`, `applyDashPattern` | 内側の角で三角形が重なって半透明の色が濃くならないよう、内側の交点で切り揃える処理（`trimInnerCorner`）も行っています。 |
 | 線の外周を塗りパスへ変換（アウトライン化） | `pkgs/core/src/document/elementGeometry/geometricStroke.ts`, `strokeOutline.ts` | `outlineGeometricStroke`, `buildStrokeOutline` | 三角形の集まりの外周を取り出し、ズームしてもガタつかない精度で3次ベジェ曲線にフィットし直します。 |
-| ブラシスタンプ列の計算 (CPU) | `pkgs/core/src/renderer/canvas/pipeline/brush/DabEvaluator.ts` | `evaluateDabs` | 筆圧・ペンの速さ・傾きからスタンプ1個ごとの大きさと間隔を計算し、GPU 用の配列に詰めます。 |
-| スタンプブラシの一斉描画シェーダー (GPU) | `pkgs/core/src/renderer/canvas/pipeline/brush/shaders/brushDab.wgsl.ts` | `buildBrushDabShader` | 中心からの距離による硬さ（ぼかし）や画用紙のザラザラ模様（紙目テクスチャ）、水彩のにじみシードまで一括で描画します。 |
-| 模様を曲線に沿わせるリボンブラシ (CPU / GPU) | `pkgs/core/src/renderer/canvas/pipeline/brush/RibbonGenerator.ts`, `shaders/ribbonStroke.wgsl.ts` | `generateRibbonInstances`, `RIBBON_STROKE_SHADER` | 曲線の道のり（弧長）を計算してテクスチャが途中で伸び縮みせず均等に並ぶようにしています。 |
+| ブラシスタンプ列の計算 (CPU) | `pkgs/core/src/renderer/canvas/02_primitives/brush/DabEvaluator.ts` | `evaluateDabs` | 筆圧・ペンの速さ・傾きからスタンプ1個ごとの大きさと間隔を計算し、GPU 用の配列に詰めます。 |
+| スタンプブラシの一斉描画シェーダー (GPU) | `pkgs/core/src/renderer/canvas/02_primitives/brush/brushDab.wgsl.ts` | `buildBrushDabShader` | 中心からの距離による硬さ（ぼかし）や画用紙のザラザラ模様（紙目テクスチャ）、水彩のにじみシードまで一括で描画します。 |
+| 模様を曲線に沿わせるリボンブラシ (CPU / GPU) | `pkgs/core/src/renderer/canvas/02_primitives/brush/RibbonGenerator.ts`, `ribbonStroke.wgsl.ts` | `generateRibbonInstances`, `RIBBON_STROKE_SHADER` | 曲線の道のり（弧長）を計算してテクスチャが途中で伸び縮みせず均等に並ぶようにしています。 |
 
 ---
 

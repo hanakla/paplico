@@ -1,8 +1,8 @@
 import { withStoredBrushSize } from "../brush/access";
 import { BrushStrokeSession } from "../brush/BrushStrokeSession";
 import { createIdentityTransform } from "../document/factory";
-import { DEFAULT_SPEED_REF } from "../renderer/canvas/pipeline/brush/DabEvaluator";
-import { StrokeWidthProfileBuilder } from "../renderer/canvas/pipeline/brush/strokeHalfWidth";
+import { DEFAULT_SPEED_REF } from "../renderer/canvas/02_primitives/brush/DabEvaluator";
+import { StrokeWidthProfileBuilder } from "../renderer/canvas/02_primitives/brush/strokeHalfWidth";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";

@@ -10,7 +10,7 @@ import {
 	type StrokeOutlineResult,
 } from "../../document/elementGeometry/strokeOutline";
 import { collectShownLayers, listLayers } from "../../document/layerTree";
-import { resolveTextElementDrawPaths } from "../../renderer/canvas/elements/TextElementRenderer";
+import { resolveTextElementDrawPaths } from "../../renderer/canvas/03_elements/drawText";
 import {
 	type AnyArtObject,
 	type Document,

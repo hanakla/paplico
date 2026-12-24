@@ -1,11 +1,10 @@
 /**
  * Factory functions for creating WebGPU render pipelines.
- *
- * Extracts the repetitive pipeline descriptor construction from
- * RenderOrchestrator.initPipelinesAndSharedSystems into reusable helpers.
  */
 
-import { RENDER_SAMPLE_COUNT } from "./canvas/CanvasLayerTypes";
+/** Sample count for document render targets. It is 1 because coverage strips
+ *  and analytical methods provide the anti-aliasing. */
+export const RENDER_SAMPLE_COUNT = 1;
 
 const DEFAULT_MULTISAMPLE_COUNT = RENDER_SAMPLE_COUNT;
 

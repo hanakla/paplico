@@ -1,16 +1,13 @@
 # Rasterization resolution (DPI / R)
 
-Verified against `pkgs/core/src/` on 2026-07-21. Re-check symbol names/line
-numbers before relying on them — they drift.
-
 ## Why R exists
 
-Rasterizing a filtered element (blur / frost-glass / drop-shadow / hanakla-kit,
-and the extrude3d 3D solid) to an offscreen sized at
-`element-bounds × viewport-zoom` makes the result wobble with viewport zoom,
-display DPI, and export scale: every zoom changes the texel grid and the kernel
-discretization. Paplico uses an Illustrator-style **fixed rasterization
-resolution R** instead, analogous to "Document Raster Effects Settings".
+A filter kernel works on texels. When the texture of a filtered element is sized
+at `element-bounds × viewport-zoom`, every zoom step, display DPI and export
+scale changes the texel grid and the kernel discretization, and the result
+wobbles. The document therefore has a **rasterization resolution R**, analogous
+to Illustrator's "Document Raster Effects Settings". Strokes, solids and
+the filter chains of an export rasterize at R. The table below lists the rest.
 
 ## Definition of R
 
@@ -18,63 +15,52 @@ resolution R** instead, analogous to "Document Raster Effects Settings".
   `undefined` is treated as 72. It's document meta, alongside `colorProfile` /
   `hdr`.
 - **R = rasterizationDpi / 72.** 72 DPI → R = 1.0 = 1 texel per world px.
-- `CanvasLayer.getRasterScale()`:
-  ```ts
-  private getRasterScale(): number {
-    return (this.activeDocument?.rasterizationDpi ?? 72) / 72;
-  }
-  ```
-  Fixed for **all** zoom levels (even when zoom < R, it stays at R — no
-  down-scaling). Derived purely from `activeDocument`; `FrameRequest` is
-  unchanged.
+- The renderer computes `rasterScale = (document.rasterizationDpi ?? 72) / 72`
+  where it needs it. It depends on the document alone, never on the view.
 
-## Where R is applied — and where it is NOT
+## Which density each texture gets
 
-R is threaded only through **filter-family** offscreen passes, via the optional
-`rasterScale?` parameter of `OffscreenPresenter.createOffscreenPass`. Inside it,
-`rasterZoom = rasterScale ?? zoom`, and both the texture size and the pass's
-`effectiveZoom` use `rasterZoom` instead of the live viewport zoom.
+| Texture | Density | Where |
+| --- | --- | --- |
+| Isolated appearances (wash, blending or filtered fills and strokes) | R | `planIsolatedBake` |
+| Live preview of a wash | `min(R, display density)` | `resolveTransientWashDomain` |
+| Filter chain in an export | R | `planFilterBake` |
+| Filter chain on screen | follows the zoom in steps | `planFilterBake`, `interactiveBakeDensity` |
+| 3D solids (extrude3d, revolve3d) | R | `planSolids` |
+| Source of a repeat | R | `encodeRepeat` |
+| Backdrop of mixing and blur strokes | R | `planBackdropRead` |
+| Backdrop filters | `min(R, step of the zoom)` on screen, R in an export | `planBackdropFilter` |
+| Backdrop of glass solids | texels of the target | `computeGlassBackdropRequest` |
+| Clip masks and object masks | zoom of the target | `computeMaskCoverage` |
 
-**Passes R (fixed resolution):**
-- `CanvasLayer.executeFilterPlans` — full-element offscreen + post-filters
-- `CanvasLayer.executePerAppearanceFilterPlan` — per-appearance accumulator
-- Group child pre-filter bakes
-- **extrude3d**: opaque solids get R through `executeFilterPlans` (their
-  `postProcess`); the glass driver's `prepareFrame` bakes at `getRasterScale()`
-  too. (See `references/extrude-3d-appearance.md`.)
-- `OffscreenPresenter.applyWorldMasksToTexture` and `bakeQuadToTexture` — no
-  kernel of their own, but their input is a filter output / 3D bake already at
-  R, so taking the zoom would only stretch an R-resolution image into a finer
-  texture. They read R from an `OffscreenPresenter` dep rather than a
-  `rasterScale` argument, so a new call site cannot fall back to the zoom by
-  leaving the parameter off.
+An on-screen filter chain takes the density step at or above the zoom. There are
+two steps per doubling of the zoom, and a tolerance keeps a wobbling pinch from
+flipping between two of them. A texel budget caps the density of large elements,
+but never below R. The grid thus holds still between two steps, and
+`FilteredElementCache` can reuse a bake during a pan and a small zoom.
 
-**Does NOT pass R (stays at live viewport zoom):**
-- Clip masks and object masks (`ClipMaskAtlas`)
-- Eraser
-- Blend separation
-- **Backdrop filters** (e.g. FrostGlass) — they sample the on-screen backdrop,
-  which is at display resolution, so their kernel is defined in screen space.
+A chain whose filters all declare `cropSafe` bakes only the part of the element
+that the view needs. The crop is cut on the texel grid of the world, so a pan does
+not move the kernel. A backdrop chain that maps each pixel to itself is captured
+at the zoom of the picture it reads, because no grid changes its result.
 
-R buys zoom-stability for a **kernel** and pays for it in resolution. A mask has
-no kernel: it is drawn once and sampled, so its resolution is not a means to an
-end, it is the output. Baking one at a fixed scale was tried on this branch and
-had to be undone — it costs the mask's edge whatever the screen is showing it
-at, for nothing in return. Bound the growth by shrinking what the texture covers
-instead, as `computeMaskCoverage` in `ClipMaskAtlas.ts` does.
+A fixed density buys stability for a **kernel** and pays for it in resolution. A
+mask has no kernel: it is drawn once and sampled, so its resolution is not a means
+to an end, it is the output. Baking one at R costs the mask's edge whatever the
+screen is showing it at, for nothing in return. Bound its growth by shrinking what
+the texture covers instead, as `computeMaskCoverage`
+(`renderer/canvas/04_scene/bakeMasks.ts`) does.
 
-## Filter contract change (semantics only)
+## Filter contract
 
-`FilterSceneInfo.zoom` is redefined to **"texels per world px of the source
-texture"** (JSDoc only; no processor code changed):
-- Element filters → `zoom` = R (possibly clamped by the GPU max texture
-  dimension for very large elements).
-- Backdrop filters → `zoom` = the live viewport zoom.
+`FilterSceneInfo.dpiScale` is the number of **texels of the source texture per
+world unit**. A handler scales every spatial parameter (blur radius, kernel size)
+by it. The value differs between a live bake, an export and a backdrop pass, so a
+parameter that is not scaled changes its look at a density step and in the export.
+`DpiInvariance.visual.test.ts` in `renderer/filters/shared/` covers this.
 
-Filter processors already scale spatial parameters (blur radius, kernel size)
-by `sceneInfo.zoom`, so they need no change. The existing quad blit
-(`blitUvRect` + `coverageBounds`) rescales the R-resolution texture up/down to
-the display size, so the compositing/blit side is untouched.
+The result is placed by its world bounds and `uvRect`, so the blit rescales it to
+the display size.
 
 ## Persistence & collaboration
 
@@ -94,18 +80,17 @@ the display size, so the compositing/blit side is untouched.
 
 ## Gotchas / open edges
 
-- **Scene3D is under R, but clamped.** `Scene3DElementRenderer` sizes scene
+- **Scene3D is under R, but clamped.** `buildScene3DElementView` sizes scene
   textures from R through `clampScene3DRasterScale` ([0.25, 4]) with a
   2048 px side cap, since a full 3D scene is a different memory tradeoff from a
   filter bake. Zoom never re-renders scenes; changing the document DPI does.
-- **Any new renderer that samples a filtered/rasterized intermediary** must size
-  its offscreen with `getRasterScale()`, not viewport zoom, or it re-discretizes
-  on zoom and reintroduces the exact wobble R was added to remove. It also has
-  no upper bound: a texture sized `bounds × zoom` grows until it hits the device
-  dimension limit, which is 8192 or 16384 — 268 MB to 2 GB for a single texture,
-  allocated per masked element. Sized at R the texture depends only on the
-  element's world extent, and the existing quad blit scales it to whatever the
-  viewport shows.
-- The GPU max texture dimension can clamp the effective R below the requested
-  value for very large elements; treat `sceneInfo.zoom` (the actual texels per
-  world px) as authoritative, not `rasterizationDpi/72`.
+- **Any new code that samples a filtered or rasterized intermediary** must not
+  size it with the raw viewport zoom. The grid would change on every zoom frame,
+  no cache entry would survive, and the texture would have no upper bound:
+  `bounds × zoom` grows until it hits the device dimension limit, which is 8192 or
+  16384 — 268 MB to 2 GB for a single texture. Use R, or `interactiveBakeDensity`
+  when the result has to look sharp on screen.
+- The GPU max texture dimension can clamp the density below the requested value
+  for very large elements; treat `sceneInfo.dpiScale` (the actual texels per
+  world unit) as authoritative, not `rasterizationDpi / 72`. A filter chain that
+  was clamped this way is not kept (`matchesDensity`).

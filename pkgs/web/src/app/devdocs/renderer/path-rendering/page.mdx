@@ -95,32 +95,32 @@ cp2_world = { x: end.x + cp2.x, y: end.y + cp2.y }
 
 フラッテニングとは、ベジエ曲線を十分に細かい直線の列（ポリライン）に近似する処理である。GPU はベジエ曲線を直接ラスタライズできないため、すべてのパス描画はこの段階を経る。
 
-実装は `flattenBezierPath()`（`renderer/geometry/bezierFlatten.ts`）にあり、**de Casteljau の再帰二分割法**を使用する:
+実装は `flattenBezierPath()`（`utils/geometry/generate/bezierFlatten.ts`）にあり、**de Casteljau の再帰二分割法**を使用する:
 
 1. ベジエ曲線の4制御点 (p0, p1, p2, p3) を受け取る
 2. 曲線が十分に「平ら」かを判定（制御点が始点-終点の直線からどれだけ離れているか）
 3. 平らでなければ、中点で2つのベジエ曲線に分割して再帰処理
 4. 平らなら、終点を直線セグメントとして出力
 
-許容誤差は**画面上のピクセル**で決まる。`deviceScaleBucket()` が要素の合成変換とパスのズームから 2 のべき乗の「スケールバケット」を求め、ローカル空間の許容誤差を `0.25px / 2^bucket` にする。こうして曲線は最大ズーム 640 倍でも画面上 0.25px 以内の誤差で追従し、同じバケット内のズームではアウトラインを再計算しない。
+許容誤差は**画面上のピクセル**で決まる。`deviceScaleBucket()` が要素の合成変換とパスのズームから 2 のべき乗の「スケールバケット」を求め、ローカル空間の許容誤差を `0.25px / 2^bucket` にする。こうして曲線は最大ズーム 640 倍でも画面上 0.25px 以内の誤差で追従し、同じバケット内のズームではアウトラインを再計算しない。バケットが下がったときも、3段までは細かい方のアウトラインを使い続ける。
 
-結果は `OutlineCache` に要素ごとに保持される。塗りは閉じたポリライン、線は `tessellateStroke()` の三角形リストである。どちらも要素ローカル空間なので、パンや要素の移動では作り直さない。
+結果は `OutlineCache` に要素ごとに保持される。`OutlineCache` は `DocumentCaches` に属し、同じドキュメントを表示する全キャンバスが共有する。塗りは閉じたポリライン、線は `tessellateStroke()` の三角形リストである。どちらも要素ローカル空間なので、パンや要素の移動では作り直さない。
 
 筆圧情報が必要な場合は `flattenBezierPathWithPressure()` を使用する。この関数は各分割点でのベジエパラメータ `t` を記録し、セグメントの `startPressure` / `endPressure` から圧力を線形補間して返す。
 
 ## strip の配置: タイルを並べる
 
-アウトラインは描画先パスのテクセル空間（prebuf、オフスクリーン、マスクアトラス、書き出し先のいずれか）へ変換されてから線分になる。実装は `renderer/geometry/strips/` にあり、Vello GPU の sparse strips 方式に沿っている。CPU が決めるのは strip の形までで、画素ごとの被覆率は GPU が求める。
+アウトラインは描画先パスのテクセル空間（ストア、サーフェス、マスク、書き出し先のいずれか）へ変換されてから線分になる。実装は `renderer/geometry/strips/` にあり、Vello GPU の sparse strips 方式に沿っている。CPU が決めるのは strip の形までで、画素ごとの被覆率は GPU が求める。
 
 1. **クリップ** — パス矩形の外の線分は捨てる。ただし左側にはみ出た部分は左端へ射影した縦線として残す。右側のピクセルに与える巻き数を保つためである
 2. **タイル分配** — 各線分が通る 4×4px タイルを列挙し、`(行, 列)` で基数ソートする。水平線も巻き数は変えないがタイルを作る。頂点の高さで行ごとの巻き数が変わる区間を、空の隙間と区別するためである
 3. **strip の配置** — 線分が通るタイルを location と呼び、それぞれに 4 つの alpha スロットを割り当てる。連続する location を 1 本の strip にまとめる。location の間の隙間を塗るかどうかは、帯の 1 行目の巻き数だけを追って決める。形状に完全に覆われた隙間は alpha を持たない「fill gap」として幅だけ伸ばす
 
-結果は `StripCache` に要素と variant ごとに保持される。variant は、通常描画かマスク描画か、描画先パスのピクセルサイズ、アピアランスの組である。同じ要素が1フレームの中でサイズの違う複数のパスに描かれても、エントリを奪い合わない。検証キーは `geometryHash`、スケールバケット、変換の線形部分、1/256px に量子化したサブピクセル位相、params の有無である。整数テクセルのパンでは再利用し、ズームや変形の変更で作り直す。
+結果は `StripCache` に要素と variant ごとに保持される。variant は、通常描画かマスク描画かと、アピアランスの組である。1つの要素は6つまでエントリを持てる。同じ要素が1フレームの中で複数のパスに描かれても、エントリを奪い合わない。エントリは、生成したときに覆った範囲も持つ。範囲は描画先より広くとるので、パンで描画先が少し動いても使い回せる。検証キーは `geometryHash`、スケールバケット、変換の線形部分、1/256px に量子化したサブピクセル位相、params の有無である。整数テクセルのパンでは再利用し、ズームや変形の変更で作り直す。
 
 ## 被覆率: compute shader で積算する
 
-`StripCoverage` がフレーム内で新しく作った strip の線分と location を集め、submit の直前に 1 回の compute パスで流す。シェーダーは `shaders/stripCoverage.wgsl.ts` にある。
+`StripCoverage` がフレーム内で新しく作った strip の線分と location を集め、submit の直前に 1 回の compute パスで流す。どちらも `renderer/canvas/02_primitives/strips/` にあり、シェーダーは `stripCoverage.wgsl.ts` である。
 
 1. **backdrop** — 帯ごとに 1 スレッドで location を左からなめ、各 location に入るときの行ごとの巻き数を記録する。隙間をまたぐときは、CPU の配置と同じく 1 行目の巻き数を丸めて全行に引き継ぐ
 2. **coverage** — location ごとに 1 スレッドで、線分がピクセル内に作る台形面積を巻き数の変化として積算する。線分の右側のピクセルには線分の高さ分がそのまま加わる。結果を alpha ページへ `textureStore` する
@@ -156,7 +156,7 @@ strip は `StripPagePool` のページに常駐する。alpha ページは 4096�
 
 ## Stroke: ジオメトリックブラシ
 
-ジオメトリックブラシによるストロークは `tessellateStroke()` で三角形メッシュに変換される。
+ジオメトリックブラシによるストロークは `drawGeometricStroke()` が描く。形は `document/elementGeometry/geometricStroke.ts` の `tessellateGeometricStroke()` が決め、その中で `utils/geometry/generate/strokeTessellator.ts` の `tessellateStroke()` が三角形メッシュに変換する。
 
 ### テッセレーション処理
 
@@ -182,13 +182,13 @@ strip は `StripPagePool` のページに常駐する。alpha ページは 4096�
 
 ## Stroke: テクスチャブラシ
 
-テクスチャブラシ（airbrush、pencil等）は `DabEvaluator` でDab列を生成し、`BrushRenderer` から `DabRenderer` がインスタンスドレンダリングする。詳細は[ブラシレンダリング](/devdocs/renderer/brush)ページを参照。
+テクスチャブラシ（airbrush、pencil等）は `DabEvaluator` でDab列を生成し、`DabRenderer` がインスタンスドレンダリングする。詳細は[ブラシレンダリング](/devdocs/renderer/brush)ページを参照。
 
 処理の概要:
 1. ベジエ曲線上を Arc-length parameterization で等間隔に走査
 2. 各スタンプ位置でベジエ曲線を評価し、座標・回転・筆圧・サイズを算出
 3. 全スタンプデータを `Float32Array` にパックしてGPUバッファに転送
-4. テクスチャ別にバッチ化し、インスタンスドレンダリングで一括描画
+4. ストロークごとに1回のインスタンスドレンダリングで描画
 
 ## キャッシュ戦略
 

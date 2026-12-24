@@ -9,8 +9,8 @@ import type {
 	ImageObject,
 } from "../../../schema";
 import { Rotate3DFilterHandler } from "../../filters/Rotate3DFilter/Rotate3DFilter";
+import type { ImageTextures } from "../01_caches/ImageTextureStore";
 import type { FilterRenderer } from "../pipeline/FilterRenderer";
-import type { ImageTextures } from "../pipeline/ImageTextureStore";
 import { ElementRenderer } from "./ElementRenderer";
 import { ImageElementRenderer } from "./ImageElementRenderer";
 

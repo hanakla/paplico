@@ -35,6 +35,12 @@ export interface FilterCapabilities {
 	 *  so the flat geometry pass must draw nothing for it (e.g. extrude3d). */
 	replacesElementRender?(filter: Filter): boolean;
 
+	/** World distance that the output reaches past the element. */
+	getExpansionMargin?(
+		filter: Filter,
+		bounds?: { width: number; height: number },
+	): number;
+
 	/** Post-filter that processes the rasterized element. Document code only
 	 *  checks whether it exists. */
 	postProcess?(...args: never[]): unknown;
@@ -99,8 +105,51 @@ export function classifyFilterHandler(
 	handler: FilterCapabilities | undefined,
 ): FilterKind | null {
 	if (handler?.preProcess || handler?.preProcessAppearance) return "geometry";
-	if (handler?.postProcess) return "raster";
+	if (handler?.postProcess || handler?.replacesElementRender) return "raster";
 	return null;
+}
+
+/**
+ * World distance that the enabled filters of one `kind` add around `bounds`. Each
+ * one works on the picture of the one before, so their margins add up.
+ */
+export function sumExpansionMargins(
+	filters: readonly Filter[],
+	kind: FilterKind,
+	lookup: Pick<FilterCapabilityLookup, "getHandler">,
+	bounds?: { width: number; height: number },
+): number {
+	return filters.reduce((sum, filter) => {
+		if (!isFilterEnabled(filter)) return sum;
+		const handler = lookup.getHandler(filter.processor);
+		if (classifyFilterHandler(handler) !== kind) return sum;
+		return (
+			sum + Math.max(0, handler?.getExpansionMargin?.(filter, bounds) ?? 0)
+		);
+	}, 0);
+}
+
+/**
+ * Largest world distance that one of the enabled filters adds around `bounds`.
+ * Filters place their patterns in the element grown by it. Documents rely on
+ * that, so it stays smaller than the room that a chain needs.
+ */
+export function findLargestExpansionMargin(
+	filters: readonly Filter[],
+	lookup: Pick<FilterCapabilityLookup, "getHandler">,
+	bounds?: { width: number; height: number },
+): number {
+	return Math.max(
+		0,
+		...filters
+			.filter(isFilterEnabled)
+			.map(
+				(filter) =>
+					lookup
+						.getHandler(filter.processor)
+						?.getExpansionMargin?.(filter, bounds) ?? 0,
+			),
+	);
 }
 
 /** True when this enabled filter deforms geometry before rasterization. */

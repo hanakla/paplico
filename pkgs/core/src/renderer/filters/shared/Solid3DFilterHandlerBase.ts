@@ -4,7 +4,6 @@ import {
 	type Color,
 	colorToRawRGBA,
 	type Filter,
-	isFilterEnabled,
 	type Material3D,
 	type Path,
 	type Solid3DBaseParams,
@@ -12,8 +11,14 @@ import {
 } from "../../../schema";
 import { lerpOptionalRGBColor, lerpOptionalScalar } from "../../../utils/color";
 import { lerp } from "../../../utils/math";
+import { MeshLitPass } from "../../canvas/00_gpu/MeshLitPass";
+import {
+	createBorrowedTextureRef,
+	createFrameTextureRef,
+	type TextureRef,
+} from "../../canvas/00_gpu/RenderSurface";
+import { instanceAppearanceUid } from "../../canvas/01_caches/AppearanceCache";
 import type { BlitUVRect } from "../../canvas/CanvasLayerTypes";
-import { instanceAppearanceUid } from "../../canvas/caches/AppearanceCache";
 import type {
 	BackdropEffectCanvasResources,
 	BackdropEffectDriver,
@@ -24,19 +29,9 @@ import type {
 	FilterRenderRequirements,
 	PostProcessResult,
 } from "../../canvas/pipeline/FilterRenderer";
-import { MeshPassRenderer } from "../../canvas/pipeline/MeshPassRenderer";
+import { ExtrudeAppearanceRenderer } from "./ExtrudeAppearanceRenderer";
 import {
-	createBorrowedTextureRef,
-	createFrameTextureRef,
-	createRenderSurface,
-	type TextureRef,
-} from "../../canvas/pipeline/RenderSurface";
-import {
-	collectBlendExtrudeInstances,
-	ExtrudeAppearanceRenderer,
 	type ExtrudeFrameEntry,
-} from "./ExtrudeAppearanceRenderer";
-import {
 	ExtrudeMeshBaker,
 	type ExtrudeMeshCacheEntry,
 	type ExtrudeOutline,
@@ -45,10 +40,15 @@ import {
 	type Solid3DMeshStrategy,
 } from "./ExtrudeMeshBaker";
 import { RefractionCompositor } from "./RefractionCompositor";
+import {
+	computeDownstreamExpansion,
+	createSolidSurface,
+} from "./solidCompositing";
+import { collectBlendExtrudeInstances } from "./solidOutline";
 
 /**
  * Shared FilterHandler core for 3D solid appearances (extrude3d / revolve3d).
- * It owns the per-processor MeshPassRenderer (initialize = WGSL compile) and
+ * It owns the per-processor MeshLitPass (initialize = WGSL compile) and
  * ExtrudeMeshBaker (parameterized by the subclass's Solid3DMeshStrategy), and
  * drives them two ways:
  *   • opaque solids — postProcess() builds and bakes the 3D solid from
@@ -70,7 +70,7 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 	protected abstract readonly strategy: Solid3DMeshStrategy;
 
 	private device: GPUDevice | null = null;
-	private meshPass: MeshPassRenderer | null = null;
+	private meshPass: MeshLitPass | null = null;
 	private baker: ExtrudeMeshBaker | null = null;
 	private filterRenderer: FilterRenderer | null = null;
 	/** Intermediate bake/normal textures acquired this frame, released after it. */
@@ -122,7 +122,7 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 		canvasFormat: GPUTextureFormat = "rgba8unorm",
 	): Promise<void> {
 		this.device = device;
-		this.meshPass = new MeshPassRenderer(device, canvasFormat);
+		this.meshPass = new MeshLitPass(device, canvasFormat);
 		this.meshPass.initialize();
 		if (this.filterRenderer) {
 			this.baker = new ExtrudeMeshBaker(
@@ -195,7 +195,7 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 	/** Shared lit-mesh pass + baker, available after initialize(). Null until
 	 *  then, or if setFilterRenderer() was never called. */
 	public getGeometryPassDrivers(): {
-		meshPass: MeshPassRenderer;
+		meshPass: MeshLitPass;
 		baker: ExtrudeMeshBaker;
 	} | null {
 		return this.meshPass && this.baker
@@ -262,26 +262,7 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 					uvRect: entry.uvRect,
 				};
 		return {
-			...createRenderSurface(
-				output.texture,
-				entry.quad
-					? {
-							kind: "world-quad",
-							bounds: { ...entry.bounds },
-							uvRect: output.uvRect,
-							quad: entry.quad,
-						}
-					: {
-							kind: "world-aabb",
-							bounds: { ...entry.bounds },
-							uvRect: output.uvRect,
-						},
-				{
-					role: "color",
-					alphaMode: "premultiplied",
-					opacityState: "intrinsic",
-				},
-			),
+			...createSolidSurface(entry, output.texture, output.uvRect),
 			opacity: filter.opacity,
 		};
 	}
@@ -454,26 +435,7 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 						uvRect: entry.uvRect,
 					};
 			results.push({
-				...createRenderSurface(
-					output.texture,
-					entry.quad
-						? {
-								kind: "world-quad",
-								bounds: { ...entry.bounds },
-								uvRect: output.uvRect,
-								quad: entry.quad,
-							}
-						: {
-								kind: "world-aabb",
-								bounds: { ...entry.bounds },
-								uvRect: output.uvRect,
-							},
-					{
-						role: "color",
-						alphaMode: "premultiplied",
-						opacityState: "intrinsic",
-					},
-				),
+				...createSolidSurface(entry, output.texture, output.uvRect),
 				opacity: filter.opacity,
 			});
 		});
@@ -484,22 +446,12 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 		element: FilterGeometryContext["element"],
 		filter: Filter,
 	): number {
-		const filterIndex =
-			localAppearances(element.filters).findIndex(
-				(candidate) => candidate.uid === filter.uid,
-			) ?? -1;
-		if (filterIndex < 0 || !this.filterRenderer) return 0;
-
-		let expansion = 0;
-		for (const downstream of localAppearances(element.filters).slice(
-			filterIndex + 1,
-		)) {
-			if (!isFilterEnabled(downstream)) continue;
-			const handler = this.filterRenderer.getHandler(downstream.processor);
-			if (!handler?.postProcess) continue;
-			expansion = Math.max(expansion, handler.getExpansionMargin(downstream));
-		}
-		return expansion;
+		if (!this.filterRenderer) return 0;
+		return computeDownstreamExpansion(
+			localAppearances(element.filters),
+			filter.uid,
+			this.filterRenderer,
+		);
 	}
 
 	/**

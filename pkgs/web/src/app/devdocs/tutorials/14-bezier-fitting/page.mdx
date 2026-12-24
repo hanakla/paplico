@@ -127,7 +127,7 @@ CPU で100個の点を **たった2本の3次ベジェ曲線** に圧縮でき�
 | 最小二乗法による3次ベジェ当てはめと再帰分割 | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `fitCubicBeziers`, `processStroke`, `generateBezier` | わずかに誤差を超えただけのときは、各点の `t` の割り当てを微調整（ニュートン法）して、なるべく分割数を増やさないようにしています。 |
 | 分割しすぎた隣り合う曲線の再統合 | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `simplifyFittedPath` | 分割後に「やっぱり1本にまとめられる区間」を見つけて統合し、アンカー点の数をさらに減らしています。 |
 | 手書き中のリアルタイム差分フィッティング | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `IncrementalStrokeFitter` | 確定した前半の曲線を凍結し、ペン先付近の点列だけを再フィットします。 |
-| ベジェ曲線を GPU インスタンスとして直接展開 | `pkgs/core/src/renderer/canvas/pipeline/brush/RibbonGenerator.ts` / `shaders/ribbonStroke.wgsl.ts` | `generateRibbonInstances`, `RIBBON_STROKE_SHADER` | 1セグメントにつき制御点4つと太さ情報だけを送り、`@vertex` がベジェ曲線と法線を直接計算してリボンを描画します。 |
+| ベジェ曲線を GPU インスタンスとして直接展開 | `pkgs/core/src/renderer/canvas/02_primitives/brush/RibbonGenerator.ts` / `ribbonStroke.wgsl.ts` | `generateRibbonInstances`, `RIBBON_STROKE_SHADER` | 1セグメントにつき制御点4つと太さ情報だけを送り、`@vertex` がベジェ曲線と法線を直接計算してリボンを描画します。 |
 
 ---
 

@@ -17,7 +17,7 @@ import {
  * Scene3DService exactly: fovDeg = vertical FOV, aspect = width / height,
  * look-at basis with the camera's `up` reference.
  *
- * Element mapping follows Scene3DElementRenderer's quad blit: NDC maps
+ * Element mapping follows drawScene3D's quad blit: NDC maps
  * linearly onto the untransformed local rect, and the composed element
  * transform (applyTransformToPoint around the rect center) carries local
  * coordinates onto the canvas.

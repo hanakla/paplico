@@ -147,3 +147,15 @@ export function snapBoundsToRasterGrid(
 	const maxY = Math.ceil(bounds.maxY * rasterScale - eps) / rasterScale;
 	return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
+
+export function boundsAlmostEqual(a: BoundingBox, b: BoundingBox): boolean {
+	const epsilon = 0.001;
+	return (
+		Math.abs(a.minX - b.minX) < epsilon &&
+		Math.abs(a.minY - b.minY) < epsilon &&
+		Math.abs(a.maxX - b.maxX) < epsilon &&
+		Math.abs(a.maxY - b.maxY) < epsilon &&
+		Math.abs(a.width - b.width) < epsilon &&
+		Math.abs(a.height - b.height) < epsilon
+	);
+}

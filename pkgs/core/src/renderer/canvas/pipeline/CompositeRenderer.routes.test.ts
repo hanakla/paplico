@@ -1,10 +1,13 @@
 import {
+	createBorrowedTextureRef,
+	type RenderSurface,
+} from "../00_gpu/RenderSurface";
+import {
 	type BlendBackdrop,
 	type CompositeSourceSurface,
 	createBlendBackdrop,
 	createCompositeSourceSurface,
 } from "./CompositeRenderer";
-import { createBorrowedTextureRef, type RenderSurface } from "./RenderSurface";
 
 describe("CompositeRenderer typed routes", () => {
 	it("keeps an absent parent on the isolated backdrop route", () => {

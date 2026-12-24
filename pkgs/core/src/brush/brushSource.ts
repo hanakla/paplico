@@ -6,7 +6,7 @@ import {
 
 /**
  * Resolver supplied by the renderer to translate a brush `def` source into a
- * cached GPUTexture key (see DefRasterizer.textureUidFor). Returning `null`
+ * cached GPUTexture key (see DefTextureCache). Returning `null`
  * triggers the built-in-texture fallback so missing / broken defs do not
  * break the stamp pipeline.
  */
@@ -47,7 +47,7 @@ export function withTextureResourceUid(
 /**
  * Resolve the texture UID a brush stamp/ribbon pipeline should sample.
  * Returns null for geometric stroke (no texture). `def` sources are rasterized
- * via DefRasterizer; without a resolver they fall back to a built-in texture
+ * via DefTextureCache; without a resolver they fall back to a built-in texture
  * so rendering keeps working.
  */
 export function resolveBrushTextureUid(
@@ -85,7 +85,7 @@ function resolveSourceUid(
 	defResolver?: DefSourceResolver,
 ): string {
 	if (source.kind === "file") return source.resourceUid;
-	// `def` source: route through the supplied resolver (DefRasterizer-backed).
+	// `def` source: route through the supplied resolver (DefTextureCache-backed).
 	// When the caller did not pass a resolver, or the resolver could not
 	// resolve the def (missing entry, circular reference, render failure),
 	// fall back to a built-in texture so existing rendering keeps working.

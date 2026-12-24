@@ -11,10 +11,19 @@ import type {
 } from "../../../schema";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
 import type { WorldBBox } from "../../../utils/geometry/primitives/box";
+import type { MeshLitPass } from "../../canvas/00_gpu/MeshLitPass";
+import {
+	createBorrowedTextureRef,
+	createFrameTextureRef,
+	createRenderSurface,
+	type RasterizedRenderSurface,
+} from "../../canvas/00_gpu/RenderSurface";
+import type { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
 	AppearanceCache,
 	type AppearanceCacheEntry,
-} from "../../canvas/caches/AppearanceCache";
+} from "../../canvas/01_caches/AppearanceCache";
+import type { ImageLoadState } from "../../canvas/01_caches/ImageTextureStore";
 import type { BackdropEffectCoordinator } from "../../canvas/pipeline/BackdropEffectCoordinator";
 import type {
 	FilterGeometryContext,
@@ -23,29 +32,21 @@ import type {
 	UnderlayProcessorContext,
 	UnderlayResult,
 } from "../../canvas/pipeline/FilterRenderer";
-import type { ImageLoadState } from "../../canvas/pipeline/ImageTextureStore";
-import type { MeshPassRenderer } from "../../canvas/pipeline/MeshPassRenderer";
-import {
-	createBorrowedTextureRef,
-	createFrameTextureRef,
-	createRenderSurface,
-	type RasterizedRenderSurface,
-} from "../../canvas/pipeline/RenderSurface";
-import type { TexturePool } from "../../canvas/pipeline/TexturePool";
 import { Extrude3DFilterHandler } from "../Extrude3DFilter/Extrude3DFilter";
 import { PathUnionFilterHandler } from "../PathUnionFilter/PathUnionFilter";
+import {
+	ExtrudeAppearanceRenderer,
+	hasEnabledSolidAppearance,
+} from "./ExtrudeAppearanceRenderer";
+import type { ExtrudeFrameEntry, ExtrudeMeshBaker } from "./ExtrudeMeshBaker";
+import { RefractionCompositor } from "./RefractionCompositor";
 import {
 	buildExtrudeOutline,
 	buildTextGlyphOutline,
 	collectGroupExtrudeOutline,
-	ExtrudeAppearanceRenderer,
-	type ExtrudeFrameEntry,
-	hasEnabledSolidAppearance,
 	resolveFillAppearance,
 	resolveFillBaseColor,
-} from "./ExtrudeAppearanceRenderer";
-import type { ExtrudeMeshBaker } from "./ExtrudeMeshBaker";
-import { RefractionCompositor } from "./RefractionCompositor";
+} from "./solidOutline";
 
 // WebGPU bit-flag globals are absent in happy-dom.
 vi.stubGlobal("GPUBufferUsage", {
@@ -70,7 +71,7 @@ describe("ExtrudeMeshBaker", () => {
 	let renderElementToTexture: ReturnType<typeof createBakeMock>;
 	let texturePool: ReturnType<typeof createFakeTexturePool>;
 	let handler: Extrude3DFilterHandler;
-	let meshPass: MeshPassRenderer;
+	let meshPass: MeshLitPass;
 	let baker: ExtrudeMeshBaker;
 	let frameTextures: GPUTexture[];
 	let entries: Map<string, ExtrudeFrameEntry>;
@@ -346,7 +347,7 @@ describe("ExtrudeMeshBaker", () => {
 		bake(toMap(pathWithExtrude(20, 0)), 1);
 		releaseFrame((tex) => released.push(tex));
 
-		// Color texture for the single appearance (depth is MeshPassRenderer's
+		// Color texture for the single appearance (depth is MeshLitPass's
 		// own internal MSAA scratch now, never exposed to the caller).
 		expect(released).toHaveLength(1);
 		expect(getEntry("path-1", "app-1")).toBe(null);
@@ -380,7 +381,7 @@ describe("ExtrudeMeshBaker", () => {
 				"child-1",
 			]);
 			// The baked texture joins the frame textures released after the frame
-			// (color + baked; depth is MeshPassRenderer's own internal scratch).
+			// (color + baked; depth is MeshLitPass's own internal scratch).
 			releaseFrame((tex) => released.push(tex));
 			expect(released).toHaveLength(2);
 		});
@@ -1056,7 +1057,7 @@ describe("ExtrudeMeshBaker", () => {
 			expect(tempEl.filters).toHaveLength(1);
 			expect(localAppearances(tempEl.filters)[0].processor).toBe("fill");
 			// The baked texture is released with the color texture (depth is
-			// MeshPassRenderer's own internal scratch).
+			// MeshLitPass's own internal scratch).
 			releaseFrame((tex) => released.push(tex));
 			expect(released).toHaveLength(2);
 		});
@@ -1689,6 +1690,7 @@ describe("ExtrudeAppearanceRenderer.prepare (glass-only)", () => {
 						): UnderlayResult | null => {
 							ctx.appearanceCache?.set(filter.uid, {
 								hash: "underlay",
+								bytes: 0,
 								destroy: () => destroyed.push(filter.uid),
 							});
 							return {

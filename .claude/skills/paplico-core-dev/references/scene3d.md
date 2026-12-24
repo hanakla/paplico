@@ -1,7 +1,5 @@
 # Scene3D (atari / reference scenes)
 
-Names verified against `pkgs/core/src/` on dev, 2026-11-06.
-
 **Scene3D is unrelated to the extrude3d appearance.** extrude3d is a 2D element's
 own appearance (self-built WebGPU, no three.js). Scene3D is a distinct **element
 type + document-level shared scenes** for building rough 3D layouts ("atari") a
@@ -46,16 +44,18 @@ It is the engine's only three.js user.
 
 ## Rendering & tools
 
-- `renderer/canvas/elements/Scene3DElementRenderer.ts` blits the scene texture,
-  the same shape as `ImageElementRenderer` (sync texture cache + async render +
-  blit). Export pre-warms scene textures like text/image.
+- `drawScene3D` (`renderer/canvas/03_elements/drawScene3D.ts`) blits the scene
+  texture. `Scene3DTextureCache` (`01_caches/`) starts the render of a missing
+  picture and returns the last one that landed, so an edited scene keeps its old
+  picture until the new one is there. Exports wait for scene textures up front
+  (`SceneRenderer.loadTextsAndScenes`).
 - `tools/Scene3DTool.ts` + `tools/Scene3DController.ts` — enter-to-edit session
   (TextToolController pattern; owned by Paplico so it survives tool re-creation).
   Two ways in: clicking the element with the scene3d tool edits inside its
   frame and writes camera moves to `element.camera`; double-clicking it with
   the select tool opens the scene editor (`enterEditorForElement`), which
   draws the frame's view widened to the whole canvas
-  (`CanvasLayer.encodeScene3DEditorView`, a `Scene3DViewWindow` render, so the
+  (`encodeScene3DEditorView`, a `Scene3DViewWindow` render, so the
   scene first lands on its picture in the frame) through
   `Scene3DController.editorCamera` and never writes the element's camera.
   Mode ladder object → pose; Escape climbs back down. Camera orbit/pan/dolly,

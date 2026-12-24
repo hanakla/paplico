@@ -2,13 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import { isElementRenderReplaced } from "../../../document/elementGeometry/filterCapabilities";
 import type { AnyArtObject, Filter } from "../../../schema";
 import {
+	createBorrowedTextureRef,
+	createRenderSurface,
+} from "../00_gpu/RenderSurface";
+import {
 	type FilterHandler,
 	type FilterProcessorContext,
 	FilterRenderer,
 	hoistBlendInstanceAppearances,
 	type RegisterableFilterHandler,
 } from "./FilterRenderer";
-import { createBorrowedTextureRef, createRenderSurface } from "./RenderSurface";
 
 type CopyCall = {
 	source: GPUTexture;

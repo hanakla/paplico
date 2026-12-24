@@ -194,6 +194,13 @@ export class Scene3DService implements Scene3DServiceApi {
 		return this.assetsEpoch;
 	}
 
+	public listPendingLoads(): readonly Promise<void>[] {
+		return [
+			...this.vrmManager.listPendingLoads(),
+			...this.glbCache.listPendingLoads(),
+		];
+	}
+
 	public getFigureRig(resourceUid: string): IKRigData | null {
 		return this.vrmManager.getRig(resourceUid);
 	}

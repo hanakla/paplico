@@ -17,24 +17,28 @@ import type { WorldBBox } from "../../../utils/geometry/primitives/box";
 import type { QuadCorners } from "../../../utils/geometry/space/quadProjection";
 import type { ExtrudeMeshBaker } from "../../filters/shared/ExtrudeMeshBaker";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
-import type { BlitLayer, BlitUVRect } from "../CanvasLayerTypes";
-import type {
-	AppearanceCache,
-	AppearanceCacheEntry,
-} from "../caches/AppearanceCache";
-import type {
-	BackdropBlurLevels,
-	BackdropEffectCoordinator,
-} from "./BackdropEffectCoordinator";
-import { evictIdleOverBudget, IdleClock, type UseStamp } from "./IdleClock";
-import type { ImageLoadState } from "./ImageTextureStore";
-import type { MeshPassRenderer } from "./MeshPassRenderer";
+import {
+	evictIdleOverBudget,
+	IdleClock,
+	type UseStamp,
+} from "../00_gpu/IdleClock";
+import type { MeshLitPass } from "../00_gpu/MeshLitPass";
 import {
 	createBorrowedTextureRef,
 	type RasterizedRenderSurface,
 	type TextureRef,
-} from "./RenderSurface";
-import type { TexturePool } from "./TexturePool";
+} from "../00_gpu/RenderSurface";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import type {
+	AppearanceCache,
+	AppearanceCacheEntry,
+} from "../01_caches/AppearanceCache";
+import type { ImageLoadState } from "../01_caches/ImageTextureStore";
+import type { BlitLayer, BlitUVRect } from "../CanvasLayerTypes";
+import type {
+	BackdropBlurLevels,
+	BackdropEffectCoordinator,
+} from "./BackdropEffectCoordinator";
 
 // --- Filter Handler Interface ---
 
@@ -613,7 +617,7 @@ export interface FilterHandler extends FilterCapabilities {
 	 * before initialize() resolves, or for handlers with no geometry pass.
 	 */
 	getGeometryPassDrivers?(): {
-		meshPass: MeshPassRenderer;
+		meshPass: MeshLitPass;
 		baker: ExtrudeMeshBaker;
 	} | null;
 

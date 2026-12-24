@@ -41,6 +41,7 @@ export class VRMFigureManager {
 	/** Figure node ids seen in each scene's last sync (for pruning). */
 	private readonly nodesByScene = new Map<string, Set<string>>();
 	private readonly parser: VrmParser;
+	private readonly pendingLoads = new Set<Promise<void>>();
 
 	public constructor(
 		private readonly options: {
@@ -103,6 +104,15 @@ export class VRMFigureManager {
 				}),
 		};
 		this.entries.set(nodeId, entry);
+		const load = entry.promise.then(() => {
+			this.pendingLoads.delete(load);
+		});
+		this.pendingLoads.add(load);
+	}
+
+	/** Figures that are being parsed. Each resolves also when it failed. */
+	public listPendingLoads(): readonly Promise<void>[] {
+		return [...this.pendingLoads];
 	}
 
 	/**

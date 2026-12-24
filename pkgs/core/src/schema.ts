@@ -614,7 +614,7 @@ export type DefKind = "pattern" | "vector-brush";
  * (absorbed-reference pattern, same as BlendObject.spineSourceId). Since DefEntry
  * elements are not referenced from any Layer.elementIds, they are structurally
  * excluded from rendering / hit-testing / export by every walker that starts
- * from layers — only def-aware code paths (DefRasterizer / pattern fill) reach
+ * from layers — only def-aware code paths (DefTextureCache / pattern fill) reach
  * them via DefEntry.rootElementIds.
  */
 export interface DefEntry {
@@ -708,7 +708,7 @@ interface ParamData<T = unknown> {
 	params: T;
 }
 
-/** Base interface for all filters/appearances. Pre/post is determined by FilterHandler method existence. */
+/** Base interface for all filters/appearances. Pre/post is determined by which methods its filter handler has. */
 export interface Appearance<T = unknown> {
 	/** Stable unique identifier for this filter instance */
 	uid: string;

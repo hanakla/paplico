@@ -1,0 +1,137 @@
+/**
+ * Sparse-strip shader for document paths: one instance per strip of
+ * TILE_SIZE rows, drawn as a quad in pass pixels. The fragment stage loads the
+ * strip's coverage from the alpha page and multiplies it into the shared paint
+ * stage, so fills, strokes, gradients, patterns and clip masks all paint
+ * through the same code as before.
+ *
+ * Bind groups:
+ *   BG0: Viewport uniforms of the pass being drawn into
+ *   BG1: Element transforms storage buffer + alpha page + params page
+ *   BG2: Paint data (paintCommon.wgsl)
+ *   BG3: Clip mask atlas
+ */
+
+import { TILE_SIZE } from "../../../geometry/strips/stripTypes";
+import { MASK_COMMON_WGSL } from "../../00_gpu/maskCommon.wgsl";
+import { PAINT_COMMON_WGSL } from "../../00_gpu/paintCommon.wgsl";
+import {
+	TRANSFORM_COMMON_WGSL,
+	VIEWPORT_UNIFORMS_STRUCT_WGSL,
+} from "../../00_gpu/transformCommon.wgsl";
+import { STRIP_DRAW_HAS_PARAMS } from "../../01_caches/stripInstanceLayout";
+import { STRIP_PAGE_COMMON_WGSL } from "./stripPageCommon.wgsl";
+
+export const STRIP_SHADER = /* wgsl */ `
+${VIEWPORT_UNIFORMS_STRUCT_WGSL}
+
+${TRANSFORM_COMMON_WGSL}
+
+${PAINT_COMMON_WGSL}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(0) var<storage, read> transforms: array<ElementTransform>;
+@group(1) @binding(1) var alphaPage: texture_2d<f32>;
+@group(1) @binding(2) var paramsPage: texture_2d<f32>;
+
+@group(3) @binding(0) var maskAtlas: texture_2d<f32>;
+@group(3) @binding(1) var maskSampler: sampler;
+
+${STRIP_PAGE_COMMON_WGSL}
+
+const HAS_PARAMS: u32 = ${STRIP_DRAW_HAS_PARAMS}u;
+const STRIP_HEIGHT: f32 = ${TILE_SIZE}.0;
+
+struct StripInput {
+	@location(0) origin: vec2i,
+	@location(1) widths: u32,
+	@location(2) slot: u32,
+	@location(3) anchor: vec2i,
+	@location(4) elementIndex: u32,
+	@location(5) flags: u32,
+	@location(6) color: vec4f,
+}
+
+struct StripOutput {
+	@builtin(position) position: vec4f,
+	// Pixel offset inside the strip; drives the alpha lookup, so it must not
+	// come from @builtin(position), which a pass viewport can shift.
+	@location(0) local: vec2f,
+	@location(1) worldPos: vec2f,
+	@location(2) transformedWorldPos: vec2f,
+	@location(3) @interpolate(flat) color: vec4f,
+	@location(4) @interpolate(flat) slot: u32,
+	@location(5) @interpolate(flat) denseWidth: u32,
+	@location(6) @interpolate(flat) flags: u32,
+	@location(7) @interpolate(flat) maskIndex: u32,
+	@location(8) maskBoundsMin: vec2f,
+	@location(9) maskBoundsMax: vec2f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32, in: StripInput) -> StripOutput {
+	var out: StripOutput;
+	let corner = vec2f(f32(vertexIndex & 1u), f32(vertexIndex >> 1u));
+	let width = f32(in.widths & 0xffffu);
+	let local = corner * vec2f(width, STRIP_HEIGHT);
+	let px = vec2f(in.anchor + in.origin) + local;
+	out.position = vec4f(
+		px.x / uniforms.canvasWidth * 2.0 - 1.0,
+		1.0 - px.y / uniforms.canvasHeight * 2.0,
+		0.0,
+		1.0,
+	);
+	out.local = local;
+
+	// Invert the viewport mapping of unified.wgsl: pixel → rotated → world.
+	let rel = vec2f(
+		px.x - uniforms.canvasWidth * 0.5,
+		uniforms.canvasHeight * 0.5 - px.y,
+	);
+	let unrotated = vec2f(
+		rel.x * uniforms.rotCos + rel.y * uniforms.rotSin,
+		-rel.x * uniforms.rotSin + rel.y * uniforms.rotCos,
+	);
+	let world = unrotated / uniforms.zoom + vec2f(uniforms.viewportX, uniforms.viewportY);
+	out.transformedWorldPos = world;
+
+	// Invert the element transform for the pre-transform paint position.
+	let et = transforms[in.elementIndex];
+	let d = world - vec2f(et.tx, et.ty);
+	let det = et.m00 * et.m11 - et.m01 * et.m10;
+	var localPos = world;
+	if (abs(det) > 1e-12) {
+		localPos = vec2f(d.x * et.m11 - d.y * et.m01, d.y * et.m00 - d.x * et.m10) / det;
+	}
+	out.worldPos = localPos;
+
+	out.color = in.color;
+	out.slot = in.slot;
+	out.denseWidth = in.widths >> 16u;
+	out.flags = in.flags;
+	out.maskIndex = et.maskIndex;
+	out.maskBoundsMin = et.maskBoundsMin;
+	out.maskBoundsMax = et.maskBoundsMax;
+	return out;
+}
+
+${MASK_COMMON_WGSL}
+
+@fragment
+fn fs_main(in: StripOutput) -> @location(0) vec4f {
+	let column = u32(floor(in.local.x));
+	let row = min(u32(floor(in.local.y)), 3u);
+	let slot = in.slot + column;
+	var coverage = 1.0;
+	if (column < in.denseWidth) {
+		coverage = textureLoad(alphaPage, slotTexel(slot), 0)[row];
+	}
+	var tu = in.color.rg;
+	if ((in.flags & HAS_PARAMS) != 0u) {
+		let pair = textureLoad(paramsPage, paramsTexel(slot, row), 0);
+		tu = select(pair.rg, pair.ba, (row & 1u) == 1u);
+	}
+	let paint = paintColor(in.worldPos, in.color, tu) * coverage;
+	return applyClipMask(paint, in.maskIndex, in.maskBoundsMin, in.maskBoundsMax, in.transformedWorldPos);
+}
+`;

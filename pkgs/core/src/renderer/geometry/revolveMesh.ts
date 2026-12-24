@@ -12,7 +12,7 @@ import {
 /**
  * Pure-CPU solid-of-revolution (lathe) mesh builder — the revolve3d sibling
  * of buildExtrudeMesh, emitting the same interleaved vertex format so the
- * shared MeshPassRenderer / baker pipeline consumes it unchanged.
+ * shared MeshLitPass / baker pipeline consumes it unchanged.
  *
  * Pipeline: the profile outline is normalized exactly like an extrusion
  * (flatten → polygon-clipping union/difference, dominant winding), then swept

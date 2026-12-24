@@ -12,24 +12,27 @@ import {
 	type WorldBBox,
 } from "../../../../utils/geometry/primitives/box";
 import type { GPUTimingProfiler } from "../../../GPUTimingProfiler";
+import { IdleClock, type UseStamp } from "../../00_gpu/IdleClock";
+import {
+	createFrameTextureRef,
+	createRenderSurface,
+} from "../../00_gpu/RenderSurface";
+import type { TexturePool } from "../../00_gpu/TexturePool";
+import {
+	type BrushRenderer,
+	findStrokeAppearance,
+	type ResolvedStrokeAppearance,
+} from "../../02_primitives/brush/BrushRenderer";
+import { evaluateDabs } from "../../02_primitives/brush/DabEvaluator";
+import { DAB_INSTANCE_FLOATS } from "../../02_primitives/brush/DabInstanceLayout";
+import { MIX_CHUNK_SIZE, MixPass } from "../../02_primitives/brush/MixPass";
 import type { BlitLayer } from "../../CanvasLayerTypes";
 import type {
 	BackdropEffectCoordinator,
 	BackdropEffectRequest,
 } from "../BackdropEffectCoordinator";
 import type { BackdropEffectDriver } from "../FilterRenderer";
-import { IdleClock, type UseStamp } from "../IdleClock";
-import { createFrameTextureRef, createRenderSurface } from "../RenderSurface";
-import type { TexturePool } from "../TexturePool";
 import type { UniformScope } from "../UniformScope";
-import {
-	type BrushRenderer,
-	findStrokeAppearance,
-	type ResolvedStrokeAppearance,
-} from "./BrushRenderer";
-import { evaluateDabs } from "./DabEvaluator";
-import { DAB_INSTANCE_FLOATS } from "./DabInstanceLayout";
-import { MIX_CHUNK_SIZE, MixPass } from "./MixPass";
 
 /** Same cap as the wash accumulators: keeps one stroke's buffer bounded. */
 const MAX_MIX_STROKE_TEXTURE_SIDE = 4096;

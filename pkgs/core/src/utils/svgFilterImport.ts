@@ -1,4 +1,3 @@
-import { BLEND_MODE_ORDER } from "../renderer/canvas/CanvasLayerTypes";
 import type { SvgBlendParams } from "../renderer/filters/svg/SvgBlendFilter/SvgBlendFilter";
 import type {
 	SvgColorMatrixParams,
@@ -32,6 +31,7 @@ import {
 	type SvgFilterInput,
 	svgNodeRefInput,
 } from "../renderer/filters/svg/svgFilterInput";
+import { BLEND_MODE_ORDER } from "../renderer/shaders/blendModes.wgsl";
 import type { BlendMode, RGBColor } from "../schema";
 
 /**

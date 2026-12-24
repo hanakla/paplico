@@ -1,3 +1,25 @@
+import type { BlendMode } from "../../schema";
+
+/** Every blend mode, in the order `applyBlendMode` numbers them. */
+export const BLEND_MODE_ORDER: readonly BlendMode[] = [
+	"normal",
+	"multiply",
+	"screen",
+	"overlay",
+	"darken",
+	"lighten",
+	"color-dodge",
+	"color-burn",
+	"hard-light",
+	"soft-light",
+	"difference",
+	"exclusion",
+	"hue",
+	"saturation",
+	"color",
+	"luminosity",
+];
+
 /**
  * Separable blend mode functions shared by every shader that blends
  * unpremultiplied RGB: the layer/element composite pass and the SVG feBlend

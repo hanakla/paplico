@@ -13,6 +13,19 @@ import {
 import { compileShaderModule } from "../../../../utils/wgpu-utils";
 import type { GPUTimingProfiler } from "../../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../../PipelineFactory";
+import { FrameUniformPool } from "../../00_gpu/FrameUniformPool";
+import {
+	createFrameTextureRef,
+	createRenderSurface,
+} from "../../00_gpu/RenderSurface";
+import type { TexturePool } from "../../00_gpu/TexturePool";
+import {
+	type BrushRenderer,
+	findStrokeAppearance,
+	type ResolvedStrokeAppearance,
+} from "../../02_primitives/brush/BrushRenderer";
+import { BLUR_STROKE_SHADER } from "../../02_primitives/brush/blurStroke.wgsl";
+import type { DocumentStamps } from "../../02_primitives/brush/DabRenderer";
 import type { BlitLayer } from "../../CanvasLayerTypes";
 import type {
 	BackdropBlurLevels,
@@ -21,17 +34,8 @@ import type {
 	FixedRBackdropRegion,
 } from "../BackdropEffectCoordinator";
 import type { BackdropEffectDriver } from "../FilterRenderer";
-import { FrameUniformPool } from "../FrameUniformPool";
 import { concatResults, memoizeByIdentity } from "../memoizeByIdentity";
-import { createFrameTextureRef, createRenderSurface } from "../RenderSurface";
-import type { TexturePool } from "../TexturePool";
 import type { UniformScope } from "../UniformScope";
-import {
-	type BrushRenderer,
-	findStrokeAppearance,
-	type ResolvedStrokeAppearance,
-} from "./BrushRenderer";
-import { BLUR_STROKE_SHADER } from "./shaders/blurStroke.wgsl";
 
 /** Same cap as the wash accumulators: keeps one stroke's textures bounded. */
 const MAX_BLUR_STROKE_TEXTURE_SIDE = 4096;
@@ -48,6 +52,7 @@ interface BlurStrokeRendererDeps {
 	getTransformIndex: (elementId: string) => number;
 	getTransformsBindGroup: () => GPUBindGroup | undefined;
 	getMaskBindGroup: () => GPUBindGroup;
+	getStamps: () => DocumentStamps;
 	getRasterScale: () => number;
 	/** Where the stroke is drawn: its bounds through the containers above it. */
 	getWorldBounds: (element: AnyArtObject) => WorldBBox;
@@ -280,6 +285,7 @@ export class BlurStrokeRenderer implements BackdropEffectDriver {
 				transformsBindGroup: this.deps.getTransformsBindGroup(),
 				maskBindGroup: this.deps.getMaskBindGroup(),
 			},
+			this.deps.getStamps(),
 		);
 		coveragePass.end();
 

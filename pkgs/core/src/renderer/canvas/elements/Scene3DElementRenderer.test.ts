@@ -393,6 +393,7 @@ function createFakeService(): FakeService {
 		getNodeBounds: vi.fn(() => null),
 		getContextEpoch: () => epoch,
 		getAssetsEpoch: () => 0,
+		listPendingLoads: () => [],
 		getFigureRig: vi.fn(() => null),
 		disposeScene: vi.fn(),
 		destroy: vi.fn(),

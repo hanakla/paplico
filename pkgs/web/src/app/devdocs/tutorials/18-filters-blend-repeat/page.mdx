@@ -124,7 +124,7 @@ amount がマイナス（パンク Pucker）のとき：
 | パンク・膨張フィルタ | `pkgs/core/src/renderer/filters/PuckerBloatFilter/PuckerBloatFilter.ts` | `PuckerBloatFilterHandler` | サブパスごとに重心を求め、アンカーは `amount`、ハンドルは `-amount` で補間します。 |
 | パスオフセット（ふちどり）フィルタ | `pkgs/core/src/renderer/filters/PathOffsetFilter/PathOffsetFilter.ts` | `PathOffsetFilterHandler` | Tiller-Hanson 法と適応分割で曲線を平行移動し、穴サブパスは逆向きにオフセットします。 |
 | ジグザグ・ラフ・スクリブルフィルタ | `pkgs/core/src/renderer/filters/ZigzagFilter/ZigzagFilter.ts` ほか | `ZigzagFilterHandler`, `RoughFilterHandler`, `ScribbleFilterHandler` | 弧長テーブルによる等間隔サンプリングやシード付き乱数、スキャンライン折り返しで手描き表現を作ります。 |
-| ブレンド補間とキャッシュ | `pkgs/core/src/utils/geometry/generate/blendInterpolation.ts`, `pkgs/core/src/renderer/canvas/caches/BlendCache.ts` | `computeBlendIntermediates`, `BlendCache` | セグメント数の正規化・開始点の対応づけ・OKLab 色補間を行い、指紋キャッシュで再利用します。 |
+| ブレンド補間とキャッシュ | `pkgs/core/src/utils/geometry/generate/blendInterpolation.ts`, `pkgs/core/src/renderer/canvas/01_caches/FingerprintMemo.ts` | `computeBlendIntermediates`, `FingerprintMemo` | セグメント数の正規化・開始点の対応づけ・OKLab 色補間を行い、指紋キャッシュで再利用します。 |
 | グリッド・放射状・ミラーのリピート配置 | `pkgs/core/src/utils/geometry/generate/repeatInstances.ts` | `computeRepeatInstances` | 各コピーの位置・回転・反転を表す 2D アフィン変換の配列を生成します。 |
 
 ---

@@ -1,13 +1,13 @@
 import { localAppearances } from "../../../document/appearancePresets";
 import { hashSegmentsWithMetadata } from "../../../utils/geometry/measure/segmentHash";
 import type { WorldBBox } from "../../../utils/geometry/primitives/box";
-import type { BlitUVRect, FilteredTextureInfo } from "../CanvasLayerTypes";
-import { IdleClock, type UseStamp } from "../pipeline/IdleClock";
-import type { ElementFilterPlan } from "../pipeline/RenderPlanner";
+import { IdleClock, type UseStamp } from "../00_gpu/IdleClock";
 import {
 	createBorrowedTextureRef,
 	createRenderSurface,
-} from "../pipeline/RenderSurface";
+} from "../00_gpu/RenderSurface";
+import type { BlitUVRect, FilteredTextureInfo } from "../CanvasLayerTypes";
+import type { ElementFilterPlan } from "../pipeline/RenderPlanner";
 
 // Sized with the texture pool: fixed-R accumulators run a few MB per stroke
 // and an undersized budget thrashes (one eviction + rerun per frame, observed

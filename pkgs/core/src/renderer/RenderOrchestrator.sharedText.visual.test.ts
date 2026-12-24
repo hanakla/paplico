@@ -29,6 +29,63 @@ describe("text outlines shared by canvas targets", () => {
 		expect(layouts()).toBe(1);
 	});
 
+	it("should lay out a text that an edit adds while others are laid out ahead", async () => {
+		const { renderer } = await createTestRenderer();
+		const doc = createTextDocument("Hello");
+		const { greeting } = doc.objects;
+		if (greeting.type !== "text") throw new Error("Expected a text");
+		const withText = (base: Document, id: string): Document => ({
+			...base,
+			objects: { ...base.objects, [id]: { ...greeting, id, x: 90_000 } },
+		});
+		const textRenderer = renderer.getTextRenderer();
+		if (!textRenderer) throw new Error("Expected a text renderer");
+		const layouts = vi.spyOn(textRenderer, "textElementToPaths");
+		const draw = (document: Document) =>
+			renderer.render(
+				{
+					viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
+					document,
+					strategy: "full",
+				},
+				{},
+			);
+
+		draw(withText(doc, "early"));
+		draw(withText(withText(doc, "early"), "late"));
+
+		await vi.waitFor(() =>
+			expect(new Set(layouts.mock.calls.map(([{ id }]) => id))).toEqual(
+				new Set(["greeting", "early", "late"]),
+			),
+		);
+	});
+
+	it("should lay out the texts of a document that is opened while others are laid out ahead", async () => {
+		const { renderer } = await createTestRenderer();
+		const textRenderer = renderer.getTextRenderer();
+		if (!textRenderer) throw new Error("Expected a text renderer");
+		const layouts = vi.spyOn(textRenderer, "textElementToPaths");
+		const draw = (document: Document) =>
+			renderer.render(
+				{
+					viewport: { x: 90_000, y: 0, zoom: 1, rotation: 0 },
+					document,
+					strategy: "full",
+				},
+				{},
+			);
+		const opened = { ...createTextDocument("World"), id: "doc-opened" };
+
+		draw(createTextDocument("Hello"));
+		draw(opened);
+		await vi.waitFor(() => expect(layouts).toHaveBeenCalledTimes(2));
+		await layouts.mock.results[1].value;
+		await renderOn(renderer, opened);
+
+		expect(layouts).toHaveBeenCalledTimes(2);
+	});
+
 	it("should lay out the text again after it is invalidated", async () => {
 		const { renderer } = await createTestRenderer();
 		const doc = createTextDocument("Hello");

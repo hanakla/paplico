@@ -1,5 +1,5 @@
 import { neverReached } from "../../../utils/lang";
-import type { SurfacePlacement } from "./RenderSurface";
+import type { SurfacePlacement } from "../00_gpu/RenderSurface";
 
 export interface PlannedMask {
 	key: string;

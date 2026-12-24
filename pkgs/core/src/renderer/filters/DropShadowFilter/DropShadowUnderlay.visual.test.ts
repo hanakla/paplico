@@ -4,15 +4,15 @@ import {
 	captureTexturePixels,
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
+import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/00_gpu/BlurPyramid";
 import {
 	AppearanceCache,
 	type AppearanceCacheEntry,
-} from "../../canvas/caches/AppearanceCache";
-import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/pipeline/BlurPyramid";
+} from "../../canvas/01_caches/AppearanceCache";
 import type {
-	UnderlayProcessorContext,
-	UnderlayResult,
-} from "../../canvas/pipeline/FilterRenderer";
+	FilterUnderlay,
+	FilterUnderlayPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	type DropShadowFilter,
 	DropShadowFilterHandler,
@@ -314,7 +314,7 @@ async function createScene() {
 	let labels: string[] = [];
 	const shadowTextures = new Set<GPUTexture>();
 
-	const run = (options: RunOptions = {}): UnderlayResult | null => {
+	const run = (options: RunOptions = {}): FilterUnderlay | null => {
 		processor.flushPendingDestroy();
 		labels = [];
 		const encoder = device.createCommandEncoder();
@@ -334,7 +334,7 @@ async function createScene() {
 		const offsetX = options.quadOffsetX ?? 0;
 		const halfX = (options.quadWidth ?? COVERAGE_SIZE) / 2;
 		const half = COVERAGE_SIZE / 2;
-		const ctx: UnderlayProcessorContext = {
+		const ctx: FilterUnderlayPassBindings = {
 			device,
 			commandEncoder: proxy,
 			coverage: {
@@ -360,7 +360,7 @@ async function createScene() {
 		return result;
 	};
 
-	const readAlphaOf = async (result: UnderlayResult) =>
+	const readAlphaOf = async (result: FilterUnderlay) =>
 		captureTexturePixels(
 			device,
 			result.texture.texture,

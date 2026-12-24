@@ -16,9 +16,9 @@ import {
 	type LocalBounds,
 	OutlineCache,
 	type OutlineEntry,
-} from "../caches/OutlineCache";
-import { StripCache } from "../caches/StripCache";
-import { ResidentStrips } from "../pipeline/strips/StripPagePool";
+} from "../01_caches/OutlineCache";
+import { StripCache } from "../01_caches/StripCache";
+import { ResidentStrips } from "../01_caches/StripPagePool";
 import { PathElementRenderer } from "./PathElementRenderer";
 
 describe("PathElementRenderer", () => {
@@ -290,6 +290,7 @@ function createProbe({ pageHoldsGrownRect = true } = {}) {
 		},
 		assetState: { currentResources: [] },
 		filterRenderer: { getHandler: () => undefined },
+		getStamps: () => ({}),
 		brushRenderer: {
 			render: vi.fn(() => calls.push("textured")),
 			textures: undefined,

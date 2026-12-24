@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDLE_EVICT_MS } from "./canvas/pipeline/IdleClock";
+import { IDLE_EVICT_MS } from "./canvas/00_gpu/IdleClock";
 import { RenderScheduler } from "./RenderScheduler";
 import type { ChangedElements } from "./types";
 
@@ -159,9 +159,7 @@ describe("RenderScheduler", () => {
 			const callback = vi.fn();
 			const scheduler = new RenderScheduler(callback);
 
-			// Pan and zoom interactions both try the composite blit; CanvasLayer
-			// falls through to a re-render when the cache no longer covers the
-			// visible world.
+			// `planStoreRedraw` redraws all the same when a pan leaves the store.
 			scheduler.markDirty("viewport");
 			flushFrame();
 

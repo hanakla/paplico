@@ -458,8 +458,7 @@ export class SpatialIndex {
 	}
 
 	/**
-	 * The chain a container's children are placed under (see childrenMatrixOf),
-	 * or null when the container is not in the document.
+	 * The chain a container's children are placed under, or null when the container is not in the document.
 	 */
 	public getChildrenMatrix(containerId: string): ElementTransform | null {
 		const elementsMap = this.getElementsMapCached();
@@ -508,9 +507,32 @@ export class SpatialIndex {
 		worldBounds: WorldBBox,
 		localBounds: LocalBBox,
 	): void {
-		this.localBoundsCache.set(elementId, localBounds);
-		this.setBounds(elementId, worldBounds);
-		this.invalidateAncestorBounds(elementId);
+		this.setMultipleTextBounds(
+			new Map([[elementId, { worldBounds, localBounds }]]),
+		);
+	}
+
+	/** `setTextBounds` for many texts. A container that holds several of them is
+	 *  measured once. */
+	public setMultipleTextBounds(
+		boundsById: ReadonlyMap<
+			string,
+			{ readonly worldBounds: WorldBBox; readonly localBounds: LocalBBox }
+		>,
+	): void {
+		const ancestorIds = new Set<string>();
+		for (const [elementId, { worldBounds, localBounds }] of boundsById) {
+			this.localBoundsCache.set(elementId, localBounds);
+			this.setBounds(elementId, worldBounds);
+			let ancestorId = this.parentGroupMap.get(elementId);
+			while (ancestorId && !ancestorIds.has(ancestorId)) {
+				ancestorIds.add(ancestorId);
+				ancestorId = this.parentGroupMap.get(ancestorId);
+			}
+		}
+		// An outer container reads the bounds of the inner ones from the cache.
+		for (const id of ancestorIds) this.localBoundsCache.delete(id);
+		for (const id of ancestorIds) this.invalidateBounds(id);
 	}
 
 	/**
@@ -527,15 +549,6 @@ export class SpatialIndex {
 		);
 		this.setTextBounds(text.id, worldBounds, localBounds);
 		return worldBounds;
-	}
-
-	/** Recalculate cached bounds for every ancestor container of an element. */
-	private invalidateAncestorBounds(elementId: string): void {
-		let ancestorId = this.parentGroupMap.get(elementId);
-		while (ancestorId) {
-			this.invalidateBounds(ancestorId);
-			ancestorId = this.parentGroupMap.get(ancestorId);
-		}
 	}
 
 	/** Incrementally update the cached elementsMap from a delta (avoids full O(N) rebuild). */
@@ -1379,7 +1392,7 @@ export class SpatialIndex {
 
 			// getWorldBounds composes the full ancestor chain around each child's
 			// own origin — matching how the renderer places the child (see
-			// writeTransformAt in ViewportManager) and the per-candidate hit test
+			// TransformTable) and the per-candidate hit test
 			// in findElementAtPoint.
 			return containerChildIds
 				.map((id) => this.store.document.objects[id])
@@ -1431,7 +1444,7 @@ export class SpatialIndex {
 		// Editing scope: candidates are the scope element's children (or the
 		// scope element itself for single-element scopes). Hit-test each
 		// candidate under its ancestor chain, the way the renderer places it
-		// (see writeTransformAt in ViewportManager) and the getWorldBounds
+		// (see TransformTable) and the getWorldBounds
 		// boxes used by queryElements to pick the candidates.
 		if (editingScopeId) {
 			// Reverse order for front-to-back priority.

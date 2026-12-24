@@ -115,7 +115,7 @@ export class TextRenderer {
 	}
 
 	/**
-	 * Converts text layout output into path objects that CanvasLayer can render.
+	 * Converts text layout output into path objects that drawText can render.
 	 * Path geometry stays in local coordinates; bounds are offset by the
 	 * element position but not by its transform.
 	 */
@@ -434,7 +434,7 @@ export class TextRenderer {
 		element: TextElement,
 	): TextGlyphPath[] {
 		// Mostly geometry; run-level fill rides along as a per-glyph appearance
-		// so per-character coloring survives into CanvasLayer.renderText
+		// so per-character coloring survives into drawText
 		// (element-level appearance overrides / defaults resolve there).
 		// char run indices reference the chain head's content, so the fill
 		// lookup must too — flow targets carry no runs of their own.

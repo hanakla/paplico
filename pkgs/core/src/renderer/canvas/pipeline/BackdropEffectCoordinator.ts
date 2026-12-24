@@ -2,11 +2,6 @@ import type { BoundingBox, Viewport } from "../../../schema";
 import { snapBoundsToRasterGrid } from "../../../utils/geometry/primitives/box";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
-	type BackdropCaptureManager,
-	type BackdropPixelRect,
-	calculateBackdropCaptureRegion,
-} from "./BackdropCaptureManager";
-import {
 	BlurPyramidBuilder,
 	type BlurPyramidLevel,
 	type BlurTextureCtl,
@@ -14,8 +9,13 @@ import {
 	PYRAMID_KERNEL_RADIUS,
 	requiredPyramidLevels,
 	selectPyramidLevels,
-} from "./BlurPyramid";
-import type { TexturePool } from "./TexturePool";
+} from "../00_gpu/BlurPyramid";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import {
+	type BackdropCaptureManager,
+	type BackdropPixelRect,
+	calculateBackdropCaptureRegion,
+} from "./BackdropCaptureManager";
 
 /** One backdrop-consuming effect's declared need for this frame: the world
  *  region it composites over and the backdrop blur it wants there. */
@@ -35,12 +35,12 @@ export interface BackdropEffectRequest {
  *  levels bracketing it, their sampling ctl, the variance-space lerp factor,
  *  and the region→batch uv remap (batch = xy + regionUv·zw). */
 export interface BackdropBlurLevels {
-	blurLo: GPUTexture;
-	blurLoCtl: BlurTextureCtl;
-	blurHi: GPUTexture;
-	blurHiCtl: BlurTextureCtl;
-	blurMix: number;
-	remap: readonly [number, number, number, number];
+	readonly blurLo: GPUTexture;
+	readonly blurLoCtl: BlurTextureCtl;
+	readonly blurHi: GPUTexture;
+	readonly blurHiCtl: BlurTextureCtl;
+	readonly blurMix: number;
+	readonly remap: readonly [number, number, number, number];
 }
 
 /** What a fixed-R request gets back: its own region cropped out of the

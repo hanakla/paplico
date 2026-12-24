@@ -5,7 +5,36 @@
 ### Performance
 
 - **Renderer**
+  - A frame with many translucent groups, clip groups or filtered elements draws in fewer render passes.
+  - Panning, zooming and editing no longer drop to a few frames per second in a document with tens of thousands of elements.
+  - Drawing a stroke no longer gets slower as the document grows.
   - A long stroke with a width profile no longer takes disproportionately longer to draw as its point count grows.
+
+### Fixes
+
+- **Tools**
+  - Fix the eyedropper picking black instead of white where a document without artboards is empty.
+- **Export**
+  - Fix strokes of a brush with an embedded tip missing from the first export.
+  - Fix effects that come from an appearance preset being cut off when elements are copied or exported.
+- **Renderer**
+  - Fix an image staying hidden until the next redraw when it finished loading while the document was edited.
+  - Fix a text with an effect keeping its old characters when the text that flows into it changes.
+  - Fix the geometry filters of a group, such as `path-offset`, not reaching its children while the group is translucent.
+  - Fix a `path-union` group ignoring its clip path once it has a raster filter.
+  - Fix an element with the composition mode `knockout` and a backdrop filter cutting a hole. It shows the filtered backdrop, as it does inside a knockout group.
+  - Fix the opacity of a fill or stroke applying twice when it has a raster sub-filter such as `blur`. Such fills and strokes now look less transparent in existing documents.
+  - Fix a stroke of a mixing brush keeping its old picture after a part of it was erased.
+  - Fix a filtered group not updating when an image in the mask of a child finished loading.
+  - Fix an effect being cut off when another one runs before it on the same element.
+  - Fix the opacity of an element not applying to its glass `extrude3d` or `revolve3d`. Such solids now look more transparent in existing documents.
+  - Fix the path that a text runs along showing in only one copy inside a repeat or a pattern.
+  - Fix a 3D scene staying without a figure or a model that finished loading after the scene was drawn.
+
+### Refactoring
+
+- **Renderer**
+  - The document renderer consists of layers that import only downward. Imports of `@paplico/core` are unchanged.
 
 ## [0.23.0] - 2026-12-19
 

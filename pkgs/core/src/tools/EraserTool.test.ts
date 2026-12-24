@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
-import { evaluateDabs } from "../renderer/canvas/pipeline/brush/DabEvaluator";
-import { readDabField } from "../renderer/canvas/pipeline/brush/DabInstanceLayout";
+import { evaluateDabs } from "../renderer/canvas/02_primitives/brush/DabEvaluator";
+import { readDabField } from "../renderer/canvas/02_primitives/brush/DabInstanceLayout";
 import type {
 	AnyArtObject,
 	FillAppearance,

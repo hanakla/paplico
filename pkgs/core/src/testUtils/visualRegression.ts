@@ -36,8 +36,12 @@ export async function ensureWebGPUGlobals(): Promise<globalThis.GPU> {
  */
 export async function createTestRenderer({
 	lifetime = "test",
+	pixelRatio = 1,
+	gpuCacheBudgetBytes,
 }: {
 	lifetime?: "test" | "suite";
+	pixelRatio?: number;
+	gpuCacheBudgetBytes?: number;
 } = {}): Promise<{
 	renderer: RenderOrchestrator;
 	canvas: CanvasTarget;
@@ -51,7 +55,10 @@ export async function createTestRenderer({
 		configurable: true,
 	});
 
-	const renderer = new RenderOrchestrator(await getTestFontManager());
+	const renderer = new RenderOrchestrator(
+		await getTestFontManager(),
+		gpuCacheBudgetBytes,
+	);
 	let success = false;
 	try {
 		success = await renderer.initDevice();
@@ -73,14 +80,17 @@ export async function createTestRenderer({
 		});
 	}
 
-	const canvas = createCanvasTarget(() => renderer.getDevice());
+	const canvas = createCanvasTarget(() => renderer.getDevice(), pixelRatio);
 	await renderer.initCanvasTarget(canvas);
 	renderer.setCanvasTarget(canvas);
 
 	return { renderer, canvas };
 }
 
-function createCanvasTarget(getDevice: () => GPUDevice | null): CanvasTarget {
+function createCanvasTarget(
+	getDevice: () => GPUDevice | null,
+	pixelRatio: number,
+): CanvasTarget {
 	const mockCanvas: any = {
 		width: 800,
 		height: 600,
@@ -141,7 +151,7 @@ function createCanvasTarget(getDevice: () => GPUDevice | null): CanvasTarget {
 
 	return new CanvasTarget(mockCanvas as HTMLCanvasElement, {
 		id: "test-canvas",
-		pixelRatio: 1,
+		pixelRatio,
 	});
 }
 

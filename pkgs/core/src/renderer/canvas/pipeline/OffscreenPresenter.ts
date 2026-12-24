@@ -51,6 +51,23 @@ import {
 } from "../../../utils/geometry/space/coordinates";
 import { lerp } from "../../../utils/math";
 import type { RasterFrame } from "../../geometry/strips/stripTypes";
+import { FrameUniformPool } from "../00_gpu/FrameUniformPool";
+import {
+	MaskAtlasAllocator,
+	type MaskAtlasRect,
+} from "../00_gpu/MaskAtlasAllocator";
+import {
+	type ColorRenderSurface,
+	createBorrowedTextureRef,
+	createFrameTextureRef,
+	createRenderSurface,
+	type RasterizedRenderSurface,
+	type RenderSurface,
+	releaseRenderSurface,
+	replaceRenderSurface,
+	type TextureRef,
+} from "../00_gpu/RenderSurface";
+import type { TexturePool } from "../00_gpu/TexturePool";
 import {
 	aabbOfQuad,
 	hasNormalBlending,
@@ -80,21 +97,7 @@ import {
 } from "../CanvasLayerTypes";
 import { MaskedBlitBindGroupCache } from "../caches/BindGroupCache";
 import type { FilterRenderer } from "./FilterRenderer";
-import { FrameUniformPool } from "./FrameUniformPool";
-import { MaskAtlasAllocator, type MaskAtlasRect } from "./MaskAtlasAllocator";
 import { scanBlendingFlags } from "./RenderPlanner";
-import {
-	type ColorRenderSurface,
-	createBorrowedTextureRef,
-	createFrameTextureRef,
-	createRenderSurface,
-	type RasterizedRenderSurface,
-	type RenderSurface,
-	releaseRenderSurface,
-	replaceRenderSurface,
-	type TextureRef,
-} from "./RenderSurface";
-import type { TexturePool } from "./TexturePool";
 import type { UniformEntry, UniformScope } from "./UniformScope";
 
 // ---------------------------------------------------------------------------

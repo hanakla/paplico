@@ -138,7 +138,7 @@ anchorY = anchorY + (diffY ÷ distance) × moveAmount
 | 3種類の手ぶれ補正（平均・引き紐・慣性） | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `gaussianSmoothSections`, `pulledStringSmooth`, `inertiaSmooth` | 重みつき平均では折れ角ごとに区間を分けて平均し、カドが丸くつぶれないようにしています。 |
 | 手ぶれに強い折れ角の自動検出 | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `detectRawCorners`, `detectCorners` | 少し離れた点同士の直線距離で角度を測り、近い候補の中でいちばん鋭い頂点だけを残します。 |
 | 描き始めの筆圧スパイク補正とセッション管理 | `pkgs/core/src/brush/BrushStrokeSession.ts` | `BrushStrokeSession`, `suppressImpactSpike` | ペンが着地してから100ミリ秒以内の衝撃による筆圧の跳ね上がりを抑え、線の先頭が膨らむのを防ぎます。 |
-| 手書き中の差分スタンプ蓄積と GPU 転送 | `pkgs/core/src/renderer/canvas/pipeline/brush/LiveDabAccumulator.ts` | `LiveDabAccumulator` | 確定した前半のスタンプ列を使い回し、変化するペン先付近（Tail）だけを再評価して高速表示します。 |
+| 手書き中の差分スタンプ蓄積と GPU 転送 | `pkgs/core/src/renderer/canvas/02_primitives/brush/LiveDabAccumulator.ts` | `LiveDabAccumulator` | 確定した前半のスタンプ列を使い回し、変化するペン先付近（Tail）だけを再評価して高速表示します。 |
 
 ---
 

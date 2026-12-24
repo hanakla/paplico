@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Filter } from "../../../../schema";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../../canvas/02_primitives/FilterRenderer";
 import type { SvgNodeProcessorContext } from "../svgFilterInput";
 import { SvgFilterGraphFilterHandler } from "./SvgFilterGraphFilter";
 
@@ -22,7 +22,7 @@ const device = {
 	),
 } as unknown as GPUDevice;
 
-const primitive = (postProcess = vi.fn()): FilterHandler => ({
+const primitive = (postProcess = vi.fn()): Filter2DHandler => ({
 	initialize: async () => {},
 	onScaleFilter: (filter: Filter) => filter,
 	getExpansionMargin: () => 2,
@@ -39,7 +39,7 @@ const graph = (nodes: object[]): Filter => ({
 	paramData: { version: "1", params: { nodes } },
 });
 
-function context(): FilterProcessorContext {
+function context(): Filter2DPassBindings {
 	return {
 		device,
 		sourceTexture: texture("source"),
@@ -193,7 +193,7 @@ describe("SvgFilterGraphFilterHandler", () => {
 	});
 
 	it("should hand every node's colors to its primitive's onAdjustColor", () => {
-		const flood: FilterHandler = {
+		const flood: Filter2DHandler = {
 			...primitive(),
 			onAdjustColor: (params, adjust) => ({
 				...(params as object),
@@ -308,6 +308,6 @@ describe("SvgFilterGraphFilterHandler", () => {
 	});
 });
 
-function reaching(footprint: number): FilterHandler {
+function reaching(footprint: number): Filter2DHandler {
 	return { ...primitive(), getBackdropFootprint: () => footprint };
 }

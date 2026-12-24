@@ -53,7 +53,7 @@ export class RenderOutputTarget extends Emitter<RenderOutputTargetEventMap> {
 	) {
 		super();
 
-		// The frame clears both the prebuf and the canvas texture to the
+		// The frame clears both the store and the canvas texture to the
 		// background and blends one over the other, which would double a
 		// translucent background's alpha.
 		const { a } = options.backgroundColor;

@@ -13,7 +13,7 @@ import {
 	bakeDrawnCompoundPathSegments,
 	resolveElementGeometry,
 } from "../../../document/elementGeometry/preFilters";
-import type { FilterRenderer } from "../../../renderer/canvas/pipeline/FilterRenderer";
+import type { FilterRenderer } from "../../../renderer/canvas/02_primitives/FilterRenderer";
 import {
 	type AnyArtObject,
 	type BoundingBox,

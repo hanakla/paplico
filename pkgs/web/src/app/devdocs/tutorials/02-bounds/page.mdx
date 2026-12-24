@@ -129,8 +129,8 @@ i番目の目標の中心 = firstCenter + step × i
 | 点や箱の重なり判定 | `pkgs/core/src/utils/geometry/query/hitTest.ts` | `pointInBounds`, `boundsIntersect` | クリック判定の最初にまず箱でふるいにかけ、遠い図形の細かい曲線計算を丸ごと省いています。 |
 | 画面外の図形をスキップ | `pkgs/core/src/utils/geometry/query/viewport.ts` | `boundsIntersectViewport` | カメラに映る範囲の箱と重ならない図形は、GPU に描画命令を送らずにスキップします。 |
 | 図形の整列・等間隔配置 | `pkgs/core/src/utils/geometry/measure/align.ts` | `computeAlignDeltas`, `computeDistributeDeltas` | 左・右・上・下・中央揃えと、縦横の等間隔並べの移動量を箱から計算しています。 |
-| マスク画像の箱詰め管理 | `pkgs/core/src/renderer/canvas/pipeline/MaskAtlasAllocator.ts` | `MaskAtlasAllocator` | 空いている長方形リストから一番むだの少ない場所を選び、使い終わった場所もあとでまとめ直します。 |
-| GPU で箱からマスク位置を読む | `pkgs/core/src/renderer/shaders/maskCommon.wgsl.ts` | `applyClipMask` | `(worldPos - boundsMin) / (boundsMax - boundsMin)` で割合を出し、箱詰めされたシート上の位置を読み取っています。 |
+| マスク画像の箱詰め管理 | `pkgs/core/src/renderer/canvas/00_gpu/MaskAtlasAllocator.ts` | `MaskAtlasAllocator` | 空いている長方形リストから一番むだの少ない場所を選び、使い終わった場所もあとでまとめ直します。 |
+| GPU で箱からマスク位置を読む | `pkgs/core/src/renderer/canvas/00_gpu/maskCommon.wgsl.ts` | `applyClipMask` | `(worldPos - boundsMin) / (boundsMax - boundsMin)` で割合を出し、箱詰めされたシート上の位置を読み取っています。 |
 
 ---
 

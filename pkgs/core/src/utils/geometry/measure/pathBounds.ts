@@ -8,6 +8,7 @@ import type {
 	BezierPoint,
 	BoundingBox,
 	CubicBezierSegment,
+	FilterEntry,
 	MeshGeometryVertex,
 	Path,
 	StrokeAppearance,
@@ -145,26 +146,7 @@ export function calculatePathBounds(path: Path): LocalBBox {
 	}
 	let { minX, minY, maxX, maxY } = base;
 
-	// Inline getStrokeWidth to avoid closure allocation in hot path.
-	// Wet-ink extends the bound by `bleedWidth × size` so the wet-edge
-	// halo and diffusion region are not culled by the viewport / cache.
-	let strokeReach = 0;
-	let wetExtra = 0;
-	if (path.filters) {
-		for (const f of localAppearances(path.filters)) {
-			if (f.processor === "stroke" && f.enabled !== false) {
-				const brush = (f as StrokeAppearance).paramData.params.brushSettings;
-				const size = readStoredBrushSize(brush) ?? 0;
-				strokeReach = strokeOuterReach(
-					size,
-					readStoredBrushStroking(brush)?.align ?? "center",
-				);
-				wetExtra = size * readStoredWetBleedRatio(brush);
-				break;
-			}
-		}
-	}
-	const margin = strokeReach + wetExtra;
+	const margin = path.filters ? calculateStrokeReach(path.filters) : 0;
 	minX -= margin;
 	minY -= margin;
 	maxX += margin;
@@ -178,6 +160,24 @@ export function calculatePathBounds(path: Path): LocalBBox {
 		width: maxX - minX,
 		height: maxY - minY,
 	});
+}
+
+/** How far the first enabled stroke of `filters` paints past the outline it
+ *  follows. */
+export function calculateStrokeReach(filters: FilterEntry[]): number {
+	for (const f of localAppearances(filters)) {
+		if (f.processor !== "stroke" || f.enabled === false) continue;
+		const brush = (f as StrokeAppearance).paramData.params.brushSettings;
+		const size = readStoredBrushSize(brush) ?? 0;
+		const strokeReach = strokeOuterReach(
+			size,
+			readStoredBrushStroking(brush)?.align ?? "center",
+		);
+		// Wet-ink extends the bound by `bleedRadius × size` so the wet-edge
+		// halo and diffusion region are not culled by the viewport / cache.
+		return strokeReach + size * readStoredWetBleedRatio(brush);
+	}
+	return 0;
 }
 
 /** AABB over mesh vertices + their bezier handles. */

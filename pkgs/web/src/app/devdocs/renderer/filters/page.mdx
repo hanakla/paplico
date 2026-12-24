@@ -5,33 +5,35 @@
 
 フィルター（要素に適用する視覚効果処理。ぼかし、影、すりガラスなど）は、お絵描きソフトにおいてイラストの仕上げや演出に欠かせない機能である。Paplicoでは、パスにジグザグ変形を加えるような「描画前の形状変形」と、描画済みの画像にぼかしをかけるような「描画後のピクセル処理」という性質の異なる2種類のフィルターを統一的に扱う仕組みを備えている。
 
-このページでは、フィルターシステムのアーキテクチャ、各モジュールの役割、実行フロー、そしてビルトインフィルターの一覧を解説する。バックドロップフィルターでは `BackdropEffectCoordinator` と `BackdropCaptureManager` を通じてキャンバス内容を取得するため、その接点も含めて述べる。
+このページでは、フィルターシステムのアーキテクチャ、各モジュールの役割、実行フロー、そしてビルトインフィルターの一覧を解説する。バックドロップフィルターでは `BackdropSnapshot` を通じてキャンバス内容を取得するため、その接点も含めて述べる。
 
 > [!NOTE]
 > このページの内容は、WebGPUのレンダーパス（GPUが1回の描画操作で実行する命令セット）やWGSLシェーダー（WebGPU Shading Language。GPUで実行されるプログラム）の基本的な概念に馴染みがあることを前提としている。
 
 ### 設計意図
 
-フィルターシステムを `FilterHandler` インターフェースとハンドラーレジストリ（フィルターの型名（processor ID）と処理実装の対応表）で実装する理由は、フィルターの追加・削除がレンダラー本体のコード変更を要しないプラグイン方式を実現するためである。新しいフィルターは `FilterHandler` を実装してレジストリに登録するだけでよく、`FilterRenderer` や `RenderPlanner` のコードを変更する必要がない。
+フィルターシステムを `Filter2DHandler` インターフェースとハンドラーレジストリ（フィルターの型名（processor ID）と処理実装の対応表）で実装する理由は、フィルターの追加・削除がレンダラー本体のコード変更を要しないプラグイン方式を実現するためである。新しいフィルターは `Filter2DHandler` を実装してレジストリに登録するだけでよく、`FilterRenderer` や `planScene` のコードを変更する必要がない。
 
-プリフィルター（ラスタライズ前にパスの形状を変形するフィルター。CPU処理）とポストフィルター（ラスタライズ後のピクセルデータに画像処理を適用するフィルター。GPU処理）を同一インターフェースにまとめる理由は、ユーザー視点では両者とも「要素に適用するフィルター」であり、`filters` 配列に混在して格納されるためである。内部的な実行タイミング（ラスタライズ（ベクターデータ（パスの数学的定義）をピクセル画像に変換する処理）の前か後か）の違いは、ハンドラーが持つメソッドから `classifyFilterHandler` が判定する。`preProcess` か `preProcessAppearance` を持てば `"geometry"`、`postProcess` を持てば `"raster"` に分類される。
+プリフィルター（ラスタライズ前にパスの形状を変形するフィルター。CPU処理）とポストフィルター（ラスタライズ後のピクセルデータに画像処理を適用するフィルター。GPU処理）を同一インターフェースにまとめる理由は、ユーザー視点では両者とも「要素に適用するフィルター」であり、`filters` 配列に混在して格納されるためである。内部的な実行タイミング（ラスタライズ（ベクターデータ（パスの数学的定義）をピクセル画像に変換する処理）の前か後か）の違いは、ハンドラーが持つメソッドから `classifyFilterHandler` が判定する。`preProcess` か `preProcessAppearance` を持てば `"geometry"`、`postProcess` か `replacesElementRender` を持てば `"raster"` に分類される。
 
 ## モジュール概観
 
 | モジュール | パス | 役割 |
 |---|---|---|
-| `FilterRenderer` | `renderer/canvas/pipeline/FilterRenderer.ts` | ハンドラーレジストリの管理、ポストフィルターの実行（テンポラリテクスチャのピンポン） |
+| `FilterRenderer` | `renderer/canvas/02_primitives/FilterRenderer.ts` | ハンドラーレジストリの管理、ポストフィルターの実行（テンポラリテクスチャのピンポン） |
 | `applyPreFilters` ほか | `document/elementGeometry/preFilters.ts` | プリフィルター（`preProcess` / `preProcessAppearance`）の実行。ラスタライズ前にジオメトリセグメントを変形する |
-| `BackdropEffectCoordinator` | `renderer/canvas/pipeline/BackdropEffectCoordinator.ts` | バックドロップを使う効果どうしで、1回のキャプチャとブラーピラミッドを共有する |
-| `BackdropCaptureManager` | `renderer/canvas/pipeline/BackdropCaptureManager.ts` | 要素背後のキャンバス内容をスクリーン空間で切り出す |
+| `planElementFilters` ほか | `renderer/canvas/04_scene/bakeFilters.ts` | 要素のフィルターをどの手順で描くか、ベイクの範囲と密度をどうするかを決める |
+| `encodeFilterBake` | `renderer/canvas/04_scene/encodeFilterBakes.ts` | 要素をテクスチャに描き、フィルターチェーンを通して合成する。結果を `FilteredElementCache` に残す |
+| `BackdropSnapshot` | `renderer/canvas/02_primitives/BackdropSnapshot.ts` | 要素背後の内容をキャプチャする。背後を読む効果どうしで、1回のキャプチャとブラーピラミッドを共有する |
+| `Solid3DPasses` ほか | `renderer/filters/shared/` | 3Dソリッドのメッシュ、陰影、ガラスの屈折を描く。`renderer/canvas/04_scene/bakeSolid3D.ts` と `encodeSolidNode.ts` が呼ぶ |
 | `FILTER_CATALOG` | `renderer/filters/filterCatalog.ts` | フィルターのカテゴリと、サブフィルターにできるかどうかの定義 |
 
-## `FilterHandler` インターフェース
+## `Filter2DHandler` インターフェース
 
-フィルターシステムの中核となるのがこのインターフェースである。すべてのフィルターは種別を問わず `FilterHandler` を実装することで、レジストリへの登録とレンダラーからの呼び出しが可能になる。プリフィルターは `preProcess` か `preProcessAppearance` を、ポストフィルターは `postProcess` を実装する。プリフィルターのメソッドと `postProcess` の両方を持つハンドラーは、`registerHandler` の引数型 `RegisterableFilterHandler` に当てはまらずコンパイルエラーになる。2つは別の段で実行され、利用側は最初に見つけた能力でハンドラーを分類するためである。ジオメトリ変形と画像処理の両方が必要なときは、2つのハンドラーに分けて登録する。以下はインターフェースの主要なメンバーである。
+フィルターシステムの中核となるのがこのインターフェースである。すべてのフィルターは種別を問わず `Filter2DHandler` を実装することで、レジストリへの登録とレンダラーからの呼び出しが可能になる。プリフィルターは `preProcess` か `preProcessAppearance` を、ポストフィルターは `postProcess` を実装する。プリフィルターのメソッドと `postProcess` の両方を持つハンドラーは、型 `RegisterableFilterHandler` に当てはまらない。`RenderOrchestrator` の登録用の配列はこの型を要求するので、コンパイルエラーになる。2つは別の段で実行され、利用側は最初に見つけた能力でハンドラーを分類するためである。ジオメトリ変形と画像処理の両方が必要なときは、2つのハンドラーに分けて登録する。以下はインターフェースの主要なメンバーである。`preProcess` 系のメソッドと `replacesElementRender`、`usableAsSubFilter` は、継承元の `FilterCapabilities`（`document/elementGeometry/filterCapabilities.ts`）が宣言する。
 
 ```typescript
-interface FilterHandler {
+interface Filter2DHandler extends FilterCapabilities {
   initialize(device: GPUDevice, canvasFormat: GPUTextureFormat): Promise<void>;
   onScaleFilter(params: Filter, scale: [number, number]): Filter;
   getExpansionMargin(
@@ -39,6 +41,15 @@ interface FilterHandler {
     bounds?: { width: number; height: number },
   ): number;
   destroy?(): void;
+
+  // Texels per world unit past which the output shows no more detail
+  getDetailDensity(filter: Filter): number;
+
+  // World distance that the read behind one output pixel reaches
+  getBackdropFootprint(
+    filter: Filter,
+    bounds: { width: number; height: number },
+  ): number;
 
   // Rendering requirements (backdrop capture, source reads)
   getRenderConfigure?(filter: Filter): Partial<FilterRenderRequirements>;
@@ -50,10 +61,7 @@ interface FilterHandler {
   preProcessAppearance?(geometry: AppearanceGeometry, filter: Filter): AppearanceGeometry[];
 
   // Post-filter: GPU image processing after rasterization
-  postProcess?(
-    context: FilterProcessorContext,
-    filter: Filter,
-  ): PostProcessResult | PostProcessResult[] | void;
+  postProcess?(bindings: Filter2DPassBindings, filter: Filter): void;
 
   // Filter param interpolation
   onInterpolate?(paramsA: unknown, paramsB: unknown, t: number): unknown;
@@ -64,8 +72,10 @@ interface FilterHandler {
 
 interface FilterRenderRequirements {
   needsBackdrop: boolean;
+  needsMask: boolean;
   needsSourceTexture: boolean;
   needsSourceGraphic: boolean;
+  cropSafe: boolean;
 }
 ```
 
@@ -76,65 +86,66 @@ interface FilterRenderRequirements {
 | `initialize` | GPUパイプライン・シェーダーモジュールの初期化。プリフィルターはno-op |
 | `preProcess` | ラスタライズ前に CubicBezierSegment（3次ベジェ曲線の1セグメントを表すデータ構造）の配列を変形して返す |
 | `preProcessAppearance` | アピアランス（塗り・線）付きのジオメトリを受け取り、描画するジオメトリの配列を返す。コピーごとに線幅を書き換えたりパターンの変換を持たせたりできる。`preProcess` とはどちらか一方を実装する |
-| `postProcess` | ラスタライズ済みテクスチャに対してGPUレンダーパスを実行。通常は何も返さない。自前のサイズのテクスチャを作るハンドラー（`extrude3d` など）は `PostProcessResult` を返し、レンダラーがそのバウンズにblitする |
+| `postProcess` | ラスタライズ済みテクスチャに対してGPUレンダーパスを実行し、`targetTexture` に書く |
 | `getExpansionMargin` | Expansion Margin（フィルター効果（ブラーの広がり等）がはみ出す範囲）をワールド単位で返す。オフスクリーンテクスチャ確保時に使用。はみ出す量が内容の大きさに比例するハンドラーは、第2引数の `bounds` を読む |
+| `getDetailDensity` | 出力がそれ以上細かくならない密度を、ワールド1単位あたりのテクセル数で返す。入力の細かさを保つフィルターは `Number.POSITIVE_INFINITY` を返す |
+| `getBackdropFootprint` | 出力の1点が入力のどこまで離れた場所を読むかを、ワールド単位で返す |
 | `onScaleFilter` | 要素リサイズ時にフィルターパラメータをスケーリング |
 | `onInterpolate` | 2組のパラメータの補間 |
 | `onAdjustColor` | パラメータに含まれる全ての色を `adjustColor` に通した結果を返す。色の収集と色の調整の両方に使う |
-| `getRenderConfigure` | このフィルターの描画要件をフィルターごとに返す。省略すると `needsBackdrop: false`, `needsSourceTexture: true`, `needsSourceGraphic: false` になる |
+| `getRenderConfigure` | このフィルターの描画要件をフィルターごとに返す。省略すると `needsSourceTexture` だけが `true` になり、ほかは `false` になる |
 
 `FilterRenderRequirements` の各項目の意味は次のとおりである。
 
 | 項目 | 意味 |
 |---|---|
 | `needsBackdrop` | フィルターの実行前に、レンダラーがバックドロップをキャプチャする必要がある |
-| `needsSourceTexture` | `postProcess` が `sourceTexture`（要素のラスタライズ結果）を読む。自前のジオメトリだけで出力を作るハンドラーは `false` を返し、チェーンの先頭にあるとき呼び出し側はラスタライズを省ける |
+| `needsMask` | バックドロップ経路で、フィルターが要素の形を `maskTexture` から読む。レンダラーはチェーンの実行前に形を描く |
+| `needsSourceTexture` | フィルターが `sourceTexture`（要素のラスタライズ結果）を読む。要素のジオメトリから出力を作る3Dソリッドは `false` を返す |
 | `needsSourceGraphic` | `postProcess` がチェーンの入力そのもの（SVG の SourceGraphic）を `sourceGraphicTexture` から読む。レンダラーはチェーンの入力のコピーをチェーンの間保持する |
+| `cropSafe` | 出力の1点が、入力のうち `getBackdropFootprint` の距離より内側だけを読む。真のとき、レンダラーはビューに必要な部分だけをベイクできる。条件は[フィルターオーサリングガイド](/devdocs/renderer/filter-authoring)を参照 |
 
-このほかに、フレーム単位のGPU状態を持つハンドラー向けの `startFrame` / `releaseFrame`、要素自身の描画を置き換えることを宣言する `replacesElementRender`、パラメータが参照する def を列挙する `collectReferencedDefIds`、共有ブラーピラミッドに深さを伝える `getBackdropBlurSigma`、要素の被覆率だけから下敷きを作る `postProcessUnderlay`、キャンバスごとのバックドロップ効果ドライバーを扱う `attachCanvas` / `detachCanvas` / `getBackdropEffectDriver` がある。いずれも任意であり、通常の画像フィルターは実装しない。
+このほかに、フレーム単位のGPU状態を持つハンドラー向けの `startFrame` / `releaseFrame`、要素自身の描画を置き換えることを宣言する `replacesElementRender`、パラメータが参照する def を列挙する `collectReferencedDefIds`、共有ブラーピラミッドに深さを伝える `getBackdropBlurSigma`、要素の被覆率だけから下敷きを作る `postProcessUnderlay`、使い回しの中間テクスチャを破棄する `flushPendingDestroy` / `trimUnusedTextures` がある。いずれも任意であり、通常の画像フィルターは実装しない。
 
 ## `FilterRenderer`
 
-`FilterRenderer` は、複数のポストフィルターを順次適用する「フィルターチェーン」の実行を担当するクラスである。フィルターチェーンとは、ある要素のラスタライズ結果に対して、ブラー → ドロップシャドウ → 色補正のように複数のフィルターを順番に重ねがけする処理の流れを指す。`RenderOrchestrator` が初期化時にすべてのハンドラーを `registerHandler(filterType, handler)` で登録する。
+`FilterRenderer` は、複数のポストフィルターを順次適用する「フィルターチェーン」の実行を担当するクラスである。フィルターチェーンとは、ある要素のラスタライズ結果に対して、ブラー → ドロップシャドウ → 色補正のように複数のフィルターを順番に重ねがけする処理の流れを指す。`RenderOrchestrator` が初期化時にすべてのハンドラーを `registerHandler(processor, handler)` で登録する。
 
 ### 実行フロー
 
 ```mermaid
 flowchart TB
   A[applyFilters 呼び出し] --> B{有効な postProcess ハンドラーがあるか}
-  B -- No --> RET[sourceTexture をそのまま返す]
-  B -- Yes --> C[ensureTempTextures: テンポラリテクスチャ確保]
-  C --> D{contentBounds にパディングがあるか}
-  D -- Yes --> E[パディングを除去してコンテンツ領域のみコピー]
-  D -- No --> F[sourceTexture をそのまま使用]
+  B -- No --> RET[texture に触れずに戻る]
+  B -- Yes --> C[acquireTempPair: テンポラリテクスチャ確保]
+  C --> D{除去するパディングがあるか}
+  D -- Yes --> E[コンテンツ領域のみコピー]
+  D -- No --> F[texture をそのまま使用]
   E --> SG{needsSourceGraphic のハンドラーがあるか}
   F --> SG
   SG -- Yes --> SGC[チェーン入力を sourceGraphicTexture にコピー]
   SG -- No --> G[フィルターチェーン実行]
   SGC --> G
   G --> H["各フィルターの postProcess を順次実行（テクスチャをピンポン）"]
-  H --> O{postProcess が PostProcessResult を返したか}
-  O -- Yes --> OV[overrides に積み、その出力を次のフィルターの入力にする]
-  O -- No --> K[target を次のフィルターの source にする]
-  OV --> L0{overrides があるか}
-  K --> L0
-  L0 -- Yes --> RET3["texture と overrides を返す（コピーバックしない）"]
-  L0 -- No --> L{パディングがあったか}
-  L -- Yes --> M[結果をパディング付きテクスチャの中央にコピーバック]
-  L -- No --> N[結果を sourceTexture にコピーバック]
-  M --> RET2[sourceTexture を返す]
-  N --> RET2
+  H --> L{最後の出力先が texture 自身か}
+  L -- Yes --> RET2[texture が結果を持つ]
+  L -- No --> M[結果を texture の元の位置へコピーバック]
+  M --> RET2
 ```
 
-`applyFilters` の戻り値は `{ texture, overrides? }` である。`overrides` は自前のサイズを持つ出力の列で、呼び出し側はそれぞれを自身のバウンズにblitする。チェーンの先頭のハンドラーが `needsSourceTexture: false` を返す場合、`sourceTexture` の中身は読まれないため、パディングの除去と SourceGraphic のコピーは行われない。
+`applyFilters` は値を返さない。結果は、渡した `texture` に上書きされる。そのため `texture` は、呼び出し側が単独で持つものでなければならない。
+
+パディングは、プールから借りたテクスチャの、コンテンツの外の余白である。チェーンの全フィルターが `cropSafe` を宣言し、呼び出し側が `coordinateSpace` を渡したときは、パディングを除去せずにテクスチャの上でそのまま実行する。
+
+無効なフィルター、ジオメトリフィルター、要素の描画を置き換えるフィルターは、チェーンから除かれる。
 
 ### テクスチャピンポン
 
 フィルターチェーンでは、あるフィルターの出力が次のフィルターの入力になる。このとき、テクスチャピンポン（2枚のGPUテクスチャを交互にsource（入力）/target（出力）として使い回す手法）を採用することで、チェーンの長さに関わらずメモリ使用量を一定に保つ。
 
-具体的には、`FilterRenderer` は1回のチェーンで2枚のテンポラリテクスチャ（`tempTexture1`, `tempTexture2`）を使う。フィルター1は `tex1→tex2` に書き込み、フィルター2は `tex2→tex1` に書き込み、フィルター3は再び `tex1→tex2` に…という具合に交互に切り替える。フィルターごとにテクスチャを確保すると、5個のフィルターチェーンで5枚のテクスチャが必要になるが、ピンポンでは常に2枚で済む。
+具体的には、フィルター1は `tex1→tex2` に書き込み、フィルター2は `tex2→tex1` に書き込み、フィルター3は再び `tex1→tex2` に…という具合に交互に切り替える。フィルターごとにテクスチャを確保すると、5個のフィルターチェーンで5枚のテクスチャが必要になるが、ピンポンでは2枚で済む。パディングを除去しない通常のチェーンでは、渡された `texture` 自身が2枚のうちの1枚になる。このとき `FilterRenderer` が確保するのは1枚だけである。パディングを除去するチェーンとバックドロップのチェーンは、2枚とも確保する。バックドロップの `texture` は共有ブラーピラミッドが読む最も鮮明な段でもあり、途中で上書きできないためである。
 
-2枚組はサイズとフォーマットをキーにしてプールされ、呼び出しやフレームをまたいで再利用される。1フレームの中でも内容サイズの異なるチェーンが交互に走るため、切り替えのたびに作り直すとテクスチャの確保がGPUプロセスを圧迫する。プールは最大48組（`MAX_TEMP_PAIRS`）で、超えるときは今のフレームで使っていない組のうち最も古いものを外す。60フレーム（`TEMP_PAIR_IDLE_FRAMES`）使われなかった組も外す。外したテクスチャは、in-flightコマンドバッファ（GPUに送信済みだがまだ実行完了していないコマンド）の完了を待って次の `flushPendingDestroy` で遅延破棄する。
+テンポラリテクスチャの組はサイズとフォーマットをキーにしてプールされ、呼び出しやフレームをまたいで再利用される。1フレームの中でも内容サイズの異なるチェーンが交互に走るため、切り替えのたびに作り直すとテクスチャの確保がGPUプロセスを圧迫する。プールは最大48組（`MAX_TEMP_PAIRS`）で、超えるときは今のフレームで使っていない組のうち最も古いものを外す。記録中に外した組は、submitの直後の `flushPendingDestroy` で破棄する。長く使われなかった組は、描画の開始時に破棄する。基準は `IdleClock` が持つ120フレームかつ8秒である。開始時に全体で256 MiBを超えていれば、古い組から破棄する。
 
 ### バックドロップフィルター
 
@@ -142,21 +153,23 @@ flowchart TB
 
 バックドロップ経路に乗るかどうかは、`resolveRenderConfigure` が返す `needsBackdrop` で決まる。`needsBackdrop` が真になる条件は2つある。
 
-- ハンドラーの `getRenderConfigure` が `needsBackdrop: true` を返す。`pixelate` と `hk:pixel-sort` はパラメータの「背面に適用」がONのときに返す。3Dソリッド（`extrude3d` / `revolve3d`）はマテリアルがガラスのときに返す。
-- アピアランス共通のフラグ `Appearance.applyToBackdrop` が立っている。このフラグは `postProcess` を持ち、かつ要素の描画を置き換えないフィルターに効く。`frost-glass` は `getRenderConfigure` を持たず、このフラグだけで背面に切り替わる。
+- ハンドラーの `getRenderConfigure` が `needsBackdrop: true` を返す。3Dソリッド（`extrude3d` / `revolve3d`）はマテリアルがガラスのときに返す。
+- アピアランス共通のフラグ `Appearance.applyToBackdrop` が立っている。このフラグは `postProcess` を持ち、かつ要素の描画を置き換えないフィルターに効く。`frost-glass` や `pixelate` は `needsBackdrop` を返さず、このフラグだけで背面に切り替わる。
 
 共通フラグが意味を持つかどうかは `FilterRenderer.canApplyToBackdrop(filter)` で調べられる。
 
-バックドロップ要素は `CanvasLayer.processBackdropElement` が処理する。手順は次のとおりである。
+バックドロップ要素は `04_scene/encodeBackdropNode.ts` の `encodeBackdropNode` が処理する。手順は次のとおりである。
 
-1. `BackdropEffectCoordinator.acquireFixedRRegion` から、要素の領域を切り出したテクスチャを受け取る。キャプチャはバックドロップフィルターを持つ要素どうしで共有される。領域はドキュメントのラスタライズ倍率（`rasterizationDpi / 72`）のグリッドに再サンプリングされるため、結果はビューポートのズームやパンに依存しない。
-2. 切り出したテクスチャを `sourceTexture` として `applyFilters` に渡す。バックドロップフィルターの後ろに通常のポストフィルターが続く場合は、同じチェーンで実行する。`sceneInfo.dpiScale` はラスタライズ倍率である。ブラーを使うフィルターは `context.backdropBlur(sigma)` から共有ブラーピラミッドの段を受け取れる。
-3. 要素の形状をマスクテクスチャに描く。
-4. フィルター結果をマスクで切り抜いてキャンバスに合成する。要素にかかるオブジェクトマスクもこの合成で適用される。
+1. `BackdropSnapshot` から、要素の領域を切り出したテクスチャを受け取る。キャプチャは背後を読む要素どうしで共有される。領域はワールド空間のグリッドに再サンプリングされるため、ビューポートをパンしても結果は動かない。グリッドの密度は、ドキュメントのラスタライズ倍率（`rasterizationDpi / 72`）を上限とし、zoom が小さいときは zoom に合わせて下がる。書き出しでは常にラスタライズ倍率を使う。
+2. 要素の形状をテクスチャに描く。
+3. 切り出したテクスチャを `applyFilters` に渡す。`sceneInfo.dpiScale` はグリッドの密度である。ブラーを使うフィルターは `bindings.backdropBlur(sigma)` から共有ブラーピラミッドの段を受け取れる。
+4. フィルター結果を形状で切り抜いて、描画先の背景と置き換える。要素にかかるオブジェクトマスクもこの合成で適用される。
 
-ハンドラーから見ると、バックドロップ経路と通常経路の違いは `sourceTexture` の中身だけである。`frost-glass` の `postProcess` は `sourceTexture` だけを読むため、2つの経路で同じパスチェーンを共有している。
+バックドロップフィルターの後ろに通常のポストフィルターが続く場合は、フィルター結果を先に形状で切り抜く。続くフィルターは、切り抜いた絵に別のチェーンとして掛かる。
 
-バックドロップの要否を `RenderPlanner` の段階で区別する理由は、バックドロップテクスチャのキャプチャを事前に計画するためである。バックドロップキャプチャは要素描画順序に依存するため、フレームプラン構築時にレイヤーをセグメント分割して正しい描画順を保証する必要がある。
+ハンドラーから見ると、バックドロップ経路と通常経路の主な違いは `sourceTexture` の中身である。形状を読むと宣言したフィルターは、バックドロップ経路でだけ `maskTexture` を受け取る。`frost-glass` は縁の表現に形状を使うとき、`needsMask` を返す。
+
+バックドロップの要否は `planScene` の段階で区別され、該当するノードは `DrawNodeMode.BackdropBreak` になる。背後を読むには描画中のパスを終わらせる必要があり、描き始める前にその位置を知っておくためである。`prepareBackdropReads` は、この区別をもとに全要求を先に集める。最初のキャプチャが全要求を覆えば、キャプチャの回数が減る。
 
 ## `applyPreFilters`
 
@@ -166,7 +179,7 @@ flowchart TB
 function applyPreFilters(
   segments: CubicBezierSegment[],
   filters: Filter[] | undefined,
-  filterRenderer: Pick<FilterRenderer, "getHandler">,
+  filterRenderer: FilterCapabilityLookup,
 ): CubicBezierSegment[];
 ```
 
@@ -209,11 +222,11 @@ Paplicoには以下のフィルターが組み込まれている。それぞれ�
 | `blur` | `BlurFilterHandler` | post | 2パス分離型ガウシアンブラー。水平/垂直の2パスで O(2n) |
 | `drop-shadow` | `DropShadowFilterHandler` | post | 要素の背後に影を落とす効果。オフセット + スプレッド（膨張/収縮）、ブラー、着色して元テクスチャを上に合成、の順に処理する。広い半径は共有ブラーピラミッドで解決する。`postProcessUnderlay` も実装し、被覆率マスクだけから影を作ってキャッシュできる |
 | `frost-glass` | `FrostGlassFilterHandler` | post/backdrop | すりガラスのようにぼかす効果。入力を散布（ランダム変位）＋ぼかしし、彩度調整・ティント適用。既定では要素自身のラスターにかかり、共通フラグ `applyToBackdrop` を立てると要素の背後にかかる |
-| `pixelate` | `PixelateFilterHandler` | post/backdrop | 要素ラスターをブロックグリッドにダウンサンプリングしてモザイク化。「背面に適用」ON時はバックドロップに適用（`getRenderConfigure` の `needsBackdrop` はパラメータ依存） |
+| `pixelate` | `PixelateFilterHandler` | post/backdrop | 要素ラスターをブロックグリッドにダウンサンプリングしてモザイク化。共通フラグ `applyToBackdrop` を立てるとバックドロップにかかる |
 | `clip-to-shape` | `ClipToShapeFilterHandler` | post | チェーンの現在の結果を、ジオメトリフィルター適用後の要素形状（SourceAlpha）でクリップする。`svg:composite` の `in` / `out` 演算を固定パラメータで流す薄いハンドラーで、SVG出力では同じパラメータから `feComposite` を出す |
 | `3d-rotate` | `Rotate3DFilterHandler` | pre | パースペクティブ付き3D回転。ベジェの各制御点をサブパスのバウンディングボックス中心まわりに回転し、透視投影する。適応分割とセグメントの再構築は `projectiveBezier.ts` を他の射影系プリフィルターと共有する |
-| `extrude3d` | `Extrude3DFilterHandler` | post | 要素の輪郭を押し出した3Dソリッドを描く。要素自身のフラットな描画を置き換え（`replacesElementRender`）、`context.geometry` から自前のサイズの出力を作る。ガラスのマテリアルではバックドロップを屈折させる |
-| `revolve3d` | `Revolve3DFilterHandler` | post | 輪郭を左右どちらかの端の垂直軸まわりに回転させた回転体を描く。3Dソリッドの共通部分（`Solid3DFilterHandlerBase`）を `extrude3d` と共有する |
+| `extrude3d` | `Extrude3DFilterHandler` | solid | 要素の輪郭を押し出した3Dソリッドを描く。要素自身のフラットな描画を置き換える（`replacesElementRender`）。`postProcess` は持たず、`04_scene/bakeSolid3D.ts` が輪郭からメッシュを作って描く。ガラスのマテリアルではバックドロップを屈折させる |
+| `revolve3d` | `Revolve3DFilterHandler` | solid | 輪郭を左右どちらかの端の垂直軸まわりに回転させた回転体を描く。3Dソリッドの共通部分（`Solid3DFilterHandlerBase`）を `extrude3d` と共有する |
 | `zigzag` | `ZigzagFilterHandler` | pre | パスを弧長パラメータ化し、法線方向に三角波でオフセットしてジグザグ変形 |
 | `transform` | `TransformFilterHandler` | pre | 拡大縮小・移動・回転・反転を基準点まわりに適用し、累積コピーを配置する。`preProcessAppearance` でコピーごとの線幅スケールとパターン追従を返す |
 | `path-offset` | `PathOffsetFilterHandler` | pre | パスを法線方向に指定距離オフセット。適応的分割 + Tiller-Hanson 法。接合は miter / round / bevel から選べる。内向きオフセットで生じる自己交差ループは検出して取り除く |
@@ -222,7 +235,7 @@ Paplicoには以下のフィルターが組み込まれている。それぞれ�
 | `scribble` | `ScribbleFilterHandler` | pre | 塗りの範囲を、角度と間隔を決めたジグザグの線で埋め、線幅の輪郭にして塗りで描かせる。線に掛けると、線が覆う帯を埋めて線の色で塗る。VectorCraft から MIT License で移植 |
 
 > [!TIP]
-> 新しいフィルターをレンダラーに追加するには、`FilterHandler` インターフェースを実装したクラスを作成し、`RenderOrchestrator` の初期化処理で `filterRenderer.registerHandler(processorId, handler)` を呼ぶ。通常は `FilterRenderer` 側に分岐を足す必要はなく、必要なメタデータ（`getRenderConfigure`, `getExpansionMargin` など）をそのハンドラー側で定義する。フィルターパネルから追加できるようにするには、カタログとUIへの登録も要る。手順は[フィルターオーサリングガイド](/devdocs/renderer/filter-authoring)にまとめている。
+> 新しいフィルターをレンダラーに追加するには、`Filter2DHandler` インターフェースを実装したクラスを作成し、`RenderOrchestrator` の初期化処理で `filterRenderer.registerHandler(processorId, handler)` を呼ぶ。通常は `FilterRenderer` 側に分岐を足す必要はなく、必要なメタデータ（`getRenderConfigure`, `getExpansionMargin` など）をそのハンドラー側で定義する。フィルターパネルから追加できるようにするには、カタログとUIへの登録も要る。手順は[フィルターオーサリングガイド](/devdocs/renderer/filter-authoring)にまとめている。
 
 ## SVG フィルター
 
@@ -300,7 +313,7 @@ hanakla-kit は、ビルトインフィルターを補完する拡張フィル�
 | `hk:paper-v2` | `HKPaperV2FilterHandler` | 紙テクスチャ |
 | `hk:husky` | `HKHuskyFilterHandler` | ハスキーエフェクト |
 | `hk:kaleidoscope` | `HKKaleidoscopeFilterHandler` | 万華鏡エフェクト |
-| `hk:pixel-sort` | `HKPixelSortFilterHandler` | ピクセルソート。輝度しきい値内の連続スパンを任意角度の線に沿って bitonic ソート。「背面に適用」ON時はバックドロップに適用（`needsBackdrop` はパラメータ依存） |
+| `hk:pixel-sort` | `HKPixelSortFilterHandler` | ピクセルソート。輝度しきい値内の連続スパンを任意角度の線に沿って bitonic ソート。共通フラグ `applyToBackdrop` を立てるとバックドロップにかかる |
 
 > [!TIP]
 > **次に読むページ:** [フィルターオーサリングガイド](/devdocs/renderer/filter-authoring)

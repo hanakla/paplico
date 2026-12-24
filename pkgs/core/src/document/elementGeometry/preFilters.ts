@@ -225,7 +225,7 @@ export function subtreeHasPreFilter(
 }
 
 /** Enabled geometry sub-filters of each enabled fill/stroke appearance —
- *  these deform geometry inline per appearance (see PathElementRenderer). */
+ *  `resolveAppearancePasses` deforms the geometry of each appearance with them. */
 function collectAppearancePreSubFilters(
 	element: AnyArtObject,
 	filterRenderer: FilterCapabilityLookup,

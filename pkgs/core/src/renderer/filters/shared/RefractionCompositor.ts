@@ -3,15 +3,35 @@ import {
 	compileShaderModule,
 	type StructuredView,
 } from "../../../utils/wgpu-utils";
-import type { BackdropEffectSample } from "../../canvas/pipeline/BackdropEffectCoordinator";
-import type { UnderlayResult } from "../../canvas/pipeline/FilterRenderer";
-import { FrameUniformPool } from "../../canvas/pipeline/FrameUniformPool";
+import type { BlurTextureCtl } from "../../canvas/00_gpu/BlurPyramid";
+import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
+import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
 	EXTRUDE_COVERAGE_CUT_SHADER,
 	EXTRUDE_REFRACTION_SHADER,
 } from "../../shaders/extrudeRefraction.wgsl";
 import { UV_RECT_BLIT_SHADER } from "../../shaders/uvRectBlit.wgsl";
+
+/** The picture behind one glass solid, at the two blur levels that bracket the
+ *  blur of its material. */
+export interface RefractionBackdrop {
+	readonly blurLo: GPUTexture;
+	readonly blurLoCtl: BlurTextureCtl;
+	readonly blurHi: GPUTexture;
+	readonly blurHiCtl: BlurTextureCtl;
+	/** Weight of `blurHi`. */
+	readonly blurMix: number;
+	/** Texels of the target that the glass may draw to. */
+	readonly rect: {
+		readonly x: number;
+		readonly y: number;
+		readonly width: number;
+		readonly height: number;
+	};
+	/** Uv inside `rect` to uv of the blur levels: `level = xy + uv * zw`. */
+	readonly remap: readonly [number, number, number, number];
+}
 
 /** Refraction compositing inputs for one glass extrude. */
 export interface RefractionParams {
@@ -31,7 +51,7 @@ export interface RefractionParams {
 /**
  * Runs the glass refraction: the solid composited over a per-pixel refracted
  * copy of the shared backdrop sample (two Gaussian-pyramid levels bracketing
- * the effect's blur sigma, built once per batch by BackdropEffectCoordinator
+ * the effect's blur sigma, built once per batch by BackdropSnapshot
  * — this compositor blurs nothing itself). Restricted to the
  * effect's screen rect via the viewport, and composited as a coverage-masked
  * two-draw replace (punch by 1 − coverage, then additive add) so pixels
@@ -356,7 +376,8 @@ export class RefractionCompositor {
 	/**
 	 * Composite the refracted glass into `targetView`, restricted to the
 	 * sample's rect (device pixels). `load` keeps existing target content
-	 * (writing into a sub-region of prebuf); false clears (offscreen tests).
+	 * (writing into a sub-region of the scene); false clears, as for the first
+	 * solid of a picture of its own.
 	 * `coverage` additionally accumulates the solid's coverage into a
 	 * side-channel texture (intermediate route; see BlitLayer.coverage).
 	 */
@@ -366,7 +387,7 @@ export class RefractionCompositor {
 		load: boolean,
 		meshColor: GPUTexture,
 		meshNormal: GPUTexture,
-		backdrop: BackdropEffectSample,
+		backdrop: RefractionBackdrop,
 		params: RefractionParams,
 		profiler?: GPUTimingProfiler | null,
 		timingLabel?: string,
@@ -381,7 +402,7 @@ export class RefractionCompositor {
 		this.refractionUniforms.set({
 			params: [params.refractScale, params.aberration, 0, 0],
 			meshUvRect: params.meshUvRect,
-			backdropRemap: backdrop.backdropRemap,
+			backdropRemap: backdrop.remap,
 			blurMix: [backdrop.blurMix, 0, 0, 0],
 			blurLoCtl: backdrop.blurLoCtl,
 			blurHiCtl: backdrop.blurHiCtl,
@@ -465,7 +486,7 @@ export class RefractionCompositor {
 		targetView: GPUTextureView,
 		canvasWidth: number,
 		canvasHeight: number,
-		underlay: UnderlayResult,
+		underlay: FilterUnderlay,
 		viewport: Pick<Viewport, "x" | "y" | "zoom">,
 	): void {
 		if (!this.underlayPipeline || !this.underlayUniforms) {

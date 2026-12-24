@@ -1,7 +1,8 @@
 import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
-import type { AppearanceCacheEntry } from "../../canvas/caches/AppearanceCache";
+import { getBytesPerTexel } from "../../canvas/00_gpu/TexturePool";
+import type { AppearanceCacheEntry } from "../../canvas/01_caches/AppearanceCache";
 import type {
 	FilterHandler,
 	FilterProcessorContext,
@@ -264,6 +265,8 @@ export class HKPaperV2FilterHandler implements FilterHandler {
 				const texture = paperTexture;
 				const entry: PaperGenCacheEntry = {
 					hash: genHash,
+					bytes:
+						texture.width * texture.height * getBytesPerTexel(texture.format),
 					texture,
 					destroy: () => texture.destroy(),
 				};

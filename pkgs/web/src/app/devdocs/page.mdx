@@ -1,14 +1,14 @@
 # Paplico 開発者ドキュメント
 
-このセクションでは、Paplico の内部実装を解説する。描画エンジンは `core/renderer/` 配下にあり、`RenderOrchestrator` を頂点とするモジュール分割されたパイプラインで構成されている。
+このセクションでは、Paplico の内部実装を解説する。描画エンジンは `core/renderer/` 配下にある。`RenderOrchestrator` を頂点とし、番号の付いた6つの層に分かれたモジュールで構成されている。
 
-ユーザー向けの機能ドキュメント（オートメーションなど）は [Paplico Docs](/docs) にある。
+ユーザー向けの機能ドキュメントは [Paplico Docs](/docs) にある。オートメーションの使い方もそこで説明している。
 
 ## 読み進め方
 
 1. [レンダラーアーキテクチャ](/devdocs/renderer) で全体像と主要モジュールの責務を把握する。
-2. [パイプライン](/devdocs/renderer/pipeline) から [RenderPlanner](/devdocs/renderer/planner)、[キャッシュと無効化](/devdocs/renderer/caches) を辿り、1 フレームの実行経路とリソース管理を確認する。
-3. [エレメントレンダリング](/devdocs/renderer/elements)、[パス描画フロー](/devdocs/renderer/path-rendering)、[ブラシレンダリング](/devdocs/renderer/brush) で要素種別ごとの描画戦略を確認する。
+2. [パイプライン](/devdocs/renderer/pipeline) から [描画計画](/devdocs/renderer/planner)、[キャッシュと無効化](/devdocs/renderer/caches) を辿り、1 フレームの実行経路とリソース管理を確認する。
+3. [エレメントレンダリング](/devdocs/renderer/elements)、[パス描画フロー](/devdocs/renderer/path-rendering)、[テキストレンダリング](/devdocs/renderer/text-rendering)、[ブラシレンダリング](/devdocs/renderer/brush) で要素種別ごとの描画戦略を確認する。
 4. [クリッピング方式](/devdocs/renderer/clipping)、[フィルターシステム](/devdocs/renderer/filters)、[フィルターオーサリングガイド](/devdocs/renderer/filter-authoring)、[HDR レンダリングと色空間](/devdocs/renderer/hdr) で合成・効果処理と色の扱いを確認する。
 5. [UILayer](/devdocs/renderer/ui) と [用語集](/devdocs/renderer/glossary) で UI オーバーレイと用語の整理を行う。
 

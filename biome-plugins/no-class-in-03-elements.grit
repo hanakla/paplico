@@ -1,0 +1,12 @@
+language js(typescript)
+
+or {
+	`class $name { $... }`,
+	`class $name extends $base { $... }`,
+	`abstract class $name { $... }`,
+	`abstract class $name extends $base { $... }`,
+	`class { $... }`,
+	`class extends $base { $... }`
+} as $cls where {
+	register_diagnostic(span=$cls, message="Classes are forbidden in 03_elements; use stateless draw functions with positional arguments instead.", severity="error")
+}

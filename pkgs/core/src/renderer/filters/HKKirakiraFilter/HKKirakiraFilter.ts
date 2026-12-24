@@ -10,7 +10,7 @@ import { compileShaderModule } from "../../../utils/wgpu-utils";
 import {
 	BlurPyramidBuilder,
 	pyramidLevelVariance,
-} from "../../canvas/pipeline/BlurPyramid";
+} from "../../canvas/00_gpu/BlurPyramid";
 import type {
 	FilterHandler,
 	FilterProcessorContext,

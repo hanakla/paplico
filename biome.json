@@ -65,6 +65,183 @@
 					}
 				}
 			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/00_gpu/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/01_caches/**",
+											"**/02_primitives/**",
+											"**/03_elements/**",
+											"**/04_scene/**",
+											"**/05_canvas/**",
+											"**/filters/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "00_gpu cannot import from 01_caches..05_canvas, filters, RenderOrchestrator, or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/01_caches/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/02_primitives/**",
+											"**/03_elements/**",
+											"**/04_scene/**",
+											"**/05_canvas/**",
+											"**/filters/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "01_caches cannot import from 02_primitives..05_canvas, filters, RenderOrchestrator, or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/02_primitives/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/03_elements/**",
+											"**/04_scene/**",
+											"**/05_canvas/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "02_primitives cannot import from 03_elements..05_canvas, RenderOrchestrator, or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/03_elements/**"],
+			"plugins": ["./biome-plugins/no-class-in-03-elements.grit"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/04_scene/**",
+											"**/05_canvas/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "03_elements cannot import from 04_scene..05_canvas, RenderOrchestrator, or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/04_scene/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/05_canvas/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "04_scene cannot import from 05_canvas, RenderOrchestrator, or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/canvas/05_canvas/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["**/RenderOrchestrator*", "**/ui/**"],
+										"message": "05_canvas cannot import from RenderOrchestrator or ui."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["pkgs/core/src/renderer/filters/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"**/03_elements/**",
+											"**/04_scene/**",
+											"**/05_canvas/**"
+										],
+										"message": "renderer/filters sits at virtual layer 2 and cannot import from 03_elements..05_canvas."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
 		}
 	],
 	"assist": {

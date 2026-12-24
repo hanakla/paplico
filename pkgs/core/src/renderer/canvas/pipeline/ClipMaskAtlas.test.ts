@@ -1,10 +1,10 @@
 import type { AnyArtObject, BoundingBox, Viewport } from "../../../schema";
+import { IDLE_EVICT_FRAMES, IDLE_EVICT_MS } from "../00_gpu/IdleClock";
 import {
 	ClipMaskAtlas,
 	clipMaskKey,
 	computeMaskCoverage,
 } from "./ClipMaskAtlas";
-import { IDLE_EVICT_FRAMES, IDLE_EVICT_MS } from "./IdleClock";
 
 describe("computeMaskCoverage", () => {
 	it("allocates only the part of the mask inside the render target", () => {

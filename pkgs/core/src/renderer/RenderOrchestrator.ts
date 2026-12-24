@@ -1,22 +1,22 @@
-import { makeStructuredView } from "webgpu-utils";
 import type { SoftProofLutResult } from "../color/types";
-import { localAppearances } from "../document/appearancePresets";
-import { classifyFilterHandler } from "../document/elementGeometry/filterCapabilities";
+import { resolveElementsMapAppearance } from "../document/appearancePresets";
 import { planBoundsOf } from "../document/elementGeometry/filteredBounds";
 import { collectLayersInDrawOrder } from "../document/layerTree";
 import {
 	type DestroyedTextureRelease,
 	releaseDestroyedTexturesPromptly,
 } from "../infra/webkitTextureRelease";
+import type { Scene3DServiceApi } from "../scene3d/types";
 import {
 	type AnyArtObject,
 	type Artboard,
+	type BoundingBox,
 	type Document,
 	type ElementTransform,
 	type Filter,
 	getArtboardBounds,
+	isGroup,
 	type RawRGBA,
-	type TextElement,
 	type Viewport,
 } from "../schema";
 import {
@@ -26,53 +26,65 @@ import {
 	TextRenderer,
 } from "../typography";
 import type { FontManager } from "../typography/fonts/FontManager";
-import {
-	expandBounds,
-	type LocalBBox,
-	type WorldBBox,
-} from "../utils/geometry/primitives/box";
+import type { LocalBBox, WorldBBox } from "../utils/geometry/primitives/box";
 import { composeAncestorMatrix } from "../utils/geometry/space/coordinates";
-import {
-	awaitWithFramePump,
-	compileShaderModule,
-	type ShaderDataDefinitions,
-	type StructuredView,
-} from "../utils/wgpu-utils";
+import { awaitWithFramePump, compileShaderModule } from "../utils/wgpu-utils";
 import type { CanvasTarget, RenderCanvas } from "./CanvasTarget";
-import { type CanvasFrameTransaction, CanvasLayer } from "./canvas/CanvasLayer";
-import {
-	DEFAULT_PAN_MARGIN_PX,
-	expandRenderFilter,
-} from "./canvas/CanvasLayer.helpers";
-import { RENDER_SAMPLE_COUNT } from "./canvas/CanvasLayerTypes";
-import { RenderCacheManager } from "./canvas/caches/RenderCacheManager";
-import type { Scene3DRenderContext } from "./canvas/elements/Scene3DElementRenderer";
 import {
 	DEFAULT_GPU_CACHE_BUDGET_BYTES,
+	filteredElementBudgetBytes,
 	imageTextureBudgetBytes,
-} from "./canvas/gpuCacheBudget";
-import { BackdropCaptureManager } from "./canvas/pipeline/BackdropCaptureManager";
-import { BrushTextureManager } from "./canvas/pipeline/brush/BrushTextureManager";
-import { buildParentedMap } from "./canvas/pipeline/ElementHierarchyCache";
+	splitGpuCacheBudget,
+} from "./canvas/00_gpu/gpuCacheBudget";
 import {
-	type FilterHandler,
+	createViewportStructuredView,
+	SharedBindLayouts,
+} from "./canvas/00_gpu/SharedBindLayouts";
+import { CanvasTargetCaches } from "./canvas/01_caches/CanvasTargetCaches";
+import {
+	createDocumentCacheRegistry,
+	type DocumentCacheRegistry,
+	type DocumentCaches,
+} from "./canvas/01_caches/DocumentCaches";
+import { ImageTextureStore } from "./canvas/01_caches/ImageTextureStore";
+import {
+	flushMixStrokeResults,
+	trimIdleMixStrokeResults,
+} from "./canvas/01_caches/mixStrokeResults";
+import { Scene3DTextureCache } from "./canvas/01_caches/Scene3DTextureCache";
+import { mapChildrenToParents } from "./canvas/01_caches/TransformTable";
+import { createBlitPipelines } from "./canvas/02_primitives/blit";
+import { BrushTextureStore } from "./canvas/02_primitives/brush/BrushTextureStore";
+import type { RegisterableFilterHandler } from "./canvas/02_primitives/FilterRenderer";
+import {
+	type Filter2DHandler,
 	FilterRenderer,
-	type RegisterableFilterHandler,
-} from "./canvas/pipeline/FilterRenderer";
-import { ImageTextureStore } from "./canvas/pipeline/ImageTextureStore";
-import { buildFilterPlansForElements } from "./canvas/pipeline/RenderPlanner";
+} from "./canvas/02_primitives/FilterRenderer";
+import { createPathPipelines } from "./canvas/03_elements/drawPath";
+import { createPaintResources } from "./canvas/03_elements/paintBindGroup";
+import { collectUsedDefIds } from "./canvas/04_scene/bakeDefs";
+import { expandByFilters } from "./canvas/04_scene/bakeFilters";
+import type { SceneRenderOptions } from "./canvas/04_scene/ongoingSceneRender";
 import {
-	STRIP_DRAW_LAYOUT,
-	STRIP_INSTANCE_LAYOUT,
-} from "./canvas/pipeline/strips/stripInstanceLayout";
+	type PlacedScenePlan,
+	planKeptPictures,
+} from "./canvas/04_scene/planKeptPictures";
 import {
-	UNIFIED_VERTEX_BYTES,
-	UNIFIED_VERTEX_OFFSETS,
-} from "./canvas/pipeline/unifiedVertexLayout";
+	planScene,
+	resolveDocumentPlanStructure,
+	resolveTransientPlan,
+} from "./canvas/04_scene/planScene";
 import {
-	type DocumentRenderScope,
-	DocumentScopeRegistry,
-} from "./DocumentScopeRegistry";
+	collectLiveGeometryIds,
+	SceneRenderer,
+	type SceneRendererOptions,
+} from "./canvas/04_scene/SceneRenderer";
+import { CanvasTargetPresenter } from "./canvas/05_canvas/CanvasTargetPresenter";
+import {
+	applyExposure,
+	createStoreOutputPipelines,
+	type StoreOutputPipelines,
+} from "./canvas/05_canvas/drawStoreToCanvas";
 import type { ExternalSourceProvider } from "./ExternalSourceProvider";
 import { AppearanceFilterHandler } from "./filters/AppearanceFilter/AppearanceFilter";
 import { BlurFilterHandler } from "./filters/BlurFilter/BlurFilter";
@@ -139,25 +151,8 @@ import { ZigzagFilterHandler } from "./filters/ZigzagFilter/ZigzagFilter";
 import { GPUTimingProfiler } from "./GPUTimingProfiler";
 import { GradientTextureGenerator } from "./generators/GradientTextureGenerator";
 import { MeshGradientTextureGenerator } from "./generators/MeshGradientTextureGenerator";
-import {
-	createFullscreenPipeline,
-	createGeometryPipeline,
-} from "./PipelineFactory";
-import {
-	BLIT_BACKDROP_WITH_MASK_SHADER,
-	BLIT_GLASS_PUNCH_SHADER,
-	BLIT_SHADER,
-	BLIT_WITH_MASK_CHAIN_SHADER,
-	BLIT_WITH_MASK_SHADER,
-	EXPOSURE_BLIT_SHADER,
-	MESH_BLIT_SHADER,
-	QUAD_BLIT_SHADER,
-} from "./shaders/blit.wgsl";
-import { COMPOSITE_SHADER } from "./shaders/composite.wgsl";
+import { expandRenderFilter } from "./helpers";
 import { COONS_PATCH_COMPUTE_SHADER } from "./shaders/coonsPatchCompute.wgsl";
-import { GRADIENT_FILL_SHADER } from "./shaders/gradientFill.wgsl";
-import { STRIP_SHADER } from "./shaders/strip.wgsl";
-import { UNIFIED_GEOMETRY_SHADER } from "./shaders/unified.wgsl";
 import type { FrameRequest, UIOverlayState } from "./types";
 import { UILayer } from "./ui/UILayer";
 
@@ -178,8 +173,8 @@ export const RenderStrategy = {
 	 *  reproject it through the current viewport. Used for pan/zoom during a
 	 *  gesture and for selection / cursor changes, which leave the document
 	 *  pixels untouched. The overlay layer still re-renders, so gizmos and
-	 *  selection stay crisp. CanvasLayer falls back to a normal render when
-	 *  it holds no valid cache. */
+	 *  selection stay crisp. A normal render takes its place when
+	 *  no valid cache is held. */
 	viewportBlit: "viewportBlit",
 	/** The frame after a viewport gesture ends. Blits the cached composite
 	 *  when it is exact for this viewport (same zoom, still covering it);
@@ -203,56 +198,67 @@ interface ExportRenderOptions {
 	presentToCanvas?: boolean;
 }
 
+interface OffscreenRenderOptions {
+	label: string;
+	centerX: number;
+	centerY: number;
+	worldWidth: number;
+	worldHeight: number;
+	scale: number;
+	rotation?: number;
+	backgroundColor: RawRGBA;
+	document: Document;
+	elementFilter?: ReadonlySet<string>;
+	/** Format of the texture handed back. "none" skips it, for a render that
+	 *  is only presented on the canvas; the result is then null. */
+	outputFormat?: "rgba8unorm" | "rgba32float" | "none";
+	/** Changed-element set forwarded to the frame. Undefined re-renders in
+	 *  full, which is what a one-off export wants. */
+	changedElements?: FrameRequest["changedElements"];
+	/** Previews to draw with the document. */
+	transientElements?: FrameRequest["transientElements"];
+	/** Give it either value to draw the picture as the live canvas does, with its
+	 *  caches. Omit it for a picture at full quality. */
+	interacting?: boolean;
+	/** Whether elements outside the picture are planned as well. Default true. */
+	disableViewportCulling?: boolean;
+	/** Paint artboard backgrounds even with a `backgroundColor`
+	 *  (raster analysis renders where artboard edges act as barriers). */
+	paintArtboardBackgrounds?: boolean;
+	withoutHdrExposure?: boolean;
+	/** Render through this target instead of the active one, to keep a
+	 *  caller's cache scope off the editor's target. */
+	targetId?: string;
+	/** Also show the rendered frame on the target's canvas. */
+	presentToCanvas?: boolean;
+	/** Release the export-sized textures the render leaves in the editor's
+	 *  pools, which the idle editor would not trim. Ignored with
+	 *  `targetId`: that target (timelapse) renders every frame and reuses
+	 *  them. */
+	releasePools?: boolean;
+}
+
 interface TargetData {
-	context: GPUCanvasContext;
-	uniformBuffer: GPUBuffer;
-	viewportUniformView: StructuredView;
-	bindGroup: GPUBindGroup;
-	canvasLayer: CanvasLayer;
-	uiLayer: UILayer;
-	backdropCaptureManager: BackdropCaptureManager;
-	cacheManager: RenderCacheManager;
+	readonly context: GPUCanvasContext;
+	readonly uniformBuffer: GPUBuffer;
+	readonly uiLayer: UILayer;
+	readonly caches: CanvasTargetCaches;
+	readonly sceneRenderer: SceneRenderer;
+	readonly presenter: CanvasTargetPresenter;
 	/** The document resources whose image previews were last queued for this
 	 *  target. */
 	prefetchedResources?: Document["resources"];
 }
 
-interface Pipelines {
-	strokePipeline: GPURenderPipeline;
-	fillPipeline: GPURenderPipeline;
-	/** Sparse-strip coverage draw for document paths (strip.wgsl). */
-	stripPipeline: GPURenderPipeline;
-	gradientFillPipeline: GPURenderPipeline;
-	dummyGradientBindGroup: GPUBindGroup;
-	dummyMaskBindGroup: GPUBindGroup;
-	blitPipeline: GPURenderPipeline;
-	blitPipelineRgba8: GPURenderPipeline;
-	blitPipelineRgba32Float: GPURenderPipeline;
-	blitWithMaskPipeline: GPURenderPipeline;
-	blitWithMaskChainPipeline: GPURenderPipeline;
-	blitBackdropWithMaskPipeline: GPURenderPipeline;
-	blitBackdropPunchPipeline: GPURenderPipeline;
-	blitBackdropCoveragePipeline: GPURenderPipeline;
-	blitGlassPunchPipeline: GPURenderPipeline;
-	compositePipeline: GPURenderPipeline;
-	exposureBlitPipeline: GPURenderPipeline;
-	quadBlitPipeline: GPURenderPipeline;
-	meshBlitPipeline: GPURenderPipeline;
-}
+/** Pan margin baked around the viewport on store-eligible frames when the
+ *  host passes none, in CSS px per side. A pan stays a cache blit until it
+ *  exits the margin, which then costs one oversized re-render that re-centers
+ *  the store. The size follows Inkscape's store padding, for pans of about
+ *  16 px per frame. */
+const DEFAULT_PAN_MARGIN_PX = 256;
 
-interface Layouts {
-	blit: GPUBindGroupLayout;
-	blitWithMask: GPUBindGroupLayout;
-	/** BG2 of the mask-chain blit: 4 mask slots applied in one pass. */
-	maskChain: GPUBindGroupLayout;
-	composite: GPUBindGroupLayout;
-	exposureBlit: GPUBindGroupLayout;
-	gradient: GPUBindGroupLayout;
-	transforms: GPUBindGroupLayout;
-	mask: GPUBindGroupLayout;
-	/** BG1 of the strip pipeline: transforms + alpha page + params page. */
-	stripGeometry: GPUBindGroupLayout;
-}
+/** Holds the images of renders that use no target of their own. */
+const OFFSCREEN_IMAGE_HOLDER_ID = "offscreen";
 
 export class RenderOrchestrator {
 	private initialized = false;
@@ -269,19 +275,18 @@ export class RenderOrchestrator {
 	}
 
 	// Shared resources (device-level)
-	private bindGroupLayout: GPUBindGroupLayout | null = null;
-	private transformsBindGroupLayout: GPUBindGroupLayout | null = null;
-	private sampler: GPUSampler | null = null;
-	private nearestSampler: GPUSampler | null = null;
-	private viewportShaderDefs: ShaderDataDefinitions | null = null;
-	private gradientShaderCompiled: {
-		module: GPUShaderModule;
-		uniformViews: Record<string, StructuredView>;
-		storageViews: Record<string, StructuredView>;
-	} | null = null;
-	private pipelines: Pipelines | null = null;
-	private layouts: Layouts | null = null;
-	private brushTextureManager: BrushTextureManager | null = null;
+	private sharedLayouts: SharedBindLayouts | null = null;
+	/** What the scene renderers of one device have in common. */
+	private sceneRendererOptions: Omit<
+		SceneRendererOptions,
+		"imageHolderId"
+	> | null = null;
+	/** Caches every target drawing the same document shares. */
+	private documentCaches: DocumentCacheRegistry | null = null;
+	private exportOutputPipelines: StoreOutputPipelines | null = null;
+	/** Draws one-off exports, which leave the caches of the canvases alone. */
+	private offscreenSceneRenderer: SceneRenderer | null = null;
+	private brushTextureManager: BrushTextureStore | null = null;
 	private imageTextures: ImageTextureStore | null = null;
 	private gradientTextureGenerator: GradientTextureGenerator | null = null;
 	private meshGradientTextureGenerator: MeshGradientTextureGenerator | null =
@@ -301,17 +306,14 @@ export class RenderOrchestrator {
 	/** Targets another app composes: they draw at exactly their own pixels
 	 *  and show a region that never pans. */
 	private renderOutputTargets = new Set<string>();
-	/** Caches every target drawing the same document shares. */
-	private readonly documentScopes = new DocumentScopeRegistry();
+	/** Bytes that each target may keep in GPU caches between frames. */
+	private targetCacheBudgetBytes = DEFAULT_GPU_CACHE_BUDGET_BYTES;
 	/** Targets that rendered since the shared generators' frame clock last
 	 *  advanced. @see beginTargetFrame */
 	private targetsInRenderCycle = new Set<string>();
 
 	private outlineViewEnabled = false;
-	/** CPU-side soft proof LUT, retained so it can be re-uploaded after
-	 *  device re-initialization (HDR switch, device loss recovery). */
 	private softProofLut: SoftProofLutResult | null = null;
-	/** Retained so targets created after the toggle inherit the mode. */
 	private pixelPreviewEnabled = false;
 
 	// Stored callbacks (applied to new targets)
@@ -319,9 +321,14 @@ export class RenderOrchestrator {
 	private _onPumpFrame: (() => void) | null = null;
 	private _onRequestPartialRender: (() => void) | null = null;
 	private _onTextBoundsComputed:
-		| ((elementId: string, bounds: WorldBBox, localBounds: LocalBBox) => void)
+		| ((
+				boundsById: ReadonlyMap<
+					string,
+					{ readonly worldBounds: WorldBBox; readonly localBounds: LocalBBox }
+				>,
+		  ) => void)
 		| null = null;
-	private _scene3dContextProvider: (() => Scene3DRenderContext | null) | null =
+	private scene3dServiceProvider: (() => Scene3DServiceApi | null) | null =
 		null;
 	private externalSourceProviderLookup:
 		| ((providerId: string) => ExternalSourceProvider | undefined)
@@ -434,8 +441,7 @@ export class RenderOrchestrator {
 				this.canvasFormat = navigator.gpu.getPreferredCanvasFormat();
 			}
 
-			await this.createSharedResources();
-			await this.initPipelinesAndSharedSystems();
+			await this.createSharedResources(device);
 			if (this.destroyed || this.device !== device) {
 				if (this.device === device) this.releaseGPUResources();
 				if (!this.disposedDevices.has(device)) {
@@ -477,19 +483,12 @@ export class RenderOrchestrator {
 			}
 		}
 
+		const sharedLayouts = this.sharedLayouts;
 		if (
 			!this.device ||
-			!this.pipelines ||
-			!this.layouts ||
-			!this.bindGroupLayout ||
-			!this.transformsBindGroupLayout ||
-			!this.sampler ||
-			!this.viewportShaderDefs ||
-			!this.gradientShaderCompiled ||
-			!this.filterRenderer ||
-			!this.brushTextureManager ||
-			!this.imageTextures ||
-			!this.gradientTextureGenerator
+			!sharedLayouts ||
+			!this.sceneRendererOptions ||
+			!this.imageTextures
 		) {
 			throw new Error("initDevice() must be called before initCanvasTarget()");
 		}
@@ -499,89 +498,22 @@ export class RenderOrchestrator {
 			colorSpace: this.canvasColorSpace,
 		});
 
-		const viewportUniformView = makeStructuredView(
-			this.viewportShaderDefs.uniforms.uniforms,
-		);
-
+		const viewportUniformView = createViewportStructuredView();
 		const uniformBuffer = this.device.createBuffer({
 			label: `Uniform Buffer [${target.id}]`,
 			size: viewportUniformView.arrayBuffer.byteLength,
 			usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 		});
-
-		const bindGroup = this.device.createBindGroup({
+		const viewportBindGroup = this.device.createBindGroup({
 			label: `Bind Group [${target.id}]`,
-			layout: this.bindGroupLayout,
+			layout: sharedLayouts.viewport,
 			entries: [{ binding: 0, resource: { buffer: uniformBuffer } }],
 		});
 
-		const backdropCaptureManager = new BackdropCaptureManager(
-			this.device,
-			this.filterRenderer,
-		);
-
-		const cacheManager = new RenderCacheManager();
-
-		const canvasLayer = new CanvasLayer(
-			this.device,
-			this.canvasFormat,
-			{
-				strokePipeline: this.pipelines.strokePipeline,
-				fillPipeline: this.pipelines.fillPipeline,
-				stripPipeline: this.pipelines.stripPipeline,
-				gradientFillPipeline: this.pipelines.gradientFillPipeline,
-				blitPipeline: this.pipelines.blitPipeline,
-				blitPipelineRgba8: this.pipelines.blitPipelineRgba8,
-				blitPipelineRgba32Float: this.pipelines.blitPipelineRgba32Float,
-				blitWithMaskPipeline: this.pipelines.blitWithMaskPipeline,
-				blitWithMaskChainPipeline: this.pipelines.blitWithMaskChainPipeline,
-				blitBackdropWithMaskPipeline:
-					this.pipelines.blitBackdropWithMaskPipeline,
-				blitBackdropPunchPipeline: this.pipelines.blitBackdropPunchPipeline,
-				blitBackdropCoveragePipeline:
-					this.pipelines.blitBackdropCoveragePipeline,
-				blitGlassPunchPipeline: this.pipelines.blitGlassPunchPipeline,
-				compositePipeline: this.pipelines.compositePipeline,
-				exposureBlitPipeline: this.pipelines.exposureBlitPipeline,
-				quadBlitPipeline: this.pipelines.quadBlitPipeline,
-				meshBlitPipeline: this.pipelines.meshBlitPipeline,
-			},
-			{
-				uniformBuffer,
-				viewportUniformView,
-				bindGroup,
-				viewportBindGroupLayout: this.bindGroupLayout,
-				blitBindGroupLayout: this.layouts.blit,
-				blitWithMaskBindGroupLayout: this.layouts.blitWithMask,
-				maskChainBindGroupLayout: this.layouts.maskChain,
-				compositeBindGroupLayout: this.layouts.composite,
-				exposureBlitBindGroupLayout: this.layouts.exposureBlit,
-				gradientBindGroupLayout: this.layouts.gradient,
-				transformsBindGroupLayout: this.layouts.transforms,
-				gradientUniformView: this.gradientShaderCompiled.uniformViews.gradient,
-				gradientStopsView: this.gradientShaderCompiled.storageViews.colorStops,
-				sampler: this.sampler,
-				nearestSampler: this.nearestSampler!,
-				filterRenderer: this.filterRenderer,
-				backdropCaptureManager,
-				gradientTextureGenerator: this.gradientTextureGenerator,
-				meshGradientTextureGenerator: this.meshGradientTextureGenerator!,
-				dummyGradientBindGroup: this.pipelines.dummyGradientBindGroup,
-				dummyMaskBindGroup: this.pipelines.dummyMaskBindGroup,
-				maskBindGroupLayout: this.layouts.mask,
-				stripGeometryBindGroupLayout: this.layouts.stripGeometry,
-				cacheManager,
-				brushTextureManager: this.brushTextureManager,
-				imageTextures: this.imageTextures,
-				textRenderer: this.textRenderer ?? undefined,
-			},
-			target.id,
-		);
-
 		const uiLayer = new UILayer(
 			this.device,
-			this.bindGroupLayout,
-			bindGroup,
+			sharedLayouts.viewport,
+			viewportBindGroup,
 			this.canvasFormat,
 		);
 
@@ -591,34 +523,41 @@ export class RenderOrchestrator {
 		if (opts?.renderOutput) this.renderOutputTargets.add(target.id);
 		const isolated = this.isolatedTargets.has(target.id);
 
-		// The margin is drawn for pans, which a render output target never makes.
-		canvasLayer.setPanMarginPx(
-			this.renderOutputTargets.has(target.id) ? 0 : this.panMarginPx,
-		);
-		if (this._onRequestRender && !isolated)
-			canvasLayer.setOnRequestRender(this._onRequestRender);
-		if (this._onPumpFrame) canvasLayer.setOnPumpFrame(this._onPumpFrame);
-		if (this._onRequestPartialRender && !isolated)
-			canvasLayer.setOnRequestPartialRender(this._onRequestPartialRender);
-		if (this._onTextBoundsComputed && !isolated)
-			canvasLayer.setOnTextBoundsComputed(this._onTextBoundsComputed);
-		if (this._scene3dContextProvider)
-			canvasLayer.setScene3DContextProvider(this._scene3dContextProvider);
-		// GPU textures don't survive device re-init (HDR switch, device loss
-		// recovery) — re-upload the soft proof LUT from the CPU-side copy.
-		canvasLayer.setOutlineView(this.outlineViewEnabled);
-		if (this.softProofLut) canvasLayer.setSoftProofLut(this.softProofLut);
-		canvasLayer.setPixelPreview(this.pixelPreviewEnabled);
-
+		const sceneRenderer = new SceneRenderer({
+			...this.sceneRendererOptions,
+			imageHolderId: target.id,
+		});
 		this.targets.set(target.id, {
 			context,
 			uniformBuffer,
-			viewportUniformView,
-			bindGroup,
-			canvasLayer,
 			uiLayer,
-			backdropCaptureManager,
-			cacheManager,
+			sceneRenderer,
+			caches: new CanvasTargetCaches({
+				device: this.device,
+				sharedLayouts,
+				canvasFormat: this.canvasFormat,
+			}),
+			presenter: new CanvasTargetPresenter({
+				canvasTargetId: target.id,
+				device: this.device,
+				sharedLayouts,
+				canvasFormat: this.canvasFormat,
+				imageTextures: this.imageTextures,
+				sceneRenderer,
+				mainViewportUniform: {
+					buffer: uniformBuffer,
+					view: viewportUniformView,
+					bindGroup: viewportBindGroup,
+				},
+				callbacks: isolated
+					? undefined
+					: {
+							onRequestRender: () => this._onRequestRender?.(),
+							onRequestPartialRender: () => this._onRequestPartialRender?.(),
+							onTextBoundsComputed: (boundsById) =>
+								this._onTextBoundsComputed?.(boundsById),
+						},
+			}),
 		});
 
 		this.registeredTargets.add(target);
@@ -696,32 +635,21 @@ export class RenderOrchestrator {
 		return this.outlineViewEnabled;
 	}
 
-	/** Toggle outline view on all canvas targets (see CanvasLayer.setOutlineView). */
+	/** Toggle outline view on all canvas targets from the next frame on. */
 	public setOutlineView(enabled: boolean): void {
 		this.outlineViewEnabled = enabled;
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setOutlineView(enabled);
-		}
 	}
 
 	/**
 	 * Set or clear the soft proof 3D LUT on all canvas targets.
-	 * The CPU-side data is retained so the LUT survives device
-	 * re-initialization (see initCanvasTarget).
 	 */
 	public setSoftProofLut(lut: SoftProofLutResult | null): void {
 		this.softProofLut = lut;
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setSoftProofLut(lut);
-		}
 	}
 
-	/** Toggle pixel preview on all canvas targets (see CanvasLayer.setPixelPreview). */
+	/** Toggle pixel preview on all canvas targets from the next frame on. */
 	public setPixelPreview(enabled: boolean): void {
 		this.pixelPreviewEnabled = enabled;
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setPixelPreview(enabled);
-		}
 	}
 
 	public setCanvasTarget(target: CanvasTarget<RenderCanvas>): void {
@@ -748,7 +676,14 @@ export class RenderOrchestrator {
 		request: FrameRequest,
 		uiState: UIOverlayState | null,
 	): boolean {
-		if (!this.initialized || !this.activeTarget || !this.device) return false;
+		if (
+			!this.initialized ||
+			!this.activeTarget ||
+			!this.device ||
+			!this.documentCaches
+		) {
+			return false;
+		}
 
 		const td = this.targets.get(this.activeTarget.id);
 		if (!td) return false;
@@ -757,41 +692,16 @@ export class RenderOrchestrator {
 		target.updateSize();
 
 		const canvasTexture = td.context.getCurrentTexture();
-		const textureView = canvasTexture.createView();
 
-		// The document renders for a canvas of documentResolutionScale times
-		// the backing store, and its last blit stretches that picture over the
-		// real one. Its width and height stay fractional so both map the world
-		// to the same place. UILayer keeps the CSS viewport because its overlay
-		// sizes are in CSS pixels; its shaders read the device zoom from the
-		// shared uniforms. A render output target keeps its full resolution:
-		// the app composing it relies on its pixel size.
 		const resolutionScale = this.renderOutputTargets.has(target.id)
 			? 1
 			: this.documentResolutionScale;
 		const canvasPixelRatio = canvasTexture.width / target.width;
-		td.canvasLayer.pixelRatio = canvasPixelRatio * resolutionScale;
-		td.canvasLayer.canvasPixelsPerDocumentPixel = 1 / resolutionScale;
-		td.canvasLayer.updateViewport(
-			{
-				...request.viewport,
-				zoom: request.viewport.zoom * td.canvasLayer.pixelRatio,
-			},
-			canvasTexture.width * resolutionScale,
-			canvasTexture.height * resolutionScale,
-		);
+		const documentPixelRatio = canvasPixelRatio * resolutionScale;
 		td.uiLayer.updateViewport(request.viewport, canvasPixelRatio);
-
-		const encoder = this.device.createCommandEncoder({
-			label: "Frame Command Encoder",
-		});
 
 		this.profiler?.beginFrame();
 		this.beginTargetFrame(target.id);
-		td.canvasLayer.useDocumentScope(
-			this.documentScopeOf(target.id, request.document.id),
-		);
-
 		if (request.document.resources !== td.prefetchedResources) {
 			td.prefetchedResources = request.document.resources;
 			this.imageTextures?.prefetchPreviews(
@@ -800,20 +710,46 @@ export class RenderOrchestrator {
 			);
 		}
 
-		const frame = td.canvasLayer.render(
-			encoder,
-			textureView,
-			canvasTexture,
-			request,
-			this.profiler,
+		const { presenter, caches, sceneRenderer } = td;
+		caches.scene3d.setService(this.getScene3DService(), this._onPumpFrame);
+		presenter.pixelRatio = documentPixelRatio;
+		presenter.canvasPixelsPerDocumentPixel = 1 / resolutionScale;
+		presenter.updateViewport(
+			{
+				...request.viewport,
+				zoom: request.viewport.zoom * documentPixelRatio,
+			},
+			canvasTexture.width * resolutionScale,
+			canvasTexture.height * resolutionScale,
 		);
-		td.canvasLayer.encodeScene3DEditorView(encoder, canvasTexture, request);
 
+		const docCaches = this.documentCaches.acquire(
+			this.getDocumentCacheKey(target.id, request.document.id),
+		);
+		const encoder = this.device.createCommandEncoder({
+			label: "Frame Command Encoder",
+		});
 		try {
+			presenter.render(
+				encoder,
+				canvasTexture,
+				request,
+				{
+					outlineView: this.outlineViewEnabled,
+					pixelPreview: this.pixelPreviewEnabled,
+					softProofLut: this.softProofLut,
+					// The margin is drawn for pans, which a render output never makes.
+					panMarginPx: this.renderOutputTargets.has(target.id)
+						? 0
+						: this.panMarginPx,
+				},
+				docCaches,
+				caches,
+			);
 			if (uiState) {
 				td.uiLayer.render(
 					encoder,
-					textureView,
+					canvasTexture.createView(),
 					uiState,
 					request.document.artboards,
 					canvasTexture.width,
@@ -822,19 +758,31 @@ export class RenderOrchestrator {
 					request.document.bleed,
 				);
 			}
-
 			this.profiler?.resolve(encoder);
 			this.device.queue.submit([encoder.finish()]);
-			frame?.commit();
 		} catch (error) {
-			frame?.abort();
+			presenter.abort();
 			throw error;
 		}
+		presenter.afterSubmit();
 		this.profiler?.readback();
 
-		// Deferred texture destroys are handled by OffscreenPresenter.resetFrame()
-		// at the start of the next frame, giving the GPU time to finish executing
-		// the command buffer that may still reference them.
+		docCaches.stampStore.setMaxBytes(
+			splitGpuCacheBudget(this.targetCacheBudgetBytes).residentDabs,
+		);
+		// A filtered bake is the costliest result to make again, so it gets the
+		// room that the other caches leave.
+		caches.filteredElement.setMaxBytes(
+			filteredElementBudgetBytes(
+				this.targetCacheBudgetBytes,
+				sceneRenderer.residentCacheBytes +
+					docCaches.residentGpuBytes +
+					caches.residentGpuBytes -
+					caches.filteredElement.residentBytes,
+			),
+		);
+		// Destroyed now, they count to the evictions of this frame.
+		caches.filteredElement.flushPendingDestroy();
 		return true;
 	}
 
@@ -877,10 +825,9 @@ export class RenderOrchestrator {
 	 *  without is still on its way. */
 	public get isLoadingResources(): boolean {
 		if (this.imageTextures?.hasLoadsInFlight) return true;
-		for (const td of this.targets.values()) {
-			if (td.canvasLayer.isLoadingResources) return true;
-		}
-		return false;
+		return this.targets
+			.values()
+			.some(({ presenter }) => presenter.isLoadingResources);
 	}
 
 	/**
@@ -901,49 +848,28 @@ export class RenderOrchestrator {
 	 *  composite and bakes more of the store around it. */
 	public setOnRequestPartialRender(callback: () => void): void {
 		this._onRequestPartialRender = callback;
-		for (const [id, td] of this.targets) {
-			if (this.isolatedTargets.has(id)) continue;
-			td.canvasLayer.setOnRequestPartialRender(callback);
-		}
 	}
 
 	public setOnRequestRender(callback: () => void): void {
 		this._onRequestRender = callback;
-		for (const [id, td] of this.targets) {
-			if (this.isolatedTargets.has(id)) continue;
-			td.canvasLayer.setOnRequestRender(callback);
-		}
 	}
 
 	public setOnPumpFrame(callback: (() => void) | null): void {
 		this._onPumpFrame = callback;
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setOnPumpFrame(callback);
-		}
 	}
 
 	public setOnTextBoundsComputed(
-		callback: (
-			elementId: string,
-			bounds: WorldBBox,
-			localBounds: LocalBBox,
-		) => void,
+		callback: NonNullable<RenderOrchestrator["_onTextBoundsComputed"]>,
 	): void {
 		this._onTextBoundsComputed = callback;
-		for (const [id, td] of this.targets) {
-			if (this.isolatedTargets.has(id)) continue;
-			td.canvasLayer.setOnTextBoundsComputed(callback);
-		}
 	}
 
-	/** Install the Scene3D subsystem accessor on all (and future) targets. */
-	public setScene3DContextProvider(
-		provider: () => Scene3DRenderContext | null,
+	/** Install the accessor of the service that renders 3D scenes. It returns
+	 *  null until the service is loaded. */
+	public setScene3DServiceProvider(
+		provider: () => Scene3DServiceApi | null,
 	): void {
-		this._scene3dContextProvider = provider;
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setScene3DContextProvider(provider);
-		}
+		this.scene3dServiceProvider = provider;
 	}
 
 	/** Install the lookup callback for pull-based external source providers. */
@@ -969,8 +895,8 @@ export class RenderOrchestrator {
 	 * brush textures) that only affect visuals, not geometry.
 	 */
 	public invalidateDocumentCache(): void {
-		for (const td of this.targets.values()) {
-			td.canvasLayer.invalidateDocumentCache();
+		for (const { presenter } of this.targets.values()) {
+			presenter.invalidateStore();
 		}
 	}
 
@@ -982,10 +908,12 @@ export class RenderOrchestrator {
 	 * composite-key cache entries until scope-LRU eviction.
 	 */
 	public dropDocumentCaches(documentId: string): void {
-		for (const td of this.targets.values()) {
-			td.cacheManager.dropDocument(documentId);
+		this.documentCaches?.drop(documentId);
+		for (const isolatedId of this.isolatedTargets) {
+			this.documentCaches?.drop(
+				this.getDocumentCacheKey(isolatedId, documentId),
+			);
 		}
-		this.documentScopes.drop(documentId);
 	}
 
 	/**
@@ -994,14 +922,17 @@ export class RenderOrchestrator {
 	 * of them. Call between frames only, never while a frame is encoding.
 	 */
 	public trimIdle(minIdleFrames: number): void {
-		for (const td of this.targets.values()) {
-			td.canvasLayer.trimIdle(minIdleFrames);
+		for (const { sceneRenderer, caches } of this.targets.values()) {
+			trimIdleMixStrokeResults(caches.mixStrokes, minIdleFrames);
+			flushMixStrokeResults(caches.mixStrokes);
+			sceneRenderer.trimIdle(minIdleFrames);
 		}
+		this.offscreenSceneRenderer?.trimIdle(minIdleFrames);
 		this.filterRenderer?.trimIdle(minIdleFrames);
 	}
 
 	public invalidateTextCache(elementId?: string): void {
-		this.documentScopes.invalidateText(elementId);
+		this.documentCaches?.invalidateText(elementId);
 		if (elementId) {
 			this.textRenderer?.invalidateLayout(elementId);
 		} else {
@@ -1013,54 +944,20 @@ export class RenderOrchestrator {
 	 * Shared export rendering pipeline: renders document content to an
 	 * rgba8unorm offscreen texture for CPU readback.
 	 *
-	 * All export-specific pre/post processing lives here while the core
-	 * rendering goes through the standard CanvasLayer.render() path.
+	 * Loads everything the document needs before it records the render.
 	 */
-	private async renderExportToTexture(opts: {
-		label: string;
-		centerX: number;
-		centerY: number;
-		worldWidth: number;
-		worldHeight: number;
-		scale: number;
-		rotation?: number;
-		backgroundColor: RawRGBA;
-		document: Document;
-		elementFilter?: ReadonlySet<string>;
-		/** Format of the texture handed back. "none" skips it, for a render that
-		 *  is only presented on the canvas; the result is then null. */
-		outputFormat?: "rgba8unorm" | "rgba32float" | "none";
-		/** Changed-element set forwarded to the frame. Undefined re-renders in
-		 *  full, which is what a one-off export wants. */
-		changedElements?: FrameRequest["changedElements"];
-		/** Transient elements forwarded to the frame (tile bypass tests). */
-		transientElements?: FrameRequest["transientElements"];
-		/** Interaction flag forwarded to the frame (tile bake-budget tests). */
-		interacting?: boolean;
-		/** Keep CPU viewport culling and the interactive bake clamp/density cap
-		 *  active (filtered-element cache tests exercise the editor-path bakes);
-		 *  production exports always disable culling for full-fidelity output. */
-		disableViewportCulling?: boolean;
-		/** Paint artboard backgrounds despite the clearColorOverride background
-		 *  (raster analysis renders where artboard edges act as barriers). */
-		paintArtboardBackgrounds?: boolean;
-		/** Leave out the document's HDR exposure, which the canvas applies only
-		 *  when it presents a frame. */
-		withoutHdrExposure?: boolean;
-		/** Render through this target instead of the active one, to keep a
-		 *  caller's cache scope off the editor's target. */
-		targetId?: string;
-		/** Also show the rendered frame on the target's canvas. */
-		presentToCanvas?: boolean;
-		/** Release the export-sized textures the render leaves in the editor's
-		 *  pools, which the idle editor would not trim. Ignored with
-		 *  `targetId`: that target (timelapse) renders every frame and reuses
-		 *  them. */
-		releasePools?: boolean;
-	}): Promise<{ texture: GPUTexture; width: number; height: number } | null> {
+	private async renderExportToTexture(
+		opts: OffscreenRenderOptions,
+	): Promise<{ texture: GPUTexture; width: number; height: number } | null> {
 		const targetId = opts.targetId ?? this.activeTarget?.id;
 		const td = targetId ? this.targets.get(targetId) : null;
-		if (!targetId || !td || !this.device) {
+		if (
+			!targetId ||
+			!td ||
+			!this.device ||
+			!this.documentCaches ||
+			!this.offscreenSceneRenderer
+		) {
 			console.error("Renderer not initialized or no active target");
 			return null;
 		}
@@ -1072,7 +969,7 @@ export class RenderOrchestrator {
 		const height = Math.round(opts.worldHeight * opts.scale);
 		if (width <= 0 || height <= 0) return null;
 
-		const maxDim = this.device.limits.maxTextureDimension2D;
+		const maxDim = device.limits.maxTextureDimension2D;
 		if (width > maxDim || height > maxDim) {
 			console.error(
 				`Export size ${width}×${height} exceeds GPU limit ${maxDim}`,
@@ -1080,209 +977,80 @@ export class RenderOrchestrator {
 			return null;
 		}
 
+		// A frame that has to look like one of the live canvas draws with the
+		// caches of that canvas, and so does a target that only renders exports.
+		const drawsLiveFrame = opts.interacting !== undefined;
+		const dedicated = opts.targetId || drawsLiveFrame ? td : null;
+		const sceneRenderer =
+			dedicated?.sceneRenderer ?? this.offscreenSceneRenderer;
+		const documentCacheKey = this.getDocumentCacheKey(
+			targetId,
+			opts.document.id,
+		);
+
 		const restoreTextDocumentResolver = this.ensureTextDocumentResolver(
 			opts.document,
 		);
-		let heldImageTextures: ImageTextureStore | null = null;
+		// From here to the render below, no frame may free an image this export
+		// is loading or has loaded and not drawn yet.
+		const heldImageTextures = this.imageTextures;
+		heldImageTextures?.beginExport();
+		// Exports can overlap, and show other scenes under the same element id.
+		const ownSceneTextures = dedicated ? null : new Scene3DTextureCache(device);
+		const sceneTextures = dedicated?.caches.scene3d ?? ownSceneTextures;
 		try {
-			const documentScope = this.documentScopeOf(targetId, opts.document.id);
-			td.canvasLayer.useDocumentScope(documentScope);
-
-			// 1. Pre-warm text paths (renderText is synchronous and skips uncached)
-			const textElements = Object.values(opts.document.objects).filter(
-				(el): el is TextElement => el.type === "text",
+			sceneTextures?.setService(this.getScene3DService(), this._onPumpFrame);
+			const drawnIds =
+				opts.elementFilter &&
+				this.collectExportedIds(opts.document, opts.elementFilter);
+			await sceneRenderer.loadTextsAndScenes(
+				opts.document,
+				this.documentCaches.acquire(documentCacheKey),
+				sceneTextures,
+				drawnIds,
 			);
+			const targetImages = heldImageTextures?.forCanvas(targetId);
 			await Promise.all(
-				textElements.map((el) => td.canvasLayer.elements.ensureTextPaths(el)),
+				Object.values(opts.document.objects).map((el) => {
+					if (el.type !== "image") return null;
+					if (drawnIds && !drawnIds.has(el.id)) return null;
+					const resource = opts.document.resources[el.resourceUid];
+					return resource ? targetImages?.ensure(resource, el.id) : null;
+				}),
 			);
-			await td.canvasLayer.elements.ensureScene3DTextures(
-				opts.document,
-				opts.elementFilter,
-			);
-			// From here to the render below, no frame may free an image this
-			// export is loading or has loaded and not drawn yet.
-			heldImageTextures = this.imageTextures;
-			heldImageTextures?.beginExport();
-			await td.canvasLayer.elements.ensureImageTextures(
-				opts.document,
-				opts.elementFilter,
-			);
-			// The device can be lost during the awaits above, which also destroys
-			// the target's layer.
-			if (this.device !== device) {
-				return null;
-			}
+			// Losing the device during the awaits also destroys the renderers.
+			if (this.device !== device) return null;
 
-			// 2. Isolate deferred destroys from the main canvas frame
-			const savedDeferredList =
-				td.canvasLayer.offscreen.saveAndClearDeferredList();
+			// A render through the active target is not one of its frames, so it
+			// leaves the shared clock to the frames that are.
+			if (opts.targetId) this.beginTargetFrame(opts.targetId);
 
-			// 3. Save viewport
-			const savedVp = td.canvasLayer.getViewportSnapshot();
-			const savedPools =
-				opts.releasePools && !opts.targetId
-					? td.canvasLayer.snapshotExportPools()
-					: null;
-			// The export sizes the composite textures to its own output, and the
-			// editor's canvas would allocate all of them again on its next frame.
-			// A target given by the caller only ever renders exports, so it keeps
-			// them for the next one.
-			const canvasCompositeTextures = opts.targetId
-				? null
-				: td.canvasLayer.detachCompositeTextures();
-
-			let intermediateTexture: GPUTexture | null = null;
-			let outputTexture: GPUTexture | null = null;
-			let frame: CanvasFrameTransaction | null = null;
-			try {
-				// 4. Set export viewport
-				const exportViewport: Viewport = {
-					x: opts.centerX,
-					y: opts.centerY,
-					zoom: opts.scale,
-					rotation: opts.rotation ?? 0,
-				};
-				td.canvasLayer.updateViewport(exportViewport, width, height);
-
-				const renderIntermediate = () => {
-					const canvasFormat = td.canvasLayer.getCanvasFormat();
-					const texture = device.createTexture({
-						label: `${opts.label} Intermediate`,
-						size: { width, height },
-						format: canvasFormat,
-						usage:
-							GPUTextureUsage.RENDER_ATTACHMENT |
-							GPUTextureUsage.TEXTURE_BINDING |
-							GPUTextureUsage.COPY_SRC |
-							GPUTextureUsage.COPY_DST,
-					});
-					intermediateTexture = texture;
-
-					// 6. Render via CanvasLayer.render()
-					const encoder = device.createCommandEncoder({
-						label: `${opts.label} Encoder`,
-					});
-					const frame = td.canvasLayer.render(
-						encoder,
-						texture.createView(),
-						texture,
-						{
-							viewport: exportViewport,
-							document: opts.document,
-							strategy: "full",
-							disableViewportCulling: opts.disableViewportCulling ?? true,
-							isExport: true,
-							excludeDrafts: true,
-							preservesTargetCaches: !opts.targetId,
-							changedElements: opts.changedElements,
-							transientElements: opts.transientElements,
-							interacting: opts.interacting,
-							elementFilter: opts.elementFilter,
-							clearColorOverride: opts.backgroundColor,
-							paintArtboardBackgrounds: opts.paintArtboardBackgrounds,
-							hdrExposure:
-								opts.document.hdr?.enabled && !opts.withoutHdrExposure
-									? (opts.document.hdr.exposure ?? 0)
-									: undefined,
-						},
-					);
-					return { encoder, texture, frame };
-				};
-
-				// 5. Render after export resources are ready. Use a dedicated export
-				// clip-mask atlas so this render never destroys the interactive
-				// atlas's textures (shared-atlas use-after-destroy on document switch).
-				// A render through the active target is not one of its frames, so
-				// it leaves the shared clock to the frames that are.
-				if (opts.targetId) this.beginTargetFrame(opts.targetId);
-				// The target may have drawn its own document while the resources
-				// above loaded, so point it back at the scope they were loaded for.
-				td.canvasLayer.useDocumentScope(documentScope);
-				const rendered = td.canvasLayer.withExportClipMaskAtlas(() =>
-					renderIntermediate(),
+			// Those of one document can be dropped while this waits between renders.
+			const { documentCaches } = this;
+			const submit = () =>
+				this.submitExport(
+					device,
+					sceneRenderer,
+					documentCaches.acquire(documentCacheKey),
+					dedicated?.caches ?? null,
+					sceneTextures,
+					opts,
+					width,
+					height,
+					opts.presentToCanvas ? td.context.getCurrentTexture() : null,
 				);
-				const { encoder, texture } = rendered;
-				frame = rendered.frame;
-
-				// 6. Convert canvasFormat → output format
-				const format = opts.outputFormat ?? "rgba8unorm";
-				if (format !== "none") {
-					outputTexture = device.createTexture({
-						label: `${opts.label} Output (${format})`,
-						size: { width, height },
-						format,
-						usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-					});
-					if (format === "rgba32float") {
-						td.canvasLayer.convertToRgba32Float(
-							encoder,
-							texture,
-							outputTexture,
-							opts.centerX,
-							opts.centerY,
-							opts.worldWidth,
-							opts.worldHeight,
-						);
-					} else {
-						td.canvasLayer.convertToRgba8unorm(
-							encoder,
-							texture,
-							outputTexture,
-							opts.centerX,
-							opts.centerY,
-							opts.worldWidth,
-							opts.worldHeight,
-						);
-					}
-				}
-
-				if (opts.presentToCanvas) {
-					td.canvasLayer.presentExportFrame(
-						encoder,
-						texture,
-						td.context.getCurrentTexture(),
-						opts.backgroundColor,
-						opts.centerX,
-						opts.centerY,
-						opts.worldWidth,
-						opts.worldHeight,
-					);
-				}
-
-				// 7. Submit and flush
-				try {
-					device.queue.submit([encoder.finish()]);
-					frame?.commit();
-				} catch (error) {
-					frame?.abort();
-					throw error;
-				}
-				if (savedPools) td.canvasLayer.releaseExportResources(savedPools);
-				td.canvasLayer.flushDeferredDestroys();
-
-				return outputTexture ? { texture: outputTexture, width, height } : null;
-			} catch (e) {
-				frame?.abort();
-				outputTexture?.destroy();
-				throw e;
-			} finally {
-				// 9. Restore viewport and deferred list
-				if (savedVp.viewport) {
-					td.canvasLayer.updateViewport(
-						savedVp.viewport,
-						savedVp.width,
-						savedVp.height,
-					);
-				}
-				td.canvasLayer.markTransformsDirty();
-				if (canvasCompositeTextures) {
-					td.canvasLayer.restoreCompositeTextures(canvasCompositeTextures);
-				}
-				td.canvasLayer.offscreen.restoreDeferredList(savedDeferredList);
-				const textureToDestroy = intermediateTexture as GPUTexture | null;
-				textureToDestroy?.destroy();
+			let texture = submit();
+			// Drawing a brush starts to load the picture of its tip.
+			const loads = this.brushTextureManager?.listPendingLoads() ?? [];
+			if (loads.length > 0) {
+				await Promise.all(loads);
+				texture?.destroy();
+				if (this.device !== device) return null;
+				texture = submit();
 			}
+			return texture ? { texture, width, height } : null;
 		} finally {
+			ownSceneTextures?.destroy();
 			heldImageTextures?.endExport();
 			restoreTextDocumentResolver();
 		}
@@ -1528,7 +1296,7 @@ export class RenderOrchestrator {
 		const td = this.targets.get(targetId);
 		if (!td || !this.device) return Promise.resolve(null);
 		return awaitWithFramePump(
-			td.canvasLayer.readCompositeFramePixel(worldX, worldY),
+			td.presenter.readDocumentPixel(worldX, worldY),
 			this._onPumpFrame,
 		);
 	}
@@ -1637,6 +1405,7 @@ export class RenderOrchestrator {
 		height: number;
 	} | null {
 		const elementsMap = new Map(Object.entries(document.objects));
+		resolveElementsMapAppearance(elementsMap, document);
 		const ids = expandRenderFilter(new Set(elementIds), elementsMap);
 
 		const elements = [...ids]
@@ -1646,7 +1415,7 @@ export class RenderOrchestrator {
 
 		// Element bounds come out in the parent's space; the export draws the
 		// subtree through every ancestor's transform, so compose them in.
-		const parentById = buildParentedMap(elementsMap);
+		const parentById = mapChildrenToParents(elementsMap);
 		const parentMatrixOf = (id: string): ElementTransform | null => {
 			const element = elementsMap.get(id);
 			return element
@@ -1654,57 +1423,23 @@ export class RenderOrchestrator {
 				: null;
 		};
 
-		// filterRenderer is the same instance CanvasLayer uses; when the renderer
-		// is not initialized yet, fall back to geometry bounds.
-		const plans = this.filterRenderer
-			? buildFilterPlansForElements(
-					elements,
-					elementsMap,
-					this.filterRenderer,
-					undefined,
-					parentMatrixOf,
-				)
-			: null;
+		// Without a GPU device there are no filter handlers, and the bounds are
+		// those of the geometry.
+		const filterLookup = this.filterRenderer;
 
 		let minX = Infinity;
 		let minY = Infinity;
 		let maxX = -Infinity;
 		let maxY = -Infinity;
 		for (const el of elements) {
-			// textureBounds already includes this element's post-process reach;
-			// otherwise use the pre-filtered bounds so geometry pre-filters that
-			// deform the shape (3d-rotate, zigzag, …) are not clipped to the flat
-			// outline. planBoundsOf returns plain geometry bounds when the
-			// element has no pre-filter.
-			// Some filters never get a plan yet still reach beyond the flat
-			// outline — a glass 3D solid (needsBackdrop) routes through the
-			// mid-pass refraction path and self-sizes at draw time — so the
-			// fallback must still apply the handlers' expansion margins.
-			let b = plans?.get(el.id)?.textureBounds;
-			if (!b) {
-				const base = planBoundsOf(
-					el,
-					elementsMap,
-					this.filterRenderer ?? null,
-					undefined,
-					parentMatrixOf(el.id),
-				);
-				let margin = 0;
-				for (const filter of localAppearances(el.filters)) {
-					if (filter.enabled === false) continue;
-					const handler = this.filterRenderer?.getHandler(filter.processor);
-					// Geometry pre-filters already deformed `base` (it comes from
-					// planBoundsOf); adding their margin on
-					// top would double-count the deformation. FilterRenderer.
-					// calculateExpansion cannot be reused here for that reason.
-					if (classifyFilterHandler(handler) === "geometry") continue;
-					margin = Math.max(
-						margin,
-						handler?.getExpansionMargin?.(filter, base) ?? 0,
-					);
-				}
-				b = margin > 0 ? expandBounds(base, margin) : base;
-			}
+			const base = planBoundsOf(
+				el,
+				elementsMap,
+				filterLookup,
+				undefined,
+				parentMatrixOf(el.id),
+			);
+			const b = filterLookup ? expandByFilters(base, el, filterLookup) : base;
 			if (b.minX < minX) minX = b.minX;
 			if (b.minY < minY) minY = b.minY;
 			if (b.maxX > maxX) maxX = b.maxX;
@@ -1807,18 +1542,16 @@ export class RenderOrchestrator {
 		}
 		const device = this.device;
 
-		const savedVp = td.canvasLayer.getViewportSnapshot();
-
 		let intermediateTexture: GPUTexture | null = null;
 		let outputTexture: GPUTexture | null = null;
 		try {
-			td.canvasLayer.updateViewport(viewport, canvasWidth, canvasHeight);
+			td.presenter.updateViewport(viewport, canvasWidth, canvasHeight);
 			td.uiLayer.updateViewport(viewport);
 
 			intermediateTexture = device.createTexture({
 				label: "UI Overlay Intermediate",
 				size: { width: canvasWidth, height: canvasHeight },
-				format: td.canvasLayer.getCanvasFormat(),
+				format: this.canvasFormat,
 				usage:
 					GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
 			});
@@ -1856,30 +1589,27 @@ export class RenderOrchestrator {
 				format: "rgba8unorm",
 				usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
 			});
-			td.canvasLayer.convertToRgba8unorm(
+			td.sceneRenderer.encodeOutputBlitPass(
 				encoder,
 				intermediateTexture,
 				outputTexture,
-				viewport.x,
-				viewport.y,
-				canvasWidth / viewport.zoom,
-				canvasHeight / viewport.zoom,
+				{ ...viewport, rotation: 0 },
+				createCenteredBounds(
+					viewport.x,
+					viewport.y,
+					canvasWidth / viewport.zoom,
+					canvasHeight / viewport.zoom,
+				),
 			);
 
 			device.queue.submit([encoder.finish()]);
+			td.sceneRenderer.afterSubmit();
 			return outputTexture;
 		} catch (e) {
+			td.sceneRenderer.abortUncommittedStaged();
 			outputTexture?.destroy();
 			throw e;
 		} finally {
-			if (savedVp.viewport) {
-				td.canvasLayer.updateViewport(
-					savedVp.viewport,
-					savedVp.width,
-					savedVp.height,
-				);
-				td.uiLayer.updateViewport(savedVp.viewport);
-			}
 			intermediateTexture?.destroy();
 		}
 	}
@@ -1895,7 +1625,7 @@ export class RenderOrchestrator {
 			.filter((f): f is Filter => f !== undefined);
 	}
 
-	public getFilterHandler(processor: string): FilterHandler | undefined {
+	public getFilterHandler(processor: string): Filter2DHandler | undefined {
 		return this.filterRenderer?.getHandler(processor);
 	}
 
@@ -2011,20 +1741,18 @@ export class RenderOrchestrator {
 	public disposeCanvasTarget(target: CanvasTarget<RenderCanvas>): void {
 		const td = this.targets.get(target.id);
 		if (td) {
-			td.canvasLayer.elements.destroyScene3DTextures();
-			td.canvasLayer.destroy();
-			td.uniformBuffer.destroy();
-			td.uiLayer.destroy();
-			// The device outlives a single target, so its cache scopes have to be
-			// released here rather than with the device.
-			td.cacheManager.clearAll();
+			destroyTargetData(td);
 			this.imageTextures?.release(target.id);
 			this.targets.delete(target.id);
 			this.distributeGpuCacheBudget();
 		}
 
 		this.registeredTargets.delete(target);
-		this.documentScopes.dropIsolatedTarget(target.id);
+		if (this.isolatedTargets.has(target.id)) {
+			this.documentCaches?.dropAll((key) =>
+				key.startsWith(this.getDocumentCacheKey(target.id, "")),
+			);
+		}
 		this.isolatedTargets.delete(target.id);
 		this.renderOutputTargets.delete(target.id);
 		this.targetsInRenderCycle.delete(target.id);
@@ -2038,23 +1766,25 @@ export class RenderOrchestrator {
 		}
 	}
 
-	/** The scope `targetId` draws `documentId` with. @see DocumentScopeRegistry */
-	private documentScopeOf(
-		targetId: string,
-		documentId: string,
-	): DocumentRenderScope {
-		return this.documentScopes.get(
-			documentId,
-			this.isolatedTargets.has(targetId) ? targetId : undefined,
-		);
+	/** An isolated target draws documents that reuse the live one's id with
+	 *  other content, so it gets caches of its own. */
+	private getDocumentCacheKey(targetId: string, documentId: string): string {
+		return this.isolatedTargets.has(targetId)
+			? `${targetId}\0${documentId}`
+			: documentId;
 	}
 
 	/** Give every open target an equal share of the GPU cache budget. */
 	private distributeGpuCacheBudget(): void {
+		if (this.targets.size === 0) return;
 		const bytes = Math.floor(this.gpuCacheBudgetBytes / this.targets.size);
-		for (const td of this.targets.values()) {
-			td.canvasLayer.setGpuCacheBudgetBytes(bytes);
+		this.targetCacheBudgetBytes = bytes;
+		const { mixStrokeResults } = splitGpuCacheBudget(bytes);
+		for (const { sceneRenderer, caches } of this.targets.values()) {
+			sceneRenderer.setGpuCacheBudgetBytes(bytes);
+			caches.mixStrokes.maxBytes = mixStrokeResults;
 		}
+		this.offscreenSceneRenderer?.setGpuCacheBudgetBytes(bytes);
 	}
 
 	/**
@@ -2081,24 +1811,25 @@ export class RenderOrchestrator {
 		this.initialized = false;
 
 		for (const td of this.targets.values()) {
-			td.canvasLayer.elements.destroyScene3DTextures();
-			td.canvasLayer.destroy();
-			td.uniformBuffer.destroy();
-			td.uiLayer.destroy();
+			destroyTargetData(td);
 		}
 		this.targets.clear();
-
 		this.activeTarget = null;
-		this.pipelines = null;
-		this.layouts = null;
-		this.bindGroupLayout = null;
-		this.transformsBindGroupLayout = null;
-		this.sampler = null;
-		this.nearestSampler = null;
-		this.viewportShaderDefs = null;
-		this.gradientShaderCompiled = null;
+
+		this.offscreenSceneRenderer?.destroy();
+		this.offscreenSceneRenderer = null;
+		this.exportOutputPipelines?.destroy();
+		this.exportOutputPipelines = null;
+		this.documentCaches?.destroyAll();
+		this.documentCaches = null;
+		this.sceneRendererOptions = null;
+		this.sharedLayouts?.destroy();
+		this.sharedLayouts = null;
 		this.profiler?.destroy();
 		this.profiler = null;
+		for (const handler of this.filterRenderer?.getHandlers().values() ?? []) {
+			handler.destroy?.();
+		}
 		this.filterRenderer?.destroy();
 		this.filterRenderer = null;
 		this.brushTextureManager?.destroy();
@@ -2118,755 +1849,38 @@ export class RenderOrchestrator {
 		}
 	}
 
-	private async createSharedResources(): Promise<void> {
-		if (!this.device) return;
-
-		const gradientCompiled = compileShaderModule(this.device, {
-			label: "Gradient Fill Shader",
-			code: GRADIENT_FILL_SHADER,
-		});
-		this.gradientShaderCompiled = {
-			module: gradientCompiled.module,
-			uniformViews: gradientCompiled.uniformViews,
-			storageViews: gradientCompiled.storageViews,
-		};
-
-		this.bindGroupLayout = this.device.createBindGroupLayout({
-			label: "Shared Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-			],
-		});
-
-		this.transformsBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Transforms Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX,
-					buffer: { type: "read-only-storage" },
-				},
-			],
-		});
-
-		this.sampler = this.device.createSampler({
-			magFilter: "linear",
-			minFilter: "linear",
-			addressModeU: "clamp-to-edge",
-			addressModeV: "clamp-to-edge",
-		});
-
-		this.nearestSampler = this.device.createSampler({
-			magFilter: "nearest",
-			minFilter: "nearest",
-			addressModeU: "clamp-to-edge",
-			addressModeV: "clamp-to-edge",
-		});
-	}
-
-	private async initPipelinesAndSharedSystems(): Promise<void> {
-		if (
-			!this.device ||
-			!this.bindGroupLayout ||
-			!this.sampler ||
-			!this.gradientShaderCompiled
-		) {
-			return;
-		}
-
-		const { module: blitShaderModule } = compileShaderModule(this.device, {
-			label: "Blit Shader",
-			code: BLIT_SHADER,
-		});
-		const { module: compositeShaderModule } = compileShaderModule(this.device, {
-			label: "Composite Shader",
-			code: COMPOSITE_SHADER,
-		});
-
-		const bindGroupLayout = this.bindGroupLayout;
-		const transformsBindGroupLayout = this.transformsBindGroupLayout!;
-
-		const strokeVertexBufferLayout: GPUVertexBufferLayout = {
-			arrayStride: UNIFIED_VERTEX_BYTES,
-			attributes: [
-				{
-					shaderLocation: 0,
-					offset: UNIFIED_VERTEX_OFFSETS.position * 4,
-					format: "float32x2",
-				},
-				{
-					shaderLocation: 1,
-					offset: UNIFIED_VERTEX_OFFSETS.color * 4,
-					format: "float32x4",
-				},
-				{
-					shaderLocation: 2,
-					offset: UNIFIED_VERTEX_OFFSETS.offset * 4,
-					format: "float32x2",
-				},
-				{
-					shaderLocation: 3,
-					offset: UNIFIED_VERTEX_OFFSETS.elementIndex * 4,
-					format: "uint32",
-				},
-			],
-		};
-
-		const premultipliedBlend: GPUBlendState = {
-			color: {
-				srcFactor: "one",
-				dstFactor: "one-minus-src-alpha",
-				operation: "add",
-			},
-			alpha: {
-				srcFactor: "one",
-				dstFactor: "one-minus-src-alpha",
-				operation: "add",
-			},
-		};
-
-		const gradientBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Gradient Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "read-only-storage" },
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: { sampleType: "float" },
-				},
-				{
-					binding: 3,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: {},
-				},
-				{
-					binding: 4,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "read-only-storage" },
-				},
-				{
-					binding: 5,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "read-only-storage" },
-				},
-				{
-					binding: 6,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "read-only-storage" },
-				},
-			],
-		});
-
-		const maskBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Mask Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {
-						sampleType: "float",
-						viewDimension: "2d",
-					},
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: {},
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "read-only-storage" },
-				},
-			],
-		});
-
-		const stripGeometryBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Strip Geometry Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX,
-					buffer: { type: "read-only-storage" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: { sampleType: "float" },
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: { sampleType: "float" },
-				},
-			],
-		});
-		const stripLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [
-				bindGroupLayout,
-				stripGeometryBindGroupLayout,
-				gradientBindGroupLayout,
-				maskBindGroupLayout,
-			],
-		});
-		const stripPipeline = createGeometryPipeline({
-			device: this.device,
-			label: "Strip Pipeline",
-			shaderModule: compileShaderModule(this.device, {
-				label: "Strip Shader",
-				code: STRIP_SHADER,
-			}).module,
-			vertexBufferLayouts: [STRIP_INSTANCE_LAYOUT, STRIP_DRAW_LAYOUT],
-			pipelineLayout: stripLayout,
-			topology: "triangle-strip",
-			targetFormat: this.canvasFormat,
-			blend: premultipliedBlend,
-		});
-
-		const unifiedLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [
-				bindGroupLayout,
-				transformsBindGroupLayout,
-				gradientBindGroupLayout,
-				maskBindGroupLayout,
-			],
-		});
-
-		const unifiedCompiled = compileShaderModule(this.device, {
-			label: "Unified Geometry Shader",
-			code: UNIFIED_GEOMETRY_SHADER,
-		});
-		const unifiedShaderModule = unifiedCompiled.module;
-		this.viewportShaderDefs = unifiedCompiled.definitions;
-
-		const baseUnified: Omit<
-			Parameters<typeof createGeometryPipeline>[0],
-			"label" | "targetFormat"
-		> = {
-			device: this.device,
-			shaderModule: unifiedShaderModule,
-			vertexBufferLayout: strokeVertexBufferLayout,
-			pipelineLayout: unifiedLayout,
-			blend: premultipliedBlend,
-			topology: "triangle-list",
-		};
-
-		const unifiedGeometryPipeline = createGeometryPipeline({
-			...baseUnified,
-			label: "Unified Geometry Pipeline",
-			targetFormat: this.canvasFormat,
-		});
-		// Dummy gradient bind group (gradientType=0 → solid fill, fragment uses vertex color)
-		const dummyGradientUniformBuffer = this.device.createBuffer({
-			label: "Dummy Gradient Uniform",
-			size: this.gradientShaderCompiled.uniformViews.gradient.arrayBuffer
-				.byteLength,
-			usage: GPUBufferUsage.UNIFORM,
-		});
-		const dummyGradientStopsBuffer = this.device.createBuffer({
-			label: "Dummy Gradient Stops",
-			size: 32, // minimum storage buffer size
-			usage: GPUBufferUsage.STORAGE,
-		});
-		const dummyGradientStorageBuffer = this.device.createBuffer({
-			label: "Dummy Gradient Storage",
-			size: 256,
-			usage: GPUBufferUsage.STORAGE,
-		});
-		const dummyGradientTexture = this.device.createTexture({
-			label: "Dummy Gradient Texture",
-			size: { width: 1, height: 1 },
-			format: "rgba8unorm",
-			usage: GPUTextureUsage.TEXTURE_BINDING,
-		});
-		const dummyGradientBindGroup = this.device.createBindGroup({
-			label: "Dummy Gradient Bind Group",
-			layout: gradientBindGroupLayout,
-			entries: [
-				{ binding: 0, resource: { buffer: dummyGradientUniformBuffer } },
-				{ binding: 1, resource: { buffer: dummyGradientStopsBuffer } },
-				{ binding: 2, resource: dummyGradientTexture.createView() },
-				{ binding: 3, resource: this.sampler },
-				{ binding: 4, resource: { buffer: dummyGradientStorageBuffer } },
-				{ binding: 5, resource: { buffer: dummyGradientStorageBuffer } },
-				{ binding: 6, resource: { buffer: dummyGradientStorageBuffer } },
-			],
-		});
-
-		// Dummy mask bind group: 1x1 white texture_2d — all elements pass through
-		const dummyMaskTexture = this.device.createTexture({
-			label: "Dummy Mask Texture",
-			size: { width: 1, height: 1 },
-			format: "r8unorm",
-			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-		});
-		this.device.queue.writeTexture(
-			{ texture: dummyMaskTexture },
-			new Uint8Array([255]),
-			{ bytesPerRow: 1 },
-			{ width: 1, height: 1 },
-		);
-		const dummyMaskDescriptorBuffer = this.device.createBuffer({
-			label: "Dummy Mask Descriptor Buffer",
-			size: 16,
-			usage: GPUBufferUsage.STORAGE,
-		});
-		const dummyMaskBindGroup = this.device.createBindGroup({
-			label: "Dummy Mask Bind Group",
-			layout: maskBindGroupLayout,
-			entries: [
-				{
-					binding: 0,
-					resource: dummyMaskTexture.createView(),
-				},
-				{ binding: 1, resource: this.sampler },
-				{ binding: 2, resource: { buffer: dummyMaskDescriptorBuffer } },
-			],
-		});
-
-		const blitBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Blit Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: {},
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-			],
-		});
-
-		const blitPipelineLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [bindGroupLayout, blitBindGroupLayout],
-		});
-		const baseBlit: Omit<
-			Parameters<typeof createFullscreenPipeline>[0],
-			"label"
-		> = {
-			device: this.device,
-			shaderModule: blitShaderModule,
-			pipelineLayout: blitPipelineLayout,
-			targetFormat: this.canvasFormat,
-			blend: premultipliedBlend,
-		};
-
-		const blitPipeline = createFullscreenPipeline({
-			...baseBlit,
-			label: "Blit Pipeline",
-		});
-		const blitPipelineRgba8 = createFullscreenPipeline({
-			...baseBlit,
-			label: "Blit Pipeline (RGBA8, Single Sample)",
-			targetFormat: "rgba8unorm",
-			multisampleCount: 1,
-		});
-		const blitPipelineRgba32Float = createFullscreenPipeline({
-			...baseBlit,
-			label: "Blit Pipeline (RGBA32Float, Single Sample)",
-			targetFormat: "rgba32float",
-			multisampleCount: 1,
-			blend: undefined,
-		});
-
-		// --- Quad blit pipeline (4-corner warp for image preProcess filters) ---
-		const { module: quadBlitShaderModule } = compileShaderModule(this.device, {
-			label: "Quad Blit Shader",
-			code: QUAD_BLIT_SHADER,
-		});
-		const quadBlitPipeline = createFullscreenPipeline({
-			...baseBlit,
-			label: "Quad Blit Pipeline",
-			shaderModule: quadBlitShaderModule,
-		});
-
-		// --- Mesh blit pipeline (tessellated texture warp for mesh containers) ---
-		// The only blit pipeline with a real vertex buffer: the mesh warp bakes
-		// per-vertex world positions on the CPU, so createFullscreenPipeline's
-		// vertexless setup doesn't apply.
-		const { module: meshBlitShaderModule } = compileShaderModule(this.device, {
-			label: "Mesh Blit Shader",
-			code: MESH_BLIT_SHADER,
-		});
-		const meshBlitPipeline = this.device.createRenderPipeline({
-			label: "Mesh Blit Pipeline",
-			layout: blitPipelineLayout,
-			vertex: {
-				module: meshBlitShaderModule,
-				entryPoint: "vertexMain",
-				buffers: [
-					{
-						arrayStride: 16,
-						attributes: [
-							{ shaderLocation: 0, offset: 0, format: "float32x2" },
-							{ shaderLocation: 1, offset: 8, format: "float32x2" },
-						],
-					},
-				],
-			},
-			fragment: {
-				module: meshBlitShaderModule,
-				entryPoint: "fragmentMain",
-				targets: [{ format: this.canvasFormat, blend: premultipliedBlend }],
-			},
-			primitive: { topology: "triangle-list" },
-			multisample: { count: RENDER_SAMPLE_COUNT },
-		});
-
-		// --- Exposure blit pipeline ---
-		const exposureBlitBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Exposure Blit Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: { type: "non-filtering" },
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: { sampleType: "unfilterable-float" },
-				},
-			],
-		});
-		const exposureBlitShaderModule = this.device.createShaderModule({
-			label: "Exposure Blit Shader",
-			code: EXPOSURE_BLIT_SHADER,
-		});
-		const exposureBlitPipeline = this.device.createRenderPipeline({
-			label: "Exposure Blit Pipeline",
-			layout: this.device.createPipelineLayout({
-				bindGroupLayouts: [exposureBlitBindGroupLayout],
-			}),
-			vertex: {
-				module: exposureBlitShaderModule,
-				entryPoint: "vertexMain",
-			},
-			fragment: {
-				module: exposureBlitShaderModule,
-				entryPoint: "fragmentMain",
-				targets: [{ format: this.canvasFormat }],
-			},
-			primitive: { topology: "triangle-list" },
-		});
-
-		const compositeBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Composite Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: {},
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-				{
-					binding: 3,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-				{
-					binding: 4,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-			],
-		});
-
-		const compositeBaseOpts = {
-			device: this.device,
-			shaderModule: compositeShaderModule,
-			pipelineLayout: this.device.createPipelineLayout({
-				bindGroupLayouts: [bindGroupLayout, compositeBindGroupLayout],
-			}),
-			blend: {
-				color: {
-					srcFactor: "one" as const,
-					dstFactor: "zero" as const,
-					operation: "add" as const,
-				},
-				alpha: {
-					srcFactor: "one" as const,
-					dstFactor: "zero" as const,
-					operation: "add" as const,
-				},
-			},
-		};
-
-		const compositePipeline = createFullscreenPipeline({
-			...compositeBaseOpts,
-			label: "Composite Pipeline",
-			targetFormat: this.canvasFormat,
-		});
-
-		// Blit-with-mask bind group layout: same as blit but adds a mask texture
-		const blitWithMaskBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Blit With Mask Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.FRAGMENT,
-					sampler: {},
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-				{
-					binding: 3,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: {},
-				},
-			],
-		});
-
-		const blitWithMaskPipelineLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [
-				bindGroupLayout,
-				blitWithMaskBindGroupLayout,
-				maskBindGroupLayout,
-			],
-		});
-
-		const { module: blitWithMaskShaderModule } = compileShaderModule(
-			this.device,
-			{ label: "Blit With Mask Shader", code: BLIT_WITH_MASK_SHADER },
-		);
-
-		const blitWithMaskPipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit With Mask Pipeline",
-			shaderModule: blitWithMaskShaderModule,
-			pipelineLayout: blitWithMaskPipelineLayout,
-			targetFormat: this.canvasFormat,
-			blend: premultipliedBlend,
-		});
-
-		// Glass punch: destination scale-down before the glass intermediate
-		// blit, so the following src-over lands on a (1 - coverage·opacity)
-		// destination weight — replace within the solid, plain over outside.
-		const { module: blitGlassPunchShaderModule } = compileShaderModule(
-			this.device,
-			{ label: "Blit Glass Punch Shader", code: BLIT_GLASS_PUNCH_SHADER },
-		);
-
-		const blitGlassPunchPipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit Glass Punch Pipeline",
-			shaderModule: blitGlassPunchShaderModule,
-			pipelineLayout: this.device.createPipelineLayout({
-				bindGroupLayouts: [bindGroupLayout, blitWithMaskBindGroupLayout],
-			}),
-			targetFormat: this.canvasFormat,
-			blend: {
-				color: { srcFactor: "zero", dstFactor: "one-minus-src-alpha" },
-				alpha: { srcFactor: "zero", dstFactor: "one-minus-src-alpha" },
-			},
-		});
-
-		// Mask-chain layout: 4 world-space mask slots applied in one pass.
-		// Unused slots bind a white 1x1 texture and a bounds sentinel.
-		const maskChainBindGroupLayout = this.device.createBindGroupLayout({
-			label: "Mask Chain Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.FRAGMENT,
-					buffer: { type: "uniform" },
-				},
-				{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-				{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-				{ binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-				{ binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-				{ binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-			],
-		});
-
-		const { module: blitWithMaskChainShaderModule } = compileShaderModule(
-			this.device,
-			{
-				label: "Blit With Mask Chain Shader",
-				code: BLIT_WITH_MASK_CHAIN_SHADER,
-			},
-		);
-
-		const blitWithMaskChainPipelineLayout = this.device.createPipelineLayout({
-			bindGroupLayouts: [
-				bindGroupLayout,
-				blitWithMaskBindGroupLayout,
-				maskChainBindGroupLayout,
-			],
-		});
-
-		const blitWithMaskChainPipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit With Mask Chain Pipeline",
-			shaderModule: blitWithMaskChainShaderModule,
-			pipelineLayout: blitWithMaskChainPipelineLayout,
-			targetFormat: this.canvasFormat,
-			blend: premultipliedBlend,
-		});
-
-		const { module: blitBackdropWithMaskShaderModule } = compileShaderModule(
-			this.device,
-			{
-				label: "Blit Backdrop With Mask Shader",
-				code: BLIT_BACKDROP_WITH_MASK_SHADER,
-			},
-		);
-
-		// Backdrop composite is a two-draw replace: the punch draw scales the
-		// destination by (1 - mask·opacity), then the additive draw adds the
-		// filtered backdrop. Keying src-over on the filtered alpha instead
-		// would leave the sharp backdrop visible under blur-softened alpha
-		// edges when the background is transparent (e.g. transparent PNG
-		// export).
-		const blitBackdropPunchPipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit Backdrop Punch Pipeline",
-			shaderModule: blitBackdropWithMaskShaderModule,
-			pipelineLayout: blitWithMaskChainPipelineLayout,
-			targetFormat: this.canvasFormat,
-			fragmentEntryPoint: "fragmentPunch",
-			blend: {
-				color: { srcFactor: "zero", dstFactor: "one-minus-src-alpha" },
-				alpha: { srcFactor: "zero", dstFactor: "one-minus-src-alpha" },
-			},
-		});
-
-		// Accumulates the punch's coverage (union) into a texture of its own,
-		// for a bake whose composite has to punch what lies beneath it too.
-		const blitBackdropCoveragePipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit Backdrop Coverage Pipeline",
-			shaderModule: blitBackdropWithMaskShaderModule,
-			pipelineLayout: blitWithMaskChainPipelineLayout,
-			targetFormat: this.canvasFormat,
-			fragmentEntryPoint: "fragmentPunch",
-			blend: {
-				color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-				alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-			},
-		});
-
-		const blitBackdropWithMaskPipeline = createFullscreenPipeline({
-			device: this.device,
-			label: "Blit Backdrop With Mask Pipeline",
-			shaderModule: blitBackdropWithMaskShaderModule,
-			pipelineLayout: blitWithMaskChainPipelineLayout,
-			targetFormat: this.canvasFormat,
-			blend: {
-				color: { srcFactor: "one", dstFactor: "one" },
-				alpha: { srcFactor: "one", dstFactor: "one" },
-			},
-		});
-
-		this.pipelines = {
-			strokePipeline: unifiedGeometryPipeline,
-			fillPipeline: unifiedGeometryPipeline,
-			stripPipeline,
-			gradientFillPipeline: unifiedGeometryPipeline,
-			dummyGradientBindGroup,
-			dummyMaskBindGroup,
-			blitPipeline,
-			blitPipelineRgba8,
-			blitPipelineRgba32Float,
-			blitWithMaskPipeline,
-			blitWithMaskChainPipeline,
-			blitBackdropWithMaskPipeline,
-			blitBackdropPunchPipeline,
-			blitBackdropCoveragePipeline,
-			blitGlassPunchPipeline,
-			compositePipeline,
-			exposureBlitPipeline,
-			quadBlitPipeline,
-			meshBlitPipeline,
-		};
-
-		this.layouts = {
-			blit: blitBindGroupLayout,
-			blitWithMask: blitWithMaskBindGroupLayout,
-			maskChain: maskChainBindGroupLayout,
-			composite: compositeBindGroupLayout,
-			exposureBlit: exposureBlitBindGroupLayout,
-			gradient: gradientBindGroupLayout,
-			transforms: transformsBindGroupLayout,
-			mask: maskBindGroupLayout,
-			stripGeometry: stripGeometryBindGroupLayout,
-		};
-
-		// Filter renderer
-		const filterRenderer = new FilterRenderer(this.device);
+	private async createSharedResources(device: GPUDevice): Promise<void> {
+		const filterRenderer = new FilterRenderer(device);
 		const blurProcessor = new BlurFilterHandler();
-		await blurProcessor.initialize(this.device, this.canvasFormat);
+		await blurProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("blur", blurProcessor);
 
 		const frostGlassProcessor = new FrostGlassFilterHandler();
-		await frostGlassProcessor.initialize(this.device, this.canvasFormat);
+		await frostGlassProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("frost-glass", frostGlassProcessor);
 
 		const dropShadowProcessor = new DropShadowFilterHandler();
-		await dropShadowProcessor.initialize(this.device, this.canvasFormat);
+		await dropShadowProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("drop-shadow", dropShadowProcessor);
 
 		const pixelateProcessor = new PixelateFilterHandler();
-		await pixelateProcessor.initialize(this.device, this.canvasFormat);
+		await pixelateProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("pixelate", pixelateProcessor);
 
 		const noiseProcessor = new NoiseFilterHandler();
-		await noiseProcessor.initialize(this.device, this.canvasFormat);
+		await noiseProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("noise", noiseProcessor);
 
 		const zigzagHandler = new ZigzagFilterHandler();
-		await zigzagHandler.initialize(this.device, this.canvasFormat);
+		await zigzagHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("zigzag", zigzagHandler);
 
 		const roughHandler = new RoughFilterHandler();
-		await roughHandler.initialize(this.device, this.canvasFormat);
+		await roughHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("rough", roughHandler);
 
 		const pathOffsetHandler = new PathOffsetFilterHandler();
-		await pathOffsetHandler.initialize(this.device, this.canvasFormat);
+		await pathOffsetHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("path-offset", pathOffsetHandler);
 
 		const convertToShapeHandler = new ConvertToShapeFilterHandler();
@@ -2874,37 +1888,35 @@ export class RenderOrchestrator {
 		filterRenderer.registerHandler("convert-to-shape", convertToShapeHandler);
 
 		const pathUnionHandler = new PathUnionFilterHandler();
-		await pathUnionHandler.initialize(this.device, this.canvasFormat);
+		await pathUnionHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("path-union", pathUnionHandler);
 
 		const strokeOutlineHandler = new StrokeOutlineFilterHandler();
-		await strokeOutlineHandler.initialize(this.device, this.canvasFormat);
+		await strokeOutlineHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("stroke-outline", strokeOutlineHandler);
 
 		const puckerBloatHandler = new PuckerBloatFilterHandler();
-		await puckerBloatHandler.initialize(this.device, this.canvasFormat);
+		await puckerBloatHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("pucker-bloat", puckerBloatHandler);
 
 		const scribbleHandler = new ScribbleFilterHandler();
-		await scribbleHandler.initialize(this.device, this.canvasFormat);
+		await scribbleHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("scribble", scribbleHandler);
 
 		const transformHandler = new TransformFilterHandler();
-		await transformHandler.initialize(this.device, this.canvasFormat);
+		await transformHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("transform", transformHandler);
 
 		const rotate3dProcessor = new Rotate3DFilterHandler();
-		await rotate3dProcessor.initialize(this.device, this.canvasFormat);
+		await rotate3dProcessor.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("3d-rotate", rotate3dProcessor);
 
 		const extrude3dHandler = new Extrude3DFilterHandler();
-		extrude3dHandler.setFilterRenderer(filterRenderer);
-		await extrude3dHandler.initialize(this.device, this.canvasFormat);
+		await extrude3dHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("extrude3d", extrude3dHandler);
 
 		const revolve3dHandler = new Revolve3DFilterHandler();
-		revolve3dHandler.setFilterRenderer(filterRenderer);
-		await revolve3dHandler.initialize(this.device, this.canvasFormat);
+		await revolve3dHandler.initialize(device, this.canvasFormat);
 		filterRenderer.registerHandler("revolve3d", revolve3dHandler);
 
 		// Hanakla Kit filters
@@ -2970,7 +1982,6 @@ export class RenderOrchestrator {
 			new SvgFilterGraphFilterHandler(svgPrimitives, svgScratch),
 		]);
 
-		const device = this.device as GPUDevice;
 		await Promise.all(
 			filterHandlers.map(([, handler]) =>
 				handler.initialize(device, this.canvasFormat),
@@ -2984,7 +1995,7 @@ export class RenderOrchestrator {
 		this.filterRenderer = filterRenderer;
 
 		// Brush texture manager
-		this.brushTextureManager = new BrushTextureManager(this.device);
+		this.brushTextureManager = new BrushTextureStore(device);
 		await this.brushTextureManager.loadDefaultTextures();
 
 		// Text renderer
@@ -2993,7 +2004,7 @@ export class RenderOrchestrator {
 		this.textRenderer.setDocumentResolver(this.textDocumentResolver);
 
 		// Coons patch compute
-		const coonsPatchComputeBindGroupLayout = this.device.createBindGroupLayout({
+		const coonsPatchComputeBindGroupLayout = device.createBindGroupLayout({
 			label: "CoonsPatch Compute Bind Group Layout",
 			entries: [
 				{
@@ -3027,14 +2038,14 @@ export class RenderOrchestrator {
 			],
 		});
 
-		const { module: coonsPatchComputeModule } = compileShaderModule(
-			this.device,
-			{ label: "Coons Patch Compute Shader", code: COONS_PATCH_COMPUTE_SHADER },
-		);
+		const { module: coonsPatchComputeModule } = compileShaderModule(device, {
+			label: "Coons Patch Compute Shader",
+			code: COONS_PATCH_COMPUTE_SHADER,
+		});
 
-		const coonsPatchComputePipeline = this.device.createComputePipeline({
+		const coonsPatchComputePipeline = device.createComputePipeline({
 			label: "Coons Patch Compute Pipeline",
-			layout: this.device.createPipelineLayout({
+			layout: device.createPipelineLayout({
 				bindGroupLayouts: [coonsPatchComputeBindGroupLayout],
 			}),
 			compute: {
@@ -3044,19 +2055,346 @@ export class RenderOrchestrator {
 		});
 
 		this.gradientTextureGenerator = new GradientTextureGenerator(
-			this.device,
+			device,
 			coonsPatchComputePipeline,
 			coonsPatchComputeBindGroupLayout,
 		);
 		this.meshGradientTextureGenerator = new MeshGradientTextureGenerator(
-			this.device,
+			device,
 		);
 		this.imageTextures = new ImageTextureStore(
-			this.device,
+			device,
 			// An arrived image is redrawn over the cached composite where it lies.
 			() => (this._onRequestPartialRender ?? this._onRequestRender)?.(),
 			imageTextureBudgetBytes(this.gpuCacheBudgetBytes),
 			(providerId) => this.externalSourceProviderLookup?.(providerId),
 		);
+
+		this.sharedLayouts = new SharedBindLayouts(device);
+		this.sceneRendererOptions = {
+			device,
+			canvasFormat: this.canvasFormat,
+			sharedLayouts: this.sharedLayouts,
+			blitPipelines: createBlitPipelines(
+				device,
+				this.sharedLayouts,
+				this.canvasFormat,
+			),
+			pathPipelines: createPathPipelines(
+				device,
+				this.sharedLayouts,
+				this.canvasFormat,
+			),
+			paintResources: createPaintResources(
+				this.sharedLayouts,
+				this.gradientTextureGenerator,
+				this.meshGradientTextureGenerator,
+			),
+			imageTextures: this.imageTextures,
+			brushTextures: this.brushTextureManager,
+			filterRenderer,
+			textRenderer: this.textRenderer,
+		};
+		this.documentCaches = createDocumentCacheRegistry(device);
+		this.offscreenSceneRenderer = new SceneRenderer({
+			...this.sceneRendererOptions,
+			imageHolderId: OFFSCREEN_IMAGE_HOLDER_ID,
+		});
 	}
+
+	/** The service that renders 3D scenes, or null while it is not loaded. */
+	private getScene3DService(): Scene3DServiceApi | null {
+		return this.scene3dServiceProvider?.() ?? null;
+	}
+
+	private getExportOutputPipelines(device: GPUDevice): StoreOutputPipelines {
+		if (!this.sharedLayouts) {
+			throw new Error("RenderOrchestrator: an export ran without a device");
+		}
+		this.exportOutputPipelines ??= createStoreOutputPipelines(
+			device,
+			this.sharedLayouts,
+			this.canvasFormat,
+		);
+		return this.exportOutputPipelines;
+	}
+
+	/** Everything that an export of `elementIds` shows: what is inside them, the
+	 *  groups around them with their masks and clips, and the defs they all use. */
+	private collectExportedIds(
+		document: Document,
+		elementIds: ReadonlySet<string>,
+	): ReadonlySet<string> {
+		const elementsMap = new Map(Object.entries(document.objects));
+		resolveElementsMapAppearance(elementsMap, document);
+		const ids = expandRenderFilter(elementIds, elementsMap);
+		const parentById = mapChildrenToParents(elementsMap);
+		for (const elementId of elementIds) {
+			for (
+				let id = parentById.get(elementId);
+				id !== undefined;
+				id = parentById.get(id)
+			) {
+				const group = elementsMap.get(id);
+				if (!group) break;
+				ids.add(id);
+				const maskIds = new Set(group.mask?.elementIds);
+				if (isGroup(group) && group.clipPathId) maskIds.add(group.clipPathId);
+				for (const maskId of expandRenderFilter(maskIds, elementsMap)) {
+					ids.add(maskId);
+				}
+			}
+		}
+		const { filterRenderer } = this;
+		if (!filterRenderer || !document.defs) return ids;
+		const visitedDefIds = new Set<string>();
+		// The content of a def can be painted with other defs.
+		for (let addsDefs = true; addsDefs; ) {
+			const drawn = new Map(
+				[...ids].flatMap((id) => {
+					const element = elementsMap.get(id);
+					return element ? [[id, element] as const] : [];
+				}),
+			);
+			const { patternIds, brushIds } = collectUsedDefIds(drawn, filterRenderer);
+			const newDefIds = patternIds.union(brushIds).difference(visitedDefIds);
+			addsDefs = newDefIds.size > 0;
+			for (const defId of newDefIds) {
+				visitedDefIds.add(defId);
+				const rootIds = new Set(document.defs[defId]?.rootElementIds);
+				for (const id of expandRenderFilter(rootIds, elementsMap)) ids.add(id);
+			}
+		}
+		return ids;
+	}
+
+	/** Submit one offscreen render. Null when `opts` asks for no output texture,
+	 *  because the picture goes to the canvas alone. */
+	private submitExport(
+		device: GPUDevice,
+		sceneRenderer: SceneRenderer,
+		docCaches: DocumentCaches,
+		targetCaches: CanvasTargetCaches | null,
+		sceneTextures: Scene3DTextureCache | null,
+		opts: OffscreenRenderOptions,
+		width: number,
+		height: number,
+		presentTexture: GPUTexture | null,
+	): GPUTexture | null {
+		const { document, label, changedElements, transientElements } = opts;
+		const viewport: Viewport = {
+			x: opts.centerX,
+			y: opts.centerY,
+			zoom: opts.scale,
+			rotation: opts.rotation ?? 0,
+		};
+		const isExport = opts.interacting === undefined;
+		const outputFormat = opts.outputFormat ?? "rgba8unorm";
+		const releasePools = Boolean(opts.releasePools && !opts.targetId);
+
+		if (targetCaches) {
+			docCaches.applyDocumentChanges(
+				document,
+				changedElements,
+				new Set(transientElements?.values().map(({ element }) => element.id)),
+			);
+			targetCaches.bindDocument(document.id, (id) =>
+				docCaches.getOrAssignElementSlot(id),
+			);
+		}
+
+		docCaches.bindAppearancePresets(document.appearancePresets);
+		targetCaches?.bindAppearancePresets(docCaches.appearancePresetsRevision);
+		sceneRenderer.measureTexts(document, docCaches);
+		const planOptions = {
+			filterLookup: sceneRenderer.getFilterCapabilities(),
+			localBoundsCache: targetCaches?.transforms.localBounds,
+		};
+		const structure = resolveDocumentPlanStructure(document, docCaches, {
+			...planOptions,
+			// Without a change list, the caller may have edited the objects in place.
+			reuseStructure: changedElements !== undefined,
+			changedElements,
+		});
+		const transient = resolveTransientPlan(
+			document,
+			structure,
+			docCaches,
+			transientElements,
+			planOptions,
+		);
+		const nodeCapacity =
+			structure.nodesByIndex.length + transient.nodesByIndex.length;
+		const previewedElementIds = new Set(
+			transientElements?.values().map(({ element }) => element.id),
+		);
+		const plan = planScene(structure, transient, viewport, {
+			targetSize: { width, height },
+			cullBounds: (opts.disableViewportCulling ?? true) ? null : undefined,
+			...planOptions,
+			filterHandlers: sceneRenderer.resources.filterRenderer,
+			drawModeBuffer: targetCaches
+				? targetCaches.acquireDrawModeBuffer(nodeCapacity)
+				: sceneRenderer.acquireScratchDrawModeBuffer(nodeCapacity),
+			elementFilter: opts.elementFilter,
+			previewedElementIds,
+		});
+		targetCaches?.applyDocumentChanges(
+			document,
+			transient.elementsMap,
+			changedElements,
+		);
+		const sceneOptions: SceneRenderOptions = {
+			clearColor: opts.backgroundColor,
+			paintArtboardBackgrounds: opts.paintArtboardBackgrounds,
+			excludeDrafts: true,
+			// The defs stay the same between live frames drawn to a texture.
+			getDefRevision: isExport ? undefined : () => 0,
+			isExport,
+			transientElementIds: collectLiveGeometryIds(transientElements),
+			previewedElementIds,
+			hidesFilteredElements: opts.elementFilter !== undefined,
+			sceneTextures,
+		};
+		// No later export can use the bakes of one that does not tell what changed.
+		const keepsPictures = !isExport || changedElements !== undefined;
+		const planning = sceneRenderer.createPlanning(
+			plan,
+			document,
+			docCaches,
+			targetCaches,
+			sceneOptions,
+		);
+		let renderedPlan: PlacedScenePlan;
+		try {
+			renderedPlan = planKeptPictures(
+				planning,
+				{ texture: { width, height }, viewport, scissor: null },
+				keepsPictures ? Number.POSITIVE_INFINITY : null,
+			).plan;
+		} catch (error) {
+			// Planning already reserves places in the caches.
+			sceneRenderer.abortUncommittedStaged();
+			throw error;
+		}
+
+		const filterTexturesBefore = releasePools
+			? this.filterRenderer?.getTempPairKeys()
+			: undefined;
+		const sceneTexture = device.createTexture({
+			label: `${label} Intermediate`,
+			size: { width, height },
+			format: this.canvasFormat,
+			usage:
+				GPUTextureUsage.RENDER_ATTACHMENT |
+				GPUTextureUsage.TEXTURE_BINDING |
+				GPUTextureUsage.COPY_SRC |
+				GPUTextureUsage.COPY_DST,
+		});
+		const hdrExposure =
+			document.hdr?.enabled && !opts.withoutHdrExposure
+				? (document.hdr.exposure ?? 0)
+				: undefined;
+		const exposedTexture =
+			hdrExposure === undefined
+				? null
+				: device.createTexture({
+						label: `${label} Exposed`,
+						size: { width, height },
+						format: this.canvasFormat,
+						usage:
+							GPUTextureUsage.RENDER_ATTACHMENT |
+							GPUTextureUsage.TEXTURE_BINDING,
+					});
+		let outputTexture: GPUTexture | null = null;
+		try {
+			const encoder = device.createCommandEncoder({
+				label: `${label} Encoder`,
+			});
+			sceneRenderer.render(encoder, sceneTexture, planning, renderedPlan);
+
+			if (exposedTexture && hdrExposure !== undefined) {
+				applyExposure(
+					encoder,
+					this.getExportOutputPipelines(device),
+					sceneTexture,
+					exposedTexture.createView(),
+					hdrExposure,
+				);
+			}
+			const picture = exposedTexture ?? sceneTexture;
+
+			// The scene is already rotated, so its texture is copied upright.
+			const outputViewport: Viewport = { ...viewport, rotation: 0 };
+			const worldBounds = createCenteredBounds(
+				opts.centerX,
+				opts.centerY,
+				opts.worldWidth,
+				opts.worldHeight,
+			);
+			if (outputFormat !== "none") {
+				outputTexture = device.createTexture({
+					label: `${label} Output (${outputFormat})`,
+					size: { width, height },
+					format: outputFormat,
+					usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+				});
+				sceneRenderer.encodeOutputBlitPass(
+					encoder,
+					picture,
+					outputTexture,
+					outputViewport,
+					worldBounds,
+				);
+			}
+			if (presentTexture) {
+				sceneRenderer.encodeOutputBlitPass(
+					encoder,
+					picture,
+					presentTexture,
+					outputViewport,
+					worldBounds,
+					opts.backgroundColor,
+				);
+			}
+			device.queue.submit([encoder.finish()]);
+		} catch (error) {
+			sceneRenderer.abortUncommittedStaged();
+			outputTexture?.destroy();
+			throw error;
+		} finally {
+			sceneTexture.destroy();
+			exposedTexture?.destroy();
+		}
+		sceneRenderer.afterSubmit({ releasePools });
+		// An export sized working set would otherwise stay until the next edit.
+		if (filterTexturesBefore) {
+			this.filterRenderer?.releaseIsolatedRenderTextures(filterTexturesBefore);
+		}
+		return outputTexture;
+	}
+}
+
+function destroyTargetData(td: TargetData): void {
+	td.presenter.destroy();
+	td.sceneRenderer.destroy();
+	td.caches.destroy();
+	td.uiLayer.destroy();
+	td.uniformBuffer.destroy();
+}
+
+function createCenteredBounds(
+	centerX: number,
+	centerY: number,
+	width: number,
+	height: number,
+): BoundingBox {
+	return {
+		minX: centerX - width / 2,
+		minY: centerY - height / 2,
+		maxX: centerX + width / 2,
+		maxY: centerY + height / 2,
+		width,
+		height,
+	};
 }

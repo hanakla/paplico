@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FilterHandler } from "../renderer/canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../renderer/canvas/02_primitives/FilterRenderer";
 import type { RendererState } from "../renderer/types";
 import type {
 	AnyArtObject,
@@ -333,15 +333,15 @@ function createFilteredIndex(
 	);
 	store.document.appearancePresets = appearancePresets;
 	const idx = new SpatialIndex(store);
-	const handlers: Record<string, FilterHandler> = {
+	const handlers: Record<string, Filter2DHandler> = {
 		"shift-up": {
 			preProcess: (segments: CubicBezierSegment[]) =>
 				mapSegmentY(segments, (y) => y + SHIFT_Y),
-		} as unknown as FilterHandler,
+		} as unknown as Filter2DHandler,
 		"double-y": {
 			preProcess: (segments: CubicBezierSegment[]) =>
 				mapSegmentY(segments, (y) => y * 2),
-		} as unknown as FilterHandler,
+		} as unknown as Filter2DHandler,
 	};
 	idx.setFilterHandlerLookup((processor) => handlers[processor]);
 	idx.rebuildAllIndices();
@@ -2367,6 +2367,42 @@ describe("SpatialIndex", () => {
 			expect(after).toEqual(
 				expect.objectContaining({ minX: 5, minY: -18, maxX: 60, maxY: 9 }),
 			);
+		});
+
+		it("should measure nested groups from all the texts that one call reports", () => {
+			const inner = makeGroup("inner", ["txt-1", "txt-2"]);
+			const outer = makeGroup("outer", ["inner"]);
+			const layer = makeLayer("layer-1", ["outer"]);
+			const store = makeStore([layer], {
+				outer,
+				inner,
+				"txt-1": makeText("txt-1", 0, 0),
+				"txt-2": makeText("txt-2", 0, 0),
+			});
+			const idx = new SpatialIndex(store);
+			idx.rebuildAllIndices();
+
+			idx.setMultipleTextBounds(
+				new Map([
+					[
+						"txt-1",
+						{ worldBounds: preciseWorld(), localBounds: preciseLocal() },
+					],
+					[
+						"txt-2",
+						{
+							worldBounds: brandWorldBBox(makeBounds(200, 100, 230, 120)),
+							localBounds: brandLocalBBox(makeBounds(200, 100, 230, 120)),
+						},
+					],
+				]),
+			);
+
+			for (const id of ["inner", "outer"]) {
+				expect(idx.getBounds(id)).toEqual(
+					expect.objectContaining({ minX: 5, minY: -18, maxX: 230, maxY: 120 }),
+				);
+			}
 		});
 
 		it("keeps precise bounds of grouped text through rebuildAllIndices", () => {

@@ -16,13 +16,13 @@ import {
 	getContainerChildIds,
 } from "../../../../schema";
 import { clamp } from "../../../../utils/math";
-import type { ImageLoadState } from "../ImageTextureStore";
+import type { ImageLoadState } from "../../01_caches/ImageTextureStore";
 
 export type DefRevision = number | string;
 
 interface DefRasterizerOptions {
 	/**
-	 * Namespace of this rasterizer's texture uids. BrushTextureManager is
+	 * Namespace of this rasterizer's texture uids. BrushTextureStore is
 	 * shared by every canvas, so two rasterizers must never hand it the same
 	 * uid: one evicting its texture would drop the other's registration.
 	 */
@@ -36,7 +36,7 @@ interface DefRasterizerOptions {
 	/**
 	 * Invoked with the entry's textureUid just before its texture is destroyed
 	 * (LRU eviction / invalidation), so consumers holding the uid (e.g.
-	 * BrushTextureManager's def aliases) can drop their references.
+	 * BrushTextureStore's def aliases) can drop their references.
 	 */
 	onEvicted?: (textureUid: string) => void;
 	/**

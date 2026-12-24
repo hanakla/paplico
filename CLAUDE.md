@@ -298,36 +298,29 @@ The cycle:
 
 **Rendering Architecture:**
 
-The renderer is split into layered modules under `pkgs/core/src/renderer/`:
+The renderer lives under `pkgs/core/src/renderer/`. Its document part, `renderer/canvas/`, consists of six numbered layers. A module imports only from its own or a lower layer (`renderer/canvas/layering.test.ts`).
 
 ```
-Paplico (facade) → RenderOrchestrator → CanvasLayer (document layer, renderer/canvas/)
-                                      → UILayer     (UI overlay layer, renderer/ui/)
-                                             ├── ViewportManager    (uniform buffer, transform state)
-                                             ├── DocumentCache      (document-cache blit)
-                                             ├── ElementRenderer    (element dispatch, renderer/canvas/elements/)
-                                             ├── CompositeRenderer  (texture blit, blend compositing)
-                                             └── OffscreenPresenter (offscreen passes, clip groups)
+Paplico (facade) → RenderOrchestrator
+                     ├── CanvasTargetPresenter (one per canvas, renderer/canvas/05_canvas/)
+                     │     planStoreRedraw → planScene → SceneRenderer → drawStoreToCanvas
+                     ├── SceneRenderer         (exports, thumbnails, bucket fill, renderer/canvas/04_scene/)
+                     └── UILayer               (UI overlays, renderer/ui/)
 ```
 
-- **RenderOrchestrator** — Owns the GPU device, manages multiple CanvasTargets, dispatches render calls. External code accesses rendering only through Paplico facade methods.
-- **CanvasLayer** — Per-canvas document rendering pipeline. Manages render passes and orchestrates the internal graphics machinery in `renderer/canvas/pipeline/`. Its peer UILayer (`renderer/ui/`) renders tool overlays in the same encoder pass; each layer owns its GPU pipelines.
-- **DocumentCache** — Document-cache texture management. Tracks dirty layers, renders to cache textures, blits cached content to avoid re-rendering unchanged layers.
-- **ElementRenderer** — Dispatches rendering for each element type (path stroke/fill, image, text, group, compound path). Type-specific renderers live in `renderer/canvas/elements/`.
-- **CompositeRenderer / OffscreenPresenter** — Handle offscreen render passes for blend modes, clip groups, and rotation-corrected blit operations.
-
-Viewport uniform buffer management uses three methods:
-
-- `setViewportUniforms` — Updates GPU buffer + viewportState atomically
-- `writeViewportUniformsToGPU` — GPU buffer only (for temporary overrides like offscreen passes)
-- `restoreViewportUniformsToGPU` — Re-syncs GPU buffer from viewportState
+- **RenderOrchestrator** — Owns the GPU device, the caches of the open documents, and one presenter per CanvasTarget. External code accesses rendering only through Paplico facade methods.
+- **CanvasTargetPresenter** — Draws a live canvas. It keeps the drawn document in a store texture that is larger than the view, and decides with `planStoreRedraw` whether to blit it, to redraw one rect of it, or to redraw it whole.
+- **planScene** — The only place that decides how each node is drawn. `resolveDocumentPlanStructure` resolves the nodes of the document, and `resolveTransientPlan` those of previews, which never enter the document structure.
+- **SceneRenderer** — Records one planned scene into a texture: masks, defs, then the layers. It knows nothing of the canvas.
+- **drawElement** (`03_elements/`) — Dispatches to one function per element type. These modules hold no classes.
+- **DocumentCaches / CanvasTargetCaches** (`01_caches/`) — What depends only on the document is shared by all canvases. What depends on a view belongs to one canvas.
 
 Key rendering strategies:
 
-- Viewport-based rendering (only render visible area)
-- Viewport culling for off-screen elements
-- Layer texture caching with dirty flag for incremental updates
-- Separate `queue.submit` per uniform buffer state change (WebGPU reads uniforms at submit time)
+- Viewport culling of nodes, with whole subtrees skipped at once
+- Partial redraws of the store, grown until every backdrop read inside the rect is complete
+- One command encoder per frame. Every draw has a uniform slot of its own in `BufferArena`, because WebGPU reads uniforms at submit time
+- A bounded amount of filter bakes replaced per frame after a zoom; the rest follow in the next frames
 
 **Data Structure:**
 
@@ -463,7 +456,7 @@ pkgs/core/
     │   ├── constants.ts       # Zoom limits, sentinel IDs
     │   ├── SpatialIndex.ts    # Spatial indexing for hit testing (Quadtree)
     │   └── elementGeometry/   # The final shape of an element: pre-filters, appearance passes, compound paths, geometric strokes, stroke outlines, filtered bounds, and the FilterCapabilities port filter handlers implement
-    ├── brush/             # Brush definitions (GPU rendering is in renderer/canvas/pipeline/brush/)
+    ├── brush/             # Brush definitions (GPU rendering is in renderer/canvas/02_primitives/brush/)
     │   ├── presets.ts         # Builtin brush presets/files
     │   └── strokePreview.ts   # Brush preview scene builder
     ├── renderer/          # WebGPU rendering engine
@@ -474,11 +467,13 @@ pkgs/core/
     │   ├── types.ts               # RendererState, FrameRequest, UIOverlayState
     │   ├── rendererState.ts       # Valtio RendererState factory (createRendererState)
     │   ├── PipelineFactory.ts     # Shared GPU pipeline construction helpers
-    │   ├── canvas/        # Document render layer (CanvasLayer + its helpers/types)
-    │   │   ├── pipeline/  # Internal graphics machinery (ViewportManager, DocumentCache, CompositeRenderer, OffscreenPresenter, FilterRenderer, RenderPlanner, TexturePool, ClipMaskAtlas)
-    │   │   │   └── brush/ # Brush rendering (BrushRenderer, DabRenderer, RibbonRenderer, WetStrokeRenderer, DabEvaluator, BrushTextureManager) + shaders/
-    │   │   ├── elements/  # Element renderers (ElementRenderer dispatch, Gradient/Image/Mesh/Text)
-    │   │   └── caches/    # Render caches (outline, strip, gradient, stamp, group path)
+    │   ├── canvas/        # Document renderer in numbered layers, each importing only from itself or lower ones; no loose files
+    │   │   ├── 00_gpu/        # GPU resources without knowledge of documents (BufferArena, TexturePool, RenderPass, RenderSurface, SharedBindLayouts)
+    │   │   ├── 01_caches/     # What outlives a frame (DocumentCaches, CanvasTargetCaches, TransformTable) + cacheKeys.ts (cache key builders)
+    │   │   ├── 02_primitives/ # Drawing operations without element types (blit, FilterRenderer, BackdropSnapshot, strips/, brush/)
+    │   │   ├── 03_elements/   # One draw function per element type (drawElement dispatch), functions only
+    │   │   ├── 04_scene/      # A document into one texture (planScene, SceneRenderer, encode*/bake*)
+    │   │   └── 05_canvas/     # A live canvas (CanvasTargetPresenter, planStoreRedraw, drawStoreToCanvas, outline view)
     │   ├── ui/            # UI render layer (UILayer: selection overlay, cursor, guides) + types.ts (UI overlay data types) + constants.ts (UI colors)
     │   ├── filters/       # One folder per filter: `<Name>Filter/<Name>Filter.ts` (class `<Name>FilterHandler`) with its WGSL and tests; `svg/` groups the svg:* filters; `shared/` holds files used by several filters and cross-filter visual tests; filterCatalog + `@paplico/core/filters` entry (index.ts)
     │   ├── generators/    # Texture generators (gradient, mesh gradient)

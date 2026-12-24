@@ -3,270 +3,358 @@
 > [!TIP]
 > **前提ページ:** [レンダラーアーキテクチャ](/devdocs/renderer)
 
-WebGPUレンダラーは毎フレーム、パスの平坦化・被覆率 strip の生成・グラデーションのGPUバッファ生成・ブラシスタンプの計算・複合パスのブーリアン演算など、多数の中間生成物を必要とする。これらを毎フレームゼロから再構築すると、フレーム時間の大部分がCPU側の計算とGPUバッファ転送に消費される。
+WebGPUレンダラーは、パスの平坦化・被覆率 strip の生成・グラデーションのGPUバッファ生成・ブラシの dab の計算・複合パスのブーリアン演算など、多数の中間生成物を必要とする。これらを毎フレームゼロから再構築すると、フレーム時間の大部分がCPU側の計算とGPUへの転送に消費される。
 
-キャッシュシステムは、要素が変更されない限りこれらの中間生成物をフレーム間で再利用し、変更があった要素だけを再構築することでレンダリング性能を維持する。設計上の中核方針は以下の3点である。
+キャッシュは、要素が変わらない限りこれらの中間生成物をフレーム間で再利用する。設計上の中核方針は以下の3点である。
 
-1. **Self-validating（自己検証）**: 各キャッシュエントリがフィンガープリント（geometryHash, JSON fingerprint, 数値fingerprint等）を内部に保持し、ヒット時に現在の要素データと照合する。一致しなければ自動的に再構築される。これにより、要素変更時に全キャッシュへ個別に無効化を通知するコードが不要になる。
-2. **GPUリソースの安全な破棄**: `GPUBuffer` や `GPUTexture` を保持するキャッシュは、エントリの上書き・削除時にGPUリソースを `destroy()` する。in-flightのコマンドバッファとの競合を避けるため、テクスチャプール経由のリソースは遅延破棄を利用する。
-3. **一元的な刈り込み**: `RenderCacheManager.onDocumentChange()` が全キャッシュを横断的に走査し、ドキュメントから削除された要素のエントリを一括削除する。
+1. **持ち主を寿命で分ける**: ドキュメントに属するもの、1つのキャンバスに属するもの、デバイスで共有するものを、別のオブジェクトに持たせる。ドキュメントを閉じる、キャンバスを閉じるといった操作は、持ち主を破棄すれば済む
+2. **自己検証**: 形状や見た目から作るエントリは、内容のハッシュを保持する。使うときに現在の要素データと照合し、一致しなければ作り直す
+3. **submitに合わせた確定と破棄**: 記録中に作ったテクスチャは仮置きし、submitのあとに確定する。不要になったGPUリソースは、submitの直後に破棄する
 
 ## 全体構成
 
 ```mermaid
 graph TD
-    RCM[RenderCacheManager] --> OC[OutlineCache]
-    RCM --> STC[StripCache]
-    RCM --> CPC[CompoundPathCache]
-    RCM --> GPC[GroupPathCache]
-    RCM --> MWC[MeshWarpCache]
-    RCM --> BLC[BlendCache]
-    RCM --> STM[StampCache]
-    RCM --> GRC[GradientCache]
-    RCM --> APC[AppearanceCache]
-    RCM --> FEC[FilteredElementCache]
-    TP[TexturePool] -.->|"transient textures"| OP[OffscreenPresenter]
-    TP -.->|"staging textures"| CMA[ClipMaskAtlas]
-    DC[DocumentCache] -.->|"attachments, not document content"| CL[CanvasLayer]
-    BGC["BindGroupCache\n(Blit / Masked / Triple)"] -.->|"bind groups"| CR[CompositeRenderer]
+    REG["createDocumentCacheRegistry()"] --> DOC["DocumentCaches\nドキュメントごと"]
+    DOC --> OC[OutlineCache]
+    DOC --> STM[StampCache]
+    DOC --> BSS[BoundedStampStore]
+    DOC --> FM["FingerprintMemo\ngroupPath / groupPathUnion / meshWarp / blend"]
+    DOC --> TXT["テキストのグリフパス"]
+    DOC --> DTC[DefTextureCache]
+    DOC --> APC[AppearanceCache]
+    CTC["CanvasTargetCaches\nキャンバスごと"] --> TT[TransformTable]
+    CTC --> STC[StripCache]
+    CTC --> FEC[FilteredElementCache]
+    CTC --> GRC[GradientCache]
+    CTC --> MA[MaskAtlas]
+    CTC --> S3D[Scene3DTextureCache]
+    CTC --> MSR["mixStrokes\n混色ストロークの絵"]
+    SR["SceneRenderer\nキャンバスごと"] --> TP[TexturePool]
+    SR --> BGC[BindGroupCache]
+    SR --> SPP["StripRenderer の常駐ページ"]
+    DEV["デバイス共有"] --> ITS[ImageTextureStore]
+    DEV --> BTS[BrushTextureStore]
 ```
 
-`RenderCacheManager` 配下の10個のキャッシュは要素単位の中間生成物を保持する。`TexturePool`・`DocumentCache`・`ClipMaskAtlas` は用途別のGPUテクスチャの再利用とライフサイクルを管理する。`BindGroupCache` はGPUバインドグループの再生成を抑制する。
+キャッシュのクラスは `canvas/01_caches/` にある。`TexturePool` は `canvas/00_gpu/` に、`BrushTextureStore` は `canvas/02_primitives/brush/` にある。
 
-> [!NOTE]
-> `TexturePool`・`DocumentCache`・`ClipMaskAtlas` の詳細は[パイプライン](/devdocs/renderer/pipeline)でも解説されている。このページではキャッシュ/無効化の観点から掘り下げる。
+`TransformTable` と `TexturePool` の役割は[パイプライン](/devdocs/renderer/pipeline)でも解説している。このページではキャッシュと無効化の観点から掘り下げる。
 
-## RenderCacheManager
+### キャッシュのキー
 
-`canvas/caches/RenderCacheManager.ts` に実装。RenderOrchestratorがキャンバスターゲットごとに1インスタンスを所有し、CanvasLayer・ElementRenderer・BrushRendererに渡される。
+キーは必ず、持ち主の要素 ID で始まる。ID のあとはコロンで区切る。`parseKeyOwnerId()` は最初のコロンより前を取り出す。この決まりがあるので、削除された要素のエントリを、キャッシュの種類を問わず同じ方法で刈り込める。
 
-キャッシュ一式はドキュメント ID ごとのスコープに分かれている。`CanvasLayer.render()` は冒頭で `setActiveDocument(document.id)` を呼び、描画するドキュメントのスコープに切り替える。ブラシプレビューやエクスポート用の一時ドキュメントを描いても、メインのドキュメントのエントリは刈り込まれない。スコープは最大4つ（`MAX_SCOPES`）で、超えた分は最後に有効化された時刻が古い順に破棄される。`dropDocument()` は指定したドキュメントのスコープをGPUリソースごと破棄する。
+マスク、フィルターのベイク、混色ストローク、3Dの立体などのキーは、`cacheKeys.ts` の関数が作る。アウトライン、strip、グラデーションのキーは、`resolveAppearancePasses()` が返す `cacheKey` と `paintKey` から作る。
 
-10個のキャッシュを公開プロパティとして保持する。各プロパティはアクセスのたびにアクティブなスコープを解決する。取得したインスタンスをフレームをまたいで保持してはならない。
+## DocumentCaches
+
+1つのドキュメントに属するキャッシュをまとめたクラスである。中身はズームやビューポートに依存しない。同じドキュメントを表示する全キャンバスと、エクスポートが共有する。
+
+`createDocumentCacheRegistry()` の台帳が、ドキュメントごとに1つ作る。台帳は最大4つのドキュメントを持つ。上限は `MAX_CACHED_DOCUMENTS` で、超えた分は最後に使われたのが古い順に破棄する。`drop()` は指定したドキュメントのキャッシュをGPUリソースごと破棄する。
+
+タイムラプスの再生のように、同じ ID で中身の違うドキュメントを描くキャンバスがある。このキャンバスは、台帳のキーにターゲットの ID を付けて、別のキャッシュを使う。
 
 | プロパティ | クラス | 用途 |
 |---|---|---|
-| `outline` | `OutlineCache` | ローカル空間のアウトライン（塗りのポリライン、線の三角形） |
-| `strip` | `StripCache` | パスのテクセル空間へラスタライズした strip の、常駐ページ上の範囲 |
-| `compoundPath` | `CompoundPathCache` | 複合パスのブーリアン演算結果 |
-| `groupPath` | `GroupPathCache` | fill / stroke アピアランスを持つグループの合成パス |
-| `meshWarp` | `MeshWarpCache` | メッシュコンテナのワープ済み一時要素 |
-| `stamp` | `StampCache` | ブラシスタンプ生成結果 |
-| `gradient` | `GradientCache` | グラデーションGPUリソース一式 |
-| `blend` | `BlendCache` | ブレンドの中間オブジェクト |
-| `appearance` | `AppearanceCache` | アピアランスのハンドラーが作るGPU中間物（押し出しのバッファなど） |
-| `filteredElement` | `FilteredElementCache` | ポストフィルターのベイク結果 |
+| `outline` | `OutlineCache` | ローカル空間のアウトライン |
+| `stamp` | `StampCache` | 評価済みのブラシの dab |
+| `stampStore` | `BoundedStampStore` | dab を常駐させるGPUバッファ |
+| `groupPathMemo` | `FingerprintMemo` | 塗りや線を持つグループの、子のアウトラインの集まり |
+| `groupPathUnionMemo` | `FingerprintMemo` | `path-union` フィルターで結合したグループの形 |
+| `meshWarpMemo` | `FingerprintMemo` | メッシュコンテナのワープ済みの要素 |
+| `blendMemo` | `FingerprintMemo` | ブレンドの中間オブジェクト |
+| `textPaths` | `Map` | レイアウト済みテキストのグリフパスとバウンズ |
+| `defs` | `DefTextureCache` | パターンとブラシ先端の def を描いたテクスチャ |
+| `appearance` | `AppearanceCache` | フィルターハンドラーが要素ごとに作る中間物 |
+| `appearancePasses`, `textDraws`, `blendDraws`, `washKeys` など | `WeakMap` | オブジェクトから求めた値。編集で差し替わったオブジェクトの分は、一緒に消える |
+| `clipPathStrokes`, `hoistedBlends` | `ClipPathStrokeCache`, `WeakMap` | ドキュメントの要素から作った、描くための要素。元の要素が同じ間は、同じオブジェクトを返す |
+| `elementOwners` | `WeakMap` | ある要素が変わったときに、描き直す必要がある要素 |
 
-主要メソッド:
+変換行列のスロット番号も、このクラスが要素 ID ごとに割り当てる。スロット0は単位行列のものである。削除された要素のスロットは、次の新しい要素が使う。
 
-- **`onDocumentChange(liveObjects)`** — アクティブなスコープの全キャッシュのキーを走査し、`liveObjects` に存在しない要素のエントリを一括削除する。キーの形はキャッシュごとに違うので、要素 ID の取り出し方も分かれる。`outline`・`strip`・`gradient`・`stamp` は `"elementId:..."` の複合キーを持ち、最初の `:` より前を要素 ID とみなす。それ以外のキャッシュは、`"elementId::..."` の合成キーなら `::` より前を、そうでなければキー全体を要素 ID とみなす。`RenderStrategy.full` と `RenderStrategy.fullTransformOnly` のフレームで呼び出される。変更要素 ID が追跡できていて削除要素が無いフレームは、呼び出しを省略する。
-- **`flushPendingDestroy()`** — `appearance` と `filteredElement` が遅延破棄に回したGPUリソースを、全スコープについて破棄する。フレームの開始時に呼ばれる。
-- **`clearAll()`** — 全スコープの全キャッシュを完全クリアする。デバイスロスト時やターゲット破棄時に使用。
+`applyDocumentChanges()` は、削除された要素のエントリを全キャッシュから刈り込む。削除が無いと分かっているフレームでは何もしない。
+
+## CanvasTargetCaches
+
+1つのキャンバスに属するキャッシュをまとめたクラスである。ズーム、ビューポート、キャンバスのサイズに依存するデータを持つ。
+
+| プロパティ | クラス | 用途 |
+|---|---|---|
+| `transforms` | `TransformTable` | 要素の変換行列の storage buffer と、ローカルバウンズ |
+| `strip` | `StripCache` | ラスタライズした strip の、常駐ページ上の範囲 |
+| `filteredElement` | `FilteredElementCache` | フィルターのベイク結果 |
+| `gradient` | `GradientCache` | グラデーションのGPUリソース |
+| `masks` | `MaskAtlas` | クリップパスとオブジェクトマスクのテクスチャ |
+| `mixStrokes` | `MixStrokeResults` | 混色ストロークの絵と、描いている途中のストロークの状態 |
+| `scene3d` | `Scene3DTextureCache` | 3Dシーンの絵 |
+
+キャンバスが別のドキュメントを表示すると、`bindDocument()` が全キャッシュを空にする。
+
+エクスポートやサムネイルは、このキャッシュを持たずに描く。`canvasTargetCaches` に `null` を渡すと、strip とグラデーションとフィルターのベイク結果は保存されない。エクスポートが画面のキャッシュを書き換えることは無い。
 
 ## OutlineCache
 
-`canvas/caches/OutlineCache.ts` に実装。要素ローカル空間のアウトラインをキャッシュする。塗りは `flattenBezierPath()` の閉じたポリライン、線は `tessellateStroke()` の三角形リストである。
+要素のローカル空間のアウトラインをキャッシュする。塗りは平坦化した閉じたポリライン、線は `tessellateGeometricStroke()` が作る三角形のリストである。
 
-キーは `(elementId, variantKey)`。プリフィルターの uid やストロークアピアランスごとに variant が分かれ、要素あたり 6 件を古い順に退避する。エントリは以下のフィールドを持つ。
+キーは要素側のキーと `variantKey` の組である。ジオメトリフィルターの組み合わせやアピアランスが違えば、別のエントリになる。1つの要素側のキーにつき6件まで持ち、古い順に捨てる。エントリは以下のフィールドを持つ。
 
 | フィールド | 型 | 用途 |
 |---|---|---|
-| `kind` | `"fill" \| "stroke"` | ポリラインか三角形か |
-| `geometryHash` | `number` | ジオメトリ検証用ハッシュ |
-| `scaleBucket` | `number` | 平坦化の許容誤差を決めたスケールバケット |
-| `localBounds` | `[number, number, number, number]` | ペイントの UV 基準になるローカル境界 |
+| `kind` | `"fill"` または `"stroke"` | ポリラインか三角形か |
+| `geometryHash` | `number` | ジオメトリの検証用ハッシュ |
+| `scaleBucket` | `number` | 平坦化の許容誤差を決めたスケールの段階 |
+| `localBounds` | `[number, number, number, number]` | グラデーションの基準になるローカル境界 |
 | `points` / `subpathOffsets` | `Float32Array` / `Int32Array` | 塗りのポリライン |
-| `triangles` / `params` | `Float32Array` / `Float32Array \| null` | 線の三角形と、along/across 用の (t, u) |
+| `triangles` / `params` | `Float32Array` / `Float32Array` または `null` | 線の三角形と、線に沿ったグラデーション用のパラメータ |
 
-`geometryHash` と `scaleBucket` でself-validationを行う。GPUリソースを保持しないため、エントリの削除は単純な `Map.delete()` で完結する。
+照合は `geometryHash` と `scaleBucket` で行う。必要な段階より3段階まで細かいアウトラインは、そのまま使う。少しズームアウトしただけでは作り直さない。GPUリソースは持たない。
 
 ## StripCache
 
-`canvas/caches/StripCache.ts` に実装。アウトラインを描画先パスのテクセル空間へラスタライズした strip を、GPU 上の常駐ページへの参照としてキャッシュする。
+アウトラインを描き先のピクセルへラスタライズした strip を、GPU上の常駐ページへの参照としてキャッシュする。
 
-キーは `(elementId, "<variant>:<パス幅>x<パス高さ>:<suffix>")`。variant は通常描画（`normal`）かマスク描画（`mask`）かで、パスのテクセル空間が違うため分けている。パスのピクセルサイズを含めるのは、同じ要素が1フレームの中で複数のパスに描かれるためである。アトラスのセルと単独のマスクテクスチャがその例で、それぞれサブピクセル位相が違う。エントリを共有すると毎フレーム互いを追い出す。`OutlineCache` と同じく、要素あたり 6 件を古い順に退避する。エントリは以下のフィールドを持つ。
+検索のキーは、要素側のキー、`variantKey`、`StripRasterKey` の3つである。`variantKey` は通常の描画かマスクの描画かを含む。`StripRasterKey` は次の値を持つ。
 
-| フィールド | 型 | 用途 |
-|---|---|---|
-| `key` | `StripRasterKey` | `geometryHash`、スケールバケット、変換の線形部分、1/256px に量子化したサブピクセル位相、params の有無 |
-| `coverage` | `ClipRect` | strip を生成した範囲。ふつうはパス矩形の 3 倍で、この中にあるパスは再利用する。3 倍の範囲の strip が 1 ページに収まらないおそれがあるときは、パス矩形そのものになる |
-| `strips` | `ResidentStrips` | 常駐ページ上の strip インスタンスと alpha スロットの範囲 |
+- アウトラインの `geometryHash` と `scaleBucket`
+- 変換行列の線形部分
+- 1/256ピクセルに量子化した、平行移動の端数
+- 線に沿ったパラメータの有無
 
-strip はデバイス変換の整数部分をアンカーとした相対座標なので、整数テクセルのパンではアンカーが動くだけで再生成しない。ペイントは描画レコードに乗り、キーに含まれない。ページが再利用されて中身を失ったエントリは、`find()` で見つからなかったものとして扱う。
+strip は、平行移動の整数部分を基準とした相対座標で表す。整数テクセルのパンでは基準が動くだけで、作り直さない。塗りの色はキーに含まれない。色は描画ごとのレコードに乗る。
+
+エントリは、strip を作った範囲を `coverage` に持つ。パスの範囲がこの中に収まるときだけ再利用する。範囲は、ふつうは描き先の縦横3倍である。大きすぎて1ページに収まらないおそれがあれば、描き先と同じ範囲にする。
+
+1つの要素が、1フレームの中で複数のパスに描かれることがある。それぞれ端数が違うので、要素ごとに6件まで持つ。上限を超えると、最後に使われたのが古いものから捨てる。
+
+ページが別の用途に回されたエントリは、`isLive()` が偽になる。`find()` はこれを見つからなかったものとして扱う。
 
 ## StampCache
 
-`canvas/caches/StampCache.ts` に実装。ブラシストローク描画時のスタンプ生成結果（`StampBuffer`）をキャッシュする。キーは `"elementId:..."` の複合キーで、ジオメトリのハッシュとブラシのフィンガープリントを含む。パスを編集するとキーそのものが変わる。同じ要素が新しいキーで `set()` されると、その要素の古いキーのエントリは削除される。
+ブラシストロークの dab の評価結果をキャッシュする。要素が変わらない限り、dab の計算を省ける。
 
-`StampBuffer` は `DabEvaluator` が生成したDab列を `DabRenderer` が格納するデータ構造で、ブラシ設定のカーブ行列から計算されたバッファである。要素のブラシ設定やストロークポイントが変わらない限り、スタンプの再計算を省略できる。
+キーは、要素 ID・ブラシ設定のフィンガープリント・ジオメトリのハッシュなどを含む。パスを編集するとキーそのものが変わる。同じ要素の古いキーのエントリは、新しいキーで `set()` したときに削除される。
 
-エントリは、常駐 dab ストアのGPUリース（`residentDab`）を持つことがある。エントリの削除時にこのリースを解放する。キャッシュ全体にはバイト予算（既定 96 MiB）があり、超えた分は最後に使われた時刻が古い順に退避する。
+エントリは、`BoundedStampStore` 上の場所を `residentDab` に持つことがある。この場所は、エントリの削除と一緒に返却する。CPU側の配列には 96 MiB の予算があり、超えた分は最後に使われたのが古い順に捨てる。
 
 ## GradientCache
 
-`canvas/caches/GradientCache.ts` に実装。グラデーション描画に必要なGPUリソース一式をキャッシュする。対象は `linear` と `radial` である。`free`・`mesh`・`pattern` はこのキャッシュを通らない。
+グラデーションの描画に使うGPUリソースをキャッシュする。対象は `linear` と `radial` である。`free`・`mesh`・`pattern` は対象外である。
 
-キーは描画単位ごとの複合キーで、塗りは `"<cacheKey>:fill"`、geometric ストロークは `"<cacheKey>:stroke:grad"` である。`<cacheKey>` はアピアランスの解決時に決まり、要素 ID で始まる。エントリの `GradientCacheEntry` は以下のフィールドを持つ。
+キーは描画ごとに決まる。塗りは `"<paintKey>:fill"`、線は `"<paintKey>:stroke:grad"` である。`<paintKey>` は要素 ID で始まり、アピアランスの uid を含む。エントリは以下のフィールドを持つ。
 
 | フィールド | 型 | 用途 |
 |---|---|---|
-| `uniformBuffer` | `GPUBuffer` | グラデーションパラメータ |
-| `stopsBuffer` | `GPUBuffer` | カラーストップ配列 |
+| `uniformBuffer` | `GPUBuffer` | グラデーションのパラメータ |
+| `stopsBuffer` | `GPUBuffer` | カラーストップの配列 |
 | `bindGroup` | `GPUBindGroup` | バインドグループ |
 | `fingerprint` | `number` | 数値フィンガープリント |
 
-`fingerprint` は `hashGradientDraw()` で算出される数値ハッシュである。`geometryHash`（ストロークのグラデーションモードを混ぜ込んだもの）、トランスフォームのスロット番号、ペイントの種類、座標パラメータ、カラーストップのoffset・midpoint・RGBA値、バウンズを `h = (h * 31 + value) | 0` の連鎖で畳み込む。浮動小数点値は `floatBits()` でビットパターンに変換してから畳み込むことで、丸め誤差による偽キャッシュミスを防いでいる。
+`fingerprint` は `hashGradientDraw()` が計算する。ジオメトリのハッシュ、変換スロットの番号、グラデーションの種類と座標、カラーストップ、バウンズを、`h = (h * 31 + value) | 0` の連鎖で畳み込む。小数は `floatBits()` でビットパターンに変換してから畳み込む。
 
-キャッシュヒット時、`fingerprint` が一致すれば全ての `writeBuffer` 呼び出しをスキップできる。2つの `GPUBuffer` を保持するため、`set()`・`delete()`・`clear()` 時に全バッファを `destroy()` する。
+`fingerprint` が一致すれば、バッファへの書き込みをすべて省く。上書きや削除をしたエントリのバッファは、`flushPendingDestroy()` まで破棄しない。同じフレームの先の描画が、まだ参照しているかもしれないからである。
 
-## CompoundPathCache
+## FingerprintMemo
 
-`document/elementGeometry/CompoundPathCache.ts` に実装。複合パス（CompoundPath）のブーリアン演算結果をキャッシュする。
+CPU側の計算結果を、フィンガープリントと一緒に覚える小さな汎用クラスである。`getOrCompute(key, fingerprint, compute)` は、フィンガープリントが一致すれば覚えている値を返す。一致しなければ計算し直す。
 
-他のキャッシュとは異なり、`resolve()` メソッドがキャッシュの取得と計算を一体化したインターフェースを提供する。`resolve(compoundPath, pathMap)` はフィンガープリントを照合し、ヒットすればキャッシュされた `CubicBezierSegment[]` を返し、ミスすれば `computeBooleanOperation()` を実行して結果をキャッシュする。
+| 用途 | フィンガープリントの入力 |
+|---|---|
+| グループのアウトライン | 子のジオメトリとトランスフォーム、テキストのグリフパス |
+| グループの結合した形 | 上の入力と、グループ自身のフィルター |
+| メッシュワープ | ケージの頂点と面、全子孫のデータ、テキストのグリフパス |
+| ブレンド | ブレンドの設定、元になる要素、ブレンドが沿うパス |
 
-フィンガープリントは `createFingerprint()` で生成されるJSON文字列である。各ソースパスの `id`, `op`, `filters`, `transform`, `segments` をJSON.stringifyした結果で、パスの形状やトランスフォームが変わるとフィンガープリントが変化する。数値ハッシュではなくJSON文字列を使用するのは、ソースパスの構造が複雑で衝突リスクを排除する必要があるためと考えられる。
+複合パスのブーリアン演算の結果は、`resolveCompoundBoolean()` が覚える。実装は次のファイルにある。
 
-## GroupPathCache / MeshWarpCache / BlendCache
+`pkgs/core/src/utils/geometry/generate/compoundBake.ts`
 
-いずれも `canvas/caches/` に実装。`CompoundPathCache` と同じ形で、要素 ID をキーにし、JSON文字列のフィンガープリントで自己検証する。
-
-| クラス | 保持するもの | フィンガープリントの入力 |
-|---|---|---|
-| `GroupPathCache` | fill / stroke アピアランスを持つグループの合成パス | 子パスのジオメトリとトランスフォーム |
-| `MeshWarpCache` | メッシュコンテナのワープ済み一時要素 | ケージのジオメトリと全子孫のデータ。テキストの子孫では、非同期のグリフレイアウトが使えるかどうかも含む |
-| `BlendCache` | ブレンドの中間オブジェクト | ブレンドのパラメータと、ソースオブジェクトのジオメトリ・トランスフォーム・フィルター |
+ここに置くのは、レンダラーだけでなく、バウンズの計算と空間インデックスも同じ結果を使うからである。フィンガープリントは、元になる各パスの ID・演算の種類・フィルター・トランスフォーム・セグメントを並べたJSON文字列である。
 
 ## AppearanceCache
 
-`canvas/caches/AppearanceCache.ts` に実装。アピアランスのハンドラーが要素ごとに作る中間物を保持する。押し出しアピアランスが作るGPUバッファがその例である。中身はハンドラーのもので、エンジンはライフサイクル（退避、削除要素の刈り込み、破棄）だけを扱う。キーは `"${elementId}::${appearanceUid}"` である。上書き・削除されたエントリのGPUリソースは遅延破棄に回り、`flushPendingDestroy()` で破棄される。
+フィルターハンドラーが要素ごとに作る中間物を保持する。3Dの立体のメッシュと絵がその例である。中身はハンドラーのもので、キャッシュは寿命だけを扱う。キーは要素 ID とアピアランスの uid を `::` でつないだものである。
+
+ブレンドは、中間オブジェクトごとに立体を作る。中間オブジェクトの数が減ると、`pruneInstances()` が余ったエントリを削除する。
 
 ## FilteredElementCache
 
-`canvas/caches/FilteredElementCache.ts` に実装。要素のポストフィルターのベイク結果をキャッシュする。パンなどビューポートだけが変わるフレームが、フィルターチェーンを再実行せずに済む。キーは要素 ID である。
+要素のフィルターのベイク結果をキャッシュする。パンのようにビューポートだけが変わるフレームで、フィルターを掛け直さずに済む。キーは要素 ID である。
 
-エントリは、ビューポートに依存しない `textureBounds` の全体を、バケット化した密度でベイクしたテクスチャである。自己検証はキャッシュ自身ではなく呼び出し側が行う。CanvasLayer が毎フレーム、フィルターチェーンのフィンガープリント・ペイントのハッシュ・密度・サイズからなる `hash` を照合する。
+照合はキャッシュ自身ではなく、`bakeFilters.ts` の2つの関数が行う。
+
+| 関数 | 照合する値 | 使い方 |
+|---|---|---|
+| `findReusableBake()` | `hash` | そのまま描く |
+| `findStaleBake()` | `contentHash` | 解像度だけが違う。作り直すまでの代わりに描く |
+
+`contentHash` は、フィルターの列、見た目のハッシュ、ベイクの範囲から作る。`hash` はこれに解像度を加えたものである。
+
+エントリは要素の一部だけを持つことがある。フィルターの結果が正しい範囲は `validBounds` に入る。描くのに必要な範囲がこの中に無ければ、使わない。
 
 無効化は次の経路で行われる。
 
-- **変更要素による追い出し**: `evictChanged()` が、変更要素の描画クロージャに含まれるエントリと、`dependencyIds` に変更要素を含むエントリを削除する。`dependencyIds` は、そのベイクが描いた全要素（自身、グループの子、マスクや複合パスやブレンドのソース）である
-- **全消去**: 変更要素 ID が追跡できない `full` / `fullTransformOnly` のフレームと、共有 def のリビジョンが変わったフレームは `clear()` する
-- **予算による退避**: バイト予算（既定 256 MiB）を超えると、最後に使われた時刻が古い順に退避する。現在のフレームで使われたエントリは退避しない。予算の 1/4 を超えるエントリは `set()` が拒否する
+- **変更要素による削除**: `evictChanged()` が、変わった要素に含まれる要素のエントリと、`dependencyIds` に変わった要素を含むエントリを削除する。`dependencyIds` は、そのベイクが描いた全要素の ID である
+- **全消去**: 変更要素 ID が追跡できないフレームと、def のリビジョンが変わったフレームで行う
+- **予算による削除**: 予算を超えると、最後に使われたのが古い順に削除する。今のフレームで使ったエントリは残す。1フレームで削除する量にも上限があり、残りは次のフレームで削除する
 
-要素を絞った描画、編集スコープ、要素の孤立表示のフレームはこのキャッシュを使わない。ツールのプレビューで上書きされている要素に関わるベイクは、要素単位でキャッシュを迂回する。テクスチャの破棄は `flushPendingDestroy()` まで遅延される。
+予算の1/4を超えるエントリは受け付けない。1つで他のエントリをすべて追い出してしまうからである。
+
+## DefTextureCache
+
+パターンのタイルと、ブラシ先端の def を描いたテクスチャを持つ。キーは def の ID とテクスチャのサイズである。`getDefRevision()` が返すリビジョンで、def の編集を検出する。リビジョンが分からない描画では、毎回描き直す。
+
+def の中に読み込み待ちの画像などがあるときは、そのテクスチャを次の計画までしか使わない。既定では32件まで持ち、最後に使われたのが古い順に捨てる。
+
+同じ def をパターンとブラシ先端の両方に使うと、大きさの違うテクスチャが2枚できる。パターンの塗りは `getPattern()` で、パターン用の大きさのテクスチャを引く。
+
+`BrushTextureStore` は、ブラシ先端の def のテクスチャを借りて使う。破棄するのは `DefTextureCache` である。
+
+## MaskAtlas
+
+クリップパスとオブジェクトマスクのテクスチャを持つ。マスクの使われ方は[クリッピング方式](/devdocs/renderer/clipping)を参照。
+
+### マスクを用意する流れ
+
+1. `planScene()` が、見えるノードに必要なマスクを `bakeQueue` に並べる
+2. `planMaskBatches()` が、同じキーの要求を1つにまとめる。複数のグループが同じクリップパスを使うとき、マスクは1枚で済む
+3. `computeMaskCoverage()` が、マスクの範囲と大きさを決める。範囲は、マスクされる要素のバウンズと、描く範囲の重なりである。解像度は描き先のズームに合わせる
+4. フィンガープリントが一致するマスクは、そのまま使う
+5. 一致しなければ `stage()` で場所を確保する。`encodeMaskBatch()` が作業用のテクスチャに描き、確保した場所へコピーする
+6. 今回の描画で何も覆わないマスクは、`releaseStaleEntries()` が手放す
+
+一辺が256テクセル以下のマスクは、4096四方の共有アトラスの矩形に入る。それより大きいマスクは専用のテクスチャになる。アトラスの空きは `MaskAtlasAllocator` が管理する。
+
+### マスクの無効化
+
+- **フィンガープリントの不一致**: キー、描く要素の ID、大きさ、ズーム、範囲から作る。オブジェクトマスクでは、描く要素の見た目のハッシュも入る
+- **`invalidate(changedIds)`**: 変わった要素に依存するマスクを捨てる。クリップパスのマスクは、パスの形が変わってもフィンガープリントが変わらない。そのため、この経路が必要である
+- **`clear()`**: 変更要素 ID が追跡できないフレームで、全マスクを捨てる
+
+プレビュー中の要素や読み込み待ちの要素から描いたマスクは、その描画のあとに捨てる。
+
+## Scene3DTextureCache
+
+3Dシーンの絵を持つ。絵は three.js を使うサービスが非同期に描く。`requestTexture()` が描画を始め、`get()` は最後に届いた絵を返す。新しい絵が届くまで、前の絵を表示し続ける。テクスチャの一辺は2048が上限である。
+
+キャンバスは1つずつ持つ。書き出しは、書き出しごとに新しく作り、終わったら捨てる。書き出しは同時に走ることがあり、同じ要素 ID で違うシーンを描くことがあるためである。
+
+## ImageTextureStore
+
+画像のテクスチャを、全キャンバスで共有する。キーはファイルの ID と内容のハッシュである。各テクスチャは、どれかのキャンバスが使っている間だけ残る。
+
+画像ごとに、長辺512テクセルのプレビューを先に作る。画面上の大きさがプレビューで足りるうちは、プレビューを描く。プレビューの1.25倍を超えて引き伸ばすことになると、元の大きさの画像を読み込む。
+
+パンやズームの最中は、新しい読み込みを始めない。予算はキャンバスの予算とは別に、全体の半分に当たる量を持つ。
 
 ## BindGroupCache
 
-`canvas/caches/BindGroupCache.ts` に実装。GPUバインドグループの再生成を抑制するためのプールインデックスベースのキャッシュ群である。3つのクラスを提供する。
+転写やブレンドのたびに作るバインドグループを再利用する。`SceneRenderer` が1つ持つ。
 
-| クラス | キー | 用途 |
-|---|---|---|
-| `BlitBindGroupCache` | pool index + `GPUTexture` 1枚 | 単一テクスチャのblitパス |
-| `MaskedBlitBindGroupCache` | pool index + `GPUTexture` 2枚 (source + secondary) | マスク付きblitパス |
-| `TripleTextureBindGroupCache` | pool index + `GPUTexture` 3枚 (source + dest + base) | CompositeRendererのブレンドモード合成 |
+キーは `BufferArena` のスロット番号である。スロットごとに、バッファと1枚から3枚のテクスチャを覚えている。次に同じスロットを使うとき、バッファとテクスチャがすべて同じオブジェクトなら、覚えているバインドグループを返す。
 
-いずれもスロット配列構造で、`getOrCreate(index, texture(s), create)` がスロットのテクスチャ同一性（`===`）をチェックし、一致すればキャッシュ済みバインドグループを返す。テクスチャが変わった場合のみ `create()` コールバックで新規生成する。`GPUBindGroup` はイミュータブルなオブジェクトであるため、同じテクスチャに対して同一のバインドグループを再利用しても安全である。
+submit のあとに `trim()` を呼び、今回使わなかったスロットを捨てる。WebKit は、破棄したテクスチャのメモリを、参照するバインドグループが回収されるまで戻さないからである。
 
 ## TexturePool
 
-`canvas/pipeline/TexturePool.ts` に実装。オフスクリーンレンダーパスで使用される一時GPUテクスチャをフレーム間で再利用するプールである。
+オフスクリーンの描画に使う一時テクスチャを、フレーム間で再利用する。
 
 ### 量子化
 
-リクエストされたテクスチャサイズは `SIZE_QUANTUM`（128px）の倍数に切り上げられ、`"${qw}x${qh}x${format}x${sampleCount}x${usage}"` をバケットキーとして使用する。ズーム中にサイズが300→301→302pxと微小に変化しても、すべて384pxバケットにマッピングされるため同一テクスチャが再利用される。`acquire()` で確保したテクスチャは量子化済みサイズで割り当てられるため、同一バケット内のリクエストは完全一致する。`acquireExact()` は量子化せず、要求どおりのサイズをキーにする。バックドロップの領域キャプチャとマスクのステージングが使う。
+`acquire()` は、サイズを `SIZE_QUANTUM` の128の倍数に切り上げる。切り上げたサイズ、フォーマット、サンプル数、用途をつないだ文字列をキーにする。同じキーのテクスチャは大きさが完全に一致する。`acquireExact()` は切り上げず、要求どおりのサイズをキーにする。
 
-### LRU eviction
+### 破棄の条件
 
-予算は `texturePoolBudgetBytes()` が prebuf のサイズから決める。値は prebuf のバイト数の16倍で、下限は `MAX_POOL_BYTES`（384 MiB）、上限は 1 GiB である。CanvasLayer が毎フレーム `setBudgetBytes()` で設定する。available / idle状態のプールテクスチャについて推定した合計メモリがこの予算を超えた場合、`resetFrame()` 時に `evictUntilUnderBudget()` が起動する。Mapのbucket挿入順に走査し、各bucketの先頭から `destroy()` して予算内に収める。全bucket横断の厳密なLRUではない。空になったbucketはMapから削除される。この予算はプールへ返却済みテクスチャの推定値であり、使用中のテクスチャや他のGPUリソースを含む総GPUメモリ上限ではない。
+空いているテクスチャは、返却が古い順に調べる。`resetFrame()` は、次のどちらかに当たるものを破棄する。
 
-evictionは個々の `release()` ではなく `resetFrame()` に集約される。現行実装は `queue.onSubmittedWorkDone()` によるGPU完了確認を行わず、次フレーム境界でidle textureを破棄する。
+- `IDLE_EVICT_FRAMES` の120フレーム以上、かつ `IDLE_EVICT_MS` の8秒以上使われていない
+- 空いているテクスチャの合計が予算を超えていて、直近のフレームで使われていない
+
+予算は描画先の大きさに合わせて広がる。`texturePoolBudgetBytes()` が、キャンバスの割り当て分と、描画先の面積から求めた量の大きいほうを返す。ズームが変わったフレームでは、使われなかったテクスチャを1フレームで手放す。サイズが変わり、同じ大きさをもう求めないためである。
+
+新しいテクスチャを作る前にも、`makeRoomFor()` が空きを作る。こちらは使用中のテクスチャも合計に含める。直近のフレームで使ったものは残す。それは次のフレームも使う可能性が高い。破棄すると、毎フレーム作り直すことになる。
 
 ### ライフサイクル
 
-1. フレーム開始: `resetFrame()` — 予算超過時にeviction実行
-2. フレーム中: `acquire()` — プールから取得 or 新規生成、`release()` — プールに返却
-3. ターゲット破棄: `destroy()` — プール内・使用中の全テクスチャを破棄
+1. 記録の始まり: `resetFrame()` が古いテクスチャを破棄する。送信前のコマンドが使うテクスチャは、ここでは壊さない
+2. 描画中: `acquire()` で借り、`release()` で返す。記録に失敗したときは、`releaseAllExcept()` が借りたままのテクスチャを取り返す
+3. 8秒間フレームが無いとき: `trimIdle()` が、最後のフレームで使わなかったテクスチャを破棄する
+4. キャンバスの破棄: `destroy()` が、使用中のものも含めて破棄する
 
-## DocumentCache
+## 仮置きと確定
 
-`canvas/pipeline/DocumentCache.ts` に実装。composite・prebuffer・backdrop-mask用テクスチャの遅延生成と再利用を管理する。TexturePoolとは異なり、フレーム間で永続的に保持されるテクスチャが対象である。描画済みドキュメント内容やタイルを保持するキャッシュではない。
+`MaskAtlas`・`DefTextureCache`・`FilteredElementCache` に入るテクスチャは、記録中に中身を描くコマンドが積まれる。submit するまで、中身は存在しない。
 
-2つの `ensure*` メソッドを提供する。
+そのため、書き込みを2段階に分ける。
 
-| メソッド | フォーマット | 用途 |
-|---|---|---|
-| `ensureCompositeTextures(w, h)` | canvasFormat | 合成パスの4枚テクスチャ (capture, layer, prebuf, canvasBase) |
-| `ensureBackdropMaskTextures(w, h)` | canvasFormat | バックドロップ要素の形状マスクの描画先 |
+1. `stage` 系のメソッドが、新しいエントリを仮置きする。同じ記録の中では、仮置きしたエントリをすぐに使える。確定済みの古いエントリも残っている
+2. submit できたら `commitStaged()` が仮置きを確定し、古いエントリを破棄待ちに移す
+3. submit できなかったら `abortStaged()` が仮置きを捨てる。古いエントリがそのまま使われる
 
-いずれも「現在のサイズと一致するなら何もしない」ガード条件を先頭に持つ。サイズが変わった場合にのみ古いテクスチャを `deferDestroy()` で遅延破棄し、新しいテクスチャを生成する。サイズは prebuf のサイズに従う。
-
-`viewportBlit` が転写する合成フレームキャッシュのテクスチャは、DocumentCache ではなく CanvasLayer が持つ。
-
-## ClipMaskAtlas
-
-`canvas/pipeline/ClipMaskAtlas.ts` に実装。クリップグループのクリップパスと、要素のオブジェクトマスク（`ArtObject.mask`）を事前レンダリングし、マスクテクスチャをフレーム間で保持する。マスクの使われ方は[クリッピング方式](/devdocs/renderer/clipping)を参照。
-
-### レンダリングフロー
-
-`preRender(encoder, requests, elementsMap, drawRegion, sourceFilteredTextures)` がメインレンダーパス開始前に呼び出される。
-
-1. `requests` をマスクキーで重複排除し、同一キーを共有する要求のバウンズを和集合にマージする
-2. ネストの浅い順に並べる。ネストしたマスクは親マスクをサンプリングしながら描くので、親が先に要る
-3. 各マスクについて `computeMaskCoverage()` でテクスチャサイズを決定する。カバレッジはマスクのバウンズとフレームの描画領域（`drawRegion`）の交差で、ビューポートの zoom で解像する。GPU最大テクスチャサイズを超える場合は、収まるところまで解像度を下げる
-4. `computeMaskFingerprint()` でフィンガープリント文字列を生成し、`maskCache` と照合する。一致すればレンダリングをスキップしてキャッシュ済みエントリを再利用する
-5. ミスの場合、`renderMask()` がマスクを描く。一辺が256px以下のマスクは共有アトラス（4096×4096）の矩形に入り、それより大きいマスクは専用のテクスチャになる
-6. 完了後、`releaseStaleEntries()` でアクティブでないマスクのキャッシュを遅延破棄する
-
-### キャッシュ無効化
-
-- **フィンガープリント不一致**: マスクキー、ソース要素、テクスチャサイズ、zoom、カバレッジバウンズ、親マスクのフィンガープリントの変化で自動的に再レンダリングされる。見た目で描くマスク（オブジェクトマスク）では、ソースごとのペイントハッシュもフィンガープリントに入る
-- **`invalidateChanged(changedIds)`**: 変更要素 ID が追跡できているフレームで呼ばれる。エントリの `dependencyIds`（ソース要素の描画クロージャと、親マスクの依存）に変更要素を含むマスクだけを破棄する。白シルエットのマスクはソースのジオメトリが変わってもフィンガープリントが変わらないので、この経路が要る。変更の無いマスクはテクスチャも bind group も保つ
-- **`invalidateAll()`**: 変更要素 ID が追跡できない `full` / `fullTransformOnly` のフレームで、全マスクキャッシュを破棄する
-- **`releaseStaleEntries()`**: フレームのマスク要求に含まれないマスクを遅延破棄する
-
-マスクはフレームの描画領域にクロップされる。ビューポート駆動のフレームでは、描画領域は余白つきの prebuf 全体である。パンの間は、可視範囲が余白の内側にある限りフレームが blit で済み、マスクの再生成も起きない。
-
-エクスポートは `withExportClipMaskAtlas()` で別インスタンスのアトラスに切り替わる。エクスポートの描画が、ライブキャンバス用アトラスのテクスチャを書き換えたり破棄したりしないようにするためである。
+破棄待ちのリソースは、`flushDeferredDestroys()` が submit の直後にまとめて破棄する。
 
 ## キャッシュ無効化戦略
 
-キャッシュの無効化は3つのレイヤーで行われる。
+キャッシュの無効化は4つの方法を組み合わせる。
 
-### 1. Self-validating（ヒット時検証）
+### 1. 使うときの照合
 
-各キャッシュエントリが保持するフィンガープリントを、描画時に現在の要素データと照合する。明示的な無効化通知を必要とせず、キャッシュの種類を増やしても結合度が増加しない。
+エントリのフィンガープリントを、描画時に現在のデータと照合する。
 
-| キャッシュ | フィンガープリントの種類 |
+| キャッシュ | 照合する値 |
 |---|---|
-| OutlineCache | `geometryHash` + `scaleBucket`（数値ペア） |
-| StripCache | `StripRasterKey`（`geometryHash`、スケールバケット、変換の線形部分、サブピクセル位相、params の有無） |
-| CompoundPathCache | JSON文字列（ソースパスのid, op, filters, transform, segments） |
-| GroupPathCache / MeshWarpCache / BlendCache | JSON文字列 |
-| FilteredElementCache | 文字列の `hash`。呼び出し側の CanvasLayer が照合する |
-| GradientCache | `fingerprint`（数値: `hashGradientDraw()` による畳み込みハッシュ） |
-| ClipMaskAtlas | 文字列（マスクキー, ソース要素, テクスチャサイズ, zoom, カバレッジバウンズ, 親マスクのフィンガープリント） |
+| OutlineCache | `geometryHash` と `scaleBucket` |
+| StripCache | `StripRasterKey` と `coverage` |
+| StampCache | キーそのもの |
+| GradientCache | `hashGradientDraw()` の数値ハッシュ |
+| FingerprintMemo | 呼び出し側が作る文字列 |
+| FilteredElementCache | 呼び出し側が照合する `hash` と `contentHash` |
+| DefTextureCache | def のリビジョン |
+| MaskAtlas | `computeMaskFingerprint()` の文字列 |
 
-### 2. onDocumentChange（削除要素の刈り込み）
+### 2. 変更要素 ID による削除
 
-`RenderCacheManager.onDocumentChange(liveObjects)` は `RenderStrategy.full` と `RenderStrategy.fullTransformOnly` のフレームで呼び出される。変更要素 ID が追跡できていて削除要素が無いフレームは、走査を省略する。全キャッシュのキーを走査して `liveObjects` に存在しない要素のエントリを一括削除する。これはself-validatingでは検知できない「要素がドキュメントから削除された」ケースをカバーする。
+`CanvasTargetCaches.applyDocumentChanges()` が、変更要素 ID を使って `TransformTable`・`MaskAtlas`・`FilteredElementCache` の該当部分だけを捨てる。フィルターのベイクのハッシュには形状が入っていない。使うときの照合だけでは、形状の変更を見つけられない。
 
-### 3. 全クリア
+変更要素 ID が追跡できないフレームは、この3つを丸ごと捨てる。
 
-`RenderCacheManager.clearAll()` はデバイスロスト・ターゲット破棄時に全キャッシュを消去する。`ClipMaskAtlas.invalidateAll()` と `TexturePool.destroy()` もそれぞれのスコープで全リソースを破棄する。
+### 3. 削除された要素の刈り込み
+
+要素が削除されると、そのエントリを照合する機会は二度と来ない。`DocumentCaches` と `CanvasTargetCaches` の `applyDocumentChanges()` が、キーから持ち主の要素 ID を取り出し、ドキュメントに無いものを刈り込む。
+
+### 4. 持ち主ごとの破棄
+
+ドキュメントを閉じると、その `DocumentCaches` を破棄する。キャンバスを閉じると、その `CanvasTargetCaches` と `SceneRenderer` を破棄する。デバイスが失われたときは、すべてを破棄して作り直す。
+
+## 予算
+
+テクスチャの量を決める定数は、`00_gpu/gpuCacheBudget.ts` にまとまっている。
+
+GPUキャッシュの予算は、既定で1600 MiBである。開いているキャンバスで等分する。`splitGpuCacheBudget()` が、1つのキャンバスの取り分を次のように分ける。
+
+| 使い道 | 割合 |
+|---|---|
+| `TexturePool` の空きテクスチャ | 24% |
+| 混色ストロークの結果 | 24% |
+| `FilteredElementCache` | 16% |
+| 常駐する dab | 8% |
+| 常駐する strip のページ | 4% |
+
+`FilteredElementCache` は、他のキャッシュが使っていない分も使える。フィルターのベイクは、作り直すのが最も重いからである。
 
 ## 設計上の判断
 
-**なぜ明示的な無効化イベントではなくself-validatingか。**
-要素の編集パスは多岐にわたる（ユーザー操作、Yjs同期、アンドゥ/リドゥ、アニメーション等）。これら全てのパスからキャッシュ無効化を正しく配線するのは困難であり、漏れが発生しやすい。self-validating方式では、描画時に最新データとの照合が必ず行われるため、無効化の漏れが原理的に発生しない。代償としてヒット時のハッシュ比較コストが加わるが、数値比較は数ナノ秒程度であり、テッセレーションやGPUバッファ転送のコスト（数百マイクロ秒〜数ミリ秒）に比べて無視できる。
+**なぜ使うときに照合するのか。**
+要素の編集経路は多い。ユーザー操作、Yjsの同期、アンドゥ、リドゥなどがある。すべての経路から各キャッシュへ正しく通知するのは難しく、漏れが起きやすい。使うときに照合すれば、通知が漏れても古い結果を描かない。ハッシュの比較は、テッセレーションやGPUへの転送よりはるかに軽い。
 
-**なぜCompoundPathCacheだけJSON文字列フィンガープリントか。**
-CompoundPathのソースは複数パスの `segments`・`filters`・`transform` の組み合わせであり、単一の数値ハッシュでは衝突リスクが無視できない。JSON.stringifyによる完全比較はハッシュ計算よりコストが高いが、複合パスの数は一般的に少ないため実用上問題にならない。
+**なぜ一部のキャッシュは変更要素 ID でも捨てるのか。**
+マスクとフィルターのベイクは、多くの要素から作られる。全要素の形状を毎フレームハッシュすると、照合のほうが重くなる。そこで、依存する要素の ID を覚えておき、変わったものだけを捨てる。
 
-**なぜTexturePoolのevictionはrelease時ではなくresetFrame時か。**
-個々の `release()` で予算判定と破棄を行わず、フレーム境界でavailable textureをまとめて刈り込むためである。現行実装は `queue.onSubmittedWorkDone()` によるGPU完了確認を行わないため、前フレームのコマンド完了を保証するfenceとしては扱えない。
+**なぜ CPU の計算結果に文字列のフィンガープリントを使うのか。**
+グループやメッシュワープの入力は、多数の要素の組み合わせである。文字列の完全一致なら、ハッシュの衝突で違う結果を返すことが無い。対象になる要素の数は少なく、実用上のコストは小さい。
 
-**なぜBindGroupCacheはテクスチャの同一性（`===`）で判定するか。**
-`GPUTexture` オブジェクトはイミュータブルではないが、TexturePool経由で管理される場合、同一オブジェクトは同一のGPUリソースを指す。`===` による参照比較は最も安価な判定手段であり、テクスチャ内容の比較は不要かつ不可能である（GPUテクスチャの内容はCPUから直接読めない）。
+**なぜ `BindGroupCache` はオブジェクトの同一性で判定するのか。**
+バインドグループは、特定のバッファとテクスチャを指す。同じオブジェクトなら、同じGPUリソースを指すことが保証される。`===` による比較は最も安価な判定でもある。
 
 > [!TIP]
 > **次に読むページ:** [クリッピング方式](/devdocs/renderer/clipping)

@@ -689,7 +689,7 @@ export function warpMeshChildren(
 	};
 
 	/** `parentMatrix` is the chain the groups between the mesh and the child
-	 *  place it under (see childrenMatrixOf), in the mesh's local space. */
+	 *  place it under, in the mesh's local space. */
 	const visit = (
 		childId: string,
 		parentMatrix: ElementTransform | undefined,

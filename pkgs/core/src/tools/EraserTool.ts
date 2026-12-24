@@ -4,8 +4,8 @@ import { isLayerNodeLocked, listLayers } from "../document/layerTree";
 import {
 	type DabBuffer,
 	evaluateDabs,
-} from "../renderer/canvas/pipeline/brush/DabEvaluator";
-import { readDabField } from "../renderer/canvas/pipeline/brush/DabInstanceLayout";
+} from "../renderer/canvas/02_primitives/brush/DabEvaluator";
+import { readDabField } from "../renderer/canvas/02_primitives/brush/DabInstanceLayout";
 import type { BooleanOperation } from "../schema";
 import {
 	type BoundingBox,

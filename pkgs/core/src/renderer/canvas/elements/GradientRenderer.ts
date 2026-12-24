@@ -14,8 +14,11 @@ import {
 	composeAffine,
 	IDENTITY_AFFINE,
 } from "../../../utils/geometry/space/affine";
+import {
+	type GradientCache,
+	hashGradientDraw,
+} from "../01_caches/GradientCache";
 import type { GradientState } from "../CanvasLayerTypes";
-import { type GradientCache, hashGradientDraw } from "../caches/GradientCache";
 
 interface GradientRendererDeps {
 	device: GPUDevice;

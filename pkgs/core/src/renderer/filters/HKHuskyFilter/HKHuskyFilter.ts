@@ -1,12 +1,12 @@
 import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
+import { evictIdleOverBudget } from "../../canvas/00_gpu/IdleClock";
 import type {
 	FilterHandler,
 	FilterProcessorContext,
 	FilterRenderRequirements,
 } from "../../canvas/pipeline/FilterRenderer";
-import { evictIdleOverBudget } from "../../canvas/pipeline/IdleClock";
 import {
 	HK_HUSKY_BLEED_SHADER,
 	HK_HUSKY_BLUR_SHADER,

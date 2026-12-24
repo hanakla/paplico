@@ -1,4 +1,5 @@
 import { describe, expectTypeOf, it } from "vitest";
+import type { RenderSurface } from "../00_gpu/RenderSurface";
 import type {
 	BlendBackdrop,
 	CompositeSourceSurface,
@@ -6,7 +7,6 @@ import type {
 	ParentBackdropSurface,
 	PremultipliedColorSurface,
 } from "./CompositeRenderer";
-import type { RenderSurface } from "./RenderSurface";
 
 describe("CompositeRenderer surface types", () => {
 	it("accepts only intrinsic premultiplied color as the source", () => {

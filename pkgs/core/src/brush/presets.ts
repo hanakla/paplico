@@ -1,9 +1,6 @@
 /**
- * Built-in brush EmbeddedFiles and BrushPresets.
- *
- * Extracts the pixel generation logic from BrushTextureManager into
- * standalone functions so it can be reused (e.g. for document
- * initialization without a GPU device).
+ * Built-in brush EmbeddedFiles and BrushPresets. Their pixels are made without a
+ * GPU device, so that a document can be set up before there is one.
  */
 
 import { airBrush, bacon, grainy, pencil } from "../assets";
@@ -30,8 +27,8 @@ const TEXTURE_SIZE = 128;
  * Note: Hard Round (BUILTIN_BRUSH_IDS.hardCircle) and Calligraphy
  * (BUILTIN_BRUSH_IDS.calligraphy) both render a procedural elliptical nib and
  * carry no texture. The hardCircle EmbeddedFile is retained for documents
- * authored before the brush-system rework — those references resolve via the
- * BrushTextureManager fallback chain.
+ * that still refer to it — those references resolve via the
+ * BrushTextureStore fallback chain.
  */
 export const BRUSH_PRESETS: Record<BuiltinBrushId, BrushSettings> = {
 	[BUILTIN_BRUSH_IDS.svg]: {

@@ -12,8 +12,8 @@ import {
 	type StrokeAppearance,
 	type TextElement,
 } from "../../../schema";
+import type { ImageLoadState } from "../../canvas/01_caches/ImageTextureStore";
 import type { FilterRenderer } from "../../canvas/pipeline/FilterRenderer";
-import type { ImageLoadState } from "../../canvas/pipeline/ImageTextureStore";
 
 /**
  * Callback bundle a render-cache fingerprint needs to fold in descendant

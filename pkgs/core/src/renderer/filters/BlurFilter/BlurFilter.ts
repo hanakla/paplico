@@ -13,7 +13,7 @@ import {
 	PYRAMID_BLUR_MIN_RADIUS,
 	requiredPyramidLevels,
 	selectPyramidLevels,
-} from "../../canvas/pipeline/BlurPyramid";
+} from "../../canvas/00_gpu/BlurPyramid";
 import type {
 	FilterHandler,
 	FilterProcessorContext,

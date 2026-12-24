@@ -1,9 +1,11 @@
-import type {
-	CubicBezierSegment,
-	LineCap,
-	LineJoin,
-	StrokeAlign,
-	StrokeWidthPoint,
+import {
+	type AnyArtObject,
+	type CubicBezierSegment,
+	getContainerChildIds,
+	type LineCap,
+	type LineJoin,
+	type StrokeAlign,
+	type StrokeWidthPoint,
 } from "../schema";
 import { floatBits, hashSegments } from "../utils/geometry/measure/segmentHash";
 
@@ -71,4 +73,38 @@ export function hashSideProfile(
 		hash = (hash * 31 + floatBits(side2)) | 0;
 	}
 	return hash;
+}
+
+/**
+ * Expand a set of top-level target element IDs into the full set of IDs in
+ * their render subtrees: what `getContainerChildIds` lists, object-mask sources, group/text clip paths, and a text's axis-bound path.
+ *
+ * References to objects that do not exist are skipped.
+ */
+export function expandRenderFilter(
+	topLevel: ReadonlySet<string>,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+): Set<string> {
+	const result = new Set<string>();
+	const stack: string[] = [...topLevel];
+	for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+		if (result.has(id)) continue;
+		const el = elementsMap.get(id);
+		if (!el) continue;
+		result.add(id);
+
+		for (const childId of getContainerChildIds(el) ?? []) stack.push(childId);
+
+		// Object-mask sources (any element type carries ArtObject.mask).
+		if (el.mask) for (const mid of el.mask.elementIds) stack.push(mid);
+
+		// The clip path of a text and its axis path are no children, and that of a
+		// group may be missing among them.
+		if (el.type === "group" && el.clipPathId) stack.push(el.clipPathId);
+		if (el.type === "text") {
+			if (el.clipPathId) stack.push(el.clipPathId);
+			if (el.axisBinding) stack.push(el.axisBinding.pathObjectId);
+		}
+	}
+	return result;
 }

@@ -116,7 +116,7 @@ segment長が0.001 world unit未満な場合は静止segmentとして扱う。fa
 
 参照先:
 
-- `pkgs/core/src/renderer/canvas/pipeline/brush/DabEvaluator.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/DabEvaluator.ts`
 - `pkgs/core/src/schema.ts`
 - `pkgs/core/src/io/migrations/brushV2/convert.ts`
 
@@ -140,8 +140,8 @@ value = clamp(base * factor, propertyMin, propertyMax)
 - `pkgs/core/src/brush/inputs.ts`
 - `pkgs/core/src/brush/evaluateProperties.ts`
 - `pkgs/core/src/brush/properties.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/DabEvaluator.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/RibbonGenerator.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/DabEvaluator.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/RibbonGenerator.ts`
 
 ## sizeBySpeedとpoolingの互換変換
 
@@ -192,9 +192,9 @@ prefix再利用は、過去部分の評価が全長に依存しないbuildupプ�
 
 参照先:
 
-- `pkgs/core/src/utils/geometry/strokeFitting.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/LiveDabAccumulator.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/DabRenderer.ts`
+- `pkgs/core/src/utils/geometry/generate/strokeFitting.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/LiveDabAccumulator.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/DabRenderer.ts`
 
 ## プレビューと確定で幅を共有する
 
@@ -225,8 +225,8 @@ size以外のspeed curveはprofileへ焼き込まない。共有するsegmentの
 参照先:
 
 - `pkgs/core/src/tools/PenTool.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/strokeHalfWidth.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/DabEvaluator.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/strokeHalfWidth.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/DabEvaluator.ts`
 
 ## Yjsへ保存する
 
@@ -290,7 +290,7 @@ sequenceDiagram
 
 - `pkgs/core/src/renderer/DocumentChangeSubscriber.ts`
 - `pkgs/core/src/renderer/RenderScheduler.ts`
-- `pkgs/core/src/renderer/canvas/pipeline/brush/DabRenderer.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/brush/DabRenderer.ts`
 
 > [!TIP]
 > **戻る:** [ブラシシステム](/devdocs/brush-system)

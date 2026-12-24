@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { ensureWebGPUGlobals } from "../../../testUtils/visualRegression";
+import { TexturePool } from "../00_gpu/TexturePool";
 import { BackdropCaptureManager } from "./BackdropCaptureManager";
 import {
 	BackdropEffectCoordinator,
 	type BackdropEffectRequest,
 } from "./BackdropEffectCoordinator";
 import type { FilterRenderer } from "./FilterRenderer";
-import { TexturePool } from "./TexturePool";
 
 const SIZE = 128;
 const VIEWPORT = { x: 0, y: 0, zoom: 1 };

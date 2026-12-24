@@ -271,7 +271,7 @@ function classifyElementInner(
 			// renderer; the outline exporter does not reproduce that yet.
 			if (needsBake) return "raster";
 			// The renderer composites fill/stroke APPEARANCES onto glyph paint
-			// (TextElementRenderer.resolveTextDrawPaths); the outline exporter
+			// (`resolveTextDrawPaths` of drawText); the outline exporter
 			// only reads run styles, so appearance-painted text must rasterize.
 			if (hasVisiblePaintAppearances(element)) return "raster";
 			// An axis path carrying appearances renders as an underlay of THIS

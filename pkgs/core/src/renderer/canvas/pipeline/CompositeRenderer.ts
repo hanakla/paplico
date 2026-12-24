@@ -1,5 +1,14 @@
 import type { BlendMode, BoundingBox, CompositionMode } from "../../../schema";
 import { computeQuadProjectiveWeights } from "../../../utils/geometry/space/quadProjection";
+import { FrameUniformPool } from "../00_gpu/FrameUniformPool";
+import {
+	createBorrowedTextureRef,
+	createRenderSurface,
+	type PlacementOpacity,
+	type RenderSurface,
+	type RenderSurfaceOpacity,
+	type SurfacePlacement,
+} from "../00_gpu/RenderSurface";
 import {
 	type BlitCornerParams,
 	type BlitUVRect,
@@ -13,15 +22,6 @@ import {
 	TripleTextureBindGroupCache,
 } from "../caches/BindGroupCache";
 import type { DocumentCache } from "./DocumentCache";
-import { FrameUniformPool } from "./FrameUniformPool";
-import {
-	createBorrowedTextureRef,
-	createRenderSurface,
-	type PlacementOpacity,
-	type RenderSurface,
-	type RenderSurfaceOpacity,
-	type SurfacePlacement,
-} from "./RenderSurface";
 
 // ---------------------------------------------------------------------------
 // Constants

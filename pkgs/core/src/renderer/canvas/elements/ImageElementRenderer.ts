@@ -22,6 +22,7 @@ import {
 	composeAncestorTransform,
 	transformBounds,
 } from "../../../utils/geometry/space/coordinates";
+import type { ImageTextures } from "../01_caches/ImageTextureStore";
 import type {
 	BlitCornerParams,
 	BlitMeshToCanvasFn,
@@ -29,7 +30,6 @@ import type {
 	BlitTextureToCanvasFn,
 } from "../CanvasLayerTypes";
 import type { FilterRenderer } from "../pipeline/FilterRenderer";
-import type { ImageTextures } from "../pipeline/ImageTextureStore";
 
 interface ImageRendererDeps {
 	strokePipeline: GPURenderPipeline;

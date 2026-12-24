@@ -6,9 +6,10 @@ import type { ObjectsChangeDelta } from "./objectsChangeDelta";
  * Reverse index of def members: elementId → defId, with a per-def revision
  * counter that is bumped whenever a member element changes.
  *
- * DefRasterizer uses {@link getRevision} as part of its cache key so a cached
- * def texture is automatically invalidated once the revision advances. The same revision number also lets stamp/gradient
- * caches that depend on a def-sourced brush self-invalidate.
+ * DefTextureCache compares {@link getRevision} with that of a cached def texture,
+ * which is drawn again once the revision advances. The same
+ * revision number also lets stamp/gradient caches that depend on a def-sourced
+ * brush self-invalidate.
  *
  * `rebuild` walks the def graph transitively through container members
  * (Group.childIds, BlendObject.objectIds/spineSourceId, CompoundPath.sources)
@@ -73,7 +74,7 @@ export class DefIndex {
 	/**
 	 * Apply a delta from the per-object change stream. Returns the set of def
 	 * IDs whose revision was bumped (caller can use this to invalidate
-	 * DefRasterizer / stamp caches).
+	 * DefTextureCache / stamp caches).
 	 *
 	 * Adds and deletes only affect the index if the touched element was a
 	 * known def member (the byElementId map is built by {@link rebuild} on

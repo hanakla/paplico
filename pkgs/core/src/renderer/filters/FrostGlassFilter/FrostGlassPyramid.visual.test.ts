@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { getTestDevice } from "../../../testUtils/shaderTestHarness";
-import { BackdropCaptureManager } from "../../canvas/pipeline/BackdropCaptureManager";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
-	BackdropEffectCoordinator,
-	type BackdropEffectRequest,
-} from "../../canvas/pipeline/BackdropEffectCoordinator";
-import { FilterRenderer } from "../../canvas/pipeline/FilterRenderer";
-import { TexturePool } from "../../canvas/pipeline/TexturePool";
+	type BackdropRequest,
+	BackdropSnapshot,
+} from "../../canvas/02_primitives/BackdropSnapshot";
+import { FilterRenderer } from "../../canvas/02_primitives/FilterRenderer";
 import {
 	type FrostGlassFilter,
 	FrostGlassFilterHandler,
 } from "./FrostGlassFilter";
 
 const CANVAS_SIZE = 256;
-const VIEWPORT = { x: 0, y: 0, zoom: 1 };
+const VIEWPORT = { x: 0, y: 0, zoom: 1, rotation: 0 };
 const REGION_SIZE = 96;
 const REGION_BOUNDS = {
 	minX: -48,
@@ -39,47 +40,36 @@ describe("FrostGlass shared-pyramid blur", () => {
 		const frost = new FrostGlassFilterHandler();
 		await frost.initialize(device, "rgba8unorm");
 		filterRenderer.registerHandler("frost-glass", frost);
-		const coordinator = new BackdropEffectCoordinator(
+		const backdrop = new BackdropSnapshot(
 			device,
 			new TexturePool(device),
-			new BackdropCaptureManager(device, filterRenderer),
+			new BufferArena(device, new SharedBindLayouts(device).viewport),
 		);
 		const prebuf = createCheckerboard(device);
 
 		const run = async (usePyramid: boolean) => {
 			frost.startFrame();
-			coordinator.beginFrame();
-			const request: BackdropEffectRequest = {
+			const request: BackdropRequest = {
 				bounds: REGION_BOUNDS,
 				blurSigma: usePyramid ? frost.getBackdropBlurSigma(FILTER, 1) : 0,
 				rasterScale: 1,
 			};
-			coordinator.planFrame([request]);
+			backdrop.planRequests([request]);
 			const encoder = device.createCommandEncoder();
-			const region = coordinator.acquireFixedRRegion(
+			const region = backdrop.acquireRegion(
 				encoder,
-				prebuf,
-				VIEWPORT,
-				CANVAS_SIZE,
-				CANVAS_SIZE,
+				{ texture: prebuf, viewport: VIEWPORT },
 				request,
 			);
-			if (!region) throw new Error("acquireFixedRRegion returned null");
-			filterRenderer.applyFilters(
-				region.texture,
-				[FILTER],
-				encoder,
-				undefined,
-				1,
-				undefined,
-				undefined,
-				undefined,
-				usePyramid ? region.sampleBlur : undefined,
-			);
+			if (!region) throw new Error("acquireRegion returned null");
+			filterRenderer.applyFilters(encoder, region.texture, [FILTER], {
+				dpiScale: 1,
+				backdropBlur: usePyramid ? region.sampleBlur : undefined,
+			});
 			device.queue.submit([encoder.finish()]);
 			await device.queue.onSubmittedWorkDone();
 			const pixels = await readRgba8(device, region.texture);
-			coordinator.releaseFrame((texture) => texture.destroy());
+			backdrop.endFrame();
 			return pixels;
 		};
 

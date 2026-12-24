@@ -115,13 +115,50 @@ import type { MeshGradientTextureGenerator } from "../generators/MeshGradientTex
 import type { RasterFrame } from "../geometry/strips/stripTypes";
 import { createFullscreenPipeline } from "../PipelineFactory";
 import { RenderStrategy } from "../RenderOrchestrator";
-import { DOT_GRID_SHADER } from "../shaders/dotGrid.wgsl";
 import {
 	type FrameRequest,
 	HDR_EDR_HEADROOM,
 	HDR_MAX_NITS,
 	type TransientElementEntry,
 } from "../types";
+import { BufferArena } from "./00_gpu/BufferArena";
+import {
+	DEFAULT_GPU_CACHE_BUDGET_BYTES,
+	filteredElementBudgetBytes,
+	splitGpuCacheBudget,
+	texturePoolBudgetBytes,
+} from "./00_gpu/gpuCacheBudget";
+import {
+	createBorrowedTextureRef,
+	createFrameTextureRef,
+	createPlacementOpacity,
+	createRenderSurface,
+	type RasterizedRenderSurface,
+	type RenderSurface,
+	releaseRenderSurface,
+	replaceRenderSurface,
+	type TextureRef,
+} from "./00_gpu/RenderSurface";
+import { TexturePool } from "./00_gpu/TexturePool";
+import { BoundedStampStore } from "./01_caches/BoundedStampStore";
+import type { FilteredElementCacheEntry } from "./01_caches/FilteredElementCache";
+import type {
+	ImageLoadState,
+	ImageTextureStore,
+	ImageTextures,
+} from "./01_caches/ImageTextureStore";
+import {
+	type BrushDrawBindings,
+	BrushRenderer,
+} from "./02_primitives/brush/BrushRenderer";
+import type { BrushTextureStore } from "./02_primitives/brush/BrushTextureStore";
+import { DAB_INSTANCE_FLOATS } from "./02_primitives/brush/DabInstanceLayout";
+import type { DocumentStamps } from "./02_primitives/brush/DabRenderer";
+import { resolveTransientWashDomain } from "./02_primitives/brush/rasterizationDomain";
+import { SoftProofPass } from "./02_primitives/SoftProofPass";
+import { StripRenderer } from "./02_primitives/strips/StripRenderer";
+import { DOT_GRID_SHADER } from "./05_canvas/dotGrid.wgsl";
+import { OutlineViewRenderer } from "./05_canvas/OutlineViewRenderer";
 import {
 	alignToCanvasPixels,
 	buildParentGroupMap,
@@ -165,18 +202,11 @@ import {
 	type WorldMaskAssignment,
 } from "./CanvasLayerTypes";
 import { MaskedBlitBindGroupCache } from "./caches/BindGroupCache";
-import type { FilteredElementCacheEntry } from "./caches/FilteredElementCache";
 import type { RenderCacheManager } from "./caches/RenderCacheManager";
 import { WashResultCache } from "./caches/WashResultCache";
 import { ElementRenderer } from "./elements/ElementRenderer";
 import { ElementVertexBuffer } from "./elements/ElementVertexBuffer";
 import type { Scene3DRenderContext } from "./elements/Scene3DElementRenderer";
-import {
-	DEFAULT_GPU_CACHE_BUDGET_BYTES,
-	filteredElementBudgetBytes,
-	splitGpuCacheBudget,
-} from "./gpuCacheBudget";
-import { OutlineViewRenderer } from "./OutlineViewRenderer";
 import type { BackdropCaptureManager } from "./pipeline/BackdropCaptureManager";
 import {
 	BackdropEffectCoordinator,
@@ -184,11 +214,6 @@ import {
 	type FixedRBackdropRegion,
 } from "./pipeline/BackdropEffectCoordinator";
 import { BlurStrokeRenderer } from "./pipeline/brush/BlurStrokeRenderer";
-import {
-	type BrushDrawBindings,
-	BrushRenderer,
-} from "./pipeline/brush/BrushRenderer";
-import type { BrushTextureManager } from "./pipeline/brush/BrushTextureManager";
 import { MixStrokeRenderer } from "./pipeline/brush/MixStrokeRenderer";
 import {
 	type ClipGroupEntry,
@@ -225,11 +250,6 @@ import {
 	type FGTextureHandle,
 	FrameGraph,
 } from "./pipeline/FrameGraph";
-import type {
-	ImageLoadState,
-	ImageTextureStore,
-	ImageTextures,
-} from "./pipeline/ImageTextureStore";
 import {
 	type GroupCompositionPlan,
 	groupPlanRequiresSurface,
@@ -265,21 +285,6 @@ import {
 	type PartialRedrawPlan,
 	planPartialRedraw,
 } from "./pipeline/RenderPlanner";
-import {
-	createBorrowedTextureRef,
-	createFrameTextureRef,
-	createPlacementOpacity,
-	createRenderSurface,
-	type RasterizedRenderSurface,
-	type RenderSurface,
-	releaseRenderSurface,
-	replaceRenderSurface,
-	type TextureRef,
-} from "./pipeline/RenderSurface";
-import { resolveTransientWashDomain } from "./pipeline/rasterizationDomain";
-import { SoftProofPass } from "./pipeline/SoftProofPass";
-import { StripFrame } from "./pipeline/strips/StripFrame";
-import { TexturePool, texturePoolBudgetBytes } from "./pipeline/TexturePool";
 import { type UniformEntry, UniformScope } from "./pipeline/UniformScope";
 import { ViewportManager } from "./pipeline/ViewportManager";
 import { WashCompositor } from "./pipeline/WashCompositor";
@@ -464,7 +469,6 @@ export class CanvasLayer {
 	// for later frames is cut for this region, so it covers the frames that
 	// follow instead of only the dirty rect (set per-frame in render()).
 	private partialRedrawStoreRegion: BoundingBox | null = null;
-	private lastDocumentFrameZoom: number | undefined;
 	// Whether this frame may attempt a partial redraw (tracked content change or
 	// a viewport-only frame on an ordinary live frame; final eligibility —
 	// cache/store geometry, plan shape, dirty size — is decided inside
@@ -544,6 +548,9 @@ export class CanvasLayer {
 	private viewportManager!: ViewportManager;
 	private readonly elementHierarchy = new ElementHierarchyCache();
 	private uniformScope: UniformScope;
+	/** Uniforms of the brush passes, and the dabs they keep on the GPU. */
+	private readonly brushArena: BufferArena;
+	private readonly stampStore: BoundedStampStore;
 	private bindGroup: GPUBindGroup;
 
 	/**
@@ -624,6 +631,12 @@ export class CanvasLayer {
 	private readonly imageTextures: ImageTextures;
 	private backdropCaptureManager: BackdropCaptureManager;
 	private readonly brushRenderer: BrushRenderer;
+	/** The cache manager swaps its document between frames, so this is asked for
+	 *  at each use. */
+	private readonly getStamps = (): DocumentStamps => ({
+		stamp: this.cacheManager.stamp,
+		stampStore: this.stampStore,
+	});
 	/** Request another frame (async resource loads, and tile convergence: a
 	 *  settle frame that still shows coarser/approximate tiles asks for a follow
 	 *  up so the residual misses bake to vector quality over frames). Wired via
@@ -715,7 +728,7 @@ export class CanvasLayer {
 	});
 	/** Strip instances and coverage pages of the frame being encoded. One per
 	 *  canvas target, uploaded once per frame before the submit. */
-	private stripFrame!: StripFrame;
+	private stripFrame!: StripRenderer;
 	/** Stable id used to register this canvas with backdrop-composite filter
 	 *  handlers (e.g. glass extrude), keyed per canvas target. */
 	private readonly canvasId: string;
@@ -986,7 +999,7 @@ export class CanvasLayer {
 			blitWithMaskBindGroupLayout: GPUBindGroupLayout;
 			maskChainBindGroupLayout: GPUBindGroupLayout;
 			cacheManager: RenderCacheManager;
-			brushTextureManager: BrushTextureManager;
+			brushTextureManager: BrushTextureStore;
 			imageTextures: ImageTextureStore;
 		},
 		canvasId: string,
@@ -1021,6 +1034,15 @@ export class CanvasLayer {
 			resources.viewportBindGroupLayout,
 			resources.viewportUniformView,
 		);
+		this.brushArena = new BufferArena(
+			device,
+			resources.viewportBindGroupLayout,
+		);
+		this.stampStore = new BoundedStampStore(device, {
+			floatsPerStamp: DAB_INSTANCE_FLOATS,
+			usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+			label: "Resident Dab Instances",
+		});
 
 		this.blitBindGroupLayout = resources.blitBindGroupLayout;
 		this.compositeBindGroupLayout = resources.compositeBindGroupLayout;
@@ -1093,7 +1115,7 @@ export class CanvasLayer {
 			deferDestroy: (tex) => this.offscreen.deferDestroy(tex),
 		});
 
-		this.stripFrame = new StripFrame(
+		this.stripFrame = new StripRenderer(
 			this.device,
 			this.stripPipeline,
 			this.stripGeometryBindGroupLayout,
@@ -1106,11 +1128,8 @@ export class CanvasLayer {
 			textures: resources.brushTextureManager,
 			transformsBindGroupLayout: this.transformsBindGroupLayout,
 			maskBindGroupLayout: this.maskBindGroupLayout,
-			// Thunk, not the instance: the manager swaps its active document
-			// scope between frames, so the stamp cache must be re-resolved per use.
-			getStampCache: () => this.cacheManager.stamp,
 			texturePool: this.texturePool,
-			uniformScope: this.uniformScope,
+			bufferArena: this.brushArena,
 			deferDestroy: (texture) => this.offscreen.deferDestroy(texture),
 		});
 
@@ -1157,6 +1176,7 @@ export class CanvasLayer {
 				this.elementHierarchy.localBounds.get(elementId) ?? null,
 			getTransformsBindGroup: () => this.transformsBindGroup,
 			brushRenderer: this.brushRenderer,
+			getStamps: this.getStamps,
 			getBrushDrawBindings: () => this.brushDrawBindings(),
 			getCompoundPathGeometryCache: () => this.cacheManager.compoundPath,
 			getBlendCache: () => this.cacheManager.blend,
@@ -1280,6 +1300,7 @@ export class CanvasLayer {
 				this.viewportManager.getTransformIndex(elementId),
 			getTransformsBindGroup: () => this.transformsBindGroup ?? undefined,
 			getMaskBindGroup: () => this.renderState.currentMaskBindGroup,
+			getStamps: this.getStamps,
 			getRasterScale: () => this.getRasterScale(),
 			getWorldBounds: this.worldBoundsOf,
 			isLiveGeometry: (elementId) =>
@@ -2177,7 +2198,7 @@ export class CanvasLayer {
 		this.texturePoolFloorBytes = budget.texturePool;
 		this.mixStrokeRenderer?.setMaxResultCacheBytes(budget.mixStrokeResults);
 		this.washResults.setMaxBytes(budget.washResults);
-		this.brushRenderer.dabs.setResidentMaxBytes(budget.residentDabs);
+		this.stampStore.setMaxBytes(budget.residentDabs);
 		this.stripFrame.setPageBudgetBytes(budget.stripPages);
 	}
 
@@ -2684,6 +2705,8 @@ export class CanvasLayer {
 	 */
 	private recycleFramePools(): void {
 		this.uniformScope.resetFrame();
+		this.brushArena.rewind();
+		this.stampStore.flushPendingReleases();
 		this.outlineViewRenderer?.beginFrame();
 		this.composite.resetFrame();
 		this.offscreen.resetFrame();
@@ -2711,10 +2734,8 @@ export class CanvasLayer {
 		this.washResults.beginDocumentFrame();
 		this.clipMaskAtlas.beginFrame();
 		this.filterRenderer.beginFrame();
-		const zoom = this.viewportState.current?.zoom;
 		// Last: the evictions above return their textures to this pool.
-		this.texturePool.resetFrame(zoom !== this.lastDocumentFrameZoom);
-		this.lastDocumentFrameZoom = zoom;
+		this.texturePool.resetFrame(this.viewportState.current?.zoom);
 		this.lendGpuCacheBudget();
 	}
 
@@ -2734,7 +2755,7 @@ export class CanvasLayer {
 			this.texturePool.getBudgetBytes() +
 			(this.mixStrokeRenderer?.residentBytes ?? 0) +
 			this.washResults.residentBytes +
-			this.brushRenderer.dabs.residentBytes +
+			this.stampStore.residentBytes +
 			this.stripFrame.residentBytes;
 		this.cacheManager.setFilteredElementMaxBytes(
 			filteredElementBudgetBytes(this.gpuCacheBudgetBytes, otherCachesBytes),
@@ -3430,7 +3451,7 @@ export class CanvasLayer {
 			}
 
 			// Same pre-pass for defs referenced as brush sources so the stamp
-			// pipeline finds their textures in the BrushTextureManager.
+			// pipeline finds their textures in the BrushTextureStore.
 			const brushDefIds = this.brushDefIdsOf(elementsMap);
 			this.activeDefs?.rasterizer.ensureCapacity(
 				patternDefIds.size + brushDefIds.size,
@@ -10086,7 +10107,7 @@ export class CanvasLayer {
 	/**
 	 * Pre-pass hook: rasterize every def referenced as a brush source by a
 	 * visible element's stroke appearance and register the resulting texture
-	 * with the BrushTextureManager, so the stamp/ribbon pipelines can bind it
+	 * with the BrushTextureStore, so the stamp/ribbon pipelines can bind it
 	 * during the main pass. Uses the scatter-band resolution policy (source
 	 * world size × zoom, long edge clamped to pow2 64..1024).
 	 */
@@ -10538,6 +10559,8 @@ export class CanvasLayer {
 
 		// Cleanup per-pass uniform buffer pool
 		this.uniformScope.destroy();
+		this.brushArena.destroy();
+		this.stampStore.destroy();
 
 		// Cleanup sub-renderer pools
 		this.clipMaskAtlas.destroy();
@@ -11231,7 +11254,7 @@ function collectPatternDefIdsInUse(
 /**
  * Walk the resolved elementsMap and collect every def id referenced as a brush
  * source by an element's stroke appearances. Only the slots the renderer
- * resolves through the BrushTextureManager are collected: the image tip's own
+ * resolves through the BrushTextureStore are collected: the image tip's own
  * source and the grain source. Variant/start/end def sources would have to
  * join the rgba8unorm scatter texture array, which the canvas-format def
  * textures are not copy-compatible with, and ribbons sample file sources only;

@@ -104,6 +104,8 @@ export interface Scene3DServiceApi {
 	 * Included in texture hashes so pending figures re-render on arrival.
 	 */
 	getAssetsEpoch(): number;
+	/** Figures and models on their way. Each resolves also when its load failed. */
+	listPendingLoads(): readonly Promise<void>[];
 	/**
 	 * Normalized rest-rig of a loaded VRM figure (for pose handles / IK).
 	 * Null until the figure's first render has loaded it.

@@ -17,7 +17,7 @@ interface PerfCheckResult {
 	inventory: unknown;
 	overall: unknown;
 	windows: unknown[];
-	/** Who dropped the composite frame cache, grouped by call site. */
+	/** Who dropped the store texture, grouped by call site. */
 	cacheInvalidations: Array<{ origin: string; count: number; times: number[] }>;
 }
 
@@ -48,13 +48,14 @@ type RenderRecord = {
 	copies: string[];
 	/** Bytes written through queue.writeBuffer / writeTexture during the render. */
 	uploadBytes: number;
-	canvasCache?: {
-		reason: string;
+	/** What the frame did with the store texture of the canvas. */
+	canvasStore?: {
+		action: "blit" | "partial-redraw" | "full-redraw";
 		requestStrategy: unknown;
 		scheduler: unknown;
-		before: unknown;
-		after?: unknown;
-		fullStoreBake?: boolean;
+		placement: unknown;
+		scissor: unknown;
+		exposedBands: number;
 	};
 };
 
@@ -108,14 +109,15 @@ export async function runPerfCheck(
 	const td = orchestrator.targets
 		? [...orchestrator.targets.values()][0]
 		: null;
-	const canvasLayer = td?.canvasLayer;
+	const presenter = td?.presenter;
+	const sceneRenderer = td?.sceneRenderer;
 	const uiLayer = td?.uiLayer;
 	const filterRenderer = orchestrator.filterRenderer ?? null;
 	const targetEntry = p.canvasTargets ? [...p.canvasTargets.values()][0] : null;
 	const scheduler = targetEntry?.scheduler ?? null;
 	const canvasTarget = targetEntry?.target ?? null;
 	const document_ = p.uiState?.document ?? p.rendererStore?.document ?? null;
-	if (!canvasLayer || !uiLayer) {
+	if (!presenter || !sceneRenderer || !uiLayer) {
 		console.error("[perf] no active canvas target (canvas must be rendering).");
 		return null;
 	}
@@ -526,8 +528,8 @@ export async function runPerfCheck(
 	);
 
 	// ---- CPU per-method timing -----------------------------------------------
-	// Observe the actual cache branch and scheduler inputs before they are
-	// consumed, so a viewport fallback can be distinguished from a settle.
+	// The scheduler clears its inputs once it has resolved them, so they are
+	// read here to tell a pan that had to redraw from a settle.
 	let schedulerDecision: unknown = null;
 	if (scheduler) {
 		patch(
@@ -545,69 +547,38 @@ export async function runPerfCheck(
 				},
 		);
 	}
-	const snapshotCanvasCache = () => {
-		const cache = canvasLayer.compositeFrameCache;
-		return {
-			valid: cache.valid,
-			hasTexture: cache.texture != null,
-			bakedWorldBounds: cache.bakedWorldBounds && { ...cache.bakedWorldBounds },
-			storeBounds: cache.storeBounds && { ...cache.storeBounds },
-			viewportZoom: cache.viewportZoom,
-			viewport: { ...canvasLayer.viewportState.current },
-			width: canvasLayer.viewportState.width,
-			height: canvasLayer.viewportState.height,
-			pixelPreview: canvasLayer.pixelPreviewEnabled,
-		};
-	};
 	patch(
-		canvasLayer,
+		presenter,
 		"render",
 		(orig) =>
 			function (this: any, ...a: any[]) {
-				if (!curRender) return orig.apply(this, a);
-				const request = a[3];
-				const before = snapshotCanvasCache();
-				const sample: NonNullable<RenderRecord["canvasCache"]> = {
-					reason:
-						request.hdrExposure != null || request.softProof === true
-							? "post-process"
-							: !before.valid || !before.hasTexture
-								? "cache-unavailable"
-								: "strategy-requires-render",
-					requestStrategy: request.strategy,
-					scheduler: schedulerDecision,
-					before,
-				};
-				schedulerDecision = null;
-				curRender.canvasCache = sample;
+				const t0 = performance.now();
 				try {
 					return orig.apply(this, a);
 				} finally {
-					sample.after = snapshotCanvasCache();
-					sample.fullStoreBake = this.fullStoreBakeThisFrame;
+					cpuSamples.push({
+						t: nowRel(),
+						method: "CanvasTargetPresenter.render",
+						ms: performance.now() - t0,
+					});
+					if (curRender) {
+						// Kept until the submit, and only when the store was drawn.
+						const drawn = this.uncommittedDraw?.plan;
+						curRender.canvasStore = {
+							action: !drawn
+								? "blit"
+								: drawn.scissor
+									? "partial-redraw"
+									: "full-redraw",
+							requestStrategy: a[2]?.strategy,
+							scheduler: schedulerDecision,
+							placement: drawn?.placement ?? null,
+							scissor: drawn?.scissor ?? null,
+							exposedBands: drawn?.exposedBands.length ?? 0,
+						};
+					}
+					schedulerDecision = null;
 				}
-			},
-	);
-	patch(
-		canvasLayer,
-		"cachedFrameCoversViewport",
-		(orig) =>
-			function (this: unknown, ...a: any[]) {
-				const covers = orig.apply(this, a);
-				if (curRender?.canvasCache)
-					curRender.canvasCache.reason = covers
-						? "covered"
-						: "outside-baked-region";
-				return covers;
-			},
-	);
-	patch(
-		canvasLayer,
-		"renderViewportBlit",
-		(orig) =>
-			function (this: unknown, ...a: any[]) {
-				if (curRender?.canvasCache) curRender.canvasCache.reason = "hit";
-				return orig.apply(this, a);
 			},
 	);
 
@@ -631,150 +602,46 @@ export async function runPerfCheck(
 				},
 		);
 	}
-	const clProto = Object.getPrototypeOf(canvasLayer);
-	wrapCpu(clProto, "render", "CanvasLayer.render");
-	wrapCpu(clProto, "renderDocument", "CanvasLayer.renderDocument");
-	wrapCpu(clProto, "executeFrame", "CanvasLayer.executeFrame");
-	wrapCpu(clProto, "renderElements", "CanvasLayer.renderElements");
-	wrapCpu(clProto, "applyPostMasks", "CanvasLayer.applyPostMasks");
-	// Each FrameGraph pass is timed under its name, which splits executeFrame
-	// into the stages the frame was built from. A graph lives for one frame, so
-	// its passes are wrapped in place without a restore entry.
-	patch(
-		clProto,
-		"executeFrame",
-		(orig) =>
-			function (this: unknown, graph: any, ...rest: any[]) {
-				for (const pass of graph?.passes ?? []) {
-					wrapLocal(
-						pass.desc,
-						"execute",
-						(execute) =>
-							function (this: unknown, ...a: any[]) {
-								const t0 = performance.now();
-								try {
-									return execute.apply(this, a);
-								} finally {
-									cpuSamples.push({
-										t: nowRel(),
-										method: `FrameGraph pass: ${pass.name}`,
-										ms: performance.now() - t0,
-									});
-								}
-							},
-					);
-				}
-				return orig.call(this, graph, ...rest);
-			},
-	);
-	wrapCpu(Object.getPrototypeOf(uiLayer), "render", "UILayer.render");
-	const offscreen = canvasLayer.offscreen;
-	if (offscreen) {
-		const proto = Object.getPrototypeOf(offscreen);
-		wrapCpu(
-			proto,
-			"renderElementToTexture",
-			"OffscreenPresenter.renderElementToTexture",
-		);
-		wrapCpu(
-			proto,
-			"renderGroupToTexture",
-			"OffscreenPresenter.renderGroupToTexture",
-		);
-		wrapCpu(proto, "renderClipGroup", "OffscreenPresenter.renderClipGroup");
-		wrapCpu(
-			proto,
-			"renderClipGroupToTexture",
-			"OffscreenPresenter.renderClipGroupToTexture",
-		);
-		wrapCpu(
-			proto,
-			"renderElementsToOffscreenTexture",
-			"OffscreenPresenter.renderElementsToOffscreenTexture",
-		);
-		wrapCpu(
-			proto,
-			"blitThroughClipMask",
-			"OffscreenPresenter.blitThroughClipMask",
-		);
-		wrapCpu(
-			proto,
-			"applyWorldMasksToTexture",
-			"OffscreenPresenter.applyWorldMasksToTexture",
-		);
-		wrapCpu(
-			proto,
-			"applyMaskChainChunk",
-			"OffscreenPresenter.applyMaskChainChunk",
-		);
-		wrapCpu(
-			proto,
-			"renderColorBakeBatch",
-			"OffscreenPresenter.renderColorBakeBatch",
-		);
-		wrapCpu(
-			proto,
-			"renderColorAtlasBatch",
-			"OffscreenPresenter.renderColorAtlasBatch",
-		);
-		wrapCpu(
-			proto,
-			"copyColorSurfacesToAtlas",
-			"OffscreenPresenter.copyColorSurfacesToAtlas",
-		);
-		wrapCpu(
-			proto,
-			"applyAtlasMasksComputeBatch",
-			"OffscreenPresenter.applyAtlasMasksComputeBatch",
-		);
-		wrapCpu(
-			proto,
-			"drawSurfaceWithAtlasMasks",
-			"OffscreenPresenter.drawSurfaceWithAtlasMasks",
-		);
+	/** Time the named methods of the class that `instance` belongs to. */
+	function wrapMethods(instance: any, className: string, names: string[]) {
+		if (!instance) return;
+		const proto = Object.getPrototypeOf(instance);
+		for (const name of names) wrapCpu(proto, name, `${className}.${name}`);
 	}
-	const clipMaskAtlas = canvasLayer.clipMaskAtlas;
-	if (clipMaskAtlas) {
-		const proto = Object.getPrototypeOf(clipMaskAtlas);
-		wrapCpu(proto, "preRender", "ClipMaskAtlas.preRender");
-		wrapCpu(proto, "renderMask", "ClipMaskAtlas.renderMask");
-		wrapCpu(
-			proto,
-			"renderSilhouetteAtlasBatch",
-			"ClipMaskAtlas.renderSilhouetteAtlasBatch",
-		);
-		wrapCpu(
-			proto,
-			"computeMaskFingerprint",
-			"ClipMaskAtlas.computeMaskFingerprint",
-		);
-		wrapCpu(
-			proto,
-			"flushAtlasDescriptors",
-			"ClipMaskAtlas.flushAtlasDescriptors",
-		);
-		wrapCpu(proto, "releaseStaleEntries", "ClipMaskAtlas.releaseStaleEntries");
-	}
-	const pathRenderer = canvasLayer.elements?.pathRenderer;
-	if (pathRenderer) {
-		wrapCpu(
-			Object.getPrototypeOf(pathRenderer),
-			"rasterizeOutline",
-			"PathElementRenderer.rasterizeOutline",
-		);
-	}
-	const stripFrame = canvasLayer.stripFrame;
-	if (stripFrame) {
-		const proto = Object.getPrototypeOf(stripFrame);
-		wrapCpu(proto, "upload", "StripFrame.upload");
-		wrapCpu(proto, "finishFrame", "StripFrame.finishFrame");
-	}
-	if (filterRenderer)
-		wrapCpu(
-			Object.getPrototypeOf(filterRenderer),
-			"applyFilters",
-			"FilterRenderer.applyFilters",
-		);
+	// `render` is timed above, where the instance hides the one of the class.
+	wrapMethods(presenter, "CanvasTargetPresenter", [
+		"syncDocument",
+		"drawStore",
+		"encodeOutput",
+		"afterSubmit",
+	]);
+	wrapMethods(sceneRenderer, "SceneRenderer", [
+		"measureTexts",
+		"createPlanning",
+		"render",
+		"beginRender",
+		"finishRender",
+		"afterSubmit",
+	]);
+	wrapMethods(td.caches?.transforms, "TransformTable", ["syncToGPU"]);
+	wrapMethods(sceneRenderer.stripRenderer, "StripRenderer", [
+		"upload",
+		"finishFrame",
+	]);
+	wrapMethods(sceneRenderer.brushRenderer, "BrushRenderer", ["render"]);
+	wrapMethods(sceneRenderer.mixStrokes, "MixStrokeRenderer", ["render"]);
+	wrapMethods(sceneRenderer.blurStrokes, "BlurStrokeRenderer", ["render"]);
+	wrapMethods(sceneRenderer.backdropSnapshot, "BackdropSnapshot", [
+		"acquireSample",
+		"acquireRegion",
+	]);
+	wrapMethods(sceneRenderer.colorAtlas, "ColorBakeAtlas", ["multiplyMasks"]);
+	wrapMethods(sceneRenderer.solidPasses, "Solid3DPasses", [
+		"planSolid",
+		"bakeSolid",
+	]);
+	wrapMethods(filterRenderer, "FilterRenderer", ["applyFilters"]);
+	wrapMethods(uiLayer, "UILayer", ["render"]);
 
 	// ---- markDirty reasons ---------------------------------------------------
 	if (scheduler) {
@@ -789,12 +656,12 @@ export async function runPerfCheck(
 		);
 	}
 
-	// ---- composite cache invalidations ---------------------------------------
-	// An invalidated cache turns the next viewport frame into a full redraw,
+	// ---- store invalidations ------------------------------------------------
+	// An invalidated store turns the next viewport frame into a full redraw,
 	// so each call is recorded with the call site that asked for it.
 	patch(
-		clProto,
-		"invalidateDocumentCache",
+		Object.getPrototypeOf(presenter),
+		"invalidateStore",
 		(orig) =>
 			function (this: unknown, ...a: any[]) {
 				cacheInvalidations.push({
@@ -925,22 +792,22 @@ export async function runPerfCheck(
 			.join("  |  ");
 
 		return {
-			canvasCache: {
-				decisions: Object.fromEntries(
+			canvasStore: {
+				actions: Object.fromEntries(
 					Object.entries(
 						Object.groupBy(
-							renderSet.flatMap((r) => (r.canvasCache ? [r.canvasCache] : [])),
-							(cache) => cache.reason,
+							renderSet.flatMap((r) => (r.canvasStore ? [r.canvasStore] : [])),
+							(store) => store.action,
 						),
-					).map(([reason, frames]) => [reason, frames?.length ?? 0]),
+					).map(([action, frames]) => [action, frames?.length ?? 0]),
 				),
 				redraws: renderSet
-					.filter((r) => r.canvasCache && r.canvasCache.reason !== "hit")
+					.filter((r) => r.canvasStore && r.canvasStore.action !== "blit")
 					.map((r) => ({
 						t: r.t,
-						...r.canvasCache,
-						mixChunkPasses: r.passes.filter(
-							(p) => p.label === "Mix Stroke Chunk Pass",
+						...r.canvasStore,
+						mixChunkPasses: r.passes.filter((p) =>
+							p.label.includes("Mix Stroke Chunk Pass"),
 						).length,
 					})),
 			},

@@ -34,8 +34,10 @@ uses the instance passed to `registerForHotReload` instead. From it:
 | Reach | Path from `window.__paplico` (`p`) | Notes |
 |-------|-----------------------------------|-------|
 | `RenderOrchestrator` | `p.renderer` | private `renderer` field; TS-private is reachable at runtime |
-| target data map | `p.renderer.targets` | `Map<id, { canvasLayer, uiLayer, context, ... }>` |
-| `CanvasLayer` instance | `[...p.renderer.targets.values()][0].canvasLayer` | |
+| target data map | `p.renderer.targets` | `Map<id, { presenter, sceneRenderer, caches, uiLayer, context, ... }>` |
+| `CanvasTargetPresenter` instance | `[...p.renderer.targets.values()][0].presenter` | |
+| `SceneRenderer` instance | `...[0].sceneRenderer` | its `brushRenderer`, `stripRenderer`, `mixStrokes`, `backdropSnapshot` are fields |
+| `CanvasTargetCaches` instance | `...[0].caches` | |
 | `UILayer` instance | `...[0].uiLayer` | |
 | `RenderScheduler` | `[...p.canvasTargets.values()][0].scheduler` | `canvasTargets: Map<id, CanvasTargetEntry>` |
 
@@ -48,19 +50,33 @@ One frame is `RenderOrchestrator.render(request, uiState)`. Inside it
 (`renderer/RenderOrchestrator.ts`):
 
 ```
-frame          RenderOrchestrator.render        // whole CPU frame
-  ├─ canvasLayer     CanvasLayer.render          // document layer
-  │    ├─ renderDocument   CanvasLayer.renderDocument   // element passes recording
-  │    └─ executeFrame     CanvasLayer.executeFrame      // FrameGraph execution
-  ├─ uiLayer         UILayer.render              // overlay layer
-  └─ (device.queue.submit + profiler.readback + overhead)  // = frame - canvasLayer - uiLayer
+frame          RenderOrchestrator.render            // whole CPU frame
+  ├─ presenter       CanvasTargetPresenter.render      // document
+  │    ├─ syncDocument     document changes → caches and draw node tables
+  │    ├─ drawStore        redraws the store; absent on a viewport-blit
+  │    │    └─ SceneRenderer.render                    // records the scene
+  │    │         ├─ prepareTransforms
+  │    │         └─ encodeMasksAndDefs
+  │    └─ encodeOutput     store → canvas
+  ├─ uiLayer         UILayer.render                    // overlay layer
+  ├─ device.queue.submit
+  └─ afterSubmit     CanvasTargetPresenter.afterSubmit // keeps the store, frees resources
 ```
 
-`request.strategy` (a `RenderStrategy`) is the first-arg field on both
-`RenderOrchestrator.render` and `CanvasLayer.render`, so bucket frame cost by it
-to see *which* strategy is slow — during pan/zoom the scheduler resolves to
-`viewportBlit` (or `fullInteraction` when a preview rides along), and comparing
-those buckets tells you whether interaction fast-paths are actually engaging.
+`planStoreRedraw` (inside `CanvasTargetPresenter.render`), `planScene` (inside
+`drawStore`) and the `encode*` functions of `04_scene/` are module functions, so
+a monkey-patch cannot wrap them. Read their cost as the rest of the method that
+calls them, or use a CPU profile. `src/feats/devtools/perfCheck.ts` in `pkgs/web`
+holds a ready list of patchable methods.
+
+`request.strategy` (a `RenderStrategy`) is a field of the `FrameRequest`. That is
+the first argument of `RenderOrchestrator.render` and the third of
+`CanvasTargetPresenter.render`. Bucket frame cost by it to see *which* strategy
+is slow — during pan/zoom the scheduler resolves to `viewportBlit` (or
+`fullInteraction` when a preview rides along). The strategy is only a request:
+`planStoreRedraw` redraws on a `viewportBlit` frame too when the store no longer
+covers the view. **Count the calls of `drawStore` per strategy** to see whether
+the interaction fast path is actually engaging.
 
 `RenderScheduler.markDirty(reason)` is the frame-request entry point; counting
 its `reason` argument shows what keeps requesting frames during the gesture
@@ -79,9 +95,10 @@ a redraw the zoom should not be triggering).
    record and restore the previous one. Because the whole pipeline is
    synchronous on one thread, a single module-level `curFrame` is race-free —
    the save/restore only matters if a frame can re-enter (export mid-frame).
-4. **Label stages explicitly.** `render` is a method on **three** different
-   prototypes (orchestrator, CanvasLayer, UILayer); keying stats by the method
-   name alone silently merges all three into one bogus bucket. Pass an explicit
+4. **Label stages explicitly.** `render` is a method on **several** prototypes
+   (orchestrator, presenter, SceneRenderer, UILayer, the stroke renderers);
+   keying stats by the method name alone silently merges them into one bogus
+   bucket. Pass an explicit
    label per wrap.
 5. **Make it idempotent and reversible.** Keep a `{proto, name, orig}[]` list;
    `stop()` restores every original, and re-installing calls the previous
@@ -89,7 +106,7 @@ a redraw the zoom should not be triggering).
 
 ## Gotchas
 
-- **Instances may not exist yet.** No canvas target ⇒ no `canvasLayer`. Guard and
+- **Instances may not exist yet.** No canvas target ⇒ no `presenter`. Guard and
   bail with a message rather than patching `undefined`.
 - **`RenderOrchestrator` is reconstructed** on device loss/HDR toggle
   (`this.renderer = new RenderOrchestrator()` runs in more than one place). The

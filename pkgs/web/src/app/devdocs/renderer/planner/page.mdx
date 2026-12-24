@@ -1,297 +1,314 @@
-# RenderPlanner
+# 描画計画
 
-RenderPlannerは、ドキュメントデータから1フレーム分の描画計画（FramePlan）を構築する純粋関数群である。GPUリソースへの参照や副作用を一切持たず、ドキュメント構造とフィルターハンドラーのメタデータだけを入力として、「何をどの順序でどう描画するか」を決定する。
+`planScene.ts` は、ドキュメントから1回の描画の計画を作る関数群である。GPUリソースへの参照を持たず、ドキュメントの構造とフィルターハンドラーのメタデータだけを入力とする。「どのノードを、どの順序で、どう描くか」を決定する。
 
-レンダリングパイプラインにおけるRenderPlannerの位置づけは、RenderSchedulerが「いつ描画するか」を決め、RenderPlannerが「何を描画するか」を決め、CanvasLayerが「実際にGPUで描画する」という分業の中間層である。
+レンダラーの中での分担は次のとおりである。`RenderScheduler` は「いつ描画するか」を決める。`planStoreRedraw` は「どの範囲を描き直すか」を決める。`planScene` は「その範囲の何をどう描くか」を決める。`SceneRenderer` は、その計画をGPUコマンドとして記録する。
 
 > [!NOTE]
-> このページは[パイプライン概要](/devdocs/renderer/pipeline)の内容を前提とする。`CanvasLayer` が `buildFramePlanStructure()` と `buildFramePlanView()` を呼び出す流れを先に把握しておくと理解しやすい。
+> このページは[パイプライン](/devdocs/renderer/pipeline)の内容を前提とする。`CanvasTargetPresenter` が計画を作り、`SceneRenderer` に渡す流れを先に把握しておくと理解しやすい。
 
 ## なぜ計画と実行を分離するか
 
-素朴に実装すると、レイヤーを走査しながら逐次的にGPU描画コマンドを発行することになる。しかしこの方式にはいくつかの問題がある:
+素朴に実装すると、レイヤーを走査しながら逐次的にGPU描画コマンドを発行することになる。しかしこの方式にはいくつかの問題がある。
 
-- **バックドロップフィルター**（すりガラス効果など、背景を読み取って加工するフィルター）は、対象要素より前の描画結果が必要であるため、要素の描画順を事前に把握しなければ正しく処理できない
-- **オフスクリーン合成**が必要かどうかはレイヤーや要素のblendModeに依存するが、これは描画前に一括判定した方が効率的である
-- **テクスチャサイズの事前計算**には、フィルターのExpansion Margin（フィルター適用による描画領域の拡大量）を考慮した要素バウンズが必要である
+- **背面を読む要素**は、それより前の描画結果を入力にする。最初のキャプチャに全員の範囲を含めるには、背面を読む要素を先に知る必要がある
+- **専用のサーフェス**が要るかどうかは、ブレンドモード、マスク、フィルターで決まる。小さなサーフェスをまとめて先に描くには、シーンパスの前に分かっていなければならない
+- **マスク**は、それを使う要素より先に描く必要がある。マスクの中身が別のマスクを使うこともある
+- **カリング**には、フィルターが広げる分を含めた要素のバウンズが必要である
 
-RenderPlannerはこれらの情報を事前に収集・分類し、FramePlanという単一のデータ構造にまとめる。CanvasLayerはFramePlanを受け取り、計画に従ってGPUコマンドを発行するだけでよい。
+`planScene.ts` はこれらの情報を事前に集め、`ScenePlan` にまとめる。
 
-## FramePlanの構造
+## 計画の構造
 
-以下の図は、FramePlanを頂点とするデータ構造の入れ子関係を示している。FramePlanがレイヤーごとのLayerPlanを保持し、LayerPlanがバックドロップ境界で分割されたセグメントを保持する。フィルター計画とバックドロップエントリはFramePlanから要素IDで参照される。
+計画は、寿命の違う3つの部分からなる。
 
-<svg viewBox="0 0 780 340" xmlns="http://www.w3.org/2000/svg" style={{fontSize: "11px", fontFamily: "system-ui, sans-serif"}}>
-  {/* FramePlan container */}
-  <rect x="10" y="10" width="760" height="320" rx="8" fill="#1e1e2e" stroke="#89b4fa" strokeWidth="2"/>
-  <text x="30" y="35" fill="#89b4fa" fontWeight="bold" fontSize="14">FramePlan</text>
+| 型 | 作る関数 | 寿命 |
+|---|---|---|
+| `DocumentPlanStructure` | `resolveDocumentPlanStructure()` | ドキュメントが変わるまで |
+| `TransientPlan` | `resolveTransientPlan()` | プレビュー要素かドキュメントが変わるまで |
+| `ScenePlan` | `planScene()` | 1回の描画 |
 
-  {/* LayerPlan 0 */}
-  <rect x="30" y="50" width="340" height="130" rx="6" fill="#181825" stroke="#a6e3a1" strokeWidth="1.5"/>
-  <text x="45" y="70" fill="#a6e3a1" fontWeight="bold" fontSize="12">LayerPlan[0]</text>
-  <text x="45" y="88" fill="#cdd6f4" fontSize="10">blendMode: "normal" | opacity: 1.0</text>
+前の2つは、どちらも `DrawNodeTable` である。ノードごとの情報を、ノード番号で引く配列に並べている。以下の図は、2つの表と、`planScene()` が書く `drawModeByNode` の関係を示している。例のドキュメントは、パスE0と、3つの子を持つグループG1からなる。E3はぼかしフィルターを、E4はすりガラスを持つ。P5は描画中のストロークのプレビューである。
 
-  {/* Segment 0 */}
-  <rect x="45" y="96" width="145" height="70" rx="4" fill="#1e1e2e" stroke="#f9e2af" strokeWidth="1"/>
-  <text x="55" y="113" fill="#f9e2af" fontSize="10" fontWeight="bold">Segment[0]</text>
-  <rect x="55" y="119" width="22" height="16" rx="2" fill="#89b4fa" opacity="0.3"/>
-  <text x="66" y="131" fill="#cdd6f4" fontSize="9" textAnchor="middle">E0</text>
-  <rect x="81" y="119" width="22" height="16" rx="2" fill="#89b4fa" opacity="0.3"/>
-  <text x="92" y="131" fill="#cdd6f4" fontSize="9" textAnchor="middle">E1</text>
-  <rect x="107" y="119" width="22" height="16" rx="2" fill="#89b4fa" opacity="0.3"/>
-  <text x="118" y="131" fill="#cdd6f4" fontSize="9" textAnchor="middle">E2</text>
-  <rect x="55" y="140" width="125" height="18" rx="2" fill="#f38ba8" opacity="0.15" stroke="#f38ba8" strokeWidth="0.5"/>
-  <text x="117" y="153" fill="#f38ba8" fontSize="9" textAnchor="middle">backdropAfter: BD₀</text>
+<svg viewBox="0 0 780 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DrawNodeTable の配列と drawModeByNode の対応" style={{fontSize: "11px", fontFamily: "system-ui, sans-serif"}}>
+  <rect x="0" y="0" width="780" height="320" rx="8" fill="#1e1e2e"/>
 
-  {/* Segment 1 */}
-  <rect x="200" y="96" width="155" height="70" rx="4" fill="#1e1e2e" stroke="#f9e2af" strokeWidth="1"/>
-  <text x="210" y="113" fill="#f9e2af" fontSize="10" fontWeight="bold">Segment[1]</text>
-  <rect x="210" y="119" width="22" height="16" rx="2" fill="#89b4fa" opacity="0.3"/>
-  <text x="221" y="131" fill="#cdd6f4" fontSize="9" textAnchor="middle">E3</text>
-  <rect x="236" y="119" width="22" height="16" rx="2" fill="#89b4fa" opacity="0.3"/>
-  <text x="247" y="131" fill="#cdd6f4" fontSize="9" textAnchor="middle">E4</text>
-  <rect x="210" y="140" width="135" height="18" rx="2" fill="#313244" stroke="#585b70" strokeWidth="0.5"/>
-  <text x="277" y="153" fill="#a6adc8" fontSize="9" textAnchor="middle">backdropAfter: null</text>
+  {/* Table headers */}
+  <rect x="130" y="16" width="510" height="26" rx="5" fill="#181825" stroke="#a6e3a1" strokeWidth="1.5"/>
+  <text x="385" y="33" textAnchor="middle" fill="#a6e3a1" fontWeight="bold" fontSize="12">DocumentPlanStructure</text>
+  <rect x="650" y="16" width="115" height="26" rx="5" fill="#181825" stroke="#f9e2af" strokeWidth="1.5"/>
+  <text x="707" y="33" textAnchor="middle" fill="#f9e2af" fontWeight="bold" fontSize="12">TransientPlan</text>
 
-  {/* LayerPlan 1 */}
-  <rect x="30" y="195" width="340" height="65" rx="6" fill="#181825" stroke="#a6e3a1" strokeWidth="1.5"/>
-  <text x="45" y="215" fill="#a6e3a1" fontWeight="bold" fontSize="12">LayerPlan[1]</text>
-  <text x="45" y="233" fill="#cdd6f4" fontSize="10">blendMode: "multiply" | needsLayerCompositing: true</text>
-  <rect x="45" y="239" width="310" height="14" rx="2" fill="#1e1e2e" stroke="#f9e2af" strokeWidth="0.5"/>
-  <text x="200" y="250" fill="#f9e2af" fontSize="9" textAnchor="middle">Segment[0]: [E0, E1, E2] → null</text>
+  {/* Row labels */}
+  <text x="15" y="70" fill="#a6adc8">nodeIndex</text>
+  <text x="15" y="105" fill="#a6adc8">nodesByIndex</text>
+  <text x="15" y="150" fill="#a6adc8">parentNodeByNode</text>
+  <text x="15" y="185" fill="#a6adc8">subtreeEndByNode</text>
+  <text x="15" y="245" fill="#cba6f7" fontWeight="bold">drawModeByNode</text>
 
-  {/* filterPlans */}
-  <rect x="400" y="50" width="350" height="90" rx="6" fill="#181825" stroke="#cba6f7" strokeWidth="1.5"/>
-  <text x="415" y="70" fill="#cba6f7" fontWeight="bold" fontSize="12">filterPlans</text>
-  <text x="415" y="88" fill="#a6adc8" fontSize="10">Map&lt;elementId, ElementFilterPlan&gt;</text>
-  <rect x="415" y="96" width="155" height="32" rx="3" fill="#1e1e2e" stroke="#cba6f7" strokeWidth="0.5"/>
-  <text x="425" y="110" fill="#cdd6f4" fontSize="9">"el-7" → postFilters: [blur]</text>
-  <text x="425" y="122" fill="#a6adc8" fontSize="9">textureBounds: expanded +16px</text>
-  <rect x="580" y="96" width="155" height="32" rx="3" fill="#1e1e2e" stroke="#cba6f7" strokeWidth="0.5"/>
-  <text x="590" y="110" fill="#cdd6f4" fontSize="9">"el-12" → postFilters: [shadow]</text>
-  <text x="590" y="122" fill="#a6adc8" fontSize="9">allAppearancePlans: [fill, stroke]</text>
+  {/* Node indices */}
+  <text x="180" y="70" textAnchor="middle" fill="#cdd6f4">0</text>
+  <text x="282" y="70" textAnchor="middle" fill="#cdd6f4">1</text>
+  <text x="384" y="70" textAnchor="middle" fill="#cdd6f4">2</text>
+  <text x="486" y="70" textAnchor="middle" fill="#cdd6f4">3</text>
+  <text x="588" y="70" textAnchor="middle" fill="#cdd6f4">4</text>
+  <text x="707" y="70" textAnchor="middle" fill="#cdd6f4">5</text>
 
-  {/* backdropEntries */}
-  <rect x="400" y="155" width="350" height="55" rx="6" fill="#181825" stroke="#f38ba8" strokeWidth="1.5"/>
-  <text x="415" y="175" fill="#f38ba8" fontWeight="bold" fontSize="12">allBackdropEntries</text>
-  <rect x="415" y="183" width="320" height="18" rx="3" fill="#1e1e2e" stroke="#f38ba8" strokeWidth="0.5"/>
-  <text x="425" y="196" fill="#cdd6f4" fontSize="9">BD₀: element="el-3" | backdropFilters: [frost-glass] | layerIndex: 0</text>
+  {/* Nodes */}
+  <rect x="135" y="86" width="92" height="28" rx="4" fill="#313244" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="181" y="104" textAnchor="middle" fill="#cdd6f4">E0 path</text>
+  <rect x="237" y="86" width="92" height="28" rx="4" fill="#313244" stroke="#a6e3a1" strokeWidth="1.5"/>
+  <text x="283" y="104" textAnchor="middle" fill="#cdd6f4">G1 group</text>
+  <rect x="339" y="86" width="92" height="28" rx="4" fill="#313244" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="385" y="104" textAnchor="middle" fill="#cdd6f4">E2 path</text>
+  <rect x="441" y="86" width="92" height="28" rx="4" fill="#313244" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="487" y="104" textAnchor="middle" fill="#cdd6f4">E3 blur</text>
+  <rect x="543" y="86" width="92" height="28" rx="4" fill="#313244" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="589" y="104" textAnchor="middle" fill="#cdd6f4">E4 frost-glass</text>
+  <rect x="655" y="86" width="105" height="28" rx="4" fill="#313244" stroke="#f9e2af" strokeWidth="1"/>
+  <text x="707" y="104" textAnchor="middle" fill="#cdd6f4">P5 path</text>
 
-  {/* Global flags */}
-  <rect x="400" y="225" width="350" height="55" rx="6" fill="#181825" stroke="#585b70" strokeWidth="1"/>
-  <text x="415" y="245" fill="#585b70" fontWeight="bold" fontSize="12">Global flags</text>
-  <text x="415" y="263" fill="#cdd6f4" fontSize="10">needsCompositing: true | hasArtboards: false</text>
-  <text x="415" y="278" fill="#a6adc8" fontSize="10">clearColor: {"{"} r:1, g:1, b:1, a:1 {"}"}</text>
+  {/* Parents */}
+  <text x="181" y="150" textAnchor="middle" fill="#cdd6f4">-1</text>
+  <text x="283" y="150" textAnchor="middle" fill="#cdd6f4">-1</text>
+  <text x="385" y="150" textAnchor="middle" fill="#cdd6f4">1</text>
+  <text x="487" y="150" textAnchor="middle" fill="#cdd6f4">1</text>
+  <text x="589" y="150" textAnchor="middle" fill="#cdd6f4">1</text>
+  <text x="707" y="150" textAnchor="middle" fill="#cdd6f4">-1</text>
 
-  {/* Connection arrows */}
-  <line x1="370" y1="115" x2="400" y2="95" stroke="#cba6f7" strokeWidth="1" strokeDasharray="4,2" opacity="0.5"/>
-  <line x1="175" y1="155" x2="400" y2="175" stroke="#f38ba8" strokeWidth="1" strokeDasharray="4,2" opacity="0.5"/>
+  {/* Subtree ends */}
+  <text x="181" y="185" textAnchor="middle" fill="#cdd6f4">0</text>
+  <text x="283" y="185" textAnchor="middle" fill="#cdd6f4">4</text>
+  <text x="385" y="185" textAnchor="middle" fill="#cdd6f4">2</text>
+  <text x="487" y="185" textAnchor="middle" fill="#cdd6f4">3</text>
+  <text x="589" y="185" textAnchor="middle" fill="#cdd6f4">4</text>
+  <text x="707" y="185" textAnchor="middle" fill="#cdd6f4">5</text>
+
+  <line x1="15" y1="205" x2="765" y2="205" stroke="#585b70" strokeWidth="1" strokeDasharray="4,3"/>
+
+  {/* Draw modes */}
+  <rect x="135" y="226" width="92" height="28" rx="4" fill="#181825" stroke="#cba6f7" strokeWidth="1"/>
+  <text x="181" y="244" textAnchor="middle" fill="#cdd6f4" fontSize="10">Inline</text>
+  <rect x="237" y="226" width="92" height="28" rx="4" fill="#181825" stroke="#cba6f7" strokeWidth="1"/>
+  <text x="283" y="244" textAnchor="middle" fill="#cdd6f4" fontSize="10">Inline</text>
+  <rect x="339" y="226" width="92" height="28" rx="4" fill="#181825" stroke="#cba6f7" strokeWidth="1"/>
+  <text x="385" y="244" textAnchor="middle" fill="#cdd6f4" fontSize="10">Inline</text>
+  <rect x="441" y="226" width="92" height="28" rx="4" fill="#181825" stroke="#cba6f7" strokeWidth="1"/>
+  <text x="487" y="244" textAnchor="middle" fill="#cdd6f4" fontSize="10">PrebakedSurface</text>
+  <rect x="543" y="226" width="92" height="28" rx="4" fill="#181825" stroke="#f38ba8" strokeWidth="1.5"/>
+  <text x="589" y="244" textAnchor="middle" fill="#f38ba8" fontSize="10">BackdropBreak</text>
+  <rect x="655" y="226" width="105" height="28" rx="4" fill="#181825" stroke="#cba6f7" strokeWidth="1"/>
+  <text x="707" y="244" textAnchor="middle" fill="#cdd6f4" fontSize="10">Inline</text>
+
+  <text x="15" y="285" fill="#a6adc8" fontSize="10">上の行は表が持ち、描画をまたいで残る。下の行は planScene() が描画ごとに書く。</text>
+  <text x="15" y="302" fill="#a6adc8" fontSize="10">TransientPlan の番号は、ドキュメントのノード数 5 から始まる。</text>
 </svg>
 
-`buildFramePlanView()` が返すFramePlanは、1フレームの描画に必要な全情報を含む:
+ノードは2種類ある。`element` は1つの要素を描く。`container` はグループで、子ノードを持つ。番号は親を先に数える順に振る。そのため、グループの子孫は必ず連続した番号になる。`subtreeEndByNode` を見れば、子孫をまとめて飛ばせる。
 
-| フィールド | 型 | 役割 |
-|---|---|---|
-| `layerPlans` | `LayerPlan[]` | レイヤーごとの描画計画。要素リスト、合成要否、セグメント分割を含む |
-| `filterPlans` | `Map<string, ElementFilterPlan>` | オフスクリーンフィルターパスが必要な要素の計画。要素IDをキーとする |
-| `allBackdropEntries` | `BackdropElementEntry[]` | バックドロップフィルターを持つ要素の一覧 |
-| `backdropElementIds` | `Set<string>` | バックドロップ要素のIDセット。描画時の高速判定用 |
-| `layerElementsCache` | `Map<string, AnyArtObject[]>` | レイヤーIDから可視要素配列へのキャッシュ。後続処理でのMap参照を削減 |
-| `elementsMap` | `Map<string, AnyArtObject>` | 要素IDから要素オブジェクトへのマップ |
-| `needsCompositing` | `boolean` | いずれかのレイヤーまたは要素が非normalブレンドモードを持つか |
-| `anyLayerNeedsCompositing` | `boolean` | レイヤー単位での合成が必要か |
-| `hasArtboards` | `boolean` | ドキュメントにアートボードがあるか（クリアカラーに影響） |
-| `clearColor` | `GPUColorDict` | 最初のレンダーパスのクリアカラー |
-| `localBoundsCache` | `LocalBoundsCache` | ViewportManagerから渡されるバウンズキャッシュ。O(N)再計算の回避用 |
+`DrawNodeTable` の主なフィールドは次のとおりである。
 
-CanvasLayer はこの FramePlan に、マスクの適用計画（`maskApplicationPlans`）とグループの合成計画（`groupCompositionPlans`）を足して使う。どちらもマスクの事前パスが埋める。詳細は[クリッピング方式](/devdocs/renderer/clipping)を参照。
+| フィールド | 役割 |
+|---|---|
+| `baseNodeIndex` | 表の先頭のノード番号。ドキュメントの表では0 |
+| `nodesByIndex` | ノードの配列 |
+| `nodeIndexById` | 要素 ID からノード番号を引く |
+| `elementsMap` | ノードが描く要素を ID で引く |
+| `boundsMinMaxByNode` | フィルターの広がりを含むワールド空間のバウンズ |
+| `parentNodeByNode` / `subtreeEndByNode` | 親のノード番号と、最後の子孫のノード番号 |
+| `transformSlotByNode` | 変換行列のスロット番号 |
+| `parentMatrixByNode` | 祖先の変換を合成した行列 |
+| `inheritedPreFiltersByNode` | 祖先のグループから受け継ぐジオメトリフィルター |
+| `baseDrawModeByNode` | カリング前の `DrawNodeMode` |
+| `maskedNodes` / `maskContentByOwner` | マスクを持つノードと、マスクの中身のノード |
+| `defContentById` / `repeatSourcesById` | def の中身と、Repeat の元になる要素のノード |
+
+配列は `nodeIndex - baseNodeIndex` で引く。どちらの表を引くかは `selectNodeTable()` が選ぶ。`getNodeBounds()`・`getTransformSlot()`・`getParentMatrix()`・`findNodeById()` などの関数は、この選択を中で済ませる。
+
+レイヤーに現れないノードも同じ表に入る。マスクの中身、def の中身、Repeat の元になる要素がこれに当たる。これらは表の後ろに並び、`isLayerContent()` で区別できる。
+
+`DocumentPlanStructure` は、これに加えてレイヤーの一覧を持つ。`layers` の各要素は、レイヤーの不透明度とブレンドモード、`rootNodes` の中の範囲、専用のサーフェスが要るかどうかを持つ。
 
 ## 構築の流れ
 
-計画は2つの関数で作られる。
+### 1. ドキュメントの構造
 
-- `buildFramePlanStructure()` — ドキュメントだけから決まる部分（`FramePlanStructure`）を作る。下の段階1〜3がこれに当たる。ビューポートに依存しないため、CanvasLayer は `document.objects`・`layers`・`artboards`・`appearancePresets` と transient 要素の参照が変わるまで結果を再利用する。
-- `buildFramePlanView()` — 毎フレーム、`FramePlanStructure` の候補をビューポートでカリングし、段階4のセグメント分割を行って `FramePlan` を返す。コストは O(候補数 + レイヤー数) で、全要素の走査を含まない。
+`resolveDocumentPlanStructure()` は、結果を `DocumentCaches` ごとに1つ覚えている。`objects`・`layerTree`・`layerNodes` の参照とアートボードの数が同じなら、覚えている構造をそのまま返す。パンやズームのフレームは、ここで何もしない。
 
-### 1. レイヤー要素キャッシュの構築
+変更要素 ID が分かっていて、階層が変わっていなければ、構造をその場で書き換える。書き換えるのは、変わった要素のノード、その要素を元に描くノード、祖先のバウンズである。コストは変わった要素の数に比例する。
 
-`buildLayerElementsCache()` がドキュメントの全レイヤーを走査し、可視レイヤーごとに要素配列を解決する。`layer.elementIds`（ID配列）から `document.objects`（オブジェクトマップ）を引いて実体を取得し、Mapにキャッシュする。後続の処理で同じ参照を繰り返し行うため、ここで一度だけ解決する。
+次の変更は階層か分類に影響するため、全体を作り直す。
 
-### 2. 合成要否の判定
+- 要素の追加、削除、型の変更
+- レイヤーの構成の変更
+- グループの子の並び、クリップパス、マスクの中身の変更
+- 表示・非表示、ガイド、compositionMode の変更
+- フィルターを持つグループの変更
+- def を持つドキュメントでの、フィルターやアピアランスの変更
 
-`checkCompositingNeeded()` がドキュメント全体を走査し、非normalブレンドモードまたは非normal compositionMode（alpha-lock等）を持つレイヤー・要素の有無を判定する。この結果は `CanvasLayer` がオフスクリーン合成パスを用意するかどうかの判断に使われる。
+非表示の要素とガイドは、ノードにならない。テキストが沿うパスもノードにならない。そのパスのアピアランスは、テキストが描く。
 
-グループ要素の子も再帰的に検査する。compositionModeが非normalの要素が存在する場合、その要素のアルファ値を正しく読み取るために透明背景のレンダーターゲットが必要となり、レイヤー単位の合成が強制される。
+### 2. プレビュー要素の計画
 
-### 3. フィルター分類
+`resolveTransientPlan()` は、`FrameRequest.transientElements` のノードを別の表に作る。描画中のストロークが増えても、ドキュメントの構造は変わらない。コストはプレビュー要素の数に比例する。
 
-`collectPlanCandidates()` が各レイヤーの要素を走査し、要素ごとのフィルターを分類する。これがRenderPlannerの中核処理である。分類結果は、ワールド空間のバウンズを添えた候補（`PlanCandidate`）として `FramePlanStructure` に積まれる。グループ自身がフィルター計画を持つ場合は子へ再帰しない。その子のフィルターは、グループをテクスチャに描く経路が処理する。Repeat 要素では、レイヤーに属さないソース要素もここで分類する。
+プレビュー要素の ID がドキュメントにもあるときは、ドキュメントの要素を使う。プレビュー要素は、レイヤーごとに、そのレイヤーの内容の上に重ねる。
 
-各要素に対して `classifyElementFilters()` が呼ばれ、以下の判定を行う:
+### 3. ノードの分類
+
+構造を作るとき、`classifyNodeMetrics()` が要素ごとに性質を調べる。`resolveBaseDrawMode()` は、その結果から `DrawNodeMode` を選ぶ。上から順に判定し、最初に当てはまったものになる。
 
 ```mermaid
 graph TD
-    Start["要素のフィルター配列を取得"] --> HasFilters{有効なフィルターがあるか}
-    HasFilters -->|No| Skip[計画不要]
-    HasFilters -->|Yes| SplitBD["バックドロップ / 通常に分離"]
-    SplitBD --> HasBD{バックドロップフィルターがあるか}
-    HasBD -->|Yes| BDEntry["BackdropElementEntry を生成"]
-    HasBD -->|No| CheckPost{"ラスターフィルターがあるか\nまたはオフスクリーンを要するサブフィルターがあるか\nまたは非normalブレンドのアピアランスがあるか\nまたは wash ストロークがあるか"}
-    CheckPost -->|No| Inline["インライン描画（計画不要）"]
-    CheckPost -->|Yes| BuildPlan["ElementFilterPlan を生成"]
-    BuildPlan --> HasSubFilters{"サブフィルター / 非normalブレンド /\nwash ストロークのいずれかがあるか"}
-    HasSubFilters -->|Yes| AppPlans["AppearancePlan[] を生成\n（アピアランスごとのオフスクリーン描画計画）"]
-    HasSubFilters -->|No| Done["完了"]
-    AppPlans --> Done
+    Start["要素のアピアランスを調べる"] --> BD{"背面を読むフィルター、\n混色ブラシ、背面ぼかしブラシがあるか"}
+    BD -->|Yes| BB[BackdropBreak]
+    BD -->|No| BK{"ラスターフィルターがあるか\nまたは Repeat か\nまたはアピアランスを分けて描くか"}
+    BK -->|Yes| PS[PrebakedSurface]
+    BK -->|No| SF{"1つの絵として合成するか"}
+    SF -->|Yes| OD[OnDemandSurface]
+    SF -->|No| IN[Inline]
 ```
 
-#### バックドロップフィルターの分離
+「アピアランスを分けて描く」のは、次のどれかに当たる要素である。
 
-フィルターハンドラーの `getRenderConfigure()` が返す `needsBackdrop` でバックドロップフィルター（frost-glass等）と通常フィルターを分離する。フィルターに `applyToBackdrop` が付いている場合は、`postProcess` を持つフィルターもバックドロップ側に入る。要素の描画を置き換えるアピアランス（ガラスの押し出し）は、`needsBackdrop` であっても通常フィルター側に残る。このアピアランスはメインパスの途中で自前の合成を行うためである。バックドロップフィルターを持つ要素は `BackdropElementEntry` として記録され、通常の要素描画フローから外れる。
+- アピアランスにラスターのサブフィルターがある
+- パス・テキスト・グループ以外の要素のアピアランスに、ジオメトリのサブフィルターがある。パス・テキスト・グループは、描きながら変形できる
+- 不透明度をストローク全体に1回だけ掛ける wash ストロークがある。グループは除く
 
-フィルターの段は `classifyFilterHandler()` が決める。`preProcess` または `preProcessAppearance` を持つハンドラーは geometry、`postProcess` を持つハンドラーは raster である。
+「1つの絵として合成する」のは、次のどれかに当たる要素である。
+
+- ブレンドモードか compositionMode が `normal` でない
+- グループ以外の要素に、ブレンドモードが `normal` でないアピアランスがある
+- グループが `isolated` である、不透明度が1未満である、クリップパスかマスクを持つ
+
+ジオメトリフィルターは分類に影響しない。描くときにアウトラインを変形するだけだからである。フィルターの段は `classifyFilterHandler()` が決める。
+
+#### 背面を読むフィルターの扱い
+
+フィルターが背面を読むかどうかは、ハンドラーの `getRenderConfigure()` が返す `needsBackdrop` で決まる。フィルターに `applyToBackdrop` が付いている場合も、背面を読む側に入る。`getBackdropFootprint()` は、背面をどこまで離れて読むかを返す。この距離は、`planStoreRedraw()` が描き直す範囲を広げるときに使う。
 
 #### Expansion Marginの計算
 
-オフスクリーン描画が必要な要素について、フィルターハンドラーの `getExpansionMargin()` から必要な拡張量を取得し、要素バウンズを拡張してテクスチャサイズ（`textureBounds`）を決定する。ぼかしフィルターなど、要素の境界を超えて描画効果が及ぶフィルターに対応するためである。wet が有効なストロークでは、顔料がアウトラインの外へにじむ距離もここに加える。
+ぼかしや影は、要素の境界を超えて描画される。そのため、カリングに使うバウンズには、フィルターが広げる分を足す。`classifyNodeMetrics()` は次の3つを合計する。
 
-#### AppearancePlanの生成
+- 要素のラスターフィルターの `getExpansionMargin()` の和
+- アピアランスのサブフィルターの `getExpansionMargin()` の最大値
+- wet が有効なストロークで、顔料がアウトラインの外へにじむ距離
 
-次のいずれかに当たる要素は、アピアランスごとに個別のオフスクリーン描画が必要になる。
+ベイクするテクスチャの大きさは、描くときに `bakeFilters.ts` の `computeTextureBounds()` が別に求める。こちらはフィルターの広がりの最大値を使う。
 
-- アピアランス（fill/stroke）にラスターのサブフィルターがある
-- path でも group でもない要素のアピアランスに、ジオメトリのサブフィルター（zigzag変形等）がある。path と group はジオメトリのサブフィルターをインラインで変形するため、これだけではオフスクリーンにならない
-- グループ以外の要素で、アピアランスに非normalブレンドモードが指定されている
-- 単独のテクスチャに分離して描く必要があるストローク（wash ストローク）がある
+### 4. カリングとマスク
 
-`AppearancePlan` はアピアランス単位の描画計画であり、プリサブフィルター（ジオメトリ変形）とポストサブフィルター（画像処理）を分離して保持する。wash ストロークでは、合成時に1回だけ掛けるストローク不透明度（`washStrokeOpacity`）、wet edge の設定（`washWetEdge`）、ブラシサイズ（`washBrushSize`）も保持する。
+`planScene()` は、描画のたびに次の2つを行う。
 
-### 4. レイヤーセグメントの構築
+まず、バウンズを `cullBounds` と比べ、見えるノードの `drawModeByNode` に `baseDrawModeByNode` の値を書く。見えないノードは `Hidden` になる。`cullBounds` は描き直す範囲である。バッファは使い回すので、要素ごとの確保は起きない。
 
-`buildFramePlanView()` は候補のバウンズをビューポートと照合し、交差する候補のフィルター計画とバックドロップエントリだけを採用する。続いて `buildLayerSegments()` が各レイヤーの要素列を、採用されたバックドロップ要素の位置で分割し、`LayerSegment` の配列を生成する。
+- グループが範囲の外にあれば、子孫をまとめて飛ばす
+- グループが範囲の中に収まっていれば、子孫をまとめて書き写す
+- フィルターを持つグループが一部でも見えていれば、子孫をすべて残す。フィルターは、見えている範囲より広く子を読むからである
+- バウンズがまだ分からない要素は残す。描こうとすることで、読み込みが始まる
+- def の中身と Repeat の元になる要素は、カリングの対象外である
 
-バックドロップフィルターは「自分より前に描画された内容」を入力とするため、要素列を区切って「通常要素の描画 → バックドロップ要素の処理」というサイクルを作る必要がある。
+`cullBounds` が `null` なら、カリングしない。エクスポートがこれを使う。
 
-以下の図は、5つの要素を持つレイヤーにおいて、E2がバックドロップフィルター（frost-glass）を持つ場合のセグメント分割を示している:
+次に、見えるノードのマスクを決める。結果は、次の3か所に入る。
 
-<svg viewBox="0 0 780 210" xmlns="http://www.w3.org/2000/svg" style={{fontSize: "11px", fontFamily: "system-ui, sans-serif"}}>
-  {/* Background */}
+| 場所 | 役割 |
+|---|---|
+| `bakeQueue` の `bake-mask` | 用意するマスク。深い入れ子のものから並ぶ |
+| `inlineMaskKeysByNode` | 要素のシェーダーの中で掛けるマスクの鍵を、ノードごとに持つ |
+| `nodeDrawPlans` の `masks` | それ以外のノードに掛けるマスクの列 |
+
+要素のシェーダーは、描画1回ごとにマスクを掛ける。2つの描画がマスクのぼけた縁で重なると、下の描画が透けて見える。そのため、クリップグループをシェーダー内のマスクで済ませるのは、中身が1回の描画だけのときである。それ以外は専用のサーフェスに描き、最後に1回だけマスクを掛ける。
+
+マスクの使われ方の詳細は[クリッピング方式](/devdocs/renderer/clipping)を参照。
+
+## ScenePlan
+
+`planScene()` が返す `ScenePlan` は、1回の描画の計画である。ノードが描く要素は `getNodeElement()` で、使う def は `getUsedDefIds()` で、2つの `DrawNodeTable` から引く。
+
+| フィールド | 説明 |
+|---|---|
+| `structure` / `transient` | 2つの `DrawNodeTable` |
+| `viewport` / `cullBounds` | 描くビューポートと、カリングに使った範囲 |
+| `drawModeByNode` | ノードごとの `DrawNodeMode` |
+| `bakeQueue` / `surfaceKeysByNode` | シーンパスの前に作る絵の列と、ノードごとの絵の鍵。[レンダリングパイプライン](/devdocs/renderer/pipeline)を参照 |
+| `nodeDrawPlans` | 開いたパスへそのまま描けないノードの描き方。フィルターの掛け方、ノックアウト、サーフェスの要否、掛けるマスク、背面を読むかが入る |
+| `redrawnPreFiltersByNode` | 編集中のグループの中身が、外側のグループを除いて受け継ぐジオメトリフィルター |
+| `isolatedRedraw` | 単独で編集中の要素を、薄くした絵の上にもう一度描くときの描き方 |
+| `inlineMaskKeysByNode` | 要素のシェーダーの中で掛けるマスクの鍵 |
+
+ノードの描き方を決めるのは `planScene()` だけである。`encodeDrawNodes()` は `nodeDrawPlans` に書かれたとおりに描き、判断をやり直さない。
+
+`planScene()` の結果は、まだ描けない。`planKeptPictures()` が絵の大きさと使い回しを決めて、`PlacedScenePlan` にする。`SceneRenderer.render()` が受け取るのは、この型だけである。
+
+描く順は `listLayersWithNodes()` で得る。レイヤーごとに、ドキュメントのノードのあとにプレビュー要素のノードが続く。
+
+## パスの中断
+
+`BackdropBreak` のノードは、自分より前に描いた絵を入力にする。レンダーパスは、描いている途中のテクスチャを読めない。そのため、パスをいったん閉じる必要がある。以下の図は、5つの要素を持つレイヤーで、E2がすりガラスを持つ場合を示している。
+
+<svg viewBox="0 0 780 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="背面を読む要素でシーンパスが分かれる様子" style={{fontSize: "11px", fontFamily: "system-ui, sans-serif"}}>
   <rect x="0" y="0" width="780" height="210" rx="8" fill="#1e1e2e"/>
 
-  {/* Title */}
-  <text x="390" y="22" textAnchor="middle" fill="#cdd6f4" fontWeight="bold" fontSize="13">Layer elements → Segments</text>
+  {/* Nodes in draw order */}
+  <text x="15" y="45" fill="#a6adc8" fontSize="10">描く順:</text>
+  <rect x="100" y="26" width="80" height="28" rx="4" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="140" y="45" textAnchor="middle" fill="#cdd6f4">E0 rect</text>
+  <rect x="190" y="26" width="80" height="28" rx="4" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="230" y="45" textAnchor="middle" fill="#cdd6f4">E1 path</text>
+  <rect x="280" y="26" width="120" height="28" rx="4" fill="#f38ba8" fillOpacity="0.2" stroke="#f38ba8" strokeWidth="1.5"/>
+  <text x="340" y="45" textAnchor="middle" fill="#f38ba8">E2 frost-glass</text>
+  <rect x="410" y="26" width="80" height="28" rx="4" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="450" y="45" textAnchor="middle" fill="#cdd6f4">E3 text</text>
+  <rect x="500" y="26" width="80" height="28" rx="4" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
+  <text x="540" y="45" textAnchor="middle" fill="#cdd6f4">E4 image</text>
 
-  {/* Original element array */}
-  <text x="15" y="55" fill="#a6adc8" fontSize="10">元の要素列:</text>
-  <rect x="100" y="40" width="80" height="28" rx="4" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
-  <text x="140" y="59" textAnchor="middle" fill="#cdd6f4" fontSize="11">E0 (rect)</text>
-  <rect x="190" y="40" width="80" height="28" rx="4" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
-  <text x="230" y="59" textAnchor="middle" fill="#cdd6f4" fontSize="11">E1 (path)</text>
-  <rect x="280" y="40" width="120" height="28" rx="4" fill="#f38ba8" opacity="0.2" stroke="#f38ba8" strokeWidth="1.5"/>
-  <text x="340" y="59" textAnchor="middle" fill="#f38ba8" fontSize="11">E2 (frost-glass)</text>
-  <rect x="410" y="40" width="80" height="28" rx="4" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
-  <text x="450" y="59" textAnchor="middle" fill="#cdd6f4" fontSize="11">E3 (text)</text>
-  <rect x="500" y="40" width="80" height="28" rx="4" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="1"/>
-  <text x="540" y="59" textAnchor="middle" fill="#cdd6f4" fontSize="11">E4 (image)</text>
+  <text x="390" y="82" textAnchor="middle" fill="#f9e2af" fontSize="12">encodeDrawNodes()</text>
 
-  {/* Split arrow */}
-  <text x="390" y="92" textAnchor="middle" fill="#f9e2af" fontSize="20">↓</text>
-  <text x="390" y="86" textAnchor="middle" fill="#f9e2af" fontSize="10">buildLayerSegments()</text>
+  {/* First part of the scene pass */}
+  <rect x="20" y="100" width="190" height="90" rx="6" fill="#181825" stroke="#a6e3a1" strokeWidth="1.5"/>
+  <text x="35" y="120" fill="#a6e3a1" fontWeight="bold" fontSize="12">シーンパス</text>
+  <rect x="35" y="138" width="70" height="24" rx="3" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
+  <text x="70" y="154" textAnchor="middle" fill="#cdd6f4">E0</text>
+  <rect x="115" y="138" width="70" height="24" rx="3" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
+  <text x="150" y="154" textAnchor="middle" fill="#cdd6f4">E1</text>
+  <text x="222" y="150" fill="#a6adc8" fontSize="16">→</text>
 
-  {/* Segment 0 */}
-  <rect x="40" y="105" width="300" height="90" rx="6" fill="#181825" stroke="#f9e2af" strokeWidth="1.5"/>
-  <text x="55" y="125" fill="#f9e2af" fontWeight="bold" fontSize="12">Segment[0]</text>
+  {/* Backdrop read */}
+  <rect x="250" y="100" width="280" height="90" rx="6" fill="#181825" stroke="#f38ba8" strokeWidth="1.5"/>
+  <text x="265" y="120" fill="#f38ba8" fontWeight="bold" fontSize="12">E2: パスの外</text>
+  <text x="265" y="140" fill="#cdd6f4" fontSize="10">1. ここまでの絵をキャプチャする</text>
+  <text x="265" y="157" fill="#cdd6f4" fontSize="10">2. フィルターを掛ける</text>
+  <text x="265" y="174" fill="#cdd6f4" fontSize="10">3. 要素の形に切り抜いて描く</text>
+  <text x="542" y="150" fill="#a6adc8" fontSize="16">→</text>
 
-  <text x="55" y="145" fill="#a6adc8" fontSize="10">elements:</text>
-  <rect x="120" y="132" width="60" height="22" rx="3" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
-  <text x="150" y="147" textAnchor="middle" fill="#cdd6f4" fontSize="10">E0</text>
-  <rect x="186" y="132" width="60" height="22" rx="3" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
-  <text x="216" y="147" textAnchor="middle" fill="#cdd6f4" fontSize="10">E1</text>
-
-  <text x="55" y="170" fill="#a6adc8" fontSize="10">backdropAfter:</text>
-  <rect x="155" y="158" width="170" height="22" rx="3" fill="#f38ba8" opacity="0.15" stroke="#f38ba8" strokeWidth="0.8"/>
-  <text x="240" y="173" textAnchor="middle" fill="#f38ba8" fontSize="10">E2 (frost-glass)</text>
-
-  {/* Arrow between segments */}
-  <text x="365" y="155" fill="#a6adc8" fontSize="16">→</text>
-
-  {/* Segment 1 */}
-  <rect x="395" y="105" width="350" height="90" rx="6" fill="#181825" stroke="#f9e2af" strokeWidth="1.5"/>
-  <text x="410" y="125" fill="#f9e2af" fontWeight="bold" fontSize="12">Segment[1]</text>
-
-  <text x="410" y="145" fill="#a6adc8" fontSize="10">elements:</text>
-  <rect x="475" y="132" width="60" height="22" rx="3" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
-  <text x="505" y="147" textAnchor="middle" fill="#cdd6f4" fontSize="10">E3</text>
-  <rect x="541" y="132" width="60" height="22" rx="3" fill="#89b4fa" opacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
-  <text x="571" y="147" textAnchor="middle" fill="#cdd6f4" fontSize="10">E4</text>
-
-  <text x="410" y="170" fill="#a6adc8" fontSize="10">backdropAfter:</text>
-  <rect x="510" y="158" width="60" height="22" rx="3" fill="#313244" stroke="#585b70" strokeWidth="0.8"/>
-  <text x="540" y="173" textAnchor="middle" fill="#a6adc8" fontSize="10">null</text>
+  {/* Reopened scene pass */}
+  <rect x="570" y="100" width="190" height="90" rx="6" fill="#181825" stroke="#a6e3a1" strokeWidth="1.5"/>
+  <text x="585" y="120" fill="#a6e3a1" fontWeight="bold" fontSize="12">開き直したパス</text>
+  <rect x="585" y="138" width="70" height="24" rx="3" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
+  <text x="620" y="154" textAnchor="middle" fill="#cdd6f4">E3</text>
+  <rect x="665" y="138" width="70" height="24" rx="3" fill="#89b4fa" fillOpacity="0.2" stroke="#89b4fa" strokeWidth="0.8"/>
+  <text x="700" y="154" textAnchor="middle" fill="#cdd6f4">E4</text>
 </svg>
 
-CanvasLayerはセグメント順に処理する: Segment[0]のE0, E1を描画 → E2のバックドロップフィルターを適用（描画済み内容をキャプチャして加工） → Segment[1]のE3, E4を描画。
-
-各セグメントは:
-
-- `elements`: バックドロップ境界までの通常要素列
-- `backdropAfter`: セグメント後に処理するバックドロップ要素（最後のセグメントはnull）
-
-## LayerPlan
-
-各レイヤーの描画計画をまとめたデータ構造:
-
-| フィールド | 説明 |
-|---|---|
-| `layerIndex` / `layerId` | ドキュメント内でのレイヤーの位置とID |
-| `elements` | レイヤー内の可視要素配列 |
-| `opacity` | レイヤー不透明度 |
-| `blendMode` | レイヤーのブレンドモード |
-| `needsLayerCompositing` | 非normalブレンドモードまたは非normal compositionModeの子要素があり、オフスクリーン合成が必要か |
-| `segments` | バックドロップ境界で分割されたセグメント配列 |
-
-## ElementFilterPlan
-
-オフスクリーンフィルターパスが必要な要素の計画:
-
-| フィールド | 説明 |
-|---|---|
-| `elementId` / `element` | 対象の要素 |
-| `bounds` | 要素のワールド空間バウンズ |
-| `enabledFilters` | 有効な全フィルター |
-| `postFilters` | ポストフィルター（blur, drop-shadow等。オフスクリーン描画が必要） |
-| `textureBounds` | フィルターマージンで拡張済みのバウンズ。オフスクリーンテクスチャサイズの決定に使用 |
-| `allAppearancePlans` | アピアランスごとの個別描画計画（サブフィルター、非normalブレンド、wash ストロークのいずれかがあるときのみ） |
+計画は、中断の位置を区切りの一覧としては持たない。`encodeDrawNodes()` がノードを順に見て、`BackdropBreak` に来たところでパスを閉じる。専用のサーフェスに描くノードは、`runBakes()` が絵を先に作るので、パスを閉じずに済む。描き先の絵を読むノードと、先に作る絵の上限を超えた残りだけが、パスを閉じて開き直す。
 
 ## 設計上の判断
 
-### 純粋関数としての実装
+### 関数としての実装
 
-RenderPlannerはクラスではなく、`buildFramePlanStructure()` と `buildFramePlanView()` を頂点とする純粋関数群として実装されている。GPUリソースへの参照を持たず、フィルターハンドラーのメタデータ（`getRenderConfigure()` の `needsBackdrop`, `getExpansionMargin()`, `preProcess`/`postProcess` の有無）だけを参照する。
+計画はクラスではなく、関数の集まりとして実装されている。GPUリソースを触らないので、GPUデバイス無しでテストできる。フィルターについては、`FilterCapabilityLookup` を通してハンドラーのメタデータだけを読む。
 
-この設計により:
-- ユニットテストでGPUデバイスのモックが不要になる
-- 計画の構築と実行が完全に分離され、計画ロジックの変更がGPU描画コードに影響しない
-- フィルター分類ロジックの正しさをデータ入出力だけで検証できる
+`resolveDocumentPlanStructure()` と `resolveTransientPlan()` は、前の結果を覚えている。構造はその場で書き換わるので、フレームをまたいで比べる側は必要な値を写しておく。`planStoreRedraw()` は、バウンズの配列をコピーして持つ。
 
-### ビューポートカリング
+### 配列への展開
 
-分類はカリングせずに全要素に対して行い、`buildFramePlanView()` が候補単位で `boundsIntersectViewport()` を適用する。画面外の要素のフィルター計画を採用するとオフスクリーンテクスチャの無駄な確保につながるため、この段階で除外する。分類をビューポートから切り離してあるので、パンやズームのフレームは分類をやり直さない。Repeat のソース要素のフィルター計画は `skipCull` でカリングの対象外になる。Repeat はビューポートに関係なく全インスタンスをベイクするためである。
+ノードの情報を `Uint8Array` や `Float32Array` に並べるのは、描画ごとの処理を軽くするためである。カリングは配列を先頭から走査するだけで済む。要素ごとのオブジェクトは作らない。
 
-レイヤーに属さない要素のフィルター計画は `buildFilterPlansForElements()` が作る。オブジェクトマスクの中身がこれに当たる。マスクの中には背後のドキュメントが無いので、この経路はバックドロップフィルターを扱わない。
+### 分類とカリングの分離
 
-### パス中断の事前宣言
-
-`buildPassPlan()` は `LayerSegment` をさらに細かく切り、メインパスを中断する位置を宣言する。中断の種類（`SegmentBreak`）は3つある。
-
-- `backdrop` — バックドロップ要素の処理
-- `compositeElement` — 非normalの blendMode または compositionMode を持つ要素の合成
-- `inlineBackdropCompose` — ガラスの押し出しのインライン合成
-
-中断を起こす要素は `elements` ではなく `breakAfter` に入る。ここではビューポートカリングを適用しない。
-
-> [!TIP]
-> 毎フレーム実行される `buildFramePlanView()` の構築コストは小さい。全処理がCPU上の配列走査とMap操作であり、GPUコマンドの発行やバッファ書き込みは一切行わない。実際のGPUリソース確保は `CanvasLayer` がFramePlanを消費する段階で行われる。
+分類は、ビューポートに関係なく全ノードに対して行う。結果は構造の一部として残る。パンやズームのフレームは、分類をやり直さずにカリングだけを行う。
 
 > [!TIP]
 > **次に読むページ:** [キャッシュと無効化](/devdocs/renderer/caches)

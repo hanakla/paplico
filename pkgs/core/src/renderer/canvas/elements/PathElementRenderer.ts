@@ -62,6 +62,27 @@ import {
 } from "../../geometry/strips/stripTypes";
 import { binStrokeParams } from "../../geometry/strips/strokeParamsBinning";
 import { hashStrokeGeometry } from "../../helpers";
+import type {
+	FillOutline,
+	LocalBounds,
+	OutlineCache,
+	OutlineEntry,
+	StrokeOutline,
+} from "../01_caches/OutlineCache";
+import type {
+	StripCache,
+	StripCacheVariant,
+	StripRasterKey,
+} from "../01_caches/StripCache";
+import type {
+	BrushDrawBindings,
+	BrushRenderer,
+} from "../02_primitives/brush/BrushRenderer";
+import type { DocumentStamps } from "../02_primitives/brush/DabRenderer";
+import type {
+	StripColor,
+	StripRenderer,
+} from "../02_primitives/strips/StripRenderer";
 import { cleanupPolygonPoints } from "../CanvasLayer.helpers";
 import type {
 	AssetState,
@@ -69,24 +90,7 @@ import type {
 	RenderState,
 } from "../CanvasLayerTypes";
 import type { BlendCache } from "../caches/BlendCache";
-import type {
-	FillOutline,
-	LocalBounds,
-	OutlineCache,
-	OutlineEntry,
-	StrokeOutline,
-} from "../caches/OutlineCache";
-import type {
-	StripCache,
-	StripCacheVariant,
-	StripRasterKey,
-} from "../caches/StripCache";
-import type {
-	BrushDrawBindings,
-	BrushRenderer,
-} from "../pipeline/brush/BrushRenderer";
 import type { FilterRenderer } from "../pipeline/FilterRenderer";
-import type { StripColor, StripFrame } from "../pipeline/strips/StripFrame";
 import type { GradientRenderer } from "./GradientRenderer";
 
 /** Sub-pixel translation phase resolution of the strip cache key. */
@@ -96,7 +100,7 @@ const PHASE_STEPS = 256;
 const OUTLINE_REUSE_BUCKETS = 3;
 
 interface PathElementRendererDeps {
-	stripFrame: StripFrame;
+	stripFrame: StripRenderer;
 	dummyGradientBindGroup: GPUBindGroup;
 	getBindGroup: () => GPUBindGroup;
 	getTransformsBuffer: () => GPUBuffer | null;
@@ -110,6 +114,7 @@ interface PathElementRendererDeps {
 	assetState: AssetState;
 	filterRenderer: FilterRenderer;
 	brushRenderer: BrushRenderer;
+	getStamps: () => DocumentStamps;
 	/** The viewport uniform / transforms / mask a brush draw binds right now. */
 	getBrushDrawBindings: () => BrushDrawBindings;
 	// Externally-owned caches (managed by RenderCacheManager). Accessed as
@@ -290,6 +295,7 @@ export class PathElementRenderer {
 							),
 						},
 						this.deps.getBrushDrawBindings(),
+						this.deps.getStamps(),
 					);
 				}
 			}

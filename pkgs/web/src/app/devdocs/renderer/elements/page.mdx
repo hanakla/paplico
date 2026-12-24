@@ -3,196 +3,262 @@
 > [!TIP]
 > **前提ページ:** [パイプライン](/devdocs/renderer/pipeline)
 
-Paplicoのドキュメントは、パス・画像・テキスト・グループといった**要素（Element）**（ドキュメントを構成する描画オブジェクト）の集合で構成される。これらの要素はそれぞれ描画に必要な処理が根本的に異なる。パスは曲線を平坦化してピクセルごとの被覆率を求める必要があり、画像はGPUへのテクスチャ転送、テキストはフォントからのグリフパス抽出が前提となる。このページでは、`core/renderer/canvas/elements/` と `core/renderer/canvas/pipeline/brush/` に実装された各要素の描画パイプラインを、ディスパッチの仕組みから個別の描画戦略まで順に解説する。
+Paplicoのドキュメントは、パス・画像・テキスト・グループといった**要素**の集合で構成される。要素の種別によって、描画に必要な処理は根本的に異なる。パスは曲線を平坦化してピクセルごとの被覆率を求める。画像はGPUへテクスチャを転送する。テキストはフォントからグリフのアウトラインを取り出す。
+
+このページでは、`core/renderer/canvas/03_elements/` に実装された要素ごとの描画関数を解説する。ディスパッチの仕組みから始め、個別の描画の流れを順に見ていく。
 
 > [!NOTE]
-> 本ページは [パイプライン](/devdocs/renderer/pipeline) の内容を前提とする。各要素の描画は `CanvasLayer` から呼び出され、必要に応じて `CompositeRenderer` や `OffscreenPresenter` に委譲される。
+> 本ページは [パイプライン](/devdocs/renderer/pipeline) の内容を前提とする。各要素の描画は `04_scene` の `encodeDrawNodes()` から呼び出される。
 
 ### 設計意図
 
-要素レンダリングを種別ごとの**ディスパッチテーブル**（要素の型に応じて処理関数を振り分けるルックアップテーブル）で実装する理由は、各要素型の描画ロジックを独立させ、新しい要素型の追加が既存コードに影響しないためである。`group` 型はテーブルに登録しない。グループの描画には、クリップ、マスク、不透明度による isolate、グループアピアランス、子へ継承するプリフィルターの判断が要る。これらは `CanvasLayer.renderElements` が持ち、グループを再帰的にたどりながら子要素を個別にディスパッチする。
+`03_elements` は関数だけで構成し、クラスを置かない。GritQL の規則がこれを検査する。状態を持つのは下の層のキャッシュとGPUリソースである。描画関数はそれらを引数で受け取る。このため、画面のキャンバスでもエクスポートでも、同じ関数をそのまま使える。
+
+描画関数は、渡されたパスに描くだけである。パスの開閉、フィルター、ブレンドモード、グループのマスクは扱わない。これらは `04_scene` が受け持つ。
 
 ## モジュール概観
 
-| ディレクトリ | モジュール | 役割 |
+| 場所 | モジュール | 役割 |
 |---|---|---|
-| canvas/elements/ | `ElementRenderer` | 要素種別ディスパッチと、要素をマスクへ描く `renderElementToMask` |
-| canvas/elements/ | `PathElementRenderer` | パス・複合パス・ブレンドの描画。塗りと geometric ストロークを被覆率 strip で描く |
-| document/elementGeometry/ | `appearancePasses` | パスの `filters` 配列を、アピアランスごとの描画ジオメトリ（`ResolvedAppearancePass`）に解決する唯一の場所 |
-| canvas/elements/ | `GradientRenderer` | グラデーションとパターンのペイント bind group の組み立て。フィンガープリントベースのキャッシュ対応 |
-| canvas/elements/ | `TextElementRenderer` | テキスト要素→パスへの変換とキャッシュ。グリフパスを `renderPath` に委譲して描画 |
-| canvas/elements/ | `ImageElementRenderer` | 画像要素の `GPUTexture` ロードと blit 描画。祖先グループのトランスフォーム合成 |
-| canvas/elements/ | `MeshElementRenderer` | メッシュワープのコンテナ。子をワープ済みの一時要素に解決し、通常の要素レンダラーへディスパッチする |
-| canvas/elements/ | `Scene3DElementRenderer` | 3D参照要素。three.js 側が描いたテクスチャを blit する |
-| canvas/pipeline/brush/ | `BrushRenderer` | dab / ribbonブラシ描画の入口。`DabRenderer` と `RibbonRenderer` へ振り分ける |
-| canvas/pipeline/brush/ | `BrushTextureManager` | ブラシテクスチャの読み込み・プログラム生成・キャッシュ管理 |
-| canvas/pipeline/brush/ | `DabEvaluator` | ベジェ曲線に沿ったDab位置の計算。カーブ行列で筆圧・チルト・速度をDabごとに反映 |
+| canvas/03_elements/ | `drawElement` | 要素の種別に応じて描画関数を選ぶ |
+| canvas/03_elements/ | `drawPath` | パスと複合パスの描画。塗りと geometric ストロークを被覆率 strip で描く |
+| canvas/03_elements/ | `drawText` | テキストをグリフのパスとして描く。レイアウトの読み込みも始める |
+| canvas/03_elements/ | `drawImage` | 画像のテクスチャを転写する |
+| canvas/03_elements/ | `drawMesh` | メッシュワープのコンテナ。ワープした子を描く |
+| canvas/03_elements/ | `drawBlend` | ブレンドの元の要素と、その間の形を描く |
+| canvas/03_elements/ | `drawScene3D` | 3Dシーンの絵を転写する |
+| canvas/03_elements/ | `drawClipSilhouette` | 要素の形を1色で塗る。クリップマスクと、背面を読む要素の切り抜きに使う |
+| canvas/03_elements/ | `paintBindGroup` | グラデーションとパターンのバインドグループを組み立てる |
+| document/elementGeometry/ | `appearancePasses` | パスの `filters` を、アピアランスごとの描画ジオメトリに解決する唯一の場所 |
+| canvas/02_primitives/strips/ | `StripRenderer` | strip の常駐と描画 |
+| canvas/02_primitives/brush/ | `BrushRenderer` | ブラシの描画。`DabRenderer` と `RibbonRenderer` を持つ |
+| canvas/02_primitives/brush/ | `BrushTextureStore` | ブラシのテクスチャの読み込みと生成 |
 
-以降のセクションでは、まず全要素型の入口となる `ElementRenderer` のディスパッチ構造とパス描画フローを説明し、次にグラデーション・テキスト・画像の各専門レンダラー、最後にブラシストロークの描画パイプラインを解説する。
+## drawElement
 
-## ElementRenderer
+要素の描画の入口である。`element.type` による `switch` 文で、描画関数を選ぶ。`default` では `neverReached()` を呼ぶ。新しい要素型を追加して分岐を書き忘れると、型検査でエラーになる。
 
-`ElementRenderer` はエレメント種別に応じた描画処理のエントリポイントである。内部に `elementDispatchTable` を持ち、`dispatchElementDirect` メソッドで要素の `type` フィールドに基づいて処理を振り分ける。このテーブルは要素型の文字列をキーとし、対応する描画関数を値とする単純なマッピングであり、新しい要素型を追加する際も対応エントリを足す形で拡張できる。
+戻り値は、読み込み待ちのものがあったかどうかである。画像、ブラシのテクスチャ、テキストのレイアウト、3Dシーンの絵のどれかが届いていなければ `true` を返す。呼び出し側は、このフレームの絵を仕上がりとして扱わず、届いたあとに描き直す。
 
 ### ディスパッチテーブル
 
-| 要素型 | ハンドラー |
+| 要素型 | 描画関数 |
 |---|---|
-| `path` | `PathElementRenderer.renderPath()` |
-| `image` | `ImageElementRenderer.renderImage()` |
-| `compound-path` | `PathElementRenderer.renderCompoundPath()` |
-| `text` | `TextElementRenderer.renderText()` |
-| `mesh` | `MeshElementRenderer.render()` |
-| `blend` | `PathElementRenderer.renderBlend()` |
-| `scene3d` | `Scene3DElementRenderer.renderScene3D()` |
+| `path` | `drawPath()` |
+| `compound-path` | `drawCompoundPath()` |
+| `image` | `drawImage()` |
+| `text` | `drawText()` |
+| `mesh` | `drawMesh()` |
+| `blend` | `drawBlend()` |
+| `scene3d` | `drawScene3D()` |
+| `repeat` | 何も描かない |
 
-`scene3d` は画像エクスポート中、要素の `includeInExport` が `true` のときだけ描く。
+`repeat` のコピーは `04_scene` の `encodeRepeat()` が描く。元になる要素を1回だけテクスチャに描き、コピーの数だけ転写する。
 
-`group` 型はディスパッチテーブルに登録されていない。`CanvasLayer.renderElements` がグループを再帰的にたどり、子要素・親トランスフォーム・継承するプリフィルターを渡しながら個別にディスパッチする。
+`scene3d` は、下書きを除く描画では `includeInExport` が `true` のものだけを描く。エクスポートがこれに当たる。
+
+`group` はこの関数に渡せない。引数の型が `group` を除いている。グループの描画には、クリップ、マスク、1つの絵としての合成、グループ自身の塗りと線、子へ受け継ぐジオメトリフィルターの判断が要る。これらは `encodeDrawNodes()` が扱い、子を1つずつ `drawElement()` に渡す。
 
 ### パス描画フロー
 
-パスはPaplicoで最も頻繁に使われる要素型であり、描画フローも最も複雑である。`renderPath` は以下の順序で処理を行う:
+パスはPaplicoで最も頻繁に使われる要素型であり、描画の流れも最も複雑である。`drawPath()` は以下の順序で処理を行う。
 
 ```mermaid
 flowchart TD
-    A[renderPath] --> B["resolveAppearancePasses\n（角丸・プリフィルター・アピアランス別サブフィルター）"]
-    B --> C[renderAppearancePasses]
+    A[drawPath] --> B["resolveElementAppearancePasses\n角丸・ジオメトリフィルター・サブフィルター"]
+    B --> C[drawPathAppearances]
     C --> D{アピアランスを順に描画}
-    D -->|fill| E[renderPathFill]
-    D -->|stroke geometric| F[renderGeometricStroke]
-    D -->|stroke dab / ribbon| G["BrushRenderer.render"]
-    E --> E1{fill type}
-    E1 -->|solid| E2[被覆率 strip で塗りつぶし]
-    E1 -->|gradient / pattern| E3["GradientRenderer.acquirePaintBindGroup で BG2 を用意し strip で塗る"]
+    D -->|fill| E[drawPathFill]
+    D -->|stroke geometric| F[drawGeometricStroke]
+    D -->|stroke ribbon| G["brushRenderer.ribbons.enqueue"]
+    D -->|stroke dab| H["brushRenderer.dabs.render"]
+    E --> I["OutlineCache: アウトラインの取得か生成"]
+    F --> I
+    I --> J{paint}
+    J -->|solid| K["strip を単色で描く"]
+    J -->|gradient / pattern| L["acquirePaintBindGroup で paint を用意して strip を描く"]
 ```
 
-1. **アピアランスの解決**: `resolveAppearancePasses`（`appearancePasses.ts`）が要素の `filters` 配列（**アピアランス**、すなわちフィル（塗り）やストローク（線）など見た目を定義する設定の列）を、アピアランスごとの描画ジオメトリに解決する。角丸のフィレット化、要素のプリフィルター（ジグザグ等のジオメトリ変形）、アピアランス自身のジオメトリサブフィルターは、この中で `document/elementGeometry/preFilters.ts` の関数が適用する。プリフィルターがジオメトリを複数のコピーに分けた場合は、コピーごとに1つの `ResolvedAppearancePass` になる
-2. **描画しないアピアランスの除外**: 要素の描画を置き換えるアピアランス（extrude3d など）が有効な要素は、平面のジオメトリを何も描かない。後ろにある完全に不透明なソリッド fill に隠れる fill も描かない。重ね塗りすると、部分被覆の縁で下の fill の色が漏れるためである
-3. **アピアランス走査**: `renderAppearancePasses` が解決済みの `ResolvedAppearancePass` を順に処理し、`fill` と `stroke` の各アピアランスを描画する。1つの要素に複数のフィルやストロークを重ねることで、影付き文字や多重輪郭などの表現が可能になる。パターンを塗るアピアランスには、タイルの原点（変形前のアウトラインの左上）が付く。ジオメトリフィルターが配置したコピーには、コピーごとのサンプリング変換も付く
-4. **フィル描画**: 非ゼロ巻き数の被覆率を CPU で求め、strip としてインスタンス描画する。グラデーションとパターンの場合はペイント用の bind group を `GradientRenderer` から受け取る
-5. **ストローク描画**: ブラシ種別に応じて分岐
-   - **ジオメトリックブラシ** (`engine === "geometric"`): `renderGeometricStroke` でテッセレーション済みストロークを描画。ダッシュパターン・可変幅に対応
-   - **dab / ribbonブラシ**: `BrushRenderer.render` へ即時描画を委譲する。ribbonだけが使うCanvasLayer側のバッチ経路を含む詳細は[ブラシレンダリング](/devdocs/renderer/brush)を参照
+1. **アピアランスの解決**: アピアランスは、塗りや線など見た目を定義する設定である。要素の `filters` 配列に並ぶ。`resolveAppearancePasses()` が、これをアピアランスごとの描画ジオメトリに解決する。角丸の形状化、要素のジオメトリフィルター、アピアランス自身のジオメトリサブフィルターを、この順に適用する。フィルターがジオメトリを複数のコピーに分けた場合は、コピーごとに1つの `ResolvedAppearancePass` になる。結果はパスのオブジェクトごとに覚えておく
+2. **描画しないアピアランスの除外**: 要素の描画を置き換えるアピアランスを持つ要素は、平面のジオメトリを何も描かない。`extrude3d` がその例である。後ろにある完全に不透明な単色の塗りに隠れる塗りも描かない。重ね塗りすると、縁で下の塗りの色が漏れるためである
+3. **アピアランスの走査**: `drawPathAppearances()` が、解決済みのものを順に描く。1つの要素に複数の塗りや線を重ねられる
+4. **塗り**: アウトラインを非ゼロ巻き数の規則で strip にし、インスタンス描画する
+5. **線**: ブラシの `engine` に応じて分岐する
+   - `geometric`: 線をアウトラインの三角形に分割し、塗りと同じく strip で描く。ダッシュパターンと可変幅に対応する
+   - `ribbon`: キューに積む。続くものがリボン以外の描画になった時点で、まとめて描く
+   - それ以外: `DabRenderer` がすぐに描く。詳細は[ブラシレンダリング](/devdocs/renderer/brush)を参照
 
-### strip の常駐ページ
+パターンを塗るアピアランスには、タイルの原点が付く。原点は、変形前のアウトラインの左上である。ジオメトリフィルターが配置したコピーには、コピーごとのサンプリング変換も付く。
 
-塗りと geometric ストロークの strip は、`StripFrame` が GPU 上のページに常駐させる。`PathElementRenderer` は `StripCache` に無い strip を作ると `StripFrame.upload()` へ渡し、返ってきた `ResidentStrips` をキャッシュに置く。描画は `StripFrame.draw()` で、要素ごとに 1 回の **draw call**（GPUに描画命令を1回発行すること。回数が多いほどオーバーヘッドが増加する）になる。strip 1本が1インスタンスになる。
+混色、背面ぼかし、wash、wet のブラシを使うストロークは、`04_scene` が専用のテクスチャに描いてから合成する。
 
-`upload()` はページの空きを確保し、strip のインスタンスをその場で 1 回だけ **writeBuffer**（CPU側のデータをGPUバッファにコピーするAPI呼び出し）で書く。被覆率は `StripCoverage` に積んでおき、`finishFrame()` がフレーム内のぶんをまとめて 1 回の compute パスで求める。この submit はフレーム本体の submit より先に走るので、先に記録した draw も求め終わった alpha を読む。
+複合パスは、`bakeDrawnCompoundPathSegments()` でブーリアン演算の結果を求め、1つのパスとして `drawPath()` に渡す。
 
-キャッシュに当たったフレームでは、alpha もインスタンスも書き直さない。毎フレーム書くのは、draw 1 回につき 32 バイトの描画レコードだけである。
+### strip の描画
 
-## GradientRenderer
+`drawOutlineStrips()` が、塗りと geometric ストロークの共通の出口である。
 
-パスのフィルには単色だけでなくグラデーション（色が連続的に変化する塗り）を指定できる。`GradientRenderer` はこのグラデーションとパターンのペイント bind group（BG2）を組み立てるモジュールである。`acquirePaintBindGroup` が唯一の公開メソッドで、strip 描画がそのまま BG2 に束ねて塗る。
+1. 要素の変換とビューポートから、ローカル座標を描き先のピクセルへ移す変換を求める
+2. `StripCache` を引く。変換の線形部分と平行移動の端数が同じなら、ヒットする
+3. ヒットしなければ、アウトラインを strip に変換し、`StripRenderer.upload()` で常駐ページに置く
+4. `StripRenderer.draw()` で描く。要素の1つの塗りか線につき、描画命令は1回である。strip 1本が1インスタンスになる
+
+キャッシュに当たった描画では、strip も被覆率も書き直さない。毎回書くのは、描画1回につき32バイトのレコードだけである。レコードには、基準の位置、変換行列のスロット番号、色が入る。
+
+strip の作り方と被覆率の計算は[パス描画フロー](/devdocs/renderer/path-rendering)を参照。
+
+## グラデーションとパターン
+
+`paintBindGroup.ts` の `acquirePaintBindGroup()` が、グラデーションとパターンのバインドグループを組み立てる。strip の描画は、これを `@group(2)` に設定して塗る。
 
 ### 対応するペイント型
 
 | 型 | `gradientType` 値 | `GradientCache` | テクスチャ / バッファ |
 |---|---|---|---|
-| `linear` | 1 | 対応（フィンガープリントベース） | なし |
-| `radial` | 2 | 対応（フィンガープリントベース） | なし |
-| `free` | 3 | 非対応 | `GradientTextureGenerator` が生成する 256×256 のテクスチャ |
-| `mesh` | 4 | 非対応 | `MeshGradientTextureGenerator` が用意する頂点・面・エッジ曲線の storage buffer |
-| `pattern` | 5 | 非対応 | パターン def をラスタライズしたタイルテクスチャ |
+| `linear` | 1 | 使う | なし |
+| `radial` | 2 | 使う | なし |
+| `free` | 3 | 使わない | `GradientTextureGenerator` が生成する 256×256 のテクスチャ |
+| `mesh` | 4 | 使わない | `MeshGradientTextureGenerator` が用意する頂点・面・エッジ曲線の storage buffer |
+| `pattern` | 5 | 使わない | `DefTextureCache` にあるタイルのテクスチャ |
 
-ソリッド色は `gradientType` 0 で、`GradientRenderer` を通らない。
+単色の `gradientType` は0で、この関数を通らない。
 
-### キャッシュ戦略
+### キャッシュの使い分け
 
-`linear` / `radial` グラデーションでは `hashGradientDraw` で**フィンガープリント**（データの同一性を高速に判定するためのハッシュ値）を算出し、`GradientCache` に専用のGPUバッファ（uniform / stops）と `GPUBindGroup` をキャッシュする。キャッシュヒット時はバッファ書き込みを完全にスキップし、キャッシュ済みの bind group をそのまま返す。
+`linear` と `radial` は、専用のバッファとバインドグループを `GradientCache` に置く。`hashGradientDraw()` のフィンガープリントが一致すれば、バッファに何も書かずに返す。
 
-`free`・`mesh`・`pattern` は `GradientCache` の対象外で、uniform / stops バッファをフレーム内のバッファプールから確保する。`free` のテクスチャは `GradientTextureGenerator.generateMeshTexture` がコンピュートシェーダーで生成し、グラデーション定義のハッシュをキーにジェネレーター内でキャッシュする。`mesh` のバッファも `MeshGradientTextureGenerator` が内部でキャッシュする。`pattern` のテクスチャは呼び出し側が解決して渡す。未解決のパターンは何も描かない。
+`free`・`mesh`・`pattern` は、uniform とカラーストップのバッファを `BufferArena` から借りる。`free` のテクスチャは、`generateMeshTexture()` がコンピュートシェーダーで作る。生成器が、グラデーションの定義のハッシュをキーにして覚えている。`mesh` のバッファも生成器が覚えている。`pattern` のタイルは、シーンを描く前に `encodeDefBakes()` が用意する。タイルがまだ無いパターンは何も描かない。
 
-`linear`/`radial` グラデーションをフィンガープリントベースでキャッシュする理由は、グラデーション描画に必要なGPUリソース（uniformバッファ、ストップバッファ、バインドグループ）の生成コストが高いためである。同一グラデーションが繰り返し描画される場合（選択移動中、ビューポート操作中等）、バッファ書き込みを完全にスキップできる。
+`canvasTargetCaches` を持たないエクスポートでは、`linear` と `radial` も `BufferArena` のバッファを使う。
 
 ### Uniform構造
 
-グラデーション uniform は以下のフィールドを持つ:
+グラデーションの uniform は以下のフィールドを持つ。
 
-- `gradientType`, `stopCount`
-- `meshFaceCount` (mesh用)
-- `strokeGradientMode` (geometric ストロークのグラデーション用。0 = within、1 = along、2 = across)
-- `linearStart`, `linearEnd` (linear用)
-- `radialCenter`, `radialRadiusX`, `radialRadiusY`, `radialRotation` (radial用)
-- `boundsMin`, `boundsMax` (アウトラインのローカルバウンディングボックス)
-- `patternMatrixCol0`〜`patternMatrixCol2`, `patternTileWidth`, `patternTileHeight` (pattern用。ローカル座標からタイル空間へのアフィン変換と、タイルのワールドサイズ)
+| フィールド | 用途 |
+|---|---|
+| `gradientType`, `stopCount` | 種類とカラーストップの数 |
+| `meshFaceCount` | `mesh` の面の数 |
+| `strokeGradientMode` | 線のグラデーションの向き。0は図形全体、1は線に沿う、2は線を横切る |
+| `linearStart`, `linearEnd` | `linear` の始点と終点 |
+| `radialCenter`, `radialRadiusX`, `radialRadiusY`, `radialRotation`, `radialFocal` | `radial` の中心、半径、回転、焦点 |
+| `boundsMin`, `boundsMax` | アウトラインのローカルバウンズ |
+| `patternMatrixCol0` から `patternMatrixCol2` | ローカル座標からタイル空間へのアフィン変換 |
+| `patternTileWidth`, `patternTileHeight` | タイルのワールドサイズ |
 
-カラーストップは最大16個まで対応し、**storage buffer**（GPUが読み書きできる大容量バッファ）に `offset`, `r`, `g`, `b`, `a`, `midpoint` の6フィールドで格納される。
+カラーストップは最大16個で、storage buffer に `offset`, `r`, `g`, `b`, `a`, `midpoint` の6フィールドで格納する。
 
-## TextElementRenderer
+## drawText
 
-テキストの描画は、他の要素型と比較して特殊な前処理を要する。文字列をそのまま描画する仕組みはWebGPUに存在しないため、フォントファイルから各グリフ（文字）のアウトラインをベクターパスとして抽出し、それをパス描画パイプラインに流す必要がある。`TextElementRenderer` はこの変換とキャッシュを担当し、抽出済みのグリフパスを `ElementRenderer.renderPath` に委譲して描画する。
+WebGPUには、文字列をそのまま描画する仕組みが無い。フォントファイルから各グリフのアウトラインをベクターパスとして取り出し、パスとして描く。`drawText()` は、グリフのパスを1つずつ `drawPath()` に渡す。
 
 ### レンダリングフロー
 
 ```mermaid
 flowchart TD
-    A[renderText] --> B{pathCache にヒット?}
-    B -->|Yes| C[キャッシュ済みパスで描画]
-    B -->|No| D[requestTextPathCache: 非同期パス抽出]
-    D --> E[次フレームで再描画]
-    C --> F[グリフパスを要素位置でオフセット]
-    F --> G[fill/stroke アピアランスを解決]
-    G --> H[各グリフパスに対して renderPath]
+    A[drawText] --> B{"textPaths に\nグリフパスがあるか"}
+    B -->|Yes| C["resolveRetainedTextDraw\n塗りと線を割り当て、位置を合わせる"]
+    B -->|No| D["読み込みを始める"]
+    D --> E{"古いグリフパスが\n残っているか"}
+    E -->|Yes| C
+    E -->|No| F["何も描かない"]
+    C --> G["各グリフパスを drawPath へ渡す"]
 ```
 
-1. **キャッシュキー**: `TextRenderer.computeTextCacheKey` でテキスト内容・スタイル・レイアウトからキーを生成（要素のワールド位置は含まない）
-2. **非同期パス抽出**: キャッシュミス時は `textElementToPaths` を非同期で実行し、完了後に再レンダリングを要求。フォントファイルのパースとグリフ抽出は数十ミリ秒を要しうるため、レンダリングフレームをブロックしないよう非同期で処理される
-3. **アピアランス解決**: 要素の `filters` 配列から `fill` / `stroke` アピアランスを抽出し、`defaultStyle` とマージ。ストローク幅はデフォルトで `fontSize` の3%
-4. **座標オフセット**: グリフパスのローカル座標に `element.x`, `element.y` を加算してワールド座標に変換
-5. **バウンズ同期**: `syncTextBoundsIfNeeded` でレンダリング結果のバウンディングボックスをキャッシュに反映（ヒットテスト用）
+1. **キャッシュキー**: `TextRenderer.computeTextCacheKey()` が、テキストの内容・スタイル・レイアウトの設定から作る
+2. **非同期の読み込み**: グリフパスが無ければ、`textElementToPaths()` を非同期で始める。フォントの解析には時間がかかるので、フレームを止めないためである。届くまでは、同じ要素の最後のグリフパスを描く
+3. **アピアランスの解決**: `resolveTextElementDrawPaths()` が、要素の `filters` とテキストの既定のスタイルから、グリフごとの塗りと線を決める。線の太さの既定は `fontSize` の3%で、1を下回らない
+4. **位置合わせ**: グリフパスに `element.x` と `element.y` を足す
+5. **バウンズの記録**: レイアウトで分かったバウンズを `DocumentCaches.measuredTextBounds` に書く。描画後に `CanvasTargetPresenter` が、当たり判定の側へ知らせる
 
-## ImageElementRenderer
+パスに沿うテキストは、そのパスの塗りと線を先に描く。
 
-画像要素の描画は、パスやテキストのようなジオメトリ変換を必要としない。画像データは既にラスタ（ピクセル）形式であるため、GPUテクスチャとしてロードした後は、適切な位置とサイズに転送（blit）するだけで描画が完了する。`ImageElementRenderer` はこのテクスチャロードと blit 描画を担当する。
+テキストとグリフパスとスタイルが同じオブジェクトである間は、同じパスのオブジェクトを返す。`drawPath()` がパスのオブジェクトごとに覚えている結果を、使い続けられるようにするためである。
+
+まだ画面に出ていないテキストは、`CanvasTargetPresenter` が1つずつ先に読み込む。
+
+## drawImage
+
+画像は既にピクセルの形なので、GPUテクスチャを適切な位置へ転写するだけで描ける。
 
 ### レンダリングフロー
 
-1. **リソース検索**: `Document.resources` マップから `image.resourceUid` をキーにリソースを取得
-2. **テクスチャ取得**: `ImageTextureStore` からバイナリ画像（`EmbeddedFile` / `LinkedFile`）のデコード済みテクスチャ、または `ExternalSourceProvider` が解決した `ExternalProvidedFile` のフレームテクスチャを同期的に取得。未ロードのバイナリ画像は非同期ロードを開始して次フレームで描画し、プロバイダー未登録または `null` 解決時は空描画とする
-3. **祖先トランスフォーム合成**: `composeAncestorTransform` が `parentGroupMap` を辿って祖先グループのトランスフォームを合成する
-4. **blit描画**: 算出したワールド空間バウンズとテクスチャを `blitTextureToCanvas` に渡して描画。画像が変形した4隅（`corners`）を持つ場合と、ジオメトリフィルターが四辺形を変形した場合は、`blitQuadToCanvas` で四辺形へ射影 blit する
+1. **リソースの検索**: `Document.resources` から `image.resourceUid` のリソースを取得する
+2. **配置の計算**: ジオメトリフィルターを適用し、`TransformTable` にある合成済みのワールド変換を掛ける。祖先のグループの変換は、この行列に含まれている
+3. **テクスチャの取得**: `ImageTextureStore` に、画像のワールド空間での大きさを渡す。画面上の大きさに応じて、プレビューか元の大きさのテクスチャが返る。まだ無ければ読み込みが始まり、この描画は何も描かない
+4. **転写**: 軸に平行なら `blitTexture()` で描く。回転・傾き・反転があるとき、4隅を動かした画像、フィルターで変形した画像は、`blitQuad()` で四辺形へ射影する
 
-メッシュワープの中の画像は `renderImageWarped` が描く。呼び出し側がワープ済みの三角形リストを渡し、`blitMeshToCanvas` がテクスチャをケージに沿って曲げる。
+角丸は、転写のシェーダーが計算する。
+
+外部のプログラムが供給する画像は、登録された `ExternalSourceProvider` から同期的に受け取る。プロバイダーが未登録か、`null` を返したときは何も描かない。
+
+メッシュワープの中の画像は `drawImageWarped()` が描く。呼び出し側がワープ済みの三角形リストを渡し、`blitMesh()` がテクスチャをケージに沿って曲げる。
 
 ### テクスチャロード
 
-`ensureImageTexture` は `EmbeddedFile` のバイナリデータから以下の手順でテクスチャを生成する:
+`ImageTextureStore` は、画像ファイルのバイト列から次の手順でテクスチャを作る。
 
-1. `Blob` → `createImageBitmap` でデコード
-2. `copyExternalImageToTexture` でGPUにアップロード（premultiplied alpha）
-3. Node.js環境フォールバック: `pngjs` でデコード → 手動premultiply → `writeTexture`
-4. `imageTextureCache` に格納し、再レンダリングを要求
+1. `createImageBitmap()` でデコードする。プレビューを作るとき、またはGPUの上限を超えるときは縮小する
+2. `copyExternalImageToTexture()` でGPUに送る。色にはアルファを掛けておく
+3. この関数が使えないNode.jsのテスト環境では、`pngjs` でデコードし、アルファを掛けて `writeTexture()` で送る
+4. 再描画を要求する
+
+## drawMesh
+
+メッシュワープのコンテナを描く。保存されている子はそのまま残し、ケージに沿って曲げたコピーを描く。コピーはメッシュのローカル空間にあり、メッシュの変換行列を使う。
+
+ワープの結果は `DocumentCaches.meshWarpMemo` に残る。ケージ、子孫、テキストのグリフパスのどれかが変わると、計算し直す。
+
+メッシュの中のクリップグループは、クリップパスも一緒に曲がる。そのため、曲げたあとの形で専用のマスクを作る。
+
+メッシュを中から編集している間は、ワープした絵を薄く描き、曲げる前の子を重ねる。
+
+## drawBlend
+
+ブレンドは、元になる要素の間を補間した形で埋める要素である。`resolveBlendDrawPaths()` が、元の要素と中間の形を、描く順に並べたパスの列にする。`drawBlend()` は、その1つずつを `drawPath()` に渡す。
+
+中間の形は `DocumentCaches.blendMemo` に残る。ブレンドと元の要素が同じオブジェクトである間は、同じパスのオブジェクトを返す。
+
+元の要素が3Dの押し出しを持つときは、計画の段階でブレンド自身に移す。ブレンドのすべての形が、同じ押し出しを通して描かれる。
+
+## drawScene3D
+
+3Dシーンの絵を、要素の矩形へ転写する。絵は `Scene3DTextureCache` が非同期に用意する。新しい絵が届くまでは、前の絵を描く。
+
+シーンのエディタを開いている間は、`drawScene3DEditorView()` がエディタのカメラから見た絵をキャンバス全体に描く。
 
 ## ブラシレンダリング
 
-ここまでの要素レンダラーはジオメトリやテクスチャの直接描画を扱ってきたが、ブラシストロークの描画は根本的に異なるアプローチを採用する。ペンや鉛筆のような自然なストロークを再現するために、**スタンプベースレンダリング**（ブラシの形状画像（スタンプ）をパスに沿って等間隔に並べる描画方式）が用いられる。
+ペンや鉛筆のような自然なストロークは、ブラシの先端の形をパスに沿って並べて描く。並べる1つ1つを dab と呼ぶ。リボンは、テクスチャをパスに沿って帯状に貼る。
 
 ### ブラシ描画の入口
 
-`PathElementRenderer` はdab / ribbonブラシのストロークを `BrushRenderer.render(pass, input, bindings)` へ即時描画として渡す。`input` はstroke appearanceから取り出した色とブラシ設定を `StrokeDrawInput` に詰めたもの、`bindings` は今エンコード中のパスのviewport uniformと現在要素のtransforms / mask bind groupである。CanvasLayer側のribbonバッチ経路、Dabインスタンスのレイアウト、bind group構成の詳細は[ブラシレンダリング](/devdocs/renderer/brush)に集約している。
+`drawPathAppearances()` は、ストロークの情報を1つのオブジェクトにまとめて `BrushRenderer` に渡す。中身は、パス、変形後のセグメント、色、ブラシ設定、不透明度、変換行列のスロット番号である。描画中のストロークかどうかも含む。描画中のストロークは、評価結果をキャッシュに残さない。
 
-### BrushTextureManager
+描く前に、ブラシが使うテクスチャがすべてあるかを `ensureBrushTexture()` で確かめる。主なテクスチャが無いストロークは描かず、届いたあとに描き直す。
 
-ブラシテクスチャの読み込みとキャッシュを管理する。以下の5種のビルトインブラシを初期化時にロードする:
+dab のインスタンスのレイアウト、バインドグループの構成、混色や wet の処理は[ブラシレンダリング](/devdocs/renderer/brush)に集約している。
+
+### BrushTextureStore
+
+ブラシのテクスチャを読み込み、保持する。全キャンバスで共有する。次の6種のビルトインブラシを初期化時に用意する。
 
 | ブラシID | 生成方法 | 特徴 |
 |---|---|---|
-| `pencil` | Base64 PNG → `createImageBitmap` → `copyExternalImageToTexture` | アセット画像からロード |
-| `airbrush` | Base64 PNG → 同上 | アセット画像からロード |
-| `bacon` | Base64 PNG → 同上 | アセット画像からロード |
-| `hardCircle` | プログラム生成（128x128） | ハードエッジの円形。半径内は完全不透明 |
-| `softCircle` | プログラム生成（128x128） | ガウシアン風フォールオフ（sigma=0.4）の円形グラデーション |
+| `pencil` | 埋め込みPNG | アセット画像からロード |
+| `airbrush` | 埋め込みPNG | アセット画像からロード |
+| `bacon` | 埋め込みPNG | アセット画像からロード |
+| `grainy` | 埋め込みPNG | アセット画像からロード |
+| `hardCircle` | プログラム生成、128×128 | 縁のはっきりした円。半径内は完全に不透明 |
+| `softCircle` | プログラム生成、128×128 | 中心から外へガウス曲線で薄くなる円。sigma は0.4 |
 
-テクスチャはRGB輝度ベースでアルファを表現する（A=255固定、シェーダーが `(R+G+B)/3` で不透明度を算出）。
+テクスチャはRGBの明るさで不透明度を表す。アルファは常に255で、シェーダーがRGBの平均を不透明度として使う。すべてのテクスチャはミップマップを持つ。
 
-`loadFromEmbeddedFile` でユーザー定義ブラシテクスチャを追加読み込みでき、`normalizeBrushTextureMaskInPlace` でテクスチャマスクの正規化が適用される。
+ユーザーが追加した画像は `loadFromEmbeddedFile()` が読み込む。ブラシ先端に使う def のテクスチャは `registerDefTexture()` で登録する。このテクスチャの持ち主は `DefTextureCache` である。
 
 ### DabEvaluator
 
-`evaluateDabs` はベジェ曲線セグメント配列と `BrushSettings` からDabインスタンス列を生成する。配置間隔・筆圧やチルトの反映・決定論の仕組みは[ブラシレンダリング](/devdocs/renderer/brush)の「DabEvaluator」節を参照。
+`evaluateDabs()` は、ベジェ曲線のセグメントとブラシ設定から dab の列を作る。配置間隔、筆圧やチルトの反映、結果が毎回同じになる仕組みは、[ブラシレンダリング](/devdocs/renderer/brush)の「DabEvaluator」節を参照。
 
 > [!TIP]
 > **次に読むページ:** [パス描画フロー](/devdocs/renderer/path-rendering)

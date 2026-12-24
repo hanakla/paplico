@@ -1,92 +1,34 @@
-import polygonClipping, {
-	type MultiPolygon,
-	type Polygon,
-	type Ring,
-} from "polygon-clipping";
-import {
-	readStoredBrushSize,
-	readStoredBrushStroking,
-} from "../../../brush/access";
 import { localAppearances } from "../../../document/appearancePresets";
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import { isGeometryFilter } from "../../../document/elementGeometry/filterCapabilities";
-import {
-	hasGroupPathUnion,
-	resolveGroupPathUnion,
-} from "../../../document/elementGeometry/groupGeometry";
-import {
-	buildImageRoundedOutline,
-	hasImageCornerRadius,
-} from "../../../document/elementGeometry/imageGeometry";
-import {
-	applyPreFilters,
-	geometryFilters,
-	resolveElementGeometry,
-} from "../../../document/elementGeometry/preFilters";
 import { createIdentityTransform } from "../../../document/factory";
 import {
 	type AnyArtObject,
 	type BlendObject,
 	type BoundingBox,
-	type Color,
-	type CompoundPath,
-	type CubicBezierSegment,
-	type ElementTransform,
-	type FillAppearance,
 	type Filter,
-	type FilterEntry,
-	type Group,
-	getTransform,
-	hasGroupAppearances,
-	type ImageObject,
 	isFilterEnabled,
-	isPath,
 	type Path,
-	type PathSegment,
 	type Solid3DBaseParams,
-	type StrokeAppearance,
 	type TextElement,
-	type Vec3,
 	type Viewport,
 } from "../../../schema";
-import { flattenBezierPath } from "../../../utils/geometry/generate/bezierFlatten";
 import {
-	computeBlendIntermediates,
-	type FilterInterpolator,
-	resolveBlendSourcePath,
-	resolveBlendSpinePath,
-} from "../../../utils/geometry/generate/blendInterpolation";
-import { applyCornerRadius } from "../../../utils/geometry/generate/cornerRadius";
-import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
-import type { WorldBBox } from "../../../utils/geometry/primitives/box";
-import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import { groupRingsByContainment } from "../../../utils/geometry/query/ringContainment";
-import { toWorldPathWithGradients } from "../../../utils/geometry/reshape/resize";
-import { appendSubpath } from "../../../utils/geometry/reshape/segment";
-import { placeElement } from "../../../utils/geometry/space/coordinates";
+	expandBounds,
+	type WorldBBox,
+} from "../../../utils/geometry/primitives/box";
+import type { MeshLitPass } from "../../canvas/00_gpu/MeshLitPass";
 import {
-	type Mat4,
-	mat4TransformPoint,
-} from "../../../utils/geometry/space/mat4";
-import {
-	computeQuadProjectiveWeights,
-	quadOfBounds,
-} from "../../../utils/geometry/space/quadProjection";
-import {
-	reconstructSegmentsFromWorld,
-	toWorldPath,
-	transformSegmentsToWorld,
-	translateSegments,
-} from "../../../utils/geometry/space/worldSegments";
-import { neverReached } from "../../../utils/lang";
-import { aabbOfQuad } from "../../canvas/CanvasLayer.helpers";
-import type { BlitLayer, BlitUVRect } from "../../canvas/CanvasLayerTypes";
+	createBorrowedTextureRef,
+	type RasterizedRenderSurface,
+} from "../../canvas/00_gpu/RenderSurface";
+import type { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
 	type AppearanceCache,
 	type AppearanceCacheEntry,
 	instanceAppearanceUid,
-} from "../../canvas/caches/AppearanceCache";
-import { buildTextGeometry } from "../../canvas/elements/textGeometry";
+} from "../../canvas/01_caches/AppearanceCache";
+import type { ImageLoadState } from "../../canvas/01_caches/ImageTextureStore";
+import type { BlitLayer } from "../../canvas/CanvasLayerTypes";
 import type {
 	BackdropEffectCoordinator,
 	BackdropEffectRequest,
@@ -95,86 +37,32 @@ import type {
 	BackdropEffectDriver,
 	FilterGeometryContext,
 	FilterRenderer,
-	UnderlayCoverage,
 	UnderlayResult,
 } from "../../canvas/pipeline/FilterRenderer";
-import { resolveRenderConfigure } from "../../canvas/pipeline/FilterRenderer";
-import { collectGroupSegments } from "../../canvas/pipeline/GroupAppearanceCollector";
-import type { ImageLoadState } from "../../canvas/pipeline/ImageTextureStore";
-import type { MeshPassRenderer } from "../../canvas/pipeline/MeshPassRenderer";
 import {
 	concatResults,
 	memoizeByIdentity,
 } from "../../canvas/pipeline/memoizeByIdentity";
-import {
-	createBorrowedTextureRef,
-	createRenderSurface,
-	type RasterizedRenderSurface,
-	type TextureRef,
-} from "../../canvas/pipeline/RenderSurface";
-import type { TexturePool } from "../../canvas/pipeline/TexturePool";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
+	type ExtrudeFrameEntry,
 	type ExtrudeMeshBaker,
 	type ExtrudeOutline,
 	extrudeNeedsBackdrop,
 	type ScopedAppearanceCache,
 } from "./ExtrudeMeshBaker";
 import type { RefractionCompositor } from "./RefractionCompositor";
-
-/** Frame-local extrusion render result, blitted during the main pass. */
-export interface ExtrudeFrameEntry {
-	texture: TextureRef;
-	/** Projected bounds of the rotated solid in the element's untransformed
-	 *  space (blit destination when no element transform applies). */
-	bounds: {
-		minX: number;
-		minY: number;
-		maxX: number;
-		maxY: number;
-		width: number;
-		height: number;
-	};
-	/**
-	 * Blit corners (TL → TR → BR → BL, world space) with the element's
-	 * composed transform applied — present when the transform is not
-	 * identity. Keeps the 3D result following element/group moves exactly
-	 * like the GPU-transformed fill/stroke geometry.
-	 */
-	quad?: readonly [
-		{ x: number; y: number },
-		{ x: number; y: number },
-		{ x: number; y: number },
-		{ x: number; y: number },
-	];
-	/** Used sub-rect of the pool-quantized texture. */
-	uvRect: BlitUVRect;
-	/**
-	 * Content hash of everything this bake was produced from (mesh geometry +
-	 * render params + the element's paint). Lets a consumer that derives its
-	 * own cached artifact from the bake (the coverage-driven drop shadow) key
-	 * on the bake generation without re-deriving those inputs.
-	 */
-	contentHash: string;
-	/**
-	 * Glass distortion: the screen-space normal MRT + refraction params. When
-	 * present, the element is composited post-pass by the refraction compositor
-	 * (needs the backdrop). Produced for any glass material; rotated glass
-	 * refracts through its projected quad.
-	 */
-	refraction?: {
-		normalTexture: TextureRef;
-		refractScale: number;
-		aberration: number;
-		/**
-		 * Backdrop blur radius in WORLD px. The compositor converts it to
-		 * capture texels with the capture's actual texels-per-world-px, so the
-		 * blur covers the same world distance at every viewport zoom and at
-		 * every export scale.
-		 */
-		blurWorld: number;
-	};
-}
+import {
+	acquireGlassTextures,
+	buildGlassUnderlays,
+	composeSolidRefraction,
+	createSolidSurface,
+	createViewSurface,
+	getSolidWorldBounds,
+	splitFiltersAfterGlass,
+	unionSolidWorldBounds,
+} from "./solidCompositing";
+import { collectBlendExtrudeInstances } from "./solidOutline";
 
 interface ExtrudeRendererDeps {
 	device: GPUDevice;
@@ -222,7 +110,7 @@ interface ExtrudeRendererDeps {
 	/** How much of an image resource is loaded. */
 	imageLoadState: (resourceUid: string, elementId?: string) => ImageLoadState;
 	/** Shared lit-mesh pass + baker (owned by the handler, injected here). */
-	meshPass: MeshPassRenderer;
+	meshPass: MeshLitPass;
 	baker: ExtrudeMeshBaker;
 	/** Composite-time glass refraction (warps the backdrop under the solid). */
 	refractionCompositor: RefractionCompositor;
@@ -375,7 +263,7 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 			// be released.
 			this.syncUnderlays(encoder, element, glassEntries, dpiScale, profiler);
 			if (glassEntries.length === 0) continue;
-			const bounds = unionEntryBounds(glassEntries);
+			const bounds = unionSolidWorldBounds(glassEntries);
 			const downstreamFilters = this.getDownstreamFilters(element).chained;
 			const downstreamExpansion =
 				downstreamFilters.length === 0
@@ -623,26 +511,7 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 	 */
 	public backdropFreeLayers(element: AnyArtObject): BlitLayer[] {
 		return this.findGlassRefractionEntries(element).map((entry) =>
-			createRenderSurface(
-				entry.texture,
-				entry.quad
-					? {
-							kind: "world-quad",
-							bounds: entry.bounds,
-							quad: entry.quad,
-							uvRect: entry.uvRect,
-						}
-					: {
-							kind: "world-aabb",
-							bounds: entry.bounds,
-							uvRect: entry.uvRect,
-						},
-				{
-					role: "color",
-					alphaMode: "premultiplied",
-					opacityState: "intrinsic",
-				},
-			),
+			createSolidSurface(entry, entry.texture, entry.uvRect),
 		);
 	}
 
@@ -677,7 +546,7 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 		}) => void,
 	): void {
 		for (const entry of this.getFrameEntries(element.id)) {
-			union(entry.quad ? aabbOfQuad(entry.quad) : entry.bounds);
+			union(getSolidWorldBounds(entry));
 		}
 	}
 
@@ -751,35 +620,14 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 			return;
 		}
 
-		const filteredGlass = this.deps.texturePool.acquire(
-			width,
-			height,
-			targetTexture.format,
-			1,
-			GPUTextureUsage.RENDER_ATTACHMENT |
-				GPUTextureUsage.TEXTURE_BINDING |
-				GPUTextureUsage.COPY_SRC |
-				GPUTextureUsage.COPY_DST,
-			"Filtered Glass Composite",
-		);
-		this.frameTextures.push(filteredGlass);
-		// Coverage side-channel: where the glass REPLACED the backdrop.
-		// Downstream filters redistribute the glass light but not the
-		// replacement region, so this stays untouched by them and rides to
-		// the final composite (BlitLayer.coverage), which punches the canvas
-		// by it instead of keying on the filtered alpha.
-		const glassCoverage = this.deps.texturePool.acquire(
-			width,
-			height,
-			targetTexture.format,
-			1,
-			GPUTextureUsage.RENDER_ATTACHMENT |
-				GPUTextureUsage.TEXTURE_BINDING |
-				GPUTextureUsage.COPY_SRC |
-				GPUTextureUsage.COPY_DST,
-			"Glass Coverage",
-		);
-		this.frameTextures.push(glassCoverage);
+		const { color: filteredGlass, coverage: glassCoverage } =
+			acquireGlassTextures(
+				this.deps.texturePool,
+				width,
+				height,
+				targetTexture.format,
+			);
+		this.frameTextures.push(filteredGlass, glassCoverage);
 		// Multi-entry batches compose against a private copy of the canvas so
 		// a later instance refracts the earlier ones (refractOne's noteDraw
 		// makes the coordinator recapture between entries, exactly like the
@@ -872,34 +720,12 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 			);
 		}
 
-		const worldWidth = width / viewport.zoom;
-		const worldHeight = height / viewport.zoom;
-		const bounds = {
-			minX: viewport.x - worldWidth / 2,
-			minY: viewport.y - worldHeight / 2,
-			maxX: viewport.x + worldWidth / 2,
-			maxY: viewport.y + worldHeight / 2,
-			width: worldWidth,
-			height: worldHeight,
-		};
 		return {
-			...createRenderSurface(
+			...createViewSurface(
 				createBorrowedTextureRef(filteredGlass, "external"),
-				{
-					kind: "world-aabb",
-					bounds,
-					uvRect: {
-						minU: 0,
-						minV: 0,
-						maxU: width / filteredGlass.width,
-						maxV: height / filteredGlass.height,
-					},
-				},
-				{
-					role: "color",
-					alphaMode: "premultiplied",
-					opacityState: "intrinsic",
-				},
+				viewport,
+				width,
+				height,
 			),
 			coverage: createBorrowedTextureRef(glassCoverage, "external"),
 		};
@@ -948,51 +774,16 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 		return this.getFrameEntries(element.id).filter((e) => e.refraction);
 	}
 
-	/**
-	 * The filters stacked after the glass appearance, split by how they can be
-	 * evaluated.
-	 *
-	 * `underlay` holds AT MOST the FIRST filter, and only when it can build
-	 * itself from the solid's coverage alone (drop shadow). Every later filter
-	 * stays in `chained`, because the chain is sequential: a second drop shadow
-	 * is cast by the alpha of "solid over the first shadow", not by the solid
-	 * again. By the time `chained` runs, the first shadow is already composited
-	 * into the glass texture it reads, so that stacking still holds.
-	 */
+	/** The filters stacked after the element's glass appearance. */
 	private getDownstreamFilters(element: AnyArtObject): {
 		underlay: Filter[];
 		chained: Filter[];
 	} {
-		const appearanceIndex =
-			localAppearances(element.filters).findIndex(
-				(filter) =>
-					filter.processor === this.deps.processor &&
-					isFilterEnabled(filter) &&
-					resolveRenderConfigure(
-						this.deps.filterRenderer.getHandler(filter.processor),
-						filter,
-					).needsBackdrop,
-			) ?? -1;
-		if (appearanceIndex < 0) return { underlay: [], chained: [] };
-
-		const downstream = localAppearances(element.filters)
-			.slice(appearanceIndex + 1)
-			.filter((filter) => {
-				if (!isFilterEnabled(filter)) return false;
-				const handler = this.deps.filterRenderer.getHandler(filter.processor);
-				return (
-					!!handler?.postProcess &&
-					!resolveRenderConfigure(handler, filter).needsBackdrop
-				);
-			});
-		const leadsWithUnderlay =
-			downstream.length > 0 &&
-			!!this.deps.filterRenderer.getHandler(downstream[0].processor)
-				?.postProcessUnderlay;
-		return {
-			underlay: leadsWithUnderlay ? downstream.slice(0, 1) : [],
-			chained: leadsWithUnderlay ? downstream.slice(1) : downstream,
-		};
+		return splitFiltersAfterGlass(
+			localAppearances(element.filters),
+			this.deps.processor,
+			this.deps.filterRenderer,
+		);
 	}
 
 	/**
@@ -1032,52 +823,18 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 			set: (uid: string, entry: AppearanceCacheEntry) =>
 				cache.set(element.id, uid, entry),
 		};
-		const written = new Set<string>();
-		const layers: UnderlayResult[] = [];
-		const declined = new Set<Filter>();
-		glassEntries.forEach((entry, index) => {
-			const coverage: UnderlayCoverage = {
-				// The normal MRT's alpha IS the solid's coverage, and unlike the
-				// composite's alpha it does not depend on what is behind the glass.
-				texture: entry.refraction.normalTexture.texture,
-				uvRect: entry.uvRect,
-				quad: entry.quad ?? quadOfBounds(entry.bounds),
-			};
-			for (const filter of underlay) {
-				const handler = this.deps.filterRenderer.getHandler(filter.processor);
-				const instanceFilter =
-					index === 0
-						? filter
-						: { ...filter, uid: instanceAppearanceUid(filter.uid, index) };
-				const result = handler?.postProcessUnderlay?.(
-					{
-						device: this.deps.device,
-						commandEncoder: encoder,
-						coverage,
-						rasterScale: dpiScale,
-						appearanceCache: scoped,
-						coverageHash: entry.contentHash,
-						profiler,
-					},
-					// A blend contributes one entry per instance; give each its own
-					// cache slot so they don't evict one another every frame.
-					instanceFilter,
-				);
-				if (result) {
-					layers.push(result);
-					written.add(instanceFilter.uid);
-				} else {
-					declined.add(filter);
-				}
-			}
-		});
-		this.releaseUnusedUnderlays(element.id, written);
-		// A filter that declined this frame still has to be drawn — hand it back
-		// to the ordinary post-composite chain rather than dropping it.
-		this.elementUnderlays.set(element.id, {
-			layers,
-			fallbackFilters: underlay.filter((filter) => declined.has(filter)),
-		});
+		const { layers, fallbackFilters, writtenUids } = buildGlassUnderlays(
+			this.deps.device,
+			encoder,
+			this.deps.filterRenderer,
+			underlay,
+			glassEntries,
+			scoped,
+			dpiScale,
+			profiler,
+		);
+		this.releaseUnusedUnderlays(element.id, writtenUids);
+		this.elementUnderlays.set(element.id, { layers, fallbackFilters });
 	}
 
 	/**
@@ -1123,14 +880,6 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 		if (!entry.refraction) return false;
 		const request = this.frameRequests.get(entry);
 		if (!request) return false;
-		// The solid's projected footprint: the transform quad when the element
-		// carries one, the local bounds otherwise. Its AABB is what the capture
-		// must cover; the quad itself carries the UV mapping. NOT request.bounds
-		// — that is the capture region (the element union expanded by
-		// downstream-filter margins), and remapping against it would stretch the
-		// mesh over the expansion.
-		const quad = entry.quad ?? quadOfBounds(entry.bounds);
-		const worldBounds = entry.quad ? aabbOfQuad(entry.quad) : entry.bounds;
 		const sample = this.deps.backdropEffectCoordinator.acquireSample(
 			encoder,
 			backdropTexture,
@@ -1142,91 +891,28 @@ export class ExtrudeAppearanceRenderer implements BackdropEffectDriver {
 		);
 		if (!sample) return false;
 
-		// The compose viewport is the capture rect, which the coordinator clamps
-		// to the canvas edges. The mesh is drawn as its own quad in that
-		// viewport's NDC, so a partly off-screen solid keeps its true shape and
-		// size (the rasterizer + scissor drop what falls outside) instead of
-		// being remapped into the visible box.
-		const { rect } = sample;
-		const z = viewport.zoom;
-		const toNdc = (point: { x: number; y: number }): [number, number] => {
-			const screenX = (point.x - viewport.x) * z + width / 2;
-			const screenY = height / 2 - (point.y - viewport.y) * z;
-			return [
-				((screenX - rect.x) / rect.width) * 2 - 1,
-				1 - ((screenY - rect.y) / rect.height) * 2,
-			];
-		};
-		const ndc = quad.map(toNdc);
-
-		this.deps.refractionCompositor.compose(
+		composeSolidRefraction(
+			this.deps.refractionCompositor,
 			encoder,
 			targetView,
 			load,
-			entry.texture.texture,
-			entry.refraction.normalTexture.texture,
-			sample,
-			{
-				refractScale: entry.refraction.refractScale,
-				aberration: entry.refraction.aberration,
-				meshUvRect: [
-					entry.uvRect.minU,
-					entry.uvRect.minV,
-					entry.uvRect.maxU,
-					entry.uvRect.maxV,
-				],
-				quadNdc: [
-					[...ndc[0], ...ndc[1]],
-					[...ndc[2], ...ndc[3]],
-				],
-				quadQ: computeQuadProjectiveWeights(quad),
-			},
-			profiler,
-			undefined,
+			viewport,
+			width,
+			height,
+			entry,
+			{ ...sample, remap: sample.backdropRemap },
 			coverage,
+			profiler,
 		);
 		// The compose painted the glass into its region — report it so a later
 		// effect reading this area recaptures (glass-over-glass keeps reading
 		// the earlier glass, exactly like the per-effect capture did).
-		this.deps.backdropEffectCoordinator.noteDraw(worldBounds);
+		this.deps.backdropEffectCoordinator.noteDraw(getSolidWorldBounds(entry));
 		return true;
 	}
 }
 
 // Helpers
-
-function unionEntryBounds(entries: readonly ExtrudeFrameEntry[]): BoundingBox {
-	let minX = Number.POSITIVE_INFINITY;
-	let minY = Number.POSITIVE_INFINITY;
-	let maxX = Number.NEGATIVE_INFINITY;
-	let maxY = Number.NEGATIVE_INFINITY;
-	for (const entry of entries) {
-		const bounds = entry.quad ? aabbOfQuad(entry.quad) : entry.bounds;
-		minX = Math.min(minX, bounds.minX);
-		minY = Math.min(minY, bounds.minY);
-		maxX = Math.max(maxX, bounds.maxX);
-		maxY = Math.max(maxY, bounds.maxY);
-	}
-	return {
-		minX,
-		minY,
-		maxX,
-		maxY,
-		width: maxX - minX,
-		height: maxY - minY,
-	};
-}
-
-function expandBounds(bounds: BoundingBox, margin: number): BoundingBox {
-	return {
-		minX: bounds.minX - margin,
-		minY: bounds.minY - margin,
-		maxX: bounds.maxX + margin,
-		maxY: bounds.maxY + margin,
-		width: bounds.width + margin * 2,
-		height: bounds.height + margin * 2,
-	};
-}
 
 /**
  * Whether an element carries an enabled appearance of the given 3D solid
@@ -1244,1003 +930,4 @@ export function hasEnabledSolidAppearance(
 			(f) => f.processor === processor && isFilterEnabled(f),
 		) ?? false
 	);
-}
-
-/**
- * The extruded solid's surface color, always taken from the element's own
- * fill: the solid fill color, or the first stop of a gradient fill. Null
- * when the element has no usable fill color.
- */
-export function resolveFillBaseColor(
-	filters: readonly Filter[] | undefined,
-): Color | null {
-	for (const filter of filters ?? []) {
-		if (filter.processor !== "fill" || !isFilterEnabled(filter)) continue;
-		const fill = (filter as FillAppearance).paramData.params.fill;
-		if (!fill) continue;
-		if (fill.type === "solid") return fill.color;
-		if ("stops" in fill && fill.stops.length > 0) {
-			const stop = fill.stops[0];
-			if ("color" in stop) return stop.color;
-		}
-	}
-	return null;
-}
-
-/**
- * The element's first enabled fill appearance carrying an actual fill. Used to
- * bake a non-solid fill (gradient/pattern) into a texture for the extruded
- * surface; null when there is no usable fill.
- */
-export function resolveFillAppearance(
-	filters: readonly Filter[] | undefined,
-): FillAppearance | null {
-	for (const filter of filters ?? []) {
-		if (filter.processor !== "fill" || !isFilterEnabled(filter)) continue;
-		const fillApp = filter as FillAppearance;
-		if (fillApp.paramData.params.fill) return fillApp;
-	}
-	return null;
-}
-
-/**
- * The outline the extrusion sweeps for a path: its fill geometry plus, when
- * an enabled stroke appearance is present, the stroke's swept outline —
- * sub-paths offset by half the stroke width (open sub-paths become capped
- * slabs; closed ones gain an outer expansion, plus an inner counter-wound
- * hole when no fill covers the middle). Solids are normalized to CCW and
- * holes to CW so buildExtrudeMesh's dominant-winding rule unions/cuts them
- * deterministically. Without a stroke the input is returned as-is.
- */
-export function buildExtrudeOutline(
-	filters: readonly Filter[] | undefined,
-	segments: CubicBezierSegment[],
-): CubicBezierSegment[] {
-	const strokeApp = resolveStrokeAppearance(filters);
-	if (!strokeApp || segments.length === 0) return segments;
-	const brush = strokeApp.paramData.params.brushSettings;
-	const halfWidth = (readStoredBrushSize(brush) ?? 1) / 2;
-	if (!(halfWidth > 0)) return segments;
-
-	const hasFill = resolveFillAppearance(filters) !== null;
-	// Stroking geometry exists only on the geometric stroke pen; stamp
-	// brushes fall back to the renderer's round join/cap defaults.
-	const stroking = readStoredBrushStroking(brush);
-	const roundJoin = (stroking?.lineJoin ?? "round") === "round";
-	const roundCap = (stroking?.lineCap ?? "round") === "round";
-
-	// Build the painted region as flat polygons and union them with
-	// polygon-clipping, which resolves self-intersection and normalizes
-	// winding (outer CCW, holes CW). This avoids the offset filter's
-	// stroke-unfriendly winding correction / degeneracy guards that made thick
-	// strokes and round joins flip faces. A fill's own area is unioned in too,
-	// so a filled+stroked shape has no interior hole; a stroke-only shape keeps
-	// its middle empty (a frame), because the swept quads never cover it.
-	const operands: Polygon[] = [];
-	const fillRings: Ring[] = [];
-	for (const sub of splitIntoSubPaths(segments)) {
-		const points = flattenSubPathPoints(sub);
-		if (points.length < 2) continue;
-		const isClosed = sub.at(-1)?.isClosed === true;
-		if (hasFill && isClosed && points.length >= 3) {
-			fillRings.push(toPolygonRing(points));
-		}
-		appendStrokePolygons(
-			points,
-			isClosed,
-			halfWidth,
-			roundJoin,
-			roundCap,
-			operands,
-		);
-	}
-	// The fill's closed sub-paths describe ONE region with holes, not a pile of
-	// separate shapes. Pushing a glyph's outer and its counter in as two
-	// operands unions the counter shut, which is how a stroked "o" came back
-	// solid; folding the holes into their outer keeps them open.
-	for (const group of groupRingsByContainment(fillRings)) {
-		operands.push(group.map((index) => fillRings[index]));
-	}
-	if (operands.length === 0) return segments;
-
-	// Snap to a fine grid: polygon-clipping's sweep line is not fully robust
-	// to near-coincident vertices (round joins/caps overlapping the segment
-	// quads throw "segment not in SweepLine tree"). Snapping turns near-misses
-	// into exact coincidences the library handles.
-	const snap = (poly: Polygon): Polygon =>
-		poly.map((ring) =>
-			ring.map(
-				([x, y]) =>
-					[Math.round(x * 1e3) / 1e3, Math.round(y * 1e3) / 1e3] as [
-						number,
-						number,
-					],
-			),
-		);
-	const snapped = operands.map(snap);
-
-	let union: MultiPolygon;
-	try {
-		union = polygonClipping.union(snapped[0], ...snapped.slice(1));
-	} catch {
-		return segments;
-	}
-	return multiPolygonToSegments(union);
-}
-
-/**
- * A group's world-space extrusion outline: every descendant path's
- * fill+stroke outline (open/stroke-only children become swept slabs, so a
- * group of lines extrudes as a frame), converted to world space via
- * toWorldPath and concatenated as one multi-subpath. buildExtrudeMesh's
- * dominant-winding normalization then unions the solids and cuts the holes.
- * Each descendant path runs the same corner-radius + pre-filter pipeline a
- * top-level path extrude does (in its own local space, before the transform
- * to world), so its 3D outline matches the flat look baked as its albedo —
- * otherwise a filleted/deformed child's mesh silhouette would mismatch the
- * baked texture's, leaving a gap at the difference (e.g. a rounded corner).
- * Blend children contribute their keys' + interpolated intermediates'
- * outlines (see collectBlendExtrudeOutline); Text children contribute one
- * outline per glyph from the same cached glyph paths normal text rendering
- * uses (see collectTextExtrudeOutline). Image children have no outline and
- * are skipped.
- */
-export function collectGroupExtrudeOutline(
-	group: Group,
-	elementsMap: Map<string, AnyArtObject>,
-	compoundPathCache: CompoundPathCache,
-	/** The chain the group's children are placed under (see childrenMatrixOf). */
-	childrenMatrix: ElementTransform,
-	filterRenderer: FilterRenderer,
-	resolveTextOutline: (
-		element: TextElement,
-	) => { paths: Path[]; localBounds: BoundingBox } | null,
-	requestTextOutline: (element: TextElement) => void,
-): CubicBezierSegment[] {
-	const result: CubicBezierSegment[] = [];
-	const append = (segments: CubicBezierSegment[]): void =>
-		appendSubpath(result, segments);
-	const groupPreFilters = geometryFilters(group, filterRenderer);
-	const shouldUseCombinedGroupShape =
-		hasGroupAppearances(group) || groupPreFilters.length > 0;
-
-	// A group with its own fill/stroke appearances or group-level pre-filters
-	// paints a COMBINED shape: children are merged into one path, then the
-	// group's path-union/path-offset-style geometry filters and fill/stroke
-	// apply to that combined geometry. Extrude that rendered shape instead of
-	// raw child outlines.
-	if (shouldUseCombinedGroupShape) {
-		const textGlyphResolver = (text: TextElement) => {
-			const cached = resolveTextOutline(text);
-			if (!cached) {
-				requestTextOutline(text);
-				return null;
-			}
-			return resolveOffsetTextGlyphs(cached, text);
-		};
-		let flat: CubicBezierSegment[];
-		let outlineFilters = localAppearances(group.filters);
-		if (hasGroupPathUnion(group)) {
-			const resolved = resolveGroupPathUnion(
-				group,
-				elementsMap,
-				compoundPathCache,
-				filterRenderer,
-				textGlyphResolver,
-			);
-			if (!resolved || resolved.segments.length === 0) return [];
-			flat = applyPreFilters(
-				resolved.segments,
-				resolved.afterPreFilters,
-				filterRenderer,
-			);
-			if (!resolved.usesGroupOwnAppearances) {
-				outlineFilters = resolved.paintAppearances;
-			}
-		} else {
-			const combined = collectGroupSegments(
-				group,
-				elementsMap,
-				compoundPathCache,
-				textGlyphResolver,
-				filterRenderer,
-			);
-			if (combined.length === 0) return [];
-			flat = applyPreFilters(combined, groupPreFilters, filterRenderer);
-		}
-		// `flat` already has each child's own transform folded in (group-local
-		// space), which is the space `childrenMatrix` maps to world.
-		const combinedPath: Path = {
-			type: "path",
-			id: group.id,
-			opacity: 1,
-			blendMode: "normal",
-			segments: flat,
-			transform: createIdentityTransform(),
-		};
-		const world = toWorldPath(combinedPath, childrenMatrix);
-		append(buildExtrudeOutline(outlineFilters, world.segments));
-		return result;
-	}
-
-	// Apply the path's own corner-radius fillet + pre-filters (zigzag, etc.)
-	// in its local space, matching applyOutline's top-level path branch,
-	// before transforming to world.
-	const toFlatWorldPath = (
-		path: Path,
-		ancestorTransform: ElementTransform | undefined,
-	): Path => {
-		const flatSegments = resolveElementGeometry(
-			path.segments,
-			localAppearances(path.filters),
-			filterRenderer,
-		);
-		return toWorldPath({ ...path, segments: flatSegments }, ancestorTransform);
-	};
-
-	const recurse = (node: Group, nodeMatrix: ElementTransform): void => {
-		for (const childId of node.childIds) {
-			if (childId === node.clipPathId) continue;
-			const child = elementsMap.get(childId);
-			if (!child) continue;
-
-			switch (child.type) {
-				case "path": {
-					const world = toFlatWorldPath(child, nodeMatrix);
-					append(
-						buildExtrudeOutline(
-							localAppearances(child.filters),
-							world.segments,
-						),
-					);
-					break;
-				}
-				case "compound-path": {
-					const pathMap = new Map<string, Path>();
-					for (const source of child.sources) {
-						const el = elementsMap.get(source.id);
-						if (el && isPath(el)) {
-							pathMap.set(source.id, toFlatWorldPath(el, nodeMatrix));
-						}
-					}
-					append(compoundPathCache.resolve(child, pathMap));
-					break;
-				}
-				case "blend":
-					append(
-						collectBlendExtrudeOutline(
-							child,
-							elementsMap,
-							nodeMatrix,
-							filterRenderer,
-						),
-					);
-					break;
-				case "text":
-					append(
-						collectTextExtrudeOutline(
-							child,
-							nodeMatrix,
-							resolveTextOutline,
-							requestTextOutline,
-							filterRenderer,
-						),
-					);
-					break;
-				case "group":
-					recurse(child, placeElement(nodeMatrix, child));
-					break;
-				case "image": {
-					const world = toWorldPath(
-						{
-							...child,
-							segments: buildImageRectOutline(child),
-						} as unknown as Path,
-						nodeMatrix,
-					);
-					append(
-						buildExtrudeOutline(
-							localAppearances(child.filters),
-							world.segments,
-						),
-					);
-					break;
-				}
-				case "mesh":
-				case "scene3d":
-				case "repeat":
-					// Not extrudable — no outline.
-					break;
-				default:
-					neverReached(child);
-			}
-		}
-	};
-
-	recurse(group, childrenMatrix);
-	return result;
-}
-
-/**
- * A blend's world-space extrusion outline: each key and interpolated
- * intermediate is resolved exactly as ElementRenderer.renderBlend draws it
- * (pre-filters baked; corner-radius left as a numeric field so
- * computeBlendIntermediates can interpolate it smoothly across the blend),
- * then everything is folded into world space through the blend's transform
- * — mirroring blendKeyOutlines — so the 3D outline stays aligned with the
- * flat rendering when the blend is rotated or scaled. corner-radius is
- * realized into fillet geometry per item (key or
- * intermediate) after that fold, matching renderPath's own draw-time step.
- * Returns an empty array when fewer than two keys resolve.
- */
-/** Resolved, world-folded blend items (keys + interpolated intermediates)
- *  shared by collectBlendExtrudeOutline and collectBlendExtrudeInstances. */
-interface ResolvedBlendItems {
-	worldKeys: Path[];
-	intermediatePairs: Path[][];
-}
-
-/**
- * Resolve a blend's keys + interpolated intermediates exactly as
- * ElementRenderer.renderBlend draws them (pre-filters baked; corner-radius
- * left as a numeric field so computeBlendIntermediates can interpolate it
- * smoothly), all world-baked (toWorldPathWithGradients) so keys and
- * intermediates share one coordinate space. When `interpolateOtherFilter` is
- * given, non-fill/stroke filters (e.g. an extrude3d appearance's
- * depth/rotation) interpolate between adjacent keys too, instead of each
- * intermediate keeping the source key's filter unchanged. Null when fewer
- * than two keys resolve.
- */
-function resolveBlendItems(
-	blend: BlendObject,
-	elementsMap: Map<string, AnyArtObject>,
-	filterRenderer: FilterRenderer,
-	interpolateOtherFilter?: FilterInterpolator,
-): ResolvedBlendItems | null {
-	if (blend.objectIds.length < 2) return null;
-
-	const keys: Path[] = [];
-	for (const id of blend.objectIds) {
-		const el = elementsMap.get(id);
-		if (!el) continue;
-		const resolved = resolveBlendSourcePath(el, (cid) => elementsMap.get(cid));
-		if (resolved) keys.push(resolved);
-	}
-	if (keys.length < 2) return null;
-
-	// Bake pre-filters (zigzag, etc.) into each key, matching
-	// ElementRenderer.bakeBlendKeyDeformation.
-	const deformedKeys = keys.map((key) => {
-		const filters = localAppearances(key.filters);
-		const hasEnabledPreFilter = filters.some((f) =>
-			isGeometryFilter(f, filterRenderer),
-		);
-		if (!hasEnabledPreFilter) return key;
-		return {
-			...key,
-			segments: applyPreFilters(key.segments, filters, filterRenderer),
-			filters: filters.filter((f) => !isGeometryFilter(f, filterRenderer)),
-		};
-	});
-
-	const spineSource = resolveBlendSpinePath(blend, (id) => elementsMap.get(id));
-	// Bake the keys once so keys and intermediates share one coordinate space
-	// before the shared blend-bbox fold below, and the intermediates inherit
-	// the keys' gradients as drawn.
-	const worldKeys = deformedKeys.map(toWorldPathWithGradients);
-	const intermediatePairs = computeBlendIntermediates(
-		blend,
-		worldKeys,
-		spineSource,
-		interpolateOtherFilter,
-	);
-	return { worldKeys, intermediatePairs };
-}
-
-/**
- * A blend's world-space extrusion outline: every key and interpolated
- * intermediate's outline, concatenated into one multi-subpath, folded into
- * world space around the blend's own bbox center. corner-radius is realized
- * into fillet geometry per item after that fold, matching renderPath's own
- * draw-time step. Used when the whole blend extrudes as ONE solid (e.g. a
- * group ancestor's own extrude3d, which has a single depth for all its
- * children) — see collectBlendExtrudeInstances for the blend's own
- * per-instance extrude, where each item keeps its own (possibly
- * interpolated) depth. Returns an empty array when fewer than two keys
- * resolve.
- */
-export function collectBlendExtrudeOutline(
-	blend: BlendObject,
-	elementsMap: Map<string, AnyArtObject>,
-	/** The chain the blend's ancestors place it under, or null. */
-	parentMatrix: ElementTransform | null,
-	filterRenderer: FilterRenderer,
-): CubicBezierSegment[] {
-	const resolved = resolveBlendItems(blend, elementsMap, filterRenderer);
-	if (!resolved) return [];
-	const { worldKeys, intermediatePairs } = resolved;
-	const worldT = placeElement(parentMatrix, blend);
-
-	const result: CubicBezierSegment[] = [];
-	const appendItem = (
-		filters: Filter[] | undefined,
-		segments: PathSegment[],
-	): void => {
-		const worldSegments = transformSegmentsToWorld(segments, worldT);
-		const flat = applyCornerRadius(
-			reconstructSegmentsFromWorld(worldSegments, segments),
-		);
-		const outline = buildExtrudeOutline(filters, flat);
-		appendSubpath(result, outline);
-	};
-
-	for (const key of worldKeys)
-		appendItem(localAppearances(key.filters), key.segments);
-	for (const pair of intermediatePairs) {
-		for (const inter of pair)
-			appendItem(localAppearances(inter.filters), inter.segments);
-	}
-	return result;
-}
-
-/** One blend instance's (a key or an interpolated intermediate) own solid
- *  outline, flat (pre-sweep) fill/stroke source, and 3D-solid params. */
-interface BlendExtrudeInstance {
-	/** Stroke-swept outline (mesh silhouette). */
-	segments: CubicBezierSegment[];
-	/** Flat geometry without the stroke sweep, paired with `filters` to bake
-	 *  this instance's own surface (e.g. its own solid/gradient fill). */
-	flatSegments: CubicBezierSegment[];
-	/** This instance's own fill/stroke filters (the 3D appearance excluded). */
-	filters: Filter[];
-	params: Solid3DBaseParams;
-}
-
-/**
- * A standalone blend's per-instance extrusion: every key and interpolated
- * intermediate extrudes as its OWN solid, at its OWN depth/rotation/
- * perspective/bevel — interpolated between adjacent keys via the extrude3d
- * handler's onInterpolate, not a single depth applied uniformly. Each
- * instance's outline is folded into world space around the blend's own bbox
- * center (see collectBlendExtrudeOutline). Skips an item with no extrude3d
- * filter (should not happen — the blend only reaches this path because a key
- * has one, hoisted onto the blend — but a partially-stripped filters array
- * is handled gracefully). Returns an empty array when fewer than two keys
- * resolve.
- */
-export function collectBlendExtrudeInstances(
-	blend: BlendObject,
-	elementsMap: Map<string, AnyArtObject>,
-	filterRenderer: FilterRenderer,
-	/** The 3D solid processor whose per-key appearances shape the instances
-	 *  ("extrude3d" / "revolve3d"). */
-	processor: string,
-): BlendExtrudeInstance[] {
-	const interpolateOtherFilter: FilterInterpolator = (a, b, t) => {
-		const handler = filterRenderer.getHandler(a.processor);
-		if (!handler?.onInterpolate) return a;
-		return {
-			...a,
-			paramData: {
-				...a.paramData,
-				params: handler.onInterpolate(
-					a.paramData.params,
-					b.paramData.params,
-					t,
-				),
-			},
-		};
-	};
-	const resolved = resolveBlendItems(
-		blend,
-		elementsMap,
-		filterRenderer,
-		interpolateOtherFilter,
-	);
-	if (!resolved) return [];
-	const { worldKeys, intermediatePairs } = resolved;
-	// A standalone blend has no ancestor group transform of its own to fold in
-	// here (the caller applies the element's own transform at blit time).
-	const worldT = getTransform(blend);
-
-	const instances: BlendExtrudeInstance[] = [];
-	const addItem = (
-		filters: Filter[] | undefined,
-		segments: PathSegment[],
-	): void => {
-		const solidFilter = (filters ?? []).find(
-			(f) => f.processor === processor && isFilterEnabled(f),
-		);
-		if (!solidFilter) return;
-		const worldSegments = transformSegmentsToWorld(segments, worldT);
-		const flat = applyCornerRadius(
-			reconstructSegmentsFromWorld(worldSegments, segments),
-		);
-		const outline = buildExtrudeOutline(filters, flat);
-		if (outline.length === 0) return;
-		instances.push({
-			segments: outline,
-			flatSegments: flat,
-			filters: (filters ?? []).filter(
-				(f) => f.processor === "fill" || f.processor === "stroke",
-			),
-			params: solidFilter.paramData.params as Solid3DBaseParams,
-		});
-	};
-
-	// Match ElementRenderer's flat blend paint order (paintCell): iterate cells
-	// in renderOrder (falling back to objectIds), and within each cell emit the
-	// key followed by its trailing intermediates. The per-instance blit z-order
-	// (later = on top) then equals the flat blend's, instead of "all keys, then
-	// all intermediates" in objectIds order. A defensive tail emits any cell
-	// missing from renderOrder so nothing is dropped if the two drift.
-	const indexById = new Map(blend.objectIds.map((id, i) => [id, i]));
-	const emitted = new Set<number>();
-	const addCell = (i: number): void => {
-		if (emitted.has(i)) return;
-		emitted.add(i);
-		const key = worldKeys[i];
-		if (!key) return;
-		addItem(localAppearances(key.filters), key.segments);
-		for (const inter of intermediatePairs[i] ?? []) {
-			addItem(localAppearances(inter.filters), inter.segments);
-		}
-	};
-	for (const id of blend.renderOrder ?? blend.objectIds) {
-		const i = indexById.get(id);
-		if (i != null) addCell(i);
-	}
-	for (let i = 0; i < worldKeys.length; i++) addCell(i);
-	return instances;
-}
-
-/**
- * Combine a Text element's cached glyph outlines (one Path per non-empty
- * glyph) into one multi-subpath outline in the element's own LOCAL space,
- * running the SAME pipeline `buildOutline`'s path branch runs — corner radius,
- * then the element's geometry pre-filters, then the stroke sweep — over the
- * glyphs as a single shape. The order is the point: `buildExtrudeOutline`
- * normalizes winding (solids CCW, holes CW) through polygon-clipping, so a
- * boolean pre-filter has to run BEFORE it, or its unnormalized output reaches
- * buildExtrudeMesh and glyphs wound against the majority get cut away as
- * holes.
- *
- * Returns the pre-sweep fill outline as `flatSegments` (the albedo bake's
- * source) alongside the swept `segments` (the mesh silhouette), mirroring the
- * path branch's two values.
- *
- * Pure geometry — no transform composition. A caller needing world space must
- * still fold the element's own transform afterward, and should do so ONCE
- * around the combined outline (not per glyph), so a rotated/scaled text block
- * moves as one rigid shape instead of each glyph spinning around its own
- * center.
- */
-export function buildTextGlyphOutline(
-	cached: { paths: Path[] },
-	element: { x: number; y: number; filters?: FilterEntry[] },
-	filterRenderer: Pick<FilterRenderer, "getHandler">,
-): TextGlyphOutline {
-	// The stroke sweep polygon-clips every sub-path of the whole text at once,
-	// which costs tens of milliseconds on a line of CJK glyphs — far too much to
-	// repeat while panning, where nothing it depends on changes. Glyph cache
-	// entries and filter arrays are both replaced rather than mutated, so their
-	// identity is a complete content key.
-	const memo = textOutlineMemo.get(cached);
-	if (
-		memo &&
-		memo.filters === element.filters &&
-		memo.x === element.x &&
-		memo.y === element.y
-	) {
-		return memo.outline;
-	}
-
-	const outline = computeTextGlyphOutline(cached, element, filterRenderer);
-	textOutlineMemo.set(cached, {
-		filters: element.filters,
-		x: element.x,
-		y: element.y,
-		outline,
-	});
-	return outline;
-}
-
-interface TextGlyphOutline {
-	segments: CubicBezierSegment[];
-	flatSegments: CubicBezierSegment[];
-}
-
-const textGroupOutlineMemo = new WeakMap<
-	object,
-	{ x: number; y: number; glyphs: { segments: CubicBezierSegment[] }[] }
->();
-
-function resolveOffsetTextGlyphs(
-	cached: { paths: Path[] },
-	text: { x: number; y: number },
-): { segments: CubicBezierSegment[] }[] {
-	const hit = textGroupOutlineMemo.get(cached);
-	if (hit && Object.is(hit.x, text.x) && Object.is(hit.y, text.y)) {
-		return hit.glyphs;
-	}
-	const glyphs = cached.paths.map((glyph) => ({
-		segments: translateSegments(glyph.segments, text.x, text.y),
-	}));
-	textGroupOutlineMemo.set(cached, { x: text.x, y: text.y, glyphs });
-	return glyphs;
-}
-
-const textOutlineMemo = new WeakMap<
-	object,
-	{
-		filters: FilterEntry[] | undefined;
-		x: number;
-		y: number;
-		outline: TextGlyphOutline;
-	}
->();
-
-function computeTextGlyphOutline(
-	cached: { paths: Path[] },
-	element: { x: number; y: number; filters?: FilterEntry[] },
-	filterRenderer: Pick<FilterRenderer, "getHandler">,
-): TextGlyphOutline {
-	const ox = element.x;
-	const oy = element.y;
-	// Corner radius and the geometry filters both run inside buildTextGeometry,
-	// over the concatenated text — the same resolution the flat render uses.
-	const glyphFills = cached.paths.map((glyphPath) =>
-		glyphPath.segments.map((seg) => ({
-			...seg,
-			start: seg.start
-				? { ...seg.start, x: seg.start.x + ox, y: seg.start.y + oy }
-				: undefined,
-			end: { ...seg.end, x: seg.end.x + ox, y: seg.end.y + oy },
-		})),
-	);
-	const flatSegments = buildTextGeometry(
-		glyphFills,
-		localAppearances(element.filters),
-		filterRenderer,
-	);
-	return {
-		segments: buildExtrudeOutline(
-			localAppearances(element.filters),
-			flatSegments,
-		),
-		flatSegments,
-	};
-}
-
-/**
- * An Image element's extrusion outline: a plain rectangle spanning its own
- * width/height around its (center) x/y, in the element's own local space —
- * images carry no vector geometry of their own, so extruding one is just the
- * flat rectangular plane its texture is painted onto.
- */
-export function buildImageRectOutline(
-	element: Pick<
-		ImageObject,
-		| "x"
-		| "y"
-		| "width"
-		| "height"
-		| "corners"
-		| "cornerRadius"
-		| "cornerSuperellipseN"
-	>,
-): CubicBezierSegment[] {
-	if (hasImageCornerRadius(element)) {
-		return buildImageRoundedOutline(element);
-	}
-	const halfW = element.width / 2;
-	const halfH = element.height / 2;
-	return generateRectangleSegments(
-		{ x: element.x - halfW, y: element.y - halfH },
-		{ x: element.x + halfW, y: element.y + halfH },
-	);
-}
-
-/**
- * A standalone CompoundPath's world-space fill outline: every source path is
- * folded to world as it is drawn (toCompoundSourceWorldPath) and boolean-combined,
- * exactly as normal compound-path rendering does (renderCompoundPath) — the
- * compound's own transform is ignored, since the sources already define the
- * world position. Empty when no source resolves to a path.
- */
-export function collectCompoundPathFillOutline(
-	compound: CompoundPath,
-	elementsMap: Map<string, AnyArtObject>,
-	compoundPathCache: CompoundPathCache,
-	filterRenderer: FilterRenderer,
-): CubicBezierSegment[] {
-	return compoundPathCache.resolveDrawn(
-		compound,
-		(id) => elementsMap.get(id),
-		filterRenderer,
-	);
-}
-
-/**
- * A Text element's world-space extrusion outline: its combined glyph outline
- * (buildTextGlyphOutline) folded to world ONCE via the element's own
- * transform composed with the ancestor chain, around the combined outline's
- * own bbox center — so a rotated/scaled text block stays rigid. Returns an
- * empty array on a cache miss (font still loading) after firing
- * `requestTextOutline` to warm the cache for a later frame — the same
- * flicker-prevention gap the rest of text rendering already tolerates.
- */
-function collectTextExtrudeOutline(
-	element: TextElement,
-	ancestorTransform: ElementTransform | undefined,
-	resolveTextOutline: (
-		element: TextElement,
-	) => { paths: Path[]; localBounds: BoundingBox } | null,
-	requestTextOutline: (element: TextElement) => void,
-	filterRenderer: Pick<FilterRenderer, "getHandler">,
-): CubicBezierSegment[] {
-	const cached = resolveTextOutline(element);
-	if (!cached) {
-		requestTextOutline(element);
-		return [];
-	}
-	const local = buildTextGlyphOutline(cached, element, filterRenderer).segments;
-	if (local.length === 0) return [];
-	const world = toWorldPath(
-		{ ...element, segments: local } as unknown as Path,
-		ancestorTransform,
-	);
-	return world.segments;
-}
-
-/** The element's first enabled stroke appearance carrying a stroke color. */
-function resolveStrokeAppearance(
-	filters: readonly Filter[] | undefined,
-): StrokeAppearance | null {
-	for (const filter of filters ?? []) {
-		if (filter.processor !== "stroke" || !isFilterEnabled(filter)) continue;
-		const strokeApp = filter as StrokeAppearance;
-		if (strokeApp.paramData.params.strokeColor) return strokeApp;
-	}
-	return null;
-}
-
-/**
- * Fallback surface color from the stroke when the element has no fill: the
- * solid stroke color, or the first stop of a stroke gradient.
- */
-export function resolveStrokeBaseColor(
-	filters: readonly Filter[] | undefined,
-): Color | null {
-	const strokeColor =
-		resolveStrokeAppearance(filters)?.paramData.params.strokeColor;
-	if (!strokeColor) return null;
-	if (strokeColor.type === "solid") return strokeColor.color;
-	if (strokeColor.type === "stroke-gradient") {
-		return strokeColor.gradient.stops[0]?.color ?? null;
-	}
-	return null;
-}
-
-/** Stroke tessellation: N-gon segments for a round join/cap circle. */
-const STROKE_CIRCLE_SEGMENTS = 16;
-
-/** Flatten a sub-path to absolute points (closing duplicate dropped). */
-function flattenSubPathPoints(sub: CubicBezierSegment[]): [number, number][] {
-	const flat = flattenBezierPath(sub, { curveTolerance: 0.25 });
-	const points: [number, number][] = [];
-	for (let i = 0; i + 1 < flat.length; i += 2) {
-		points.push([flat[i], flat[i + 1]]);
-	}
-	if (
-		points.length > 1 &&
-		points[0][0] === points.at(-1)![0] &&
-		points[0][1] === points.at(-1)![1]
-	) {
-		points.pop();
-	}
-	return points;
-}
-
-/** A closed polygon-clipping ring from flattened points (ring auto-closes). */
-function toPolygonRing(points: [number, number][]): Ring {
-	return points.map(([x, y]) => [x, y] as [number, number]);
-}
-
-/**
- * Stroke a flattened polyline into filled polygons: one quad per segment plus
- * a join wedge (round = circle, otherwise a bevel triangle pair) at every
- * interior vertex, and caps at the ends of an open path. The union of these
- * is the exact swept region — robust for any width and any join, unlike the
- * offset-then-guard approach.
- */
-function appendStrokePolygons(
-	points: [number, number][],
-	isClosed: boolean,
-	halfWidth: number,
-	roundJoin: boolean,
-	roundCap: boolean,
-	out: Polygon[],
-): void {
-	const count = points.length;
-	const last = isClosed ? count : count - 1;
-	for (let i = 0; i < last; i++) {
-		const a = points[i];
-		const b = points[(i + 1) % count];
-		const dx = b[0] - a[0];
-		const dy = b[1] - a[1];
-		const len = Math.hypot(dx, dy);
-		if (len < 1e-9) continue;
-		const nx = (-dy / len) * halfWidth;
-		const ny = (dx / len) * halfWidth;
-		out.push([
-			[
-				[a[0] + nx, a[1] + ny],
-				[b[0] + nx, b[1] + ny],
-				[b[0] - nx, b[1] - ny],
-				[a[0] - nx, a[1] - ny],
-			],
-		]);
-	}
-
-	// Joins at shared vertices (interior of an open path, all of a closed one).
-	const firstJoin = isClosed ? 0 : 1;
-	for (let i = firstJoin; i < (isClosed ? count : count - 1); i++) {
-		const v = points[i];
-		if (roundJoin) {
-			out.push([circleRing(v[0], v[1], halfWidth)]);
-		} else {
-			const prev = points[(i - 1 + count) % count];
-			const next = points[(i + 1) % count];
-			appendBevelWedge(v, prev, next, halfWidth, out);
-		}
-	}
-
-	// End caps for open paths.
-	if (!isClosed && count >= 2) {
-		if (roundCap) {
-			out.push([circleRing(points[0][0], points[0][1], halfWidth)]);
-			out.push([
-				circleRing(points[count - 1][0], points[count - 1][1], halfWidth),
-			]);
-		}
-		// flat cap: the end quads already stop squarely at the endpoints.
-	}
-}
-
-/** Bevel/miter join approximated by two triangles filling the outer gaps. */
-function appendBevelWedge(
-	v: [number, number],
-	prev: [number, number],
-	next: [number, number],
-	halfWidth: number,
-	out: Polygon[],
-): void {
-	const inNormal = perpUnit(v[0] - prev[0], v[1] - prev[1], halfWidth);
-	const outNormal = perpUnit(next[0] - v[0], next[1] - v[1], halfWidth);
-	if (!inNormal || !outNormal) return;
-	out.push([
-		[
-			[v[0], v[1]],
-			[v[0] + inNormal[0], v[1] + inNormal[1]],
-			[v[0] + outNormal[0], v[1] + outNormal[1]],
-		],
-	]);
-	out.push([
-		[
-			[v[0], v[1]],
-			[v[0] - inNormal[0], v[1] - inNormal[1]],
-			[v[0] - outNormal[0], v[1] - outNormal[1]],
-		],
-	]);
-}
-
-function perpUnit(
-	dx: number,
-	dy: number,
-	scale: number,
-): [number, number] | null {
-	const len = Math.hypot(dx, dy);
-	if (len < 1e-9) return null;
-	return [(-dy / len) * scale, (dx / len) * scale];
-}
-
-function circleRing(cx: number, cy: number, r: number): Ring {
-	const ring: Ring = [];
-	for (let i = 0; i < STROKE_CIRCLE_SEGMENTS; i++) {
-		const t = (i / STROKE_CIRCLE_SEGMENTS) * Math.PI * 2;
-		ring.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]);
-	}
-	return ring;
-}
-
-/**
- * Convert a polygon-clipping result (outer CCW rings + CW hole rings) into
- * straight-line bezier sub-paths for buildExtrudeMesh. Winding is preserved,
- * so the mesh builder's dominant-winding rule unions solids and cuts holes.
- */
-function multiPolygonToSegments(mp: MultiPolygon): CubicBezierSegment[] {
-	const result: CubicBezierSegment[] = [];
-	for (const polygon of mp) {
-		for (const ring of polygon) {
-			// polygon-clipping closes rings (last point repeats the first).
-			const open =
-				ring.length > 1 &&
-				ring[0][0] === ring.at(-1)![0] &&
-				ring[0][1] === ring.at(-1)![1]
-					? ring.slice(0, -1)
-					: ring;
-			if (open.length < 3) continue;
-			for (let i = 0; i < open.length; i++) {
-				const end = open[(i + 1) % open.length];
-				result.push({
-					start: i === 0 ? { x: open[0][0], y: open[0][1] } : undefined,
-					cp1: { x: 0, y: 0 },
-					cp2: { x: 0, y: 0 },
-					end: { x: end[0], y: end[1] },
-					startTiltX: 0,
-					startTiltY: 0,
-					endTiltX: 0,
-					endTiltY: 0,
-					startDeltaTime: 0,
-					endDeltaTime: 0,
-					isMoved: i === 0,
-					isClosed: i === open.length - 1,
-				});
-			}
-		}
-	}
-	return result;
-}
-
-/** Same power-of-two bucketing as the Scene3D texture resolution. */
-export function computeToleranceBucket(dpiScale: number): number {
-	const bucket = 2 ** Math.ceil(Math.log2(dpiScale));
-	return Math.min(Math.max(bucket, 0.25), 4);
-}
-
-/** The 8 corners of a solid's 3D bounding box (mesh bounds3d) — the inputs to
- *  the projected-bounds/offscreen sizing in the baker. */
-export function boxCorners3d(bounds: {
-	minX: number;
-	minY: number;
-	minZ: number;
-	maxX: number;
-	maxY: number;
-	maxZ: number;
-}): Vec3[] {
-	const corners: Vec3[] = [];
-	for (const x of [bounds.minX, bounds.maxX]) {
-		for (const y of [bounds.minY, bounds.maxY]) {
-			for (const z of [bounds.minZ, bounds.maxZ]) {
-				corners.push([x, y, z]);
-			}
-		}
-	}
-	return corners;
-}
-
-export function ensureExtrudePerspectiveDistance(
-	corners: Vec3[],
-	model: Mat4,
-	distance: number,
-	halfDiagonal: number,
-): number {
-	let maxZ = -Infinity;
-	for (const corner of corners) {
-		maxZ = Math.max(maxZ, mat4TransformPoint(model, corner)[2]);
-	}
-	const nearPlaneMargin = Math.max(halfDiagonal * 0.05, 1e-3);
-	return Math.max(distance, maxZ + nearPlaneMargin);
-}
-
-export function normalizeLightDir(dir: Vec3): [number, number, number] {
-	const len = Math.hypot(dir[0], dir[1], dir[2]);
-	if (len < 1e-9) return [0, 0, 1];
-	return [dir[0] / len, dir[1] / len, dir[2] / len];
-}
-
-/** Inverse of an effective tile size (0 for degenerate sizes = no tiling). */
-export function invTileSize(size: number): number {
-	return size > 0 ? 1 / size : 0;
 }

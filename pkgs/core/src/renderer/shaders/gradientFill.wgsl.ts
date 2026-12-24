@@ -1,5 +1,5 @@
-import { GRADIENT_COMMON_WGSL } from "./gradientCommon.wgsl";
-import { TRANSFORM_COMMON_WGSL } from "./transformCommon.wgsl";
+import { GRADIENT_COMMON_WGSL } from "../canvas/00_gpu/gradientCommon.wgsl";
+import { TRANSFORM_COMMON_WGSL } from "../canvas/00_gpu/transformCommon.wgsl";
 
 export const GRADIENT_FILL_SHADER = /* wgsl */ `
 struct Uniforms {

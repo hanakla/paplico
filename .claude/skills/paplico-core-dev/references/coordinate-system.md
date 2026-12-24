@@ -27,7 +27,7 @@ Utility: `screenToWorld` / `worldToScreen` in `core/utils/coordinates.ts`.
 - `zoom` — Scale factor (1.0 = 100%). World distances * zoom = screen distances
 - `rotation` — Canvas rotation in radians
 
-Managed by `CanvasTarget` (user interaction) and `ViewportManager` (GPU uniform buffer).
+Managed by `CanvasTarget` (user interaction). On the GPU, `CanvasTargetPresenter.updateViewport` writes the uniform that the UI overlays share, and each document pass takes a viewport uniform of its own from `BufferArena`.
 
 Multiple CanvasTargets can have independent viewports — this is how split view works. Each CanvasTarget holds its own Viewport.
 

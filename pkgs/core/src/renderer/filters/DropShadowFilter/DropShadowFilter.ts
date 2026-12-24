@@ -29,7 +29,6 @@ import {
 	type QuadCorners,
 } from "../../../utils/geometry/space/quadProjection";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
-import { aabbOfQuad } from "../../canvas/CanvasLayer.helpers";
 import {
 	BlurPyramidBuilder,
 	type BlurTextureCtl,
@@ -37,7 +36,10 @@ import {
 	PYRAMID_BLUR_MIN_RADIUS,
 	requiredPyramidLevels,
 	selectPyramidLevels,
-} from "../../canvas/pipeline/BlurPyramid";
+} from "../../canvas/00_gpu/BlurPyramid";
+import { createBorrowedTextureRef } from "../../canvas/00_gpu/RenderSurface";
+import { getBytesPerTexel } from "../../canvas/00_gpu/TexturePool";
+import { aabbOfQuad } from "../../canvas/CanvasLayer.helpers";
 import type {
 	FilterHandler,
 	FilterProcessorContext,
@@ -45,7 +47,6 @@ import type {
 	UnderlayProcessorContext,
 	UnderlayResult,
 } from "../../canvas/pipeline/FilterRenderer";
-import { createBorrowedTextureRef } from "../../canvas/pipeline/RenderSurface";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import {
@@ -693,6 +694,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		const entry: UnderlayCacheEntry = {
 			kind: UNDERLAY_ENTRY_KIND,
 			hash,
+			bytes: output.width * output.height * getBytesPerTexel(output.format),
 			texture: output,
 			bounds,
 			destroy: () => output.destroy(),
@@ -1287,6 +1289,7 @@ const UNDERLAY_ENTRY_KIND = "drop-shadow-underlay";
 interface UnderlayCacheEntry {
 	kind: typeof UNDERLAY_ENTRY_KIND;
 	hash: string;
+	bytes: number;
 	texture: GPUTexture;
 	bounds: {
 		minX: number;

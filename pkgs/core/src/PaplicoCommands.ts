@@ -59,7 +59,7 @@ import {
 } from "./io/clipboardPayload";
 import { findUnusedResourceUids } from "./io/papf/gc";
 import type { PaplicoSelection } from "./PaplicoSelection";
-import type { FilterRenderer } from "./renderer/canvas/pipeline/FilterRenderer";
+import type { FilterRenderer } from "./renderer/canvas/02_primitives/FilterRenderer";
 import {
 	cornersFromBounds,
 	projectionErrorThreshold,

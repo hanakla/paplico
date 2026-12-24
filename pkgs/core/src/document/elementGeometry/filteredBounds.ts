@@ -3,7 +3,10 @@ import {
 	type BoundingBox,
 	type CubicBezierSegment,
 	type ElementTransform,
+	type Filter,
+	getContainerChildIds,
 	isCompoundPath,
+	isFilterEnabled,
 	isGroup,
 	isIdentityTransform,
 } from "../../schema";
@@ -14,15 +17,20 @@ import {
 } from "../../utils/geometry/elementBounds";
 import {
 	brandWorldBBox,
+	expandBounds,
 	type WorldBBox,
 } from "../../utils/geometry/primitives/box";
 import {
 	applyTransformToPoint,
 	placeElement,
 } from "../../utils/geometry/space/coordinates";
+import { localAppearances } from "../appearancePresets";
 import { createIdentityTransform } from "../factory";
 import { CompoundPathCache } from "./CompoundPathCache";
-import type { FilterCapabilityLookup } from "./filterCapabilities";
+import {
+	type FilterCapabilityLookup,
+	sumExpansionMargins,
+} from "./filterCapabilities";
 import {
 	filterGroupPassThroughChildren,
 	groupContainsText,
@@ -51,6 +59,13 @@ const boundsCompoundPathCache = new CompoundPathCache();
  *  mutations produce new element objects, so entries self-invalidate and the
  *  WeakMap never outlives the element. */
 const preFilteredLocalBoundsCache = new WeakMap<AnyArtObject, BoundingBox>();
+
+/** The same bounds for elements built from other objects, valid while every
+ *  object in `parts` is still the current one. */
+const containerBoundsCache = new WeakMap<
+	AnyArtObject,
+	{ readonly bounds: BoundingBox; readonly parts: readonly AnyArtObject[] }
+>();
 
 /**
  * Element bounds for filter planning. Pre-filters (3d-rotate, zigzag, …)
@@ -83,8 +98,8 @@ export function planBoundsOf(
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	filterRenderer: FilterCapabilityLookup | null,
 	localBoundsCache?: LocalBoundsCache,
-	/** The chain the enclosing containers place the element under (see
-	 *  childrenMatrixOf), or null at top level. */
+	/** The chain the enclosing containers place the element under, or null at top
+	 *  level. */
 	parentMatrix: ElementTransform | null = null,
 	/** Pre-filter answers shared by one walk over `elementsMap` — see
 	 *  subtreeHasPreFilter. */
@@ -140,8 +155,9 @@ function calculatePreFilteredLocalBounds(
 		) {
 			return flat;
 		}
-		const cached = preFilteredLocalBoundsCache.get(element);
-		if (cached) return cached;
+		const parts = collectDescendants(element, elementsMap);
+		const cached = containerBoundsCache.get(element);
+		if (cached && haveSameItems(cached.parts, parts)) return cached.bounds;
 
 		if (
 			hasGroupPathUnion(element) &&
@@ -204,7 +220,7 @@ function calculatePreFilteredLocalBounds(
 			}
 			const deformed =
 				nonEmptyBoxes.length > 0 ? nonEmptyBoxes.reduce(unionBoxes) : flat;
-			preFilteredLocalBoundsCache.set(element, deformed);
+			containerBoundsCache.set(element, { bounds: deformed, parts });
 			return deformed;
 		}
 
@@ -227,7 +243,7 @@ function calculatePreFilteredLocalBounds(
 				),
 			);
 		}
-		preFilteredLocalBoundsCache.set(element, deformed);
+		containerBoundsCache.set(element, { bounds: deformed, parts });
 		return deformed;
 	}
 
@@ -242,8 +258,9 @@ function calculatePreFilteredLocalBounds(
 		) {
 			return flat;
 		}
-		const cached = preFilteredLocalBoundsCache.get(element);
-		if (cached) return cached;
+		const parts = collectDescendants(element, elementsMap);
+		const cached = containerBoundsCache.get(element);
+		if (cached && haveSameItems(cached.parts, parts)) return cached.bounds;
 
 		const { path, geometries } = resolveCompoundDrawnShape(
 			element,
@@ -262,10 +279,15 @@ function calculatePreFilteredLocalBounds(
 				calculateLocalElementBounds({ ...path, segments }, elementsMap),
 			);
 		}
-		preFilteredLocalBoundsCache.set(element, deformed);
+		containerBoundsCache.set(element, { bounds: deformed, parts });
 		return deformed;
 	}
 
+	// The outlines of the glyphs are not at hand here, so their filters tell how far
+	// they can go.
+	if (element.type === "text") {
+		return expandByGeometryFilters(flat, element, filterRenderer);
+	}
 	if (element.type !== "path" && element.type !== "image") {
 		return flat;
 	}
@@ -294,6 +316,45 @@ function calculatePreFilteredLocalBounds(
 	// original outline inside the plan bounds.
 	preFilteredLocalBoundsCache.set(element, deformed);
 	return deformed;
+}
+
+function expandByGeometryFilters(
+	bounds: BoundingBox,
+	{ filters }: AnyArtObject,
+	filterRenderer: FilterCapabilityLookup,
+): BoundingBox {
+	const appearances = localAppearances(filters).filter(isFilterEnabled);
+	const sumMargins = (chain: readonly Filter[]) =>
+		sumExpansionMargins(chain, "geometry", filterRenderer, bounds);
+	const margin =
+		sumMargins(appearances) +
+		Math.max(
+			0,
+			...appearances.map(({ subFilters = [] }) => sumMargins(subFilters)),
+		);
+	return margin > 0 ? expandBounds(bounds, margin) : bounds;
+}
+
+/** Every object `element` is built from, at any depth. */
+function collectDescendants(
+	element: AnyArtObject,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+): readonly AnyArtObject[] {
+	const found = new Set<AnyArtObject>();
+	const collect = (parent: AnyArtObject): void => {
+		for (const id of getContainerChildIds(parent) ?? []) {
+			const child = elementsMap.get(id);
+			if (!child || found.has(child)) continue;
+			found.add(child);
+			collect(child);
+		}
+	};
+	collect(element);
+	return [...found];
+}
+
+function haveSameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+	return a.length === b.length && a.every((item, index) => item === b[index]);
 }
 
 function unionBoxes(a: BoundingBox, b: BoundingBox): BoundingBox {
@@ -345,7 +406,7 @@ function transformDeformedLocalBounds(
 }
 
 /** Local extent of deformed image segments, control points included —
- *  mirroring ImageElementRenderer, which draws the image rect as a 4-sided
+ *  mirroring drawImage, which draws the image rect as a 4-sided
  *  quad path. */
 function segmentControlBounds(segments: CubicBezierSegment[]): BoundingBox {
 	let minX = Number.POSITIVE_INFINITY;

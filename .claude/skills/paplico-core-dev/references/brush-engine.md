@@ -1,12 +1,9 @@
 # Brush engine
 
-Verified against `pkgs/core/src/` on 2026-08-05. Re-check symbol names and
-line numbers before relying on them — they drift.
-
 ## What the engine is
 
 A brush is a settings object; **the settings decide which of four pipelines
-draws the stroke, and where in the frame that pipeline runs.** Nothing about a
+draws the stroke, and how it reaches the picture.** Nothing about a
 stroke's appearance is decided by the tool that made it.
 
 ```
@@ -26,27 +23,30 @@ Files:
 | v1 -> v2 migration | `io/migrations/brushV2/` |
 | Property registry, domains | `brush/properties.ts` |
 | Curve baking / evaluation | `brush/curves.ts`, `brush/evaluateProperties.ts` |
-| Dab generation | `renderer/canvas/pipeline/brush/DabEvaluator.ts` |
-| Dab instance ABI | `renderer/canvas/pipeline/brush/DabInstanceLayout.ts` |
-| Tip falloff LUT | `renderer/canvas/pipeline/brush/TipMaskBuilder.ts` |
-| Ribbon geometry | `renderer/canvas/pipeline/brush/RibbonGenerator.ts` |
-| Colour mixing | `renderer/canvas/pipeline/brush/MixPass.ts`, `MixStrokeRenderer.ts` |
-| Wet layer driver, both entrances | `renderer/canvas/pipeline/brush/WetStrokeRenderer.ts` |
-| Wet layer simulation | `renderer/canvas/pipeline/brush/WetLayerPass.ts` |
-| Owner of the brush routes per canvas, draw entry / dispatch | `renderer/canvas/pipeline/brush/BrushRenderer.ts` |
-| Dab route | `renderer/canvas/pipeline/brush/DabRenderer.ts` |
-| Dab GPU residency | `renderer/canvas/pipeline/brush/BoundedStampStore.ts` |
-| Ribbon route + batching | `renderer/canvas/pipeline/brush/RibbonRenderer.ts` |
-| Frame buffer pools | `renderer/canvas/pipeline/brush/BrushFrameBuffers.ts` |
-| PathMeta / ColorStops writer | `renderer/canvas/pipeline/brush/strokeMeta.ts` |
+| Dab generation | `renderer/canvas/02_primitives/brush/DabEvaluator.ts` |
+| Dab instance ABI | `renderer/canvas/02_primitives/brush/DabInstanceLayout.ts` |
+| Tip falloff LUT | `renderer/canvas/02_primitives/brush/TipMaskBuilder.ts` |
+| Ribbon geometry | `renderer/canvas/02_primitives/brush/RibbonGenerator.ts` |
+| Colour mixing | `renderer/canvas/02_primitives/brush/MixPass.ts`, `MixStrokeRenderer.ts` |
+| Wet layer driver, both entrances | `renderer/canvas/02_primitives/brush/WetStrokeRenderer.ts` |
+| Wet layer simulation | `renderer/canvas/02_primitives/brush/WetLayerPass.ts` |
+| Wet edge | `renderer/canvas/02_primitives/WetEdgePass.ts` |
+| Backdrop blur strokes | `renderer/canvas/02_primitives/brush/BlurStrokeRenderer.ts` |
+| Owner of the dab, ribbon and wet routes per `SceneRenderer` | `renderer/canvas/02_primitives/brush/BrushRenderer.ts` |
+| Dab route | `renderer/canvas/02_primitives/brush/DabRenderer.ts` |
+| Dab GPU residency | `renderer/canvas/01_caches/BoundedStampStore.ts` |
+| Ribbon route + batching | `renderer/canvas/02_primitives/brush/RibbonRenderer.ts` |
+| Live stroke dabs | `renderer/canvas/02_primitives/brush/LiveDabAccumulator.ts` |
+| Frame buffer pools | `renderer/canvas/02_primitives/brush/BrushBuffers.ts` |
+| PathMeta / ColorStops writer | `renderer/canvas/02_primitives/brush/strokeMeta.ts` |
 | Render requirements of a settings object | `brush/access.ts` |
 | Live stroke input session | `brush/BrushStrokeSession.ts` |
-| Shaders | `renderer/canvas/pipeline/brush/shaders/{brushDab,dabColor,brushMix,colorMix,strokeWidthCommon,wetEdge,wetLayerSeed,wetLayerDiffuse,wetLayerFinish,ribbonStroke}.wgsl.ts` |
+| Shaders | `renderer/canvas/02_primitives/brush/{brushDab,dabColor,brushMix,colorMix,strokeWidthCommon,blurStroke,wetLayerSeed,wetLayerDiffuse,wetLayerFinish,ribbonStroke}.wgsl.ts`, `renderer/canvas/02_primitives/wetEdge.wgsl.ts` |
 
 ## Routing
 
-`BrushSettings.engine` is the single routing decision, read once per stroke by
-the caller (CanvasLayer / PathElementRenderer).
+`BrushSettings.engine` is the single routing decision. `drawPathAppearances`
+(`03_elements/drawPath.ts`) reads it once per stroke appearance.
 
 ```ts
 type BrushEngineKind = "dab" | "ribbon" | "geometric"
@@ -66,38 +66,41 @@ settings. It returns `engine`, `requiresIsolation`, `wetEnabled`,
 strokes only, and the blur takes precedence: a blur stroke paints no pigment,
 so `wetEnabled` and `mixingEnabled` are false whenever it is on. `wetEdge` is undefined
 whenever the stored `wet.enabled` is true, whichever engine the settings
-name. RenderPlanner, CanvasLayer's wet route and
-MixStrokeRenderer all read this function.
+name. `planScene`, `planStoreRedraw`, `bakeFilters.ts` and
+`findStrokeAppearance` all read this function.
 
 Every brush draw takes two arguments. `StrokeDrawInput` is the stroke.
 `BrushDrawBindings` is where it lands: the pass's viewport uniform buffer, the
-transforms bind group and the mask bind group. CanvasLayer's viewport stack
-supplies the bindings per call through `CanvasLayer.brushDrawBindings()`. The
-wet and mixing routes pass the `UniformScope` buffer they acquired.
+transforms bind group and the mask bind group. `drawPathAppearances` derives
+them from its `RenderPass`. The wet, mixing and blur routes draw into textures
+of their own, so they acquire a viewport uniform from `BufferArena`.
 
 ```
-BrushRenderer.render(pass, input, bindings)   immediate: dab or ribbon by engine
+DabRenderer.render(pass, input, bindings)     draws at once
 RibbonRenderer.enqueue(pass, input, bindings) batch; flushes itself when pass,
                                               bindings or resolved texture differ
-RibbonRenderer.flush()                        CanvasLayer calls it before fills,
-                                              non-batchable elements, groups,
-                                              offscreen composites, loop end
+RibbonRenderer.flush()                        called before anything else draws
+                                              into the pass, and before the pass
+                                              is suspended or closed
 DabRenderer.renderWetSeeds(pass, input, bindings, mixed?)
 DabRenderer.prepareMixed(input, mixed, bindings)  builds the mixing draw state
 DabRenderer.drawMixedChunk(pass, state, first, count)
 ```
 
-## Where in the frame a stroke is drawn
+**New code that draws into an open pass must flush the ribbons first.** A
+batch that is still pending lands on top of what was drawn after it.
 
-Four different seams, selected by the settings:
+## How a stroke reaches the picture
 
-| Settings | Seam | Why |
+`planScene` classifies the node of the stroke from its settings:
+
+| Settings | Route | Why |
 | --- | --- | --- |
-| plain dab / ribbon | inline in the main pass | nothing to isolate |
-| `paintMode: "wash"` | per-appearance isolation texture | `strokeOpacity` must apply once, not per dab |
-| `wet.enabled` | per-appearance isolation texture | migration forces wash (see below) |
-| `mixing.enabled` | `BackdropEffectDriver` inline composite | needs the composite *below* the stroke |
-| `backdropBlur.enabled` | `BackdropEffectDriver` inline composite | shows the composite *below* the stroke, blurred, through the dab coverage |
+| plain dab / ribbon | inline in the open pass | nothing to isolate |
+| `paintMode: "wash"` | isolated appearance (`encodeFilterBake`) | `strokeOpacity` must apply once, not per dab |
+| `wet.enabled` | isolated appearance | migration forces wash (see below) |
+| `mixing.enabled` | `BackdropBreak` (`encodeBackdropNode`) | needs the picture *below* the stroke |
+| `backdropBlur.enabled` | `BackdropBreak` (`encodeBackdropNode`) | shows the picture *below* the stroke, blurred, through the dab coverage |
 
 Two consequences that are not visible from the settings:
 
@@ -105,16 +108,17 @@ Two consequences that are not visible from the settings:
   `paintMode: "wash"` whenever `wet.enabled` is true, so a wet stroke always
   arrives through the isolation route and never through the inline stroke
   branch. Code that hooks wet rendering into the inline branch never runs.
-- **The isolation route cannot read the backdrop.** Per-appearance isolation is
-  executed in the "Element Filters" pass, before the main pass has drawn
-  anything, so the target still holds nothing. A stroke that reads what is
-  beneath it must instead use the inline-composite seam, where the main pass
-  ends at the stroke's z-order, the driver draws, and the pass restarts
-  (`CanvasLayer.renderElements`, the `hasInlineComposite` branch).
+- **An isolated appearance does not see the backdrop.** It is drawn alone into
+  a transparent texture, so nothing beneath it is in there. Its result is also
+  kept across frames under a key that knows nothing of the backdrop. A stroke
+  that reads what is beneath it must be a `BackdropBreak` node: the open pass
+  ends at the stroke's z-order, the stroke is drawn from the picture so far, and
+  the pass is reopened. On a path, mixing and blur therefore win over isolation
+  in `planScene`.
 
 Rule of thumb: **a stroke that reads what is beneath it belongs on the
-inline-composite seam; a stroke that only needs isolation from itself belongs on
-the appearance route.**
+backdrop route; a stroke that only needs isolation from itself belongs on
+the isolation route.**
 
 ## Properties and the curve matrix
 
@@ -188,7 +192,7 @@ instance costs every brush the same bytes whether it uses the field or not:
   a coefficient's range, below what a diffusion coefficient can show.
 - `packedMeta` — path index in the low bits, texture-array layer above.
 
-### Path meta — `shaders/dabColor.wgsl.ts`
+### Path meta — `dabColor.wgsl.ts`
 
 `PATH_META_WGSL` (the struct) and `PATH_META_FLOATS` (its stride) are the single
 definition. Every shader that indexes the path meta buffer includes the former —
@@ -247,25 +251,26 @@ requires.
 ## Wash paint mode
 
 A wash stroke renders its appearance into an isolation texture at opacity 1;
-`plan.opacity * strokeOpacity` is applied once when that texture composites onto
+the appearance's opacity times `strokeOpacity` is applied once when that texture composites onto
 the per-appearance accumulator. A self-crossing stroke therefore cannot exceed
 `strokeOpacity` — with a hard tip and `flow: 1` the crossing and the arms read
 identically, while a partly transparent tip (a ribbon texture, a soft dab) still
 darkens where it overlaps but stays under the cap.
 
-`RenderPlanner.classifyElementFilters` gates the route: `hasWashStroke` sits
-beside `hasNonNormalAppearanceBlend`, and `AppearancePlan` carries
-`washStrokeOpacity`, `washBrushSize` and `washWetEdge`.
+`planElementFilters` (`04_scene/bakeFilters.ts`) gates the route. It returns an
+`isolated-appearances` run whose `IsolatedAppearance` entries carry `opacity`,
+`isWash`, `wetEdge` and `wetStroke`. `planIsolatedBake` sizes the textures, and
+`drawIsolatedAppearances` (`encodeFilterBakes.ts`) draws and composites them.
 
-**Wet edge** (`WashCompositor`) is a separable min-filter erosion producing a
+**Wet edge** (`WetEdgePass`) is a separable min-filter erosion producing a
 rim mask, optionally blurred through a downsampling pyramid, then composited:
 the rim darkens the straight colour and raises alpha. Wet edge and the wet layer
 are exclusive — a wet stroke's rim comes from `edgeDarkening` instead.
 
-Results are cached across frames per element, keyed on the stroke's geometry,
-settings, transform, raster scale and texture bounds. Accumulators clamp to
-4096 px per side so a large stroke's result always fits the cache; the isolated
-render scales down to match.
+Results are kept across frames per element in `FilteredElementCache`, keyed by
+`buildWashResultKey` on the stroke's geometry, appearances, opacity, transform,
+raster scale and texture bounds. The accumulator of a kept wash is clamped to
+4096 px per side so that a large stroke's result fits the cache.
 
 **A live preview is bounded by the viewport instead.** A transient wash preview
 re-runs its isolation every frame and is uncacheable by design, so
@@ -275,10 +280,10 @@ strokes still render once at full document scale.
 
 ## Colour mixing
 
-Mixing reads the composite below the stroke, so it runs on the
-`BackdropEffectDriver` seam (`MixStrokeRenderer`). Per stroke:
+Mixing reads the composite below the stroke, so it runs on the backdrop route
+(`encodeMixingStroke` → `MixStrokeRenderer.render`). Per stroke:
 
-1. Capture the backdrop on the fixed-R grid (`acquireFixedRRegion`).
+1. Capture the backdrop on the raster-scale grid (`BackdropSnapshot.acquireRegion`).
 2. Evaluate the dabs and their `mixParams`.
 3. For each chunk of 64 dabs, in order:
    - `cs_sample` — one workgroup per dab; 64 threads average the backdrop plus
@@ -292,7 +297,8 @@ Mixing reads the composite below the stroke, so it runs on the
      ```
    - a ranged dab draw with the resolved colours, `DabRenderer.drawMixedChunk`.
      It uses the bind groups `prepareMixed` built.
-4. Blit the stroke buffer back through the restarted main pass.
+4. Return the stroke texture as a `BackdropEffectLayer`. The caller draws it
+   into the reopened pass.
 
 `blendStyle` interpolates vivid (OkLCH, chroma-preserving) against muted (OkLAB,
 straight-line); `sampleTrail` offsets the footprint along the stroke direction.
@@ -301,14 +307,23 @@ The bucket buffer persists across chunks, which makes the result a pure function
 of (backdrop, dab list). Chunking is a fixed 64 — an adaptive split would make
 the result depend on how the work happened to be divided.
 
+A stroke that grows from frame to frame resumes from a frozen state: the stroke
+texture and the bucket at a chunk boundary. The last two chunks are always
+resolved again, because the end of a stroke still changes while it is drawn.
+
 **Caching and invalidation.** A resolved stroke is kept across frames; its key
 covers the stroke's own content, the rasterization grid, the visible world rect
-(the backdrop capture is canvas-clamped, so a stroke running off screen resolves
-differently once panned into view) and the identity of everything drawn below it
+(the backdrop capture ends at the edge of the store, so a stroke running past it
+resolves differently once panned into view) and the identity of everything drawn below it
 that overlaps it. Object identity is content identity, so a per-object serial
 suffices — **except that it is not transitive**: a stroke that mixed from
 another mixing stroke embeds that stroke's *result key*, or editing something
 only the lower stroke reads leaves the upper one serving a stale texture.
+`computeBackdropContentKey` (`04_scene/drawBackdropFilter.ts`) builds this part.
+
+During a pan the kept result is shown even when only the visible rect differs.
+The stroke's region is then reported as stale, and a later frame resolves it
+against the backdrop of the view at rest.
 
 Gradient and pattern stroke colours resolve per dab through `resolveDabColor`,
 so they mix like solid ones.
@@ -316,22 +331,23 @@ so they mix like solid ones.
 ## Backdrop blur
 
 A blur stroke (`backdropBlur.enabled`) paints nothing of its own. It runs on
-the same `BackdropEffectDriver` seam as mixing (`BlurStrokeRenderer`):
+the same backdrop route as mixing (`encodeBlurStroke` → `BlurStrokeRenderer`):
 
-1. Draw the dabs into a coverage texture through `DabRenderer.render`; only
+1. `BackdropSnapshot.acquireRegion` for the backdrop, then `sampleBlur(sigma)`
+   for the two shared-pyramid levels bracketing `sigma = radius × size / 2 × R`.
+2. Draw the dabs into a coverage texture through `DabRenderer.render`; only
    the alpha is used.
-2. `acquireFixedRRegion` for the backdrop, then `sampleBlur(sigma)` for the
-   two shared-pyramid levels bracketing `sigma = radius × size / 2 × R`.
 3. One fullscreen pass (`blurStroke.wgsl`) lerps the levels and multiplies
    the coverage in.
-4. The result is a `BlitLayer` with `coverage` set, so CanvasLayer punches
-   the destination by the coverage before the src-over blit: where coverage
-   is 1 the blurred backdrop replaces the sharp one outright.
+4. The result is a `BackdropEffectLayer` with `coverage` set, so
+   `drawCoveringSurface` punches the destination by the coverage before the
+   src-over blit: where coverage is 1 the blurred backdrop replaces the sharp
+   one outright.
 
-`prepareFrame` plans every blur stroke's request with the coordinator so the
-shared batch's pyramid is deep enough for the largest sigma. A batch captured
-before the stroke was planned (a live preview) is dropped and recaptured with
-the stroke as its target.
+`prepareBackdropReads` announces every blur stroke's request with
+`BackdropSnapshot.planRequests`, so the shared capture's pyramid is deep enough
+for the largest sigma. A capture made before the request was known can have too
+few levels. It is dropped, and a new one is made for the stroke.
 
 ## Wet layer
 
@@ -341,14 +357,16 @@ A watercolour field simulation, `WetLayerPass`, run per stroke by
 the isolated surface. `renderMixed` composites a mixing stroke's pigment onto
 MixStrokeRenderer's wash texture. The two differ only in how they compute the
 effect bounds and the target's world origin. Tiling, seeding, diffusion and
-release are one private path. CanvasLayer owns the single instance and hands
-it to MixStrokeRenderer. The steps:
+release are one private path. `BrushRenderer` owns the single instance, and
+MixStrokeRenderer reaches it through `brushRenderer.wet`. The steps:
 
 1. **Seed** — the dabs rasterize into six colour attachments (`WET_SEED_TARGETS`
    in `brushDab.wgsl.ts`, fragment entry `fs_wet`).
-2. **Diffuse** — 32 iterations of `wetLayerDiffuse.wgsl` with `dt = 1/32`, so the
-   total effect is independent of the iteration count. Only pigment and moisture
-   ping-pong; the seed targets stay bound read-only.
+2. **Diffuse** — 32 to 256 iterations of `wetLayerDiffuse.wgsl` on a grid that
+   can be coarser than the seeds. `resolveWetFieldScale` and
+   `resolveWetIterations` pick both from the bleed, because the reach of the
+   diffusion grows with the grid spacing and the iteration count. Only pigment
+   and moisture ping-pong; the seed targets stay bound read-only.
 3. **Composite** — `wetLayerFinish.wgsl` decodes the log-space pigment density
    into premultiplied colour and shapes it with the paper and the drying rim.
 
@@ -393,7 +411,8 @@ Physics: explicit-Euler water diffusion (coefficient capped below the 0.25
 stability limit), semi-Lagrangian pigment advection with a drift correction
 (~3% per advected pixel), exponential drying. Invariants worth preserving —
 nothing is created from nothing, a uniform field stays put, no water means no
-bleed, the result is independent of the iteration count.
+bleed. Drying and advection scale with `dt`, so their totals do not depend on
+the iteration count. The diffusion step deliberately does not.
 
 ### Domain
 
@@ -430,32 +449,40 @@ path; pattern brushes repeat with optional gaps.
 
 | Cache | Key | Owner |
 | --- | --- | --- |
-| Dab buffers | path id + settings fingerprint + geometry hash | `StampCache` |
-| GPU dab residency | cache entry lease | `BoundedStampStore` ("Resident Dab Instances") |
-| Wash results | geometry + settings + transform + raster scale + texture bounds | `WashResultCache` |
-| Mixing results | the above + visible rect + backdrop content key | `MixStrokeRenderer` |
+| Dab buffers | path id + settings fingerprint + texture layout + geometry hash | `StampCache`, in `DocumentCaches` |
+| GPU dab residency | cache entry lease | `BoundedStampStore` ("Resident Dab Instances"), in `DocumentCaches` |
+| Wash results | geometry + appearances + transform + raster scale + texture bounds | `FilteredElementCache`, in `CanvasTargetCaches` |
+| Mixing results | stroke content + raster scale + visible rect + backdrop content key | `MixStrokeRenderer` |
 | Tip falloff LUT data | hardness quantized to 32 layers | `TipMaskBuilder` |
 | Tip falloff LUT GPU texture | one per DabRenderer | `DabRenderer` |
-| Frame GPU instance buffer pool | frame slot | `BrushFrameBuffers`, rewound by `BrushRenderer.beginFrame` |
-| Stroke meta pages: PathMeta and ColorStops of many draws, with one group(1) bind group per page | page index; a draw addresses its slice with dynamic offsets | `BrushFrameBuffers`, rewound by `BrushRenderer.beginFrame` |
+| Frame GPU instance buffer pool | frame slot | `BrushBuffers`, rewound by `BrushRenderer.beginFrame` |
+| Stroke meta pages: PathMeta and ColorStops of many draws, with one group(1) bind group per page | page index; a draw addresses its slice with dynamic offsets | `BrushBuffers`, rewound by `BrushRenderer.beginFrame` |
 | Dab group(0) bind group of the previous draw | identity of the uniform buffer, instance buffer, tip view, sampler and grain view | `DabRenderer`, dropped by `beginFrame`, `endFrame` and `destroy` |
 | Ribbon batch CPU arrays | grow-only `FloatArena`, rewound per flush | `RibbonRenderer` |
 
-Committed strokes re-upload but never re-evaluate; pans and zooms hit the caches.
-A live preview deliberately bypasses them (its geometry hash changes on every
-pointermove) and uses a frame-pooled buffer instead.
+A committed stroke is evaluated once. Its resident dabs then draw without an
+upload, and only a stroke that does not fit the resident store uploads its
+cached dabs per frame. A live preview bypasses `StampCache`, because its geometry
+hash changes on every pointermove. `LiveDabAccumulator` keeps the finished part
+of a growing stroke and re-evaluates only its tail. A preview that has to
+redraw its beginning, such as a wash, uses a frame-pooled buffer instead.
 
-Frame release order. `BrushRenderer.beginFrame` rewinds the pools. It then
-lets `DabRenderer` return evicted residency ranges and destroy retired live
-buffers. Both happen one frame late, after the previous submit.
-`CanvasLayer.releaseFrameResources` calls `BrushRenderer.endFrame` once,
-which calls `WetStrokeRenderer.releaseFrame`. That retires WetLayerPass's
-frame buffers and fields. Seed textures go back through
-`OffscreenPresenter.deferDestroy`. On canvas disposal `CanvasLayer.destroy`
-destroys the `BrushRenderer`, which destroys the wet, dab and ribbon renderers
-and the pools. CanvasLayer creates the `BrushRenderer`; RenderOrchestrator
-passes only the device-wide `BrushTextureManager`, which outlives every
-canvas and is read through `brushRenderer.textures`.
+The dab caches belong to the document, so every canvas and every export of it
+shares them. The dab renderer receives them through getters and must resolve
+them per use: the next render can draw another document.
+
+Frame release order. `SceneRenderer` calls `BrushRenderer.beginFrame`, which
+rewinds the pools and destroys outgrown live buffers. That happens one frame
+late, after the previous submit. When the last pass is recorded it calls
+`BrushRenderer.endFrame`, which calls `WetStrokeRenderer.releaseFrame`. That
+retires WetLayerPass's frame buffers and fields. Seed textures go back through
+the `deferDestroy` callback, which returns them to `TexturePool`. Evicted
+residency ranges are freed in `DocumentCaches.flushDeferredDestroys`, right after
+the submit. `SceneRenderer` creates the `BrushRenderer`, and
+`SceneRenderer.destroy` destroys it with the wet, dab and ribbon renderers and
+the pools. `RenderOrchestrator` passes in only the device-wide
+`BrushTextureStore`, which outlives every canvas and is read through
+`brushRenderer.textures`.
 
 ## Testing
 
@@ -465,8 +492,8 @@ What can and cannot be asserted:
   arithmetic against a TS reference recurrence, routing decisions, cache
   invalidation, determinism. Visual quality is judged by eye, not by comparison
   against a previous rendering.
-- **The unit environment cannot decode embedded images** (`createImageBitmap` is
-  absent), so anything needing a real brush or paper texture cannot be asserted
+- **The unit environment cannot decode embedded images** (`vitestSetup.ts`
+  stubs `createImageBitmap`), so anything needing a real brush or paper texture cannot be asserted
   there. Test the generator that produces the pixels.
 - **`copyTextureToBuffer` needs `bytesPerRow` to be a multiple of 256.** A 64×64
   rgba8 readback works; 32×32 is dropped as a validation error and the test then

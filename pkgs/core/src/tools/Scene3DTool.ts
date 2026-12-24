@@ -310,7 +310,7 @@ type DragState =
  * All pixel↔scene math runs in element-local coordinates: canvas points are
  * pulled through the inverse of the composed element transform, and gizmo
  * geometry is pushed back out through the forward transform. This matches
- * Scene3DElementRenderer's quad blit exactly, so rotated / scaled elements
+ * drawScene3D's quad blit exactly, so rotated / scaled elements
  * keep gizmo, raycast, and rendered pixels aligned.
  *
  * Camera and node drags never write to Yjs while in progress — previews go
@@ -1154,7 +1154,7 @@ export class Scene3DTool implements Tool {
 		const zoom = this.context.getViewport()?.viewport.zoom ?? 1;
 		const editorCamera = controller.getEditorCamera();
 
-		// The two mappings match Scene3DElementRenderer's quad blit.
+		// The two mappings match drawScene3D's quad blit.
 		return {
 			elementId,
 			element,

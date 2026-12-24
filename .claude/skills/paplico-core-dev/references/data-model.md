@@ -59,7 +59,7 @@ Why cp1/cp2 are relative offsets: Moving an anchor automatically moves its handl
 
 ## Viewport
 
-`Viewport { x, y, zoom, rotation }` — center of the viewport in world coordinates, plus scale and rotation. Used by ViewportManager to compute uniform buffer values and by coordinate conversion utilities.
+`Viewport { x, y, zoom, rotation }` — center of the viewport in world coordinates, plus scale and rotation. Used by `CanvasTargetPresenter` and `BufferArena` to compute uniform buffer values and by coordinate conversion utilities.
 
 ## Scene3D (shared 3D scenes)
 

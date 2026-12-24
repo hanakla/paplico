@@ -21,13 +21,13 @@
 
 GPU上に保持される画像データ。レンダリングのソースやターゲットとして使用される。生成（`createTexture()`）と破棄（`destroy()`）はGPUメモリアロケータへの負荷が高い操作であるため、`TexturePool` でフレーム間の再利用が行われる。
 
-→ [パイプライン](/devdocs/renderer/pipeline#texturepool)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### GPUパイプライン
 
 シェーダーやレンダリング設定（ブレンド、トポロジ等）を組み合わせた描画手順の定義。ジオメトリパイプラインとフルスクリーンパイプラインの2種に分類される。シェーダーコンパイルとパイプライン生成は高コストであるため、`RenderOrchestrator` が1回だけ生成して全ターゲットで共有する。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#renderorchestrator), [パイプライン](/devdocs/renderer/pipeline#pipelinefactory)
+→ [レンダラーアーキテクチャ](/devdocs/renderer#renderorchestrator), [パイプライン](/devdocs/renderer/pipeline)
 
 ### レンダーパス
 
@@ -37,45 +37,45 @@ GPUが1回の描画操作で実行する命令セット。メインのキャン�
 
 ### オフスクリーンレンダーパス
 
-メイン画面ではなく一時テクスチャに対する描画パス。フィルター処理、グループ合成、クリップグループのマスク合成で使用される。`OffscreenPresenter` が生成とライフサイクル管理を担当する。
+メイン画面ではなく一時テクスチャに対する描画パス。フィルター処理、グループ合成、クリップグループのマスク合成で使用される。`04_scene/ongoingSceneRender.ts` の `beginOffscreenPass` が作る。GPU のパスは最初の描画のときに始まるので、何も描かれなかったパスは記録されない。
 
-→ [パイプライン](/devdocs/renderer/pipeline#offscreenpresenter)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### Uniform Buffer
 
-GPUシェーダーに渡す定数パラメータのバッファ。ビューポートの中心座標・ズーム・回転などがこのバッファに格納される。WebGPUはバッファの内容を `queue.submit()` 時点で読み取るため、オフスクリーンパスごとに独立したバッファが必要になる。
+GPUシェーダーに渡す定数パラメータのバッファ。ビューポートの中心座標・ズーム・回転などがこのバッファに格納される。WebGPUはバッファの内容を `queue.submit()` 時点で読み取るため、オフスクリーンパスごとに独立した場所が必要になる。`BufferArena` が、描画ごとに専用のスロットを割り当てる。
 
-→ [パイプライン](/devdocs/renderer/pipeline#viewportmanager), [パイプライン](/devdocs/renderer/pipeline#uniformscope)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### Storage Buffer
 
 GPUが読み書きできる大容量バッファで、Uniform Bufferより大きいデータ向け。要素のワールド変換行列やブラシスタンプデータの格納に使用される。
 
-→ [パイプライン](/devdocs/renderer/pipeline#viewportmanager), [エレメントレンダリング](/devdocs/renderer/elements)
+→ [パイプライン](/devdocs/renderer/pipeline), [エレメントレンダリング](/devdocs/renderer/elements)
 
 ### Bind Group
 
 GPUリソース（バッファ、テクスチャ、サンプラー）をシェーダーにバインドする単位。クリップマスクはBG3（Bind Group 3）として格納され、要素ごとにバインドグループを切り替えることでマスクを適用する。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#モジュール概観), [クリッピング方式](/devdocs/renderer/clipping)
+→ [レンダラーアーキテクチャ](/devdocs/renderer), [クリッピング方式](/devdocs/renderer/clipping)
 
 ### GPUCommandEncoder
 
-GPUコマンドを記録するオブジェクト。`UniformScope` がパスごとに独立したバッファを持つことで、複数パスを単一のGPUCommandEncoderにまとめて発行でき、submit回数を削減できる。
+GPUコマンドを記録するオブジェクト。`BufferArena` がuniformごとに専用のスロットを割り当てるので、1フレームの全パスを単一のGPUCommandEncoderに記録し、1回のsubmitで発行できる。
 
-→ [パイプライン](/devdocs/renderer/pipeline#uniformscope)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### queue.submit()
 
-GPUにコマンドを発行する呼び出し。submit後もGPUがテクスチャを読み取り中の可能性があるため、テクスチャの即時`destroy()`はGPUパイプラインをストールさせる。この問題に対処するため遅延破棄が採用されている。
+GPUにコマンドを発行する呼び出し。記録済みのコマンドが読むリソースは、submitより前に`destroy()`できない。そのため、記録中に不要になったリソースはsubmitの直後まで残し、そこで破棄する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#offscreenpresenter)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### WGSL
 
 WebGPU Shading Language。GPU上で実行されるプログラムの記述言語。Paplicoでは `*.wgsl.ts` ファイルとしてエクスポートし、`compileShaderModule()` でGPUShaderModuleにコンパイルする。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#シェーダー), [フィルターシステム](/devdocs/renderer/filters)
+→ [レンダラーアーキテクチャ](/devdocs/renderer), [フィルターシステム](/devdocs/renderer/filters)
 
 ### フラグメントシェーダー
 
@@ -87,7 +87,7 @@ GPU上でピクセルごとの色計算を行うプログラム。インライ�
 
 -1〜+1の正規化されたGPU座標系。ワールド座標からNDCへの変換はビューポート変換で行われる。フルスクリーンNDC三角形は頂点座標-1〜+1の固定三角形であり、テクスチャの1:1転写に使用される。
 
-→ [パイプライン](/devdocs/renderer/pipeline#compositerenderer)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### 被覆率（coverage）
 
@@ -103,7 +103,7 @@ GPU上でピクセルごとの色計算を行うプログラム。インライ�
 
 ### writeBuffer
 
-CPU側のデータをGPUバッファにコピーするAPI呼び出し。フィル頂点データをバッチバッファに集約することで、writeBufferの呼び出し回数を削減しCPU-GPUバス帯域の効率を向上させる。
+CPU側のデータをGPUバッファにコピーするAPI呼び出し。`StripRenderer` は、同じページに入る strip のインスタンスをフレームの終わりに1回で書き込み、writeBufferの呼び出し回数を減らす。
 
 → [エレメントレンダリング](/devdocs/renderer/elements)
 
@@ -131,83 +131,95 @@ GPUに描画命令を1回発行すること。回数が多いほどオーバー�
 
 再描画が必要になった理由を表す列挙型。`document`, `viewport`, `selection`, `cursor`, `preview` など複数の理由があり、RenderSchedulerがこれらを収集してRenderStrategyに集約する。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#renderstrategy)
+→ [レンダラーアーキテクチャ](/devdocs/renderer#renderscheduler)
 
 ### RenderStrategy
 
-DirtyReasonから解決された再描画戦略。`full`（全体再レンダリング）、`fullInteraction`（操作中に blit できないフレームの再レンダリング）、`fullTransformOnly`（形状非変更操作用）、`viewportBlit`（キャッシュ済み合成フレームの blit、UIのみ再描画）、`viewportSettle`（ビューポート操作が止まった直後のフレーム）、`overlayOnly`（キャッシュを捨てずに再レンダリング）の6段階がある。
+DirtyReasonから解決された再描画戦略。`full`（全体再レンダリング）、`fullInteraction`（操作中に blit できないフレームの再レンダリング）、`fullTransformOnly`（形状非変更操作用）、`viewportBlit`（ストアの blit、UIのみ再描画）、`viewportSettle`（ビューポート操作が止まった直後のフレーム）、`overlayOnly`（キャッシュを捨てずに再レンダリング）の6段階がある。ストアのどこを描き直すかは、この戦略とストアの状態から `planStoreRedraw` が決める。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#renderstrategy)
+→ [レンダラーアーキテクチャ](/devdocs/renderer)
 
-### CanvasLayer
+### CanvasTargetPresenter
 
-キャンバス単位のレンダリングパイプラインのファサード。ViewportManager、CompositeRenderer、OffscreenPresenter等のサブモジュールを束ね、`render()` メソッドが1フレームの描画処理を完結させる。
+1つのキャンバスのフレームを組み立てるクラス。`render()` が、ストアの描き直す範囲を決め、`SceneRenderer` にドキュメントを描かせ、ストアをキャンバスへ転写するまでを行う。submitの後に `afterSubmit()` が、記録に失敗したときは `abort()` が呼ばれる。
 
-→ [パイプライン](/devdocs/renderer/pipeline#canvaslayer)
+→ [パイプライン](/devdocs/renderer/pipeline)
+
+### ストア
+
+ビューに余白を足した範囲のドキュメントを描いたテクスチャ。回転しない。次のフレームは、変わっていない部分をこのテクスチャから使い回す。ビューポートの回転は、ストアをキャンバスへ転写するときに掛かる。
+
+→ [パイプライン](/devdocs/renderer/pipeline)
+
+### SceneRenderer
+
+ドキュメント全体を1枚のテクスチャへ描くクラス。`render()` が、マスク、def、小さなサーフェス、レイヤーの順にコマンドを記録する。submitはしない。キャンバスごとに1つと、書き出しやサムネイル用に1つある。
+
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### CanvasTarget
 
-Canvas要素のラッパー。ResizeObserverとビューポート状態を保持し、キャンバスごとのTargetData（GPUコンテキスト、uniform buffer、CanvasLayer、UILayer等）を管理する。
+Canvas要素のラッパー。ResizeObserverとビューポート状態を保持し、キャンバスごとのGPUコンテキスト、`CanvasTargetPresenter`、`CanvasTargetCaches`、`SceneRenderer`、`UILayer` は、`RenderOrchestrator` がターゲットのIDごとに持つ。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#モジュール概観)
+→ [レンダラーアーキテクチャ](/devdocs/renderer)
 
-### FramePlan
+### ScenePlan
 
-1フレーム分の描画手順をまとめたPaplico独自のデータ構造。`RenderPlanner.buildFramePlan()` がドキュメントデータから構築する。レイヤーごとの描画計画（`layerPlans`）、フィルター計画（`filterPlans`）、バックドロップエントリ等を含む。
+1回の描画の計画。`planScene()` が、ドキュメントの描画ノード（`DocumentPlanStructure`）と一時要素の描画ノード（`TransientPlan`）から作る。ノードごとの描画モード（`drawModeByNode`）と、先に作る絵とマスクの列（`bakeQueue`）と、ノードごとの描き方（`nodeDrawPlans`）を持つ。
 
-→ [パイプライン](/devdocs/renderer/pipeline#renderplanner), [RenderPlanner](/devdocs/renderer/planner)
+→ [描画計画](/devdocs/renderer/planner)
 
-### RenderPlanner
+### DrawNodeMode
 
-ドキュメントデータからFramePlanを構築する純粋関数群。GPU状態への副作用を持たず、同じドキュメント状態を入力すれば常に同じFramePlanを返す。
+描画ノードをどう描くかの分類。`Hidden`（描かない）、`Inline`（ターゲットへ直接描く）、`PrebakedSurface`（先に作ったテクスチャから描く）、`OnDemandSurface`（自分のサーフェスに描いてから合成する）、`BackdropBreak`（背後の絵を読むため、先にパスを終わらせる）の5つがある。
 
-→ [パイプライン](/devdocs/renderer/pipeline#renderplanner), [RenderPlanner](/devdocs/renderer/planner)
+→ [描画計画](/devdocs/renderer/planner)
 
-### ViewportManager
+### DocumentCaches
 
-ビューポートuniformバッファとトランスフォームStorage Bufferを一元管理するモジュール。`setViewportUniforms()`, `writeViewportUniformsToGPU()`, `restoreViewportUniformsToGPU()` の3メソッドで、通常描画とオフスクリーンパスの両方に対応する。
+1つのドキュメントに属し、ビューに依存しないキャッシュの束。アウトライン、Dab列、テキストのグリフパス、defのテクスチャ、トランスフォームのスロット番号などを持つ。最近使った4つのドキュメントの分が残る。
 
-→ [パイプライン](/devdocs/renderer/pipeline#viewportmanager)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
-### CompositeRenderer
+### CanvasTargetCaches
 
-ブレンドモード合成とテクスチャblitを担当するモジュール。ソースとデスティネーションの2枚のテクスチャをシェーダーで演算し、normalブレンドモード以外の合成を実現する。
+1つのキャンバスに属するキャッシュの束。`TransformTable`、`StripCache`、`FilteredElementCache`、`GradientCache`、`MaskAtlas`、`Scene3DTextureCache` を持つ。
 
-→ [パイプライン](/devdocs/renderer/pipeline#compositerenderer)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
-### OffscreenPresenter
+### TransformTable
 
-オフスクリーンレンダーパスの生成とライフサイクル管理を担当するモジュール。`renderElementToTexture()`, `renderGroupToTexture()`, `renderClipGroup()` 等の公開メソッドを持つ。
+要素ごとの変換行列を1つのStorage Bufferに持つクラス。要素はスロット番号で自分の行列を引く。要素の移動はスロットの書き換えだけで済み、ジオメトリは作り直さない。インラインで掛けるマスクの情報も同じスロットに入る。
 
-→ [パイプライン](/devdocs/renderer/pipeline#offscreenpresenter)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
-### DocumentCache
+### サーフェス
 
-composite、prebuffer、final-blit、backdrop-mask用テクスチャの遅延生成と再利用を管理するモジュール。リソースのサイズ一致時は再利用し、変更時のみ再生成する。描画済みドキュメント内容やタイルを保持するキャッシュではない。
+要素やグループを1枚の絵にまとめるための一時テクスチャ。`openSurface` が開き、`compositeSurface` が、不透明度、ブレンドモード、マスクを掛けて親ターゲットへ合成する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#documentcache)
+→ [クリッピング方式](/devdocs/renderer/clipping#サーフェスへのマスク適用)
 
 ### TexturePool
 
-フレーム間のGPUテクスチャプーリングを行うモジュール。テクスチャサイズをSIZE_QUANTUM（128px）の倍数に切り上げてバケット化し、同一バケットのテクスチャを再利用する。available / idle状態のテクスチャについて推定したメモリ量が予算を超えた場合はLRU evictionで古いテクスチャを破棄する。予算は `texturePoolBudgetBytes` がキャンバスの大きさから決め、キャンバス面積×4バイト×16を、384 MiB以上1 GiB以下に収めた値になる。この値は総GPUメモリ上限ではない。
+フレーム間のGPUテクスチャプーリングを行うモジュール。テクスチャサイズをSIZE_QUANTUM（128px）の倍数に切り上げてバケット化し、同一バケットのテクスチャを再利用する。available / idle状態のテクスチャについて推定したメモリ量が予算を超えた場合はLRU evictionで古いテクスチャを破棄する。予算は `splitGpuCacheBudget` が決める。キャンバス1つに与えられたGPUキャッシュ予算の24%である。この値は総GPUメモリ上限ではない。
 
-→ [パイプライン](/devdocs/renderer/pipeline#texturepool)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
-### UniformScope
+### BufferArena
 
-パスごとのビューポートuniform buffer / bind groupペアのプール。各オフスクリーンパスに独立したバッファを割り当てることで、複数パスを単一のGPUCommandEncoderで発行可能にする。
+1回の描画で使うuniformと頂点のバッファを貸し出すクラス。uniformは描画ごとに専用のスロットを受け取るので、submitの前に上書きされることがない。submitの後に先頭へ巻き戻し、次の描画が使い回す。
 
-→ [パイプライン](/devdocs/renderer/pipeline#uniformscope)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
-### ClipMaskAtlas
+### MaskAtlas
 
-クリップパスやオブジェクトマスクを事前レンダリングし、インラインマスキング用に再利用するモジュール。フレーム開始時にドキュメント内の全クリップグループを一括走査する。各マスクは1枚のアトラステクスチャの中の矩形（`MaskAtlasAllocator` が割り当てる）に焼き込まれ、シェーダーはマスク番号から矩形を引いてサンプリングする。入れ子のクリップグループは、外側のクリップと交差済みの「実効マスク」を1つ持つ。
+クリップパスやオブジェクトマスクのテクスチャを持つキャッシュ。小さいマスクは1枚のアトラステクスチャの中の矩形（`MaskAtlasAllocator` が割り当てる）に入り、シェーダーはマスク番号から矩形を引いてサンプリングする。一辺が256pxを超えるマスクは専用のテクスチャになる。
 
-→ [クリッピング方式](/devdocs/renderer/clipping#マスクテクスチャclipmaskatlas)
+→ [クリッピング方式](/devdocs/renderer/clipping#マスクテクスチャmaskatlas)
 
-### BackdropCaptureManager
+### BackdropSnapshot
 
-バックドロップフィルター用にキャンバス内容をスクリーン空間で切り出してキャプチャするモジュール。ビューポート回転に対応するため、ワールド座標の4隅をスクリーン空間に変換しAABBを算出する。
+描画の途中で、そこまでに描かれた内容をキャプチャするクラス。バックドロップフィルター、下地を読むブラシ、ガラスの3Dソリッドが使う。同じ密度の要求は、1つのキャプチャと1つのブラーピラミッドを共有する。
 
 → [クリッピング方式](/devdocs/renderer/clipping#バックドロップフィルター)
 
@@ -217,15 +229,15 @@ composite、prebuffer、final-blit、backdrop-mask用テクスチャの遅延生
 
 → [UILayer](/devdocs/renderer/ui)
 
-### ElementRenderer
+### drawElement
 
-要素種別に応じた描画処理のエントリポイント。`elementDispatchTable` で要素の `type` フィールドに基づいて処理を振り分ける。
+要素種別に応じた描画処理のエントリポイント。`03_elements/drawElement.ts` にある関数で、要素の `type` フィールドに基づいて `drawPath`、`drawText`、`drawImage`、`drawMesh`、`drawBlend`、`drawScene3D` などへ振り分ける。
 
-→ [エレメントレンダリング](/devdocs/renderer/elements#elementrenderer)
+→ [エレメントレンダリング](/devdocs/renderer/elements)
 
 ### BrushRenderer
 
-キャンバス1つ分のブラシ描画の所有者。Dabの `DabRenderer`、リボンの `RibbonRenderer`、wet層の `WetStrokeRenderer` を持ち、`engine` で振り分ける。
+キャンバス1つ分のブラシ描画の所有者。Dabの `DabRenderer`、リボンの `RibbonRenderer`、wet層の `WetStrokeRenderer` を持つ。どれを使うかは `drawPathAppearances` が `engine` を見て決める。
 
 → [ブラシレンダリング](/devdocs/renderer/brush)
 
@@ -235,17 +247,11 @@ composite、prebuffer、final-blit、backdrop-mask用テクスチャの遅延生
 
 → [フィルターシステム](/devdocs/renderer/filters#filterrenderer)
 
-### FilterHandler
+### Filter2DHandler
 
 すべてのフィルターが実装するインターフェース。`preProcess` / `preProcessAppearance`（ジオメトリ変形）と `postProcess`（GPU画像処理）のメソッドを持ち、ハンドラーレジストリに登録することでレンダラーから呼び出される。1つのハンドラーはジオメトリ変形かGPU画像処理のどちらか一方だけを実装する。
 
-→ [フィルターシステム](/devdocs/renderer/filters#filterhandler-インターフェース)
-
-### RenderCacheManager
-
-テッセレーション結果、ブラシスタンプデータ、グラデーションテクスチャなどの中間生成物を統合管理するキャッシュモジュール。キャンバスターゲットごとに1インスタンスが所有される。
-
-→ [レンダラーアーキテクチャ](/devdocs/renderer#キャッシュシステム)
+→ [フィルターシステム](/devdocs/renderer/filters#filter2dhandler-インターフェース)
 
 ### UIOverlayState
 
@@ -255,9 +261,9 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 ### ファサード
 
-複数のサブシステムへの統一的なアクセスポイント。`CanvasLayer` がパイプラインのファサードとして機能し、呼び出し側が個々のモジュールを意識せずに `render()` を呼ぶだけで描画が完結する。
+複数のサブシステムへの統一的なアクセスポイント。`Paplico` がエンジン全体のファサードであり、アプリは描画をこのクラスのメソッドだけから使う。
 
-→ [パイプライン](/devdocs/renderer/pipeline#canvaslayer)
+→ [レンダラーアーキテクチャ](/devdocs/renderer)
 
 ### UIオーバーレイ
 
@@ -271,19 +277,19 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 曲線パスを描画可能なジオメトリに変換する処理。塗りは平坦化した折れ線に、線の本体は三角形になる。結果は要素ローカル空間のアウトラインとして `OutlineCache` にキャッシュされ、要素が変更されない限り再利用される。
 
-→ [キャッシュと無効化](/devdocs/renderer/caches#outlinecache), [パス描画フロー](/devdocs/renderer/path-rendering)
+→ [キャッシュと無効化](/devdocs/renderer/caches), [パス描画フロー](/devdocs/renderer/path-rendering)
 
 ### Blit
 
-テクスチャを別のテクスチャにコピー描画する操作。オフスクリーンテクスチャのキャンバスへの転写、プレビューパスの合成、バックドロップマスクの適用など広範に使用される。ワールド空間blitとフルスクリーンNDC blitの2種がある。
+テクスチャを別のテクスチャにコピー描画する操作。ストアのキャンバスへの転写、サーフェスの合成、バックドロップの置換合成など広範に使用される。すべての blit とブレンドは `02_primitives/blit.ts` にある。
 
-→ [パイプライン](/devdocs/renderer/pipeline#compositerenderer), [レンダラーアーキテクチャ](/devdocs/renderer#renderstrategy)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### インスタンスドレンダリング
 
 1つのジオメトリテンプレートをGPUが複数回複製して描画する手法。ブラシストロークのスタンプ描画では、1つのunit quadを数千インスタンスで複製して配置する。UILayerでは3次ベジェquad-stripをインスタンスドレンダリングで描画する。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#設計原則), [ブラシレンダリング](/devdocs/renderer/brush), [UILayer](/devdocs/renderer/ui#ストローク-instanced-cubic-bezier-quad-strip)
+→ [レンダラーアーキテクチャ](/devdocs/renderer), [ブラシレンダリング](/devdocs/renderer/brush), [UILayer](/devdocs/renderer/ui#ストローク-instanced-cubic-bezier-quad-strip)
 
 ### バッチ描画
 
@@ -305,15 +311,15 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 ### インラインマスキング
 
-メイン描画パス内でマスクテクスチャを参照してクリッピングを行う方式。追加のレンダーパスが不要で最もGPU負荷が低い。`ClipMaskAtlas` が事前レンダリングしたマスクをフラグメントシェーダーがサンプリングする。
+メイン描画パス内でマスクテクスチャを参照してクリッピングを行う方式。追加のレンダーパスが不要で最もGPU負荷が低い。先に描いて `MaskAtlas` に入れたマスクを、フラグメントシェーダーがサンプリングする。
 
 → [クリッピング方式](/devdocs/renderer/clipping#インラインマスキング)
 
-### オフスクリーンフォールバック
+### クリップグループのサーフェス描画
 
-インラインマスキングで描けないクリップグループを、一時テクスチャに迂回して処理する方式。グループを1枚のレイヤーとして合成し、そのレイヤーにマスクを1回だけかける。インラインで描けるのは、グループが分離される理由がクリップだけであり、編集スコープの対象でなく、`blendMode` と `compositionMode` がともに normal で、クリップされる描画がちょうど1つの場合に限られる。入れ子であること自体は迂回の理由にならない。`OffscreenPresenter.renderClipGroup` が処理する。
+インラインマスキングで描けないクリップグループを、サーフェスに描いて処理する方式。グループを1枚の絵にまとめ、その絵にクリップパスの形を1回だけかける。インラインで描けるのは、グループを1枚にまとめる理由がクリップだけで、クリップされる描画がちょうど1つの場合に限られる。`encodeGroupSurface` が処理する。
 
-→ [クリッピング方式](/devdocs/renderer/clipping#クリップグループのオフスクリーン描画)
+→ [クリッピング方式](/devdocs/renderer/clipping#サーフェスへのマスク適用)
 
 ### テクスチャピンポン
 
@@ -347,7 +353,7 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 ### ベクターブラシ
 
-ドキュメントの def（キャンバスの外に置かれた要素ツリー）をGPUテクスチャにラスタライズし、ブラシ先端として使用する機能。`DefRasterizer` が def ID・リビジョン・サイズをキーに長寿命のテクスチャとしてキャッシュし、上限を超えると最も長く使われていないものから破棄する。
+ドキュメントの def（キャンバスの外に置かれた要素ツリー）をGPUテクスチャにラスタライズし、ブラシ先端や紙目として使用する機能。`DefTextureCache` が def ID・リビジョン・サイズでテクスチャを保持し、上限を超えると最も長く使われていないものから破棄する。
 
 → [ブラシレンダリング](/devdocs/renderer/brush)
 
@@ -355,7 +361,7 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 ある点を囲む輪郭の巻き数が 0 でなければ内側とみなす塗りつぶし規則。同じ向きで重なる輪郭は union、逆向きは穴になる。Paplico の塗りと線はこの規則で被覆率を求める。
 
-→ [エレメントレンダリング](/devdocs/renderer/elements#パス描画フロー), [パス描画フロー](/devdocs/renderer/path-rendering)
+→ [パス描画フロー](/devdocs/renderer/path-rendering)
 
 ### ラスタライズ
 
@@ -367,25 +373,25 @@ UILayerの描画内容を駆動する構造体。`overlays` フィールドが�
 
 テクスチャサイズを128pxの倍数に切り上げること。ズーム中のオフスクリーンテクスチャサイズの微小な変動（300→301→302px）を同一バケット（384px）にマッピングし、テクスチャの再利用を促進する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#texturepool)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
 ### LRU Eviction
 
-最も長く使われていないものから破棄するキャッシュ戦略。`TexturePool` は予算を超えたavailable / idle textureをbucketの挿入順で刈り込むため、全texture横断の厳密なLRUではない。
+最も長く使われていないものから破棄するキャッシュ戦略。`TexturePool` は、予算を超えたidle textureを、返却されたのが古い順に破棄する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#texturepool)
+→ [キャッシュと無効化](/devdocs/renderer/caches)
 
 ### 遅延破棄
 
-GPUテクスチャやバッファをin-flightのコマンドバッファの完了を待って次フレーム開始時に破棄する設計。`queue.submit()` 後もGPUがテクスチャを読み取り中の可能性があるため、即時`destroy()`を避ける。
+コマンドの記録中に不要になったGPUテクスチャやバッファを、`queue.submit()` の直後に破棄する設計。記録済みのコマンドがまだ読むため、記録中には`destroy()`できない。`SceneRenderer.afterSubmit()` がまとめて破棄する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#offscreenpresenter), [レンダラーアーキテクチャ](/devdocs/renderer#設計原則)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### フィンガープリント
 
 データの同一性を高速に判定するためのハッシュ値。キャッシュエントリがフィンガープリントを保持し、ヒット時に現在の要素データと照合する自己検証方式に使用される。頂点数、エンドポイント座標、グラデーションハッシュなどが入力となる。
 
-→ [キャッシュと無効化](/devdocs/renderer/caches#キャッシュ無効化戦略), [パス描画フロー](/devdocs/renderer/path-rendering#キャッシュ戦略)
+→ [キャッシュと無効化](/devdocs/renderer/caches), [パス描画フロー](/devdocs/renderer/path-rendering#キャッシュ戦略)
 
 ### アンチエイリアシング
 
@@ -397,7 +403,7 @@ GPUテクスチャやバッファをin-flightのコマンドバッファの完�
 
 ブラウザの画面更新タイミング（通常60Hz）に同期するコールバックAPI。`RenderScheduler` が同一フレーム内の複数 `markDirty` 呼び出しをrAFコールバックで合体し、1回のレンダリングにまとめる。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#フレームレンダリングの流れ)
+→ [レンダラーアーキテクチャ](/devdocs/renderer)
 
 ### Quad Strip
 
@@ -413,27 +419,27 @@ GPUテクスチャやバッファをin-flightのコマンドバッファの完�
 
 ### AABB (Axis-Aligned Bounding Box)
 
-軸に平行な矩形境界。バックドロップキャプチャでは、ワールド座標の4隅をスクリーン空間に変換してAABBを算出し、回転ビューポートでも正確なキャプチャを行う。
+軸に平行な矩形境界。描画ノードは自分のAABBを持ち、`planScene` は、描く領域とAABBが交差しないノードを描画から外す。
 
-→ [クリッピング方式](/devdocs/renderer/clipping#バックドロップフィルター)
+→ [描画計画](/devdocs/renderer/planner)
 
 ### Expansion Margin
 
-フィルター効果（ブラーの広がり等）が要素バウンズからはみ出す範囲。`FilterHandler.getExpansionMargin()` が返す値で、オフスクリーンテクスチャの確保サイズを決定する際に使用される。
+フィルター効果（ブラーの広がり等）が要素バウンズからはみ出す範囲。`Filter2DHandler.getExpansionMargin()` が返す値で、描画ノードのバウンズと、オフスクリーンテクスチャの確保サイズを決定する際に使用される。
 
-→ [フィルターシステム](/devdocs/renderer/filters#filterhandler-インターフェース), [RenderPlanner](/devdocs/renderer/planner#expansion-marginの計算)
+→ [フィルターシステム](/devdocs/renderer/filters#filter2dhandler-インターフェース), [描画計画](/devdocs/renderer/planner)
 
 ### In-flightコマンドバッファ
 
-GPUに送信済みだがまだ実行完了していないコマンド。テクスチャの遅延破棄やTexturePoolのevictionタイミングに影響する。
+GPUに送信済みだがまだ実行完了していないコマンド。
 
-→ [フィルターシステム](/devdocs/renderer/filters#テクスチャピンポン), [パイプライン](/devdocs/renderer/pipeline#offscreenpresenter)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ## データ構造・概念
 
 ### 要素 (Element)
 
-ドキュメントを構成する描画オブジェクト。`path`, `group`, `image`, `compound-path`, `text`, `mesh`, `blend`, `repeat`, `scene3d` の9型があり、すべて `ArtObject` 基底インターフェースを継承する。`ElementRenderer` のディスパッチテーブルで型ごとに描画処理が振り分けられる。
+ドキュメントを構成する描画オブジェクト。`path`, `group`, `image`, `compound-path`, `text`, `mesh`, `blend`, `repeat`, `scene3d` の9型があり、すべて `ArtObject` 基底インターフェースを継承する。`drawElement` が型ごとに描画処理を振り分ける。
 
 → [エレメントレンダリング](/devdocs/renderer/elements)
 
@@ -441,29 +447,29 @@ GPUに送信済みだがまだ実行完了していないコマンド。テク�
 
 フィル（塗り）やストローク（線）など、要素の見た目を定義する設定の列。要素の `filters` 配列に格納され、1つの要素に複数のフィルやストロークを重ねることで影付き文字や多重輪郭の表現が可能になる。
 
-→ [エレメントレンダリング](/devdocs/renderer/elements#パス描画フロー)
+→ [パス描画フロー](/devdocs/renderer/path-rendering)
 
 ### ビューポート
 
-画面に表示されている領域。中心座標、ズーム、回転の情報を持ち、ワールド空間からスクリーン空間への変換に使用される。`ViewportManager` がビューポートのuniformバッファを管理する。
+画面に表示されている領域。中心座標、ズーム、回転の情報を持ち、ワールド空間からスクリーン空間への変換に使用される。パスごとのビューポートのuniformは、`BufferArena.acquireViewportUniform()` が割り当てる。
 
-→ [レンダラーアーキテクチャ](/devdocs/renderer#モジュール概観), [パイプライン](/devdocs/renderer/pipeline#viewportmanager)
+→ [レンダラーアーキテクチャ](/devdocs/renderer), [パイプライン](/devdocs/renderer/pipeline)
 
 ### ブレンドモード
 
-乗算、スクリーン、オーバーレイなど、下のレイヤーとの色の合成方法を指定する属性。normalブレンドモード以外は `CompositeRenderer` でオフスクリーン合成が行われる。
+乗算、スクリーン、オーバーレイなど、下のレイヤーとの色の合成方法を指定する属性。normal以外の要素はサーフェスに描かれる。`02_primitives/blit.ts` の `blendSurface` が、サーフェスと、背景のコピーの2枚をシェーダーで演算して合成する。
 
-→ [パイプライン](/devdocs/renderer/pipeline#compositerenderer)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### クリップグループ
 
-`clipPathId` を持つGroup要素で、子要素をクリップパスの形で切り抜く。インラインマスキングで描けるグループはメイン描画パス内で切り抜き、それ以外はオフスクリーンフォールバックで1枚にまとめてから切り抜く。
+`clipPathId` を持つGroup要素で、子要素をクリップパスの形で切り抜く。インラインマスキングで描けるグループはメイン描画パス内で切り抜き、それ以外はサーフェスで1枚にまとめてから切り抜く。
 
 → [クリッピング方式](/devdocs/renderer/clipping)
 
 ### バックドロップフィルター
 
-要素の背後にあるキャンバス内容にフィルター効果を適用する機能。CSSの `backdrop-filter` に類似する。`BackdropEffectCoordinator` が `BackdropCaptureManager` を使って要素の領域を切り出し、`FilterRenderer` がフィルターを適用し、`CanvasLayer` が要素の形のマスクで切り抜いて合成する。
+要素の背後にあるキャンバス内容にフィルター効果を適用する機能。CSSの `backdrop-filter` に類似する。`BackdropSnapshot` が要素の領域を切り出し、`FilterRenderer` がフィルターを適用し、`04_scene/drawBackdropFilter.ts` が要素の形で切り抜いて合成する。
 
 → [クリッピング方式](/devdocs/renderer/clipping#バックドロップフィルター), [フィルターシステム](/devdocs/renderer/filters#バックドロップフィルター)
 
@@ -479,29 +485,29 @@ GPUに送信済みだがまだ実行完了していないコマンド。テク�
 
 → [フィルターシステム](/devdocs/renderer/filters#プリフィルター-vs-ポストフィルター)
 
-### ディスパッチテーブル
+### 描画ノード
 
-要素の型に応じて処理関数を振り分けるルックアップテーブル。`ElementRenderer` が持ち、`path`, `image`, `compound-path`, `text`, `mesh`, `blend`, `scene3d` のキーに描画関数を対応付ける。`group` と `repeat` はテーブルに登録されず、CanvasLayer側で処理される。
+`planScene` が扱う描画の単位。要素1つに対応する `element` と、グループに対応する `container` がある。`group` は `encodeDrawNodes` が、`repeat` は `encodeRepeat` が処理する。それ以外の要素は `drawElement` に渡る。
 
-→ [エレメントレンダリング](/devdocs/renderer/elements#ディスパッチテーブル)
+→ [描画計画](/devdocs/renderer/planner)
 
 ### CubicBezierSegment
 
 3次ベジェ曲線の1セグメントを表すデータ構造。始点、制御点2つ、終点の4点で構成される。プリフィルターの `preProcess` が入出力とする型である。
 
-→ [フィルターシステム](/devdocs/renderer/filters#filterhandler-インターフェース)
+→ [フィルターシステム](/devdocs/renderer/filters#filter2dhandler-インターフェース)
 
 ### ハンドラーレジストリ
 
-フィルターの型名（processor ID）と処理実装（`FilterHandler`）の対応表。`RenderOrchestrator` が初期化時にすべてのハンドラーを登録し、`FilterRenderer` がprocessor IDでハンドラーを引いてフィルターを実行する。
+フィルターの型名（processor ID）と処理実装（`Filter2DHandler`）の対応表。`RenderOrchestrator` が初期化時にすべてのハンドラーを登録し、`FilterRenderer` がprocessor IDでハンドラーを引いてフィルターを実行する。
 
 → [フィルターシステム](/devdocs/renderer/filters)
 
 ### DI (依存性注入)
 
-コンポーネントの依存先を外部から渡すパターン。`CanvasLayerTypes` で定義されるコールバック型（`RenderElementsFn` 等）を通じて、`CanvasLayer` のメソッドをサブモジュールに注入する。
+コンポーネントの依存先を外部から渡すパターン。レンダラーのクラスは、必要な下位のオブジェクトをコンストラクターで受け取る。`03_elements` の描画関数は、使うものをすべて引数で受け取る。
 
-→ [パイプライン](/devdocs/renderer/pipeline#canvaslayertypes)
+→ [パイプライン](/devdocs/renderer/pipeline)
 
 ### GC圧力
 

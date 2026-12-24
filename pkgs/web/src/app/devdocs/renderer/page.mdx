@@ -3,22 +3,23 @@
 > [!TIP]
 > **前提ページ:** なし。このページから読む。
 
-Paplicoはブラウザ上で動作する無限キャンバスのドローイングアプリケーションである。描画エンジンにはWebGPU（ブラウザの次世代グラフィックスAPI）を採用しており、Canvas 2D APIでは実現が難しいGPUアクセラレーションによる高速な描画・合成・フィルター処理を可能にしている。
+Paplicoはブラウザ上で動作する無限キャンバスのドローイングアプリケーションである。描画エンジンは、ブラウザの次世代グラフィックスAPIであるWebGPUを採用している。Canvas 2D APIでは難しい高速な描画・合成・フィルター処理を、GPUで実行する。
 
-このページでは、`core/renderer/` に実装されたレンダリングエンジンの全体像を解説する。モジュール構成、1フレームの流れ、キャッシュ戦略、シェーダー一覧を順に辿ることで、レンダラーがどのように設計され、`ClipMaskAtlas`・`BackdropCaptureManager` を含む各部品がどう連携しているかを把握できる。
+このページでは、`core/renderer/` に実装されたレンダリングエンジンの全体像を解説する。モジュール構成、1フレームの流れ、キャッシュ戦略、シェーダー一覧を順に辿る。読み終えると、`CanvasTargetPresenter` や `SceneRenderer` などの部品がどう連携するかを把握できる。
 
 > [!NOTE]
-> このページはWebGPUの基本的な概念（デバイス、コマンドバッファ、レンダーパス等）を既知として扱う。WebGPU自体の入門は [WebGPU Fundamentals](https://webgpufundamentals.org/) 等を参照されたい。
+> このページはデバイス、コマンドバッファ、レンダーパスといったWebGPUの基本概念を既知として扱う。WebGPU自体の入門は [WebGPU Fundamentals](https://webgpufundamentals.org/) 等を参照されたい。
 
 ## 全体像
 
 1. `RenderScheduler` が DirtyReason を集約し、そのフレームで使う `RenderStrategy` を決める。
-2. `RenderOrchestrator` が各 `CanvasTarget` に描画を配布し、共有GPUリソースとターゲットごとの状態を引き渡す。
-3. `RenderPlanner` が可視レイヤー・要素・バックドロップ対象を整理する。`CanvasLayer` はメインパスの前に、`ClipMaskAtlas` によるマスクの事前生成と、`FilterRenderer` による要素フィルターのオフスクリーンベイクを済ませる。
-4. `CanvasLayer` はタイルキャッシュを介さず要素を直接描画する。バックドロップフィルターを要する要素はフレーム内で共有キャプチャした背景からGaussianピラミッドを構築し、必要な範囲をクロップして合成する。ガラスの押し出し（glass extrude）の屈折合成は、メインパスを要素の位置で中断して処理する。
-5. インラインで処理できないクリップや特殊合成は `OffscreenPresenter` に委譲する。
-6. `CompositeRenderer` がベイク済みテクスチャの blit とブレンドモード合成を処理する。
-7. `UILayer` が選択枠やカーソルなどのオーバーレイを重ね、最終結果をキャンバスへ出力する。
+2. `RenderOrchestrator` がアクティブな `CanvasTarget` の `CanvasTargetPresenter` に描画を依頼する。
+3. `CanvasTargetPresenter` がキャッシュをドキュメントに同期する。同時に、ドキュメントの描画ノードの構造を用意する。
+4. `planStoreRedraw()` がストアのどこを描き直すかを決める。ストアは、ビューポートとその周囲の余白を描いたテクスチャである。
+5. 描き直しが要るフレームでは、`planScene()` が見えるノードを選び、ノードごとの描き方を決める。
+6. `SceneRenderer` が計画に従い、マスク・def・小さなサーフェスを先に描く。続いてシーンパスで各レイヤーを描く。
+7. `drawStoreToCanvas()` がストアをキャンバスへ転写する。
+8. `UILayer` が選択枠やカーソルなどのオーバーレイを重ねる。
 
 ## 座標系
 
@@ -28,7 +29,7 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
 |---|---|---|---|
 | `Screen Space` | キャンバス左上が原点、Y軸は下向き | `0..canvasWidth`, `0..canvasHeight` のCSSピクセル | Pointer Event、DOMオーバーレイ、ツール |
 | `World Space` | 論理キャンバスの `(0, 0)` を原点、Y軸は上向き | 無限 | 要素座標、ヒットテスト、コラボレーション同期、ビューポート中心 |
-| `NDC` | 画面中心が原点、Y軸は上向き | `-1..1` | WebGPU の頂点シェーダー出力、blit / composite パス |
+| `NDC` | 画面中心が原点、Y軸は上向き | `-1..1` | WebGPU の頂点シェーダー出力 |
 
 <figure className="my-6 overflow-x-auto rounded-xl border border-zinc-800/10 bg-white/60 p-4 dark:border-zinc-100/10 dark:bg-zinc-950/40">
   <svg
@@ -177,15 +178,17 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
 
 `viewport.x` / `viewport.y` は「画面中心が今どのワールド座標を見ているか」を表し、`viewport.zoom` はワールド単位からスクリーンピクセルへの倍率、`viewport.rotation` は画面中心まわりの回転角を表す。つまり、座標変換は「画面中心を基準に平行移動する」「回転を適用または打ち消す」「ズーム倍率を掛けるまたは戻す」の3段階で考えると追いやすい。
 
-キャンバスの内部解像度は、CSS のサイズに `devicePixelRatio` を掛けた大きさである。CSS のサイズのままだと、高密度のディスプレイでブラウザに引き伸ばされて描画がにじむからである。GPU が扱えるテクスチャの上限を超える場合は、上限に収まるまで倍率を下げる。`RenderOrchestrator` は CanvasLayer に、`viewport.zoom` にこの倍率を掛けたズームと、内部解像度のサイズを渡す。入力とツールは、引き続き CSS ピクセルと `viewport.zoom` で動く。
+キャンバスの内部解像度は、CSS のサイズに `devicePixelRatio` を掛けた大きさである。CSS のサイズのままだと、高密度のディスプレイでブラウザに引き伸ばされて描画がにじむからである。GPU が扱えるテクスチャの上限を超える場合は、上限に収まるまで倍率を下げる。`RenderOrchestrator` は `CanvasTargetPresenter` に、`viewport.zoom` にこの倍率を掛けたズームと、内部解像度のサイズを渡す。入力とツールは、CSS ピクセルと `viewport.zoom` で動く。
 
 ### 変換フロー
 
-1. **入力**: ツールは Pointer Event の `screenX / screenY` を `screenToWorld()` に通し、画面中心基準への移動、逆回転、`zoom` の除算、Y軸反転を行ってワールド座標へ変換する。
+1. **入力**: ツールは Pointer Event の `screenX / screenY` を `screenToWorld()` に通す。この関数は画面中心基準への移動、逆回転、`zoom` の除算、Y軸反転を行い、ワールド座標を返す。
 2. **保存**: ドキュメント、要素、選択、同期データはワールド座標で保持する。これによりズームやスクロールが変わってもデータそのものは不変になる。
-3. **描画**: レンダラーは `worldToScreen()` でズームと回転を適用してスクリーン座標へ戻し、`worldToNDC()` で `[-1, 1]` のNDCへ正規化してGPUに渡す。
+3. **描画**: 頂点シェーダーが、ビューポートの uniform を使ってワールド座標をNDCへ変換する。CPU側で同じ変換が要るときは `worldToScreen()` と `worldToNDC()` を使う。
 
-代表的な式は次のとおりである。実装は `pkgs/core/src/utils/geometry/geometry.ts` にある。
+代表的な式は次のとおりである。実装は次のファイルにある。
+
+`pkgs/core/src/utils/geometry/space/coordinates.ts`
 
 ```ts
 worldX = viewport.x + unrotX / viewport.zoom;
@@ -198,67 +201,72 @@ ndcX = (screenX / canvasWidth) * 2 - 1;
 ndcY = 1 - (screenY / canvasHeight) * 2;
 ```
 
-`Screen Space` だけがY軸下向きで、`World Space` と `NDC` はY軸上向きで揃っている点が重要である。この差分があるため、`screenToWorld()` と `worldToNDC()` ではY軸反転が入る。ビューポート回転がある場合は、スクリーン↔ワールド変換の途中で画面中心まわりの回転を打ち消す / 適用することで整合性を保っている。
+`Screen Space` だけがY軸下向きで、`World Space` と `NDC` はY軸上向きで揃っている点が重要である。この差分があるため、`screenToWorld()` と `worldToNDC()` ではY軸反転が入る。ビューポート回転がある場合は、スクリーンとワールドの変換の途中で、画面中心まわりの回転を適用または打ち消す。
 
 ## 設計原則
 
-レンダリングエンジンは毎フレームGPUリソースを確保・使用・解放するサイクルを繰り返す。素朴に実装するとアロケーションの頻発やキャッシュの不整合が性能ボトルネックになるため、以下の原則でこれらを回避している。
+レンダリングエンジンは毎フレームGPUリソースを確保・使用・解放するサイクルを繰り返す。素朴に実装するとアロケーションの頻発やキャッシュの不整合が性能ボトルネックになる。以下の原則でこれらを回避している。
 
-- **遅延破棄**: GPUテクスチャ（GPU上に保持される画像データ）やバッファはin-flightのコマンドバッファが参照している可能性があるため、即時破棄せずフレーム開始時に遅延破棄する
-- **ピークベースのプールサイジング**: フレーム中の最大使用量を記録し、次フレームでその容量を事前確保する。初回フレームは遅いが、2フレーム目以降はアロケーション不要になる
-- **量子化による時間的再利用**: テクスチャサイズを128px単位に切り上げることで、ズーム中の微小なサイズ変動でも同一バケットのテクスチャを再利用できる
-- **スタックベースの状態管理**: オフスクリーンパスのネストに対応するため、ビューポートuniform（GPUシェーダーに渡す定数パラメータのバッファ）をグローバル上書きではなくpush/popスタックで管理する
-- **自己検証キャッシュ**: 明示的な無効化通知を不要にするため、キャッシュエントリがフィンガープリント（キャッシュの有効性を検証するためのハッシュ値）を保持し、ヒット時に自動検証する
-- **インスタンシング + バッチ**: パスの strip とブラシの dab は、1本・1個を1インスタンスとするインスタンスドレンダリング（1つのジオメトリをGPUが複数回複製して描画する手法）で描く。strip のインスタンスと被覆率は GPU 上のページに常駐し、新しく作った strip の被覆率だけを submit の前に1回の compute パスで求める。ribbon ストロークはキューに積み、まとめて1回のインスタンス描画で flush する
+- **計画と記録の分離**: 何をどう描くかは `planScene()` がCPU上のデータだけで決める。GPUコマンドの記録は `SceneRenderer` が受け持つ
+- **submit直後の破棄**: 記録中のコマンドが参照するGPUテクスチャやバッファは、記録中に破棄しない。破棄待ちの一覧に積み、`queue.submit()` の直後に破棄する
+- **確定と取り消し**: フレーム中に作ったマスク・def・フィルターのベイク結果は、まず仮置きする。submitできたら確定し、記録に失敗したら捨てて前の結果に戻る
+- **スロット方式のuniform**: `BufferArena` が、uniformごとに別のバッファを渡す。submitの前に上書きされるuniformは無い。複数のパスを1つのコマンドエンコーダーに記録できる
+- **量子化による再利用**: テクスチャサイズを128テクセル単位に切り上げる。ズーム中の微小なサイズ変動でも同じ大きさのテクスチャを再利用できる
+- **自己検証キャッシュ**: 形状や見た目から作るキャッシュのエントリは、内容のハッシュを保持する。使うたびに現在のデータと照合する
+- **インスタンス描画**: パスの strip とブラシの dab は、1本・1個を1インスタンスとして描く。strip のインスタンスと被覆率は GPU 上のページに常駐する。作った strip の被覆率だけを、フレーム本体の submit の前に1回の compute パスで求める。ribbon ストロークはキューに積み、まとめて描く
 
 ## モジュール概観
 
-レンダラーは機能ごとにモジュール分割されている。以下は全モジュールの一覧と、それぞれの担当領域である。
+レンダラーは役割ごとにディレクトリを分けている。以下は主要モジュールと担当領域の一覧である。
 
 | ディレクトリ | 主要モジュール | 役割 |
 |---|---|---|
-| (root) | RenderOrchestrator | GPUデバイス初期化、パイプライン生成、キャンバスターゲット管理、レンダーディスパッチ |
-| (root) | RenderScheduler | DirtyReason の収集と RenderStrategy への解決、rAFによるフレームスケジューリング |
-| (root) | CanvasTarget | Canvas要素のラッパー。ResizeObserver、ビューポート（画面に表示されている領域）状態を保持 |
-| (root) | PipelineFactory | GPUパイプライン生成の共通ヘルパー |
-| canvas/ | CanvasLayer, CanvasLayerTypes | キャンバス単位のパイプライン統括と、パイプライン内の共有型 |
-| [canvas/pipeline/](/devdocs/renderer/pipeline) | ViewportManager, RenderPlanner, FrameGraph, CompositeRenderer, OffscreenPresenter, DocumentCache, TexturePool, UniformScope, ClipMaskAtlas, MaskApplicationPlan, BackdropCaptureManager, BackdropEffectCoordinator, BlurPyramid, FilterRenderer, strips/StripFrame | フレームの組み立て、マスクの事前生成と適用計画、バックドロップキャプチャ、フィルター実行、strip の描画 |
-| [canvas/elements/](/devdocs/renderer/elements) | ElementRenderer, PathElementRenderer, GradientRenderer 等 | 要素種別ごとのレンダリングディスパッチ |
-| [canvas/pipeline/brush/](/devdocs/renderer/brush) | BrushRenderer, DabRenderer, RibbonRenderer, WetStrokeRenderer, DabEvaluator | Dabベースのインスタンスドブラシ描画とリボン・wet層 |
-| [filters/](/devdocs/renderer/filters) | 個別フィルターハンドラー | ラスター・ジオメトリ・3D・hanakla-kit・SVG の各フィルター。一覧は[フィルター](/devdocs/renderer/filters)を参照 |
-| [canvas/caches/](/devdocs/renderer/caches) | RenderCacheManager, OutlineCache, StripCache 等 | アウトライン・strip・テクスチャ・BindGroup（GPUリソースをシェーダーにバインドする単位）の再利用キャッシュ |
+| 直下 | RenderOrchestrator | GPUデバイス初期化、共有リソースの生成、キャンバスターゲット管理、エクスポート |
+| 直下 | RenderScheduler | DirtyReason の収集と RenderStrategy への解決、rAFによるフレームスケジューリング |
+| 直下 | CanvasTarget | Canvas要素のラッパー。サイズとビューポートの状態を保持 |
+| 直下 | PipelineFactory | GPUパイプライン生成の共通ヘルパー |
+| canvas/00_gpu/ | BufferArena, TexturePool, RenderPass, RenderSurface, SharedBindLayouts, BlurPyramid, MeshLitPass | ドキュメントを知らないGPUリソースの管理 |
+| [canvas/01_caches/](/devdocs/renderer/caches) | DocumentCaches, CanvasTargetCaches, TransformTable, MaskAtlas, ImageTextureStore | フレームをまたいで残るデータ |
+| canvas/02_primitives/ | blit, FilterRenderer, BackdropSnapshot, ColorBakeAtlas, SoftProofPass, WetEdgePass, StripRenderer | 要素の種別を知らない描画操作 |
+| [canvas/02_primitives/brush/](/devdocs/renderer/brush) | BrushRenderer, DabRenderer, RibbonRenderer, MixStrokeRenderer, BlurStrokeRenderer, WetStrokeRenderer | ブラシストロークの描画 |
+| [canvas/03_elements/](/devdocs/renderer/elements) | drawElement, drawPath, drawText, drawImage, drawMesh, drawBlend, drawScene3D | 要素種別ごとの描画関数 |
+| [canvas/04_scene/](/devdocs/renderer/pipeline) | planScene, SceneRenderer, encodeDrawNodes, surfaces | ドキュメント全体を1枚のテクスチャへ描く |
+| canvas/05_canvas/ | CanvasTargetPresenter, planStoreRedraw, drawStoreToCanvas, drawOutlineView | 画面上のキャンバスへの表示 |
+| [filters/](/devdocs/renderer/filters) | 個別フィルターハンドラー | ラスター・ジオメトリ・3D・hanakla-kit・SVG の各フィルター |
 | [ui/](/devdocs/renderer/ui) | UILayer | 選択オーバーレイ、カーソル、ガイドの描画 |
-| [shaders/](#シェーダー) | `*.wgsl.ts` | 共有のWGSLシェーダーソース。フィルター専用のWGSLは filters/、ブラシ専用のWGSLは canvas/pipeline/brush/shaders/ にある |
-| generators/ | GradientTextureGenerator, MeshGradientTextureGenerator | グラデーションテクスチャ生成 |
-| geometry/ | strokeTessellator, bezierFlatten, strips/ | ストロークテッセレーション、平坦化、被覆率 strip の生成 |
+| [shaders/](#シェーダー) | `*.wgsl.ts` | 複数のディレクトリが使うWGSLシェーダーソース |
+| generators/ | GradientTextureGenerator, MeshGradientTextureGenerator | フリーグラデーションのテクスチャと、メッシュグラデーションのGPUバッファの生成 |
+| geometry/ | extrudeMesh, revolveMesh, strips/ | 3Dメッシュと被覆率 strip の生成 |
 
-以下の図は、モジュール間の依存関係を示している。最上位の Paplico ファサードから RenderOrchestrator を経由して各モジュールに処理が流れる構造になっている。RenderScheduler は Paplico ファサードがキャンバスターゲットごとに生成する。
+`canvas/` は番号の付いた6つの層に分かれる。モジュールは自分の層か、番号の小さい層だけを import できる。`filters/` は 02 の層と同じ扱いになる。この規則は `layering.test.ts` と Biome の `noRestrictedImports` が検査する。`canvas/` の直下にモジュールは置かない。
+
+以下の図は、フレームを描くときの呼び出し関係を示している。最上位の Paplico ファサードが RenderOrchestrator を呼び、RenderOrchestrator がキャンバスごとの部品を呼ぶ。RenderScheduler は Paplico ファサードがキャンバスターゲットごとに生成する。
 
 ```mermaid
 graph TD
     P["Paplico (facade)"] --> RO[RenderOrchestrator]
     P --> RS[RenderScheduler]
-    RO --> CL[CanvasLayer]
+    RO --> CTP[CanvasTargetPresenter]
     RO --> UI[UILayer]
-    RO --> RCM[RenderCacheManager]
-    CL --> VM[ViewportManager]
-    CL --> RP[RenderPlanner]
-    CL --> CMA[ClipMaskAtlas]
-    CL --> BCM[BackdropCaptureManager]
-    CL --> ER[ElementRenderer]
-    CL --> FR[FilterRenderer]
-    CL --> CR[CompositeRenderer]
-    CL --> OP[OffscreenPresenter]
-    CL --> DC[DocumentCache]
-    ER --> BR[BrushRenderer]
-    ER --> GR[GradientRenderer]
-    ER --> TER[TextElementRenderer]
-    ER --> IER[ImageElementRenderer]
+    RO --> DOC[DocumentCaches]
+    RO --> CTC[CanvasTargetCaches]
+    CTP --> PSR["planStoreRedraw()"]
+    CTP --> PS["planScene()"]
+    CTP --> SR[SceneRenderer]
+    CTP --> DSC["drawStoreToCanvas()"]
+    SR --> EDN["encodeDrawNodes()"]
+    EDN --> DE["drawElement()"]
+    EDN --> EFB["encodeFilterBake()"]
+    EDN --> EBN["encodeBackdropNode()"]
+    EFB --> FR[FilterRenderer]
+    EBN --> BS[BackdropSnapshot]
+    DE --> STR[StripRenderer]
+    DE --> BR[BrushRenderer]
 ```
 
 ## レンダリングパイプライン概要
 
-1フレームのレンダリングは、「何かが変わった」という通知から始まり、最終的にキャンバスへの描画で終わる。以下のフローチャートはその全体の流れを示している。
+1フレームのレンダリングは、「何かが変わった」という通知から始まり、キャンバスへの描画で終わる。以下のフローチャートはその全体の流れを示している。
 
 ```mermaid
 flowchart TB
@@ -266,138 +274,188 @@ flowchart TB
     B --> C[rAFでバッチ]
     C --> D[resolveStrategy]
     D --> E[RenderOrchestrator.render]
-    E --> H[CanvasLayer.render]
-    H --> F["RenderPlanner: buildFramePlanStructure → buildFramePlanView"]
-    F --> G[ViewportManager.updateTransformsBuffer]
-    G --> M["事前パス: パターン / ブラシ def → マスク → 要素フィルターのベイク"]
-    M --> I["prebuf を clear → レイヤー走査 → 要素ディスパッチ"]
-    I --> K["CompositeRenderer: ベイク結果の blit とブレンドモード合成"]
-    K --> N["Final Blit: prebuf をキャンバスへ"]
-    N --> L[UILayer: オーバーレイ描画]
+    E --> F["CanvasTargetPresenter.render: キャッシュと描画ノードの同期"]
+    F --> G{"planStoreRedraw"}
+    G -->|viewport-blit| N
+    G -->|redraw| H["planScene: カリングと描き方の決定"]
+    H --> I["SceneRenderer: マスク / def / 小さなサーフェスの事前描画"]
+    I --> J["シーンパス: レイヤーごとの描画"]
+    J --> K["描き直さない範囲を前のストアからコピー"]
+    K --> N["drawStoreToCanvas: ストアをキャンバスへ転写"]
+    N --> L["UILayer: オーバーレイ描画"]
+    L --> M["queue.submit"]
+    M --> O["afterSubmit: キャッシュの確定とリソースの破棄"]
 ```
 
 ### RenderStrategy
 
-描画の起点となるのはDirtyReason（再描画が必要になった理由を表す列挙型）である。ユーザーがビューポートを操作した、要素を移動した、ドキュメントが更新されたなど、さまざまな理由で再描画が必要になる。しかし、すべての変更に対してドキュメント全体をフルレンダリングするのは非効率である。選択カーソルが動いただけなのに全レイヤーを再描画する必要はない。
+描画の起点となるのは DirtyReason である。これは再描画が必要になった理由を表す文字列の型である。ビューポートの操作、要素の移動、ドキュメントの更新など、理由はさまざまである。すべての理由に対してドキュメント全体を描き直すのは非効率である。選択カーソルが動いただけなら、レイヤーを描き直す必要はない。
 
-そこでRenderSchedulerは、蓄積された複数のDirtyReasonを1つのRenderStrategy（DirtyReasonから解決された再描画戦略）に集約する。レンダラーはこのStrategyだけを受け取り、必要最小限の処理を実行する。
+そこで RenderScheduler は、蓄積された複数の DirtyReason を1つの RenderStrategy に集約する。レンダラーはこの Strategy と変更要素 ID を受け取り、必要な処理だけを実行する。
 
 | Strategy | 説明 | トリガーとなる DirtyReason |
 |---|---|---|
-| `full` | ドキュメント全体を再レンダリング | `document`, `editingScope`, `resize`, `collaboration` |
-| `fullInteraction` | ビューポート操作中に blit できないフレームの再レンダリング。描画パスは `full` と同じ | `viewport`(操作中) に `preview` / `render` が同乗、または transient 要素・override が存在 |
-| `fullTransformOnly` | バウンズキャッシュを保持したまま再レンダリング。移動・ペースト・複製等の形状非変更操作用 | `elementMove` |
-| `viewportBlit` | ドキュメント描画をスキップし、キャッシュ済みの合成フレームを現ビューポートへ再投影blit（テクスチャを別のテクスチャにコピー描画する操作）。UIレイヤーだけ再描画 | `viewport`(操作中), `selection` / `cursor` のみ |
-| `viewportSettle` | ビューポート操作が止まった直後のフレーム。キャッシュが今の表示と1対1で対応すれば blit だけで済ませる | settle 後の `viewport`。`selection` / `cursor` が同乗してもよい |
-| `overlayOnly` | boundsCache などを捨てずにドキュメントを再レンダリング | `preview`, `render`(非同期リソース読込) |
+| `full` | ドキュメントを描き直す | `document`, `editingScope`, `resize`, `collaboration` |
+| `fullTransformOnly` | 要素のローカルバウンズを保ったまま描き直す。移動・ペースト・複製など、形状が変わらない操作に使う | `elementMove` |
+| `fullInteraction` | ビューポート操作中に転写だけでは足りないフレーム | 操作中の `viewport` に `preview` が同乗したとき、またはプレビュー要素や上書き中の要素があるとき |
+| `viewportBlit` | ストアを今のビューポートへ転写し、UIレイヤーだけを描き直す | 操作中の `viewport`。`selection` / `cursor` のみのとき |
+| `viewportSettle` | ビューポート操作が止まった直後のフレーム。ストアが今の表示と一致すれば転写だけで済ませる | 操作後の `viewport` |
+| `overlayOnly` | ドキュメントの内容は同じまま描き直す | `preview`, 操作中でない `render` |
 
-ビューポート操作中は `viewportBlit` でキャッシュ済みフレームを blit する。操作完了から100ms debounce したあとのフレームは `viewportSettle` になる。キャッシュが同じズームで回転なしなら、そのまま blit する。ズームが変わったときと、前の倍率のベイクで描いた要素が残っているときは、フル品質で再レンダリングする。選択やカーソルの変化もドキュメントの画素を変えないので `viewportBlit` になる。CanvasLayer は有効なキャッシュを持たないときに通常の再レンダリングへフォールバックする。
+ビューポート操作が止まったかどうかは、100ms のタイマーで判定する。長いフレームの直後は、入力イベントがまだ届いていないことがある。その場合はタイマーをかけ直す。画像の到着を待つ価値があるときも待つ。
 
-`viewportBlit` が転写するのは合成フレームキャッシュである。CanvasLayer は回転なしの prebuf にドキュメントを描き、完成した prebuf をこのキャッシュへコピーする。エクスポート、要素を絞った描画、一時的なプレビュー要素（`volatileElementIds` / `transientElements`）を含むフレームはキャッシュに取り込まない。ライブキャンバスの prebuf はビューポートの各辺に `STORE_MARGIN_PX` の余白を持つ。余白は CSS で 256px で、内部解像度ではこれにピクセル比を掛けた幅になる。同じズームでのパンは、可視範囲がベイク済みの領域に収まっている間 blit で済む。可視範囲が store の中心から 64 CSS px ずれると、次のフレームで store を置き直す。置き直したフレームは、キャッシュにない細長い範囲だけを描き直す。HDR 露出またはソフトプルーフを要するフレームは通常の再レンダリングになる。
+操作中に届いた `render` は、操作が終わるまで待たせる。ズームの途中で描き直すと、フレームごとに大きさの違うオフスクリーンテクスチャが一揃いずつ増えるからである。
 
-`full` と `fullTransformOnly` のフレームは、変更要素 ID が追跡できていれば変更領域だけを描き直し、残りをキャッシュから復元する。編集スコープ・要素の孤立表示・HDR 露出・ソフトプルーフ・ピクセルプレビューのいずれかが有効なフレームは全体を描き直す。可否は `planPartialRedraw()` が判定し、条件を満たさないフレームは全体の描画にフォールバックする。
+WebKit では、破棄したテクスチャのメモリがすぐには戻らない。回収が追いつかない間は、ユーザーの新しい操作を含まない描き直しを保留する。保留中のフレームは `viewportBlit` になる。
 
-背面を読む要素を含むフレームも、部分描き直しにできる。背面を読む要素は、どこまで背面を読むかを返す。フィルターは `FilterHandler.getBackdropFootprint` で返す。インライン合成は `BackdropEffectDriver.getBackdropFootprint` で返す。変更領域は、その距離の中にある背面を読む要素の出力まで広げる。描き直す範囲は、さらにその距離だけ広げる。読む距離を返さないインライン合成が変更領域に触れるフレームは、全体を描き直す。
+Strategy は描き直す範囲までは決めない。範囲は `planStoreRedraw()` が、ストアの状態とフレームを比べて決める。結果は次の3つのどれかになる。
 
-この多段階のStrategy設計は、「何が変わったか」（DirtyReason）と「どう再描画するか」（RenderStrategy）を分離するためにある。ツール側は `markDirty("selection")` のように意味的なイベントだけを投げればよく、最適な描画戦略の解決はスケジューラが一元的に担う。これにより、新しいDirtyReasonの追加やStrategy最適化が独立して行える。
+| 結果 | 条件 |
+|---|---|
+| 転写だけ | ストアが今のフレームにそのまま使える |
+| 一部の描き直し | 変わった範囲が分かっている |
+| 全体の描き直し | 上のどちらでもない |
+
+転写だけで済むのは、次のどれかに当たるフレームである。
+
+- 操作中の `viewportBlit` で、内容が変わっていない。ズームが同じなら、ストアがビューポートを覆っていることも条件になる。ズームが違えば、操作が終わるまでストアを引き伸ばして表示する
+- `viewportBlit` か `viewportSettle` で、ズームと内容がストアと完全に一致し、回転が無い
+- 描き直しが保留されている
+- 描き直しの対象になる範囲が、ストアの外にしか無い
+
+ストアはビューポートの各辺に余白を持つ。余白の既定は `DEFAULT_PAN_MARGIN_PX` の 256 CSS px である。同じズームのパンは、ビューポートがストアからはみ出すまで転写で済む。はみ出したフレームはストアを置き直す。ずれが余白の半分に満たない軸は、元の位置に留める。新しく見えた帯だけを描き、残りは前のストアからコピーする。
+
+次のフレームは全体を描き直す。
+
+- ストアが無い、または別のドキュメントを描いたものである
+- 変更要素 ID の追跡が失われた
+- ズームが変わった
+- ビューポートが回転している
+- アートボード、アピアランスのプリセット、ラスタライズ解像度のどれかが変わった
+- 背景色、アウトライン表示、編集スコープなどの表示設定が変わった
+- ドキュメントが def を使っていて、def のリビジョンが変わった
+- `overlayOnly` で、作り直しを待つフィルターのベイク結果が無い。届いた画像やフォントがどこに現れるかは分からないからである
+- `full` か `fullTransformOnly` で、変わった要素が無い
+
+一部を描き直すフレームは、変わった要素の前後のバウンズを1つの矩形にまとめる。この矩形は、背面を読む要素の分だけ広がる。矩形が背面を読む範囲に触れたら、その範囲がすべて入るまで広げる。こうすると、一部の描き直しと全体の描き直しで同じ画素になる。
+
+HDR 露出とソフトプルーフはストアに含まれない。どちらも転写のときに掛ける。露出を変えても、ストアの画素は変わらない。
+
+この設計は、「何が変わったか」を表す DirtyReason と「どう描き直すか」を表す RenderStrategy を分けるためにある。ツール側は `markDirty("selection")` のように、意味のあるイベントだけを投げればよい。Strategy の解決はスケジューラが一元的に担う。
 
 ### フレームレンダリングの流れ
 
 各ステップの詳細を順に見ていく。
 
-1. **スケジューリング**: RenderScheduler が同一フレーム内の複数 `markDirty` 呼び出しを合体し、rAF（requestAnimationFrame。ブラウザの画面更新タイミングに同期するコールバックAPI）コールバックで `resolveStrategy()` を実行
-2. **ディスパッチ**: RenderOrchestrator が各 CanvasTarget に対してレンダリングを実行
-3. **フレームプラン**: RenderPlanner がドキュメントを走査し、可視要素・フィルター分類・合成ニーズを分析
-4. **トランスフォーム**: ViewportManager が要素のワールド変換行列をStorageBufferに書き込み
-5. **事前パス**: CanvasLayer がパターンとブラシの def、マスク、要素フィルターの順にオフスクリーンで用意する。要素フィルターは FilterRenderer がここでベイクし、マスクはそのベイク結果に後から掛かる
-6. **描画**: CanvasLayer が prebuf にレイヤーごとに要素を描画。ElementRenderer が要素種別に応じてディスパッチする。フィルター済みの要素は、ベイク済みテクスチャの blit になる
-7. **合成**: CompositeRenderer がブレンドモードを持つ要素とレイヤーを合成する
-8. **最終 blit**: prebuf をビューポートの回転を掛けてキャンバスへ転写する。HDR 露出またはソフトプルーフが有効なフレームは、中間テクスチャを経由して後処理パスを通す
-9. **UI**: UILayer が選択ハイライト・カーソル・ツールオーバーレイを描画
+1. **スケジューリング**: RenderScheduler が同一フレーム内の複数の `markDirty` を1回にまとめる。ブラウザの画面更新に同期する `requestAnimationFrame` のコールバックで `resolveStrategy()` を実行する
+2. **ディスパッチ**: RenderOrchestrator がアクティブな CanvasTarget のサイズを更新する。続いて `DocumentCaches` を取得し、コマンドエンコーダーを1つ作る
+3. **同期**: `CanvasTargetPresenter` が、変更要素 ID を使って `DocumentCaches` と `CanvasTargetCaches` を更新する。`resolveDocumentPlanStructure()` と `resolveTransientPlan()` が描画ノードを用意する
+4. **描き直しの判定**: `planStoreRedraw()` が、転写だけで済ませるか、どこを描き直すかを決める
+5. **シーンの計画**: `planScene()` が描き直す範囲でノードをカリングし、ノードごとの描き方と必要なマスクを決める
+6. **事前描画**: `SceneRenderer` がクリップパスのマスク、def、オブジェクトマスクの順に描く。続いて背面を読むノードの要求を集め、小さなサーフェスを共有ページにまとめて描く
+7. **シーンパス**: アートボードの背景を描き、レイヤーを下から順に描く。フィルター・ブレンド・背面を読むノードに来たら、パスをいったん閉じて別のテクスチャに描く
+8. **転写**: 描き直さない範囲を前のストアからコピーする。`drawStoreToCanvas()` が、ビューポートの回転を掛けてストアをキャンバスへ転写する。HDR 露出またはソフトプルーフが有効なら、中間テクスチャを経由して後処理パスを通す
+9. **UI**: UILayer が選択ハイライト・カーソル・ツールオーバーレイを描く
+10. **submit後**: `afterSubmit()` が新しいストアを確定する。キャッシュの仮置きも確定し、不要になったGPUリソースを破棄する
 
-CanvasLayer はこれらを `FrameGraph` のパスとして宣言し、宣言順に実行する。
+記録の途中で例外が起きたフレームは submit しない。`abort()` が新しいストアを捨て、前のストアを残す。
+
+ズームのあとは、フィルターのベイク結果の解像度が合わなくなる。1フレームで作り直す量は `PROGRESSIVE_BAKE_BYTES_PER_FRAME` の 32 MiB までである。残りは前の解像度のまま表示し、続く `overlayOnly` のフレームで順に作り直す。
 
 ## コアモジュール
 
 ### RenderOrchestrator
 
-レンダリングエンジンのトップレベルオーケストレータ。以下を所有・管理する:
+レンダリングエンジンのトップレベルオーケストレータである。以下を所有・管理する。
 
-- **GPUデバイス**: `navigator.gpu.requestAdapter()` → `requestDevice()` によるデバイス初期化
-- **GPUパイプライン**（シェーダーやレンダリング設定を組み合わせた描画手順の定義）: ジオメトリパイプライン（unified, strip）と gradientFill、blit 系（マスク付き・マスクチェーン・バックドロップ・quad・mesh の各バリアント）、composite、exposure の生成と保持。フィルター専用のパイプラインは各フィルターハンドラーが持つ
-- **CanvasTarget**: キャンバスごとの TargetData（GPUコンテキスト、uniform buffer、CanvasLayer、UILayer、BackdropCaptureManager、RenderCacheManager）を管理。ブラシ描画の BrushRenderer は CanvasLayer が持つ
-- **フィルターハンドラー**: FilterRenderer に全フィルターハンドラーを登録する。内訳は[フィルター](/devdocs/renderer/filters)を参照
-- **render()メソッド**: `FrameRequest`（viewport、document、strategy、changedElements など）と `UIOverlayState` を受け取り、アクティブなターゲットの CanvasLayer と UILayer を同じコマンドエンコーダーで実行して submit する
+- **GPUデバイス**: `requestAdapter()` と `requestDevice()` でデバイスを初期化する。デバイスが失われたときは、間隔を広げながら最大5回まで復旧を試みる
+- **デバイス単位の共有リソース**: バインドグループレイアウト、blit 系と path 系のパイプライン、グラデーションの生成器、`ImageTextureStore`、`BrushTextureStore`、`TextRenderer` を持つ
+- **フィルターハンドラー**: `FilterRenderer` に全フィルターハンドラーを登録する。内訳は[フィルター](/devdocs/renderer/filters)を参照
+- **ドキュメントのキャッシュ**: `createDocumentCacheRegistry()` の台帳を持つ。同じドキュメントを表示するキャンバスは、1つの `DocumentCaches` を共有する
+- **CanvasTarget**: キャンバスごとに `CanvasTargetPresenter`・`CanvasTargetCaches`・`SceneRenderer`・`UILayer` を持つ
+- **オフスクリーンの SceneRenderer**: エクスポート、サムネイル、塗りつぶし用の画像を描く。キャンバスのキャッシュには触れない
+- **render()**: `FrameRequest` と `UIOverlayState` を受け取る。アクティブなターゲットの `CanvasTargetPresenter` と `UILayer` を同じコマンドエンコーダーで記録し、submit する
 
-RenderOrchestratorがGPUデバイスとパイプラインを一元管理する理由は、WebGPUのシェーダーコンパイルとパイプライン生成が高コストであるため。デバイスレベルのリソース（シェーダーモジュール、バインドグループレイアウト、パイプライン）を1回だけ生成し、全キャンバスターゲットで共有することで、GPUメモリとコンパイル時間を削減する。一方、キャンバスごとのリソース（uniformバッファ、キャッシュ、UILayer）はTargetDataとして分離し、将来の複数キャンバス対応と独立したキャッシュライフサイクルを可能にしている。
+RenderOrchestrator がGPUデバイスとパイプラインを一元管理する理由は、シェーダーのコンパイルとパイプラインの生成が高コストだからである。デバイス単位のリソースは1回だけ生成し、全キャンバスターゲットで共有する。キャンバスごとのリソースは分離し、キャンバスを閉じたときにまとめて破棄する。
 
 ### RenderScheduler
 
-オンデマンドレンダリングのスケジューラ。Paplico ファサードがキャンバスターゲットごとに生成し、解決した Strategy と変更要素 ID をコールバックで描画側へ渡す。以下の責務を持つ:
+オンデマンドレンダリングのスケジューラである。Paplico ファサードがキャンバスターゲットごとに生成し、解決した Strategy と変更要素 ID をコールバックで描画側へ渡す。以下の責務を持つ。
 
-- **DirtyReason の収集**: `markDirty(reason)` で汚れた理由を蓄積
-- **rAFバッチング**: 同一フレーム内の複数呼び出しを1回のレンダリングに合体
-- **RenderStrategy の解決**: `resolveStrategy()` で蓄積された DirtyReason から最適な Strategy を決定
-- **インタラクション判定**: ビューポート操作中は `viewportBlit`、100ms settle後に `viewportSettle`
+- **DirtyReason の収集**: `markDirty(reason, changes)` で、汚れた理由と変更要素 ID を蓄積する
+- **rAFバッチング**: 同一フレーム内の複数の呼び出しを1回のレンダリングにまとめる
+- **RenderStrategy の解決**: `resolveStrategy()` が、蓄積された DirtyReason から Strategy を決める
+- **インタラクション判定**: ビューポート操作中は `viewportBlit`、止まってから100ms後に `viewportSettle` を選ぶ
+- **描画完了の待機**: `whenDrawn()` は、描くものが残っていない状態になったら解決する
+
+`document`・`elementMove`・`collaboration` が ID を伴わずに届くと、変更の追跡は失われる。このときレンダラーは、全要素が変わったものとして扱う。
 
 ## キャッシュシステム
 
-毎フレーム全ての要素をゼロから計算し直すのは非効率である。パスのアウトラインと strip、ブラシのスタンプデータ、グラデーションのGPUリソースなど、要素が変更されない限り再利用できるデータは多い。キャッシュシステムはこれらの中間生成物を保持し、変更があった要素だけを再構築することでレンダリング性能を維持する。
+毎フレーム全ての要素をゼロから計算し直すのは非効率である。パスのアウトラインと strip、ブラシのスタンプデータ、グラデーションのGPUリソースなど、要素が変わらない限り再利用できるデータは多い。
 
-RenderCacheManager が要素単位のキャッシュを統合管理する。RenderOrchestrator がキャンバスターゲットごとに1インスタンスを所有し、CanvasLayer・ElementRenderer・BrushRenderer に渡す。キャッシュ一式はドキュメント ID ごとのスコープに分かれており、`CanvasLayer.render()` の冒頭で描画対象のドキュメントのスコープに切り替わる。
+キャッシュは寿命と持ち主で2つに分かれる。`DocumentCaches` はドキュメントに属し、ビューポートに依存しない。`CanvasTargetCaches` は1つのキャンバスに属し、ズームやサイズに依存するデータを持つ。
 
 代表的なキャッシュは次のとおりである。全キャッシュの一覧、キー、予算は[キャッシュと無効化](/devdocs/renderer/caches)にまとめている。
 
-| キャッシュ | 内容 |
-|---|---|
-| OutlineCache | ローカル空間のアウトライン（塗りのポリライン、線の三角形） |
-| StripCache | パスのテクセル空間へラスタライズした strip の、常駐ページ上の範囲 |
-| StampCache | ブラシスタンプデータ |
-| GradientCache | グラデーションの uniform / stops バッファと BindGroup |
-| FilteredElementCache | ポストフィルターのベイク結果 |
+| キャッシュ | 持ち主 | 内容 |
+|---|---|---|
+| OutlineCache | DocumentCaches | ローカル空間のアウトライン。塗りのポリラインと線の三角形 |
+| StampCache | DocumentCaches | 評価済みのブラシの dab |
+| DefTextureCache | DocumentCaches | パターンとブラシ先端の def を描いたテクスチャ |
+| TransformTable | CanvasTargetCaches | 要素の変換行列を並べた storage buffer |
+| StripCache | CanvasTargetCaches | ラスタライズした strip の、常駐ページ上の範囲 |
+| FilteredElementCache | CanvasTargetCaches | フィルターのベイク結果 |
+| MaskAtlas | CanvasTargetCaches | クリップパスとオブジェクトマスクのテクスチャ |
+| MixStrokeResults | CanvasTargetCaches | 混色ストロークの絵 |
 
 ### キャッシュ無効化
 
-各キャッシュはエントリにフィンガープリントを保持し、ヒット時に現在の要素データと照合する（self-validating）。要素が変更された場合にのみ再構築する。
+形状や見た目から作るエントリは内容のハッシュを持ち、使うときに照合する。要素が変わっていれば作り直す。
 
-`RenderStrategy.full` と `RenderStrategy.fullTransformOnly` のフレームでは、`RenderCacheManager.onDocumentChange()` がドキュメント内に存在しない要素のキャッシュエントリを削除する。変更要素 ID が追跡できていて削除要素が無いフレームは、この走査を省略する。
+変更要素 ID が追跡できているフレームは、変わった要素に関わるマスクとフィルターのベイク結果だけを捨てる。変換行列も、変わった要素とその祖先・子孫の分だけを書き直す。追跡が失われたフレームは、マスク・フィルターのベイク結果・変換行列をすべて作り直す。
 
-変更要素 ID が追跡できているフレームは、どちらの Strategy も変更要素のトランスフォームだけを部分更新する。追跡が失われたフレームでのみ両者に差が出る。`full` はバウンズキャッシュを破棄し、`fullTransformOnly` は保持する。移動・複製等の操作では要素形状が変わらないため、ローカルバウンズを再利用できる。
+`fullTransformOnly` のフレームは、要素のローカルバウンズを残す。移動や複製では形状が変わらないからである。
 
 ## シェーダー
 
-シェーダーとは、GPU上で実行される小さなプログラムであり、頂点の座標変換やピクセルの色計算を担う。PaplicoではWGSL（WebGPU Shading Language）でシェーダーを記述し、TypeScriptファイル（`*.wgsl.ts`）としてエクスポートしている。これらは `compileShaderModule()` で WebGPU の `GPUShaderModule` にコンパイルされる。
+シェーダーとは、GPU上で実行される小さなプログラムである。頂点の座標変換やピクセルの色計算を担う。PaplicoではWGSLでシェーダーを記述し、TypeScriptファイルの `*.wgsl.ts` からエクスポートしている。
 
 > [!TIP]
-> シェーダーの uniform 構造体は `compileShaderModule()` が自動解析するため、手動でオフセット計算を行う必要はない。利用箇所は [パイプライン](/devdocs/renderer/pipeline) と `pkgs/core/src/utils/wgpu-utils.ts` を参照。
+> uniform 構造体のオフセットは手で計算しない。`compileShaderModule()` がWGSLを解析し、構造体に合わせたビューを返す。実装は `pkgs/core/src/utils/wgpu-utils.ts` にある。
 
-| シェーダー | 用途 |
-|---|---|
-| unified.wgsl | 頂点バッファ入力のジオメトリレンダリング（アートボード背景など） |
-| strip.wgsl | 被覆率 strip のインスタンス描画（パスの塗りと線） |
-| paintCommon.wgsl | unified と strip が共有するペイント段（ソリッド / グラデーション / パターン） |
-| maskCommon.wgsl | クリップマスクとオブジェクトマスクのサンプリング。unified、strip、ブラシの各シェーダーが共有する |
-| transformCommon.wgsl | トランスフォーム共通ユーティリティ |
-| gradientCommon.wgsl | グラデーション共通ユーティリティ |
-| gradientFill.wgsl | グラデーションフィル |
-| blit.wgsl | テクスチャ転写。マスク付き、マスクチェーン、バックドロップ、quad、mesh、exposure の各バリアントを含む |
-| quadProjection.wgsl | quad blit が共有する射影補正 |
-| uvRectBlit.wgsl | テクスチャの一部矩形をフルスクリーンに転写 |
-| simpleBlit.wgsl | フォーマット変換つきのフルスクリーン転写。UILayer が使う |
-| bezierPath.wgsl | UIオーバーレイ図形の描画。UILayer が使う |
-| fillTriangle.wgsl | UIオーバーレイの塗り三角形のインスタンス描画。UILayer が使う |
-| composite.wgsl | ブレンドモード合成 |
-| blendModes.wgsl | ブレンドモード関数。composite と SVG の feBlend が共有する |
-| blurPyramid.wgsl | バックドロップ用 Gaussian ピラミッドの1段を作るダウンサンプル |
-| extrudeRefraction.wgsl | 押し出しアピアランスのガラス屈折合成 |
-| meshLit.wgsl | 押し出しメッシュのライティング描画 |
-| softProofBlit.wgsl | ソフトプルーフの 3D LUT を掛ける最終表示パス |
-| dotGrid.wgsl | アートボードが無いドキュメントのドット背景 |
-| worldCellHash.wgsl | ワールド空間グリッドのセル乱数。散布系フィルターが共有する |
-| coonsPatchCompute.wgsl | フリーグラデーションのテクスチャ生成（コンピュートシェーダー） |
-| meshGradientCompute.wgsl | メッシュグラデーションのテクスチャ生成（コンピュートシェーダー） |
+シェーダーは、それを使うモジュールと同じディレクトリに置く。`shaders/` には、`canvas/`・`filters/`・`ui/` が使う共通のシェーダーがある。
 
-上の表は `shaders/` にある共有シェーダーである。ブラシのシェーダー（`brushDab.wgsl` など）は `canvas/pipeline/brush/shaders/` に、フィルターのシェーダー（`blur.wgsl`、`dropShadow.wgsl`、`frostGlass.wgsl`、`pixelate.wgsl` など）は `filters/` にある。クリップマスク専用のシェーダーは無い。マスクは要素に白のソリッド Fill を与えて strip パイプラインで描く。
+| 置き場所 | シェーダー | 用途 |
+|---|---|---|
+| canvas/00_gpu/ | transformCommon.wgsl | ビューポート uniform と要素の変換行列の構造体。ジオメトリとブラシの各シェーダーが共有する |
+| canvas/00_gpu/ | paintCommon.wgsl | unified と strip が共有するペイント段。ソリッド、グラデーション、パターンを塗る |
+| canvas/00_gpu/ | gradientCommon.wgsl | グラデーションの共通ユーティリティ |
+| canvas/00_gpu/ | maskCommon.wgsl | マスクのサンプリング。unified、strip、ブラシの各シェーダーが共有する |
+| canvas/00_gpu/ | blurPyramid.wgsl | Gaussian ピラミッドの1段を作るダウンサンプル |
+| canvas/00_gpu/ | meshLit.wgsl | 3Dメッシュのライティング描画 |
+| canvas/02_primitives/ | blit.wgsl | テクスチャの転写。四辺形、メッシュ、マスク付き、マスクチェーン、背面の置き換え、背面の再標本化の各種類を含む |
+| canvas/02_primitives/ | composite.wgsl | ブレンドモード合成 |
+| canvas/02_primitives/ | colorBakeAtlasMask.wgsl | 共有ページ上のサーフェスへマスクを掛けるコンピュートシェーダー |
+| canvas/02_primitives/ | softProofBlit.wgsl | ソフトプルーフの 3D LUT を掛ける |
+| canvas/02_primitives/ | wetEdge.wgsl | 水彩のウェットエッジ |
+| canvas/02_primitives/strips/ | strip.wgsl | 被覆率 strip のインスタンス描画 |
+| canvas/02_primitives/strips/ | stripCoverage.wgsl | strip の被覆率を求めるコンピュートシェーダー |
+| canvas/02_primitives/brush/ | brushDab.wgsl, ribbonStroke.wgsl, brushMix.wgsl 等 | [ブラシレンダリング](/devdocs/renderer/brush)を参照 |
+| canvas/03_elements/ | unified.wgsl | 頂点バッファ入力のジオメトリ描画。アートボードの背景に使う |
+| canvas/05_canvas/ | exposureBlit.wgsl | HDR 露出を掛ける |
+| canvas/05_canvas/ | dotGrid.wgsl | アートボードが無いドキュメントのドット背景 |
+| shaders/ | blendModes.wgsl | ブレンドモード関数。composite と SVG の feBlend が共有する |
+| shaders/ | quadProjection.wgsl | 四辺形への転写の射影補正 |
+| shaders/ | uvRectBlit.wgsl | テクスチャの一部矩形の転写。3Dガラスの屈折合成が使う |
+| shaders/ | extrudeRefraction.wgsl | 3Dガラスの屈折合成 |
+| shaders/ | coonsPatchCompute.wgsl | フリーグラデーションのテクスチャを作るコンピュートシェーダー |
+| shaders/ | worldCellHash.wgsl | ワールド空間グリッドのセル乱数。散布系フィルターが使う |
+| shaders/ | bezierPath.wgsl | ベジェ曲線の線の描画。UILayer とアウトライン表示が使う |
+| shaders/ | fillTriangle.wgsl | UIオーバーレイの塗り三角形のインスタンス描画 |
+| shaders/ | simpleBlit.wgsl | フォーマット変換つきのフルスクリーン転写。UILayer が使う |
+
+フィルターのシェーダーは、`filters/` の各フィルターのディレクトリにある。クリップマスク専用のシェーダーは無い。マスクは、要素の形を白で塗る strip パイプラインで描く。
 
 > [!TIP]
 > **次に読むページ:** [パイプライン](/devdocs/renderer/pipeline)

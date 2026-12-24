@@ -11,7 +11,7 @@ import {
 	resolveSegment,
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
-import { FilterRenderer } from "../../canvas/pipeline/FilterRenderer";
+import { FilterRenderer } from "../../canvas/02_primitives/FilterRenderer";
 import { PathUnionFilterHandler } from "../PathUnionFilter/PathUnionFilter";
 import {
 	PathOffsetFilterHandler,

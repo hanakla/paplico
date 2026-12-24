@@ -9,7 +9,7 @@
  * - Canvas resize
  */
 
-import { IDLE_EVICT_MS } from "./canvas/pipeline/IdleClock";
+import { IDLE_EVICT_MS } from "./canvas/00_gpu/IdleClock";
 import {
 	accumulateChanges,
 	type ChangedElementsAccumulator,
@@ -42,7 +42,7 @@ const FULL_RENDER_REASONS: ReadonlySet<DirtyReason> = new Set([
 	"document",
 	"editingScope",
 	// "viewport" excluded: interaction frames blit the cached composite frame
-	// (or fall through to a re-render inside CanvasLayer when it is stale).
+	// (or fall through to a re-render inside CanvasTargetPresenter when it is stale).
 	"resize",
 	"collaboration",
 ]);
@@ -404,7 +404,7 @@ export class RenderScheduler {
 
 		if (this.dirtyReasons.has("viewport") && this.isInteracting) {
 			// Any viewport interaction (pan/zoom/rotate) tries the composite
-			// blit; CanvasLayer falls through to a re-render when the cached
+			// blit; CanvasTargetPresenter falls through to a re-render when the cached
 			// frame no longer covers the visible world (e.g. a pan past the
 			// store margin). Overlay-only reasons (selection/cursor) ride along
 			// because the overlay layer re-renders every frame anyway.
@@ -434,7 +434,7 @@ export class RenderScheduler {
 
 		// Selection / cursor changes leave the document untouched, so the
 		// cached composite is still exact: blit it and let the overlay layer
-		// redraw on top. CanvasLayer re-renders when it holds no valid cache.
+		// redraw on top. CanvasTargetPresenter re-renders when it holds no valid cache.
 		if (canBlit && this.dirtyReasons.isSubsetOf(OVERLAY_ONLY_REASONS)) {
 			return RenderStrategy.viewportBlit;
 		}

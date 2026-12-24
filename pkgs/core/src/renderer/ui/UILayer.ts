@@ -233,7 +233,7 @@ export class UILayer {
 		passEncoder.end();
 
 		// Pass 2: Blit resolved (anti-aliased) texture onto canvas with alpha blending.
-		// loadOp "load" preserves CanvasLayer content beneath the UI overlay.
+		// loadOp "load" preserves the document content beneath the UI overlay.
 		const { pipeline, bindGroup } = this.ensureBlitPipeline();
 
 		const blitPassDescriptor: GPURenderPassDescriptor = {

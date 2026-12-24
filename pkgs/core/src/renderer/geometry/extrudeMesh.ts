@@ -152,7 +152,7 @@ export function buildExtrudeMesh(args: {
 
 	// Bake the fill-texture UV per vertex. The baked fill is rasterized over
 	// bounds2d through the offscreen convention (world y-up → texel v-down,
-	// see OffscreenPresenter.createOffscreenPass / blit.wgsl.ts), so absorb the
+	// see createBoundsViewport / blit.wgsl.ts), so absorb the
 	// Y flip here: u = (x - minX)/w, v = (maxY - y)/h. Front and back caps use
 	// the SAME u so each shape's back samples its own fill at the same XY — a
 	// group-bounds X mirror on the back cap would map a child's back onto a

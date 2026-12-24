@@ -40,6 +40,16 @@ import {
 import type { MeshWarpResolution } from "../../../utils/geometry/reshape/meshWarp";
 import type { GPUTransformAffine } from "../../../utils/geometry/space/coordinates";
 import type { RasterFrame } from "../../geometry/strips/stripTypes";
+import type { GradientCache } from "../01_caches/GradientCache";
+import type { ImageTextures } from "../01_caches/ImageTextureStore";
+import type { OutlineCache } from "../01_caches/OutlineCache";
+import type { StripCache } from "../01_caches/StripCache";
+import type {
+	BrushDrawBindings,
+	BrushRenderer,
+} from "../02_primitives/brush/BrushRenderer";
+import type { DocumentStamps } from "../02_primitives/brush/DabRenderer";
+import type { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import {
 	expandFilterWithReferencedDefs,
 	expandRenderFilterWithAncestors,
@@ -59,17 +69,8 @@ import {
 	type ViewportState,
 } from "../CanvasLayerTypes";
 import type { BlendCache } from "../caches/BlendCache";
-import type { GradientCache } from "../caches/GradientCache";
 import type { MeshWarpCache } from "../caches/MeshWarpCache";
-import type { OutlineCache } from "../caches/OutlineCache";
-import type { StripCache } from "../caches/StripCache";
-import type {
-	BrushDrawBindings,
-	BrushRenderer,
-} from "../pipeline/brush/BrushRenderer";
 import type { FilterRenderer } from "../pipeline/FilterRenderer";
-import type { ImageTextures } from "../pipeline/ImageTextureStore";
-import type { StripFrame } from "../pipeline/strips/StripFrame";
 import { GradientRenderer } from "./GradientRenderer";
 import { ImageElementRenderer } from "./ImageElementRenderer";
 import { MeshElementRenderer } from "./MeshElementRenderer";
@@ -93,7 +94,7 @@ interface ElementRendererDeps extends SharedRenderBindings {
 	/** The local bounds the element's GPU transform entry takes its origin from. */
 	getLocalBounds: (elementId: string) => BoundingBox | null;
 	/** Strip instances / coverage pages of the frame (one per canvas target). */
-	stripFrame: StripFrame;
+	stripFrame: StripRenderer;
 	getTransformsBuffer: () => GPUBuffer | null;
 	/** Texel space of the pass being encoded. */
 	getRasterFrame: () => RasterFrame;
@@ -110,6 +111,7 @@ interface ElementRendererDeps extends SharedRenderBindings {
 	textState: TextState;
 	gradient: GradientState;
 	brushRenderer: BrushRenderer;
+	getStamps: () => DocumentStamps;
 	/** The viewport uniform / transforms / mask a brush draw binds right now. */
 	getBrushDrawBindings: () => BrushDrawBindings;
 	getCompoundPathGeometryCache: () => CompoundPathCache;
@@ -183,6 +185,7 @@ export class ElementRenderer {
 			assetState: deps.assetState,
 			filterRenderer: deps.filterRenderer,
 			brushRenderer: deps.brushRenderer,
+			getStamps: deps.getStamps,
 			getBrushDrawBindings: deps.getBrushDrawBindings,
 			// Accessors, not snapshots: deps.<cache> resolves the cache manager's
 			// active document scope per access; collapsing them into fixed

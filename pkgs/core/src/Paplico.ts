@@ -65,7 +65,6 @@ import {
 } from "./PaplicoShortcuts";
 import { PaplicoTools } from "./PaplicoTools";
 import { CanvasTarget, type RenderCanvas } from "./renderer/CanvasTarget";
-import type { Scene3DRenderContext } from "./renderer/canvas/elements/Scene3DElementRenderer";
 import { DocumentChangeSubscriber } from "./renderer/DocumentChangeSubscriber";
 import type { ExternalSourceProvider } from "./renderer/ExternalSourceProvider";
 import {
@@ -1005,9 +1004,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 		});
 
-		this.renderer.setScene3DContextProvider(() =>
-			this.buildScene3DRenderContext(),
-		);
+		// Null until the lazily loaded three.js runtime is there. Resolving that
+		// load requests a render.
+		this.renderer.setScene3DServiceProvider(getScene3DServiceSync);
 
 		// Re-evaluate font-missing outlines and the selection's axis values once a
 		// still-loading font arrives, so neither stays on the not-yet-loaded state.
@@ -1257,20 +1256,24 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			}
 		});
 
-		this.renderer.setOnTextBoundsComputed((elementId, bounds, localBounds) => {
-			this.spatialIndex.setTextBounds(elementId, bounds, localBounds);
+		this.renderer.setOnTextBoundsComputed((boundsById) => {
+			this.spatialIndex.setMultipleTextBounds(boundsById);
 
 			// Precise bounds also reshape ancestor group bboxes, so refresh the
-			// selection when the text or any of its ancestors is selected.
-			const selectedIds = this.rendererStore.selectedElementIds;
-			let affectedId: string | null = elementId;
-			while (affectedId) {
-				if (selectedIds.includes(affectedId)) {
-					this.selection.updateSelectionBounds();
-					this.tool?.refreshUI?.();
-					break;
+			// selection when a text or any of its ancestors is selected.
+			const selectedIds = new Set(this.rendererStore.selectedElementIds);
+			if (selectedIds.size === 0) return;
+			const isInSelection = (elementId: string): boolean => {
+				let id: string | null = elementId;
+				while (id) {
+					if (selectedIds.has(id)) return true;
+					id = this.spatialIndex.getParentGroupId(id);
 				}
-				affectedId = this.spatialIndex.getParentGroupId(affectedId);
+				return false;
+			};
+			if (boundsById.keys().some(isInSelection)) {
+				this.selection.updateSelectionBounds();
+				this.tool?.refreshUI?.();
 			}
 		});
 
@@ -1390,24 +1393,15 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	// ===== Scene3D subsystem =====
 
-	/**
-	 * Renderer-facing Scene3D accessor. Null until the lazy three.js runtime
-	 * has loaded — the renderer skips scene3d elements in that window and a
-	 * re-render is kicked when the load resolves.
-	 */
-	private buildScene3DRenderContext(): Scene3DRenderContext | null {
-		const service = getScene3DServiceSync();
-		if (!service) return null;
-		const committed = this.rendererStore.document.scenes3d ?? {};
+	/** `document` with the scene definitions of an active node drag in place. */
+	private applyScene3DDefPreviews(document: Document): Document {
+		if (this.scene3dDefPreviews.size === 0) return document;
 		return {
-			service,
-			scenes3d:
-				this.scene3dDefPreviews.size === 0
-					? committed
-					: {
-							...committed,
-							...Object.fromEntries(this.scene3dDefPreviews),
-						},
+			...document,
+			scenes3d: {
+				...document.scenes3d,
+				...Object.fromEntries(this.scene3dDefPreviews),
+			},
 		};
 	}
 
@@ -1842,7 +1836,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		});
 
 		target.on("viewportChanged", () => {
-			// Every viewport change tries the composite blit; CanvasLayer
+			// Every viewport change tries the composite blit; CanvasTargetPresenter
 			// re-renders when the cached frame no longer covers the view.
 			scheduler.markDirty("viewport");
 			this.renderer.holdImageLoads();
@@ -2230,7 +2224,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.renderer.invalidateDocumentCache();
 		}
 
-		const doc = snapshot(this.rendererStore.document) as Document;
+		const doc = this.applyScene3DDefPreviews(
+			snapshot(this.rendererStore.document) as Document,
+		);
 		const isActiveTarget = target === this.getActiveTarget();
 		const uiState = isActiveTarget
 			? this.rendererStore.uiOverlayState
@@ -4207,9 +4203,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			zoom,
 			snapshot(this.rendererStore.document) as Document,
-			// The same picture the composite frame holds: the artboard paper
-			// under the elements, before the HDR exposure the canvas applies
-			// when it presents the frame.
+			// The same picture the canvas holds: the artboard paper under the
+			// elements, before the HDR exposure.
 			{ paintArtboardBackgrounds: true, withoutHdrExposure: true },
 		);
 		if (!imageData) return null;

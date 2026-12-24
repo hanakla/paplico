@@ -1,4 +1,4 @@
-import type { TexturePool } from "./TexturePool";
+import type { TexturePool } from "../00_gpu/TexturePool";
 
 /**
  * FrameGraph — declarative frame composition for the canvas renderer.

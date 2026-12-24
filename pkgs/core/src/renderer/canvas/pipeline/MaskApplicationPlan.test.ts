@@ -1,4 +1,5 @@
 import type { BoundingBox } from "../../../schema";
+import type { SurfacePlacement } from "../00_gpu/RenderSurface";
 import {
 	type GroupCompositionFacts,
 	groupPlanNeedsBackdrop,
@@ -8,7 +9,6 @@ import {
 	planGroupComposition,
 	planMaskApplication,
 } from "./MaskApplicationPlan";
-import type { SurfacePlacement } from "./RenderSurface";
 
 describe("planGroupComposition", () => {
 	it("passes through a Group with no compositing effect", () => {

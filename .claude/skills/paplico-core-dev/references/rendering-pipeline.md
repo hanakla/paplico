@@ -1,156 +1,203 @@
 # Rendering Pipeline Reference
 
+Paths written as `canvas/...` are relative to `core/renderer/`.
+
 ## Why the pipeline is structured this way
 
-The renderer must handle thousands of elements across multiple layers with blend modes, filters, and clip groups while maintaining 60fps during pan/zoom. This drives every major design decision:
+The renderer must handle thousands of elements across multiple layers with blend modes, filters, and clip groups while maintaining 60fps during pan/zoom. This drives the major design decisions:
 
-- **GPU resource reuse** retains compatible auxiliary textures and buffers
-- **Dirty strategy** skips expensive work during interaction
-- **Offscreen passes** isolate blend mode and filter computation
-- **Batch rendering** minimizes draw calls for brush strokes
-- **Separate submit per uniform state** because WebGPU reads uniforms at submit time, not draw time
+- **A store texture per canvas** holds the drawn document with a pan margin around the view, so a pan copies pixels and a small edit redraws one rect
+- **Planning is separate from recording.** `planScene` decides how each node is drawn, and `SceneRenderer` only carries it out
+- **Numbered layers** keep GPU resources, caches, drawing operations, element types, the scene, and the live canvas from knowing the layers above them
+- **One uniform slot per use** lets all passes of a frame record into one encoder
+- **Finished bakes are kept** across frames, because a filter chain costs more than anything else in a frame
 
-## Render Trigger → Frame
+## Layers
 
-RenderScheduler collects dirty reasons (document change, viewport change, preview update, etc.) and resolves them into a strategy:
+A module in `canvas/` imports only from its own or a lower layer. `canvas/layering.test.ts` and Biome's `noRestrictedImports` enforce it. `renderer/filters/` counts as layer 2. No file lies loose in `canvas/`.
 
-- `full` — Re-render everything. Triggered by document mutation, resize, collaboration sync, animation tick
-- `fullTransformOnly` — Re-render keeping boundsCache. Triggered by shape-preserving changes (move, paste, duplicate)
-- `viewportBlit` — Skip the document render: blit the cached composite frame through the current viewport and redraw only UILayer. Triggered by viewport change during active interaction and by selection / cursor changes. CanvasLayer falls back to a normal render when no valid cache exists
-- `fullInteraction` — Re-render with the same passes as `full`. Triggered by a viewport change during interaction that cannot blit (a preview or async resource rides along, or transient / override content exists)
-- `viewportSettle` — The frame after a viewport gesture settles. Blits the cached composite when it maps 1:1 onto the view and no bake waits for its re-bake at the current density; otherwise re-renders at full quality
-- `overlayOnly` — Re-render the document without invalidating boundsCache / geometryCache. Triggered by preview path update and async resource load
+| Layer | Holds | Put new code here when it |
+| --- | --- | --- |
+| `00_gpu` | `BufferArena`, `TexturePool`, `RenderPass`, `RenderSurface`, `SharedBindLayouts`, `BlurPyramid`, `MeshLitPass` | manages a GPU resource and knows nothing of documents |
+| `01_caches` | `DocumentCaches`, `CanvasTargetCaches`, and the caches they own | must outlive a frame |
+| `02_primitives` | `blit.ts`, `FilterRenderer`, `BackdropSnapshot`, `ColorBakeAtlas`, `strips/`, `brush/` | draws something without knowing the element type |
+| `03_elements` | one draw function per element type, `drawElement` | depends on an element type. Functions only: a GritQL rule forbids classes |
+| `04_scene` | `planScene.ts`, `SceneRenderer`, `encode*.ts`, `bake*.ts`, `surfaces.ts` | decides or records how nodes combine |
+| `05_canvas` | `CanvasTargetPresenter`, `planStoreRedraw.ts`, `drawStoreToCanvas.ts`, the outline view | concerns a live canvas and not an export |
 
-The strategy resolution exists because a naive "re-render everything on every change" approach drops to ~15fps during pan/zoom on complex documents.
+## Render trigger → strategy
 
-## FrameGraph (declarative frame composition)
+`RenderScheduler` collects dirty reasons (document change, viewport change, preview update, etc.) and resolves them into one strategy per frame:
 
-`canvas/pipeline/FrameGraph.ts`. Each `CanvasLayer.render` constructs a
-**fresh single-frame graph** (instances are cheap; `execute` throws if called
-twice), declares the frame as passes over virtual texture handles, then runs
-it once via `CanvasLayer.executeFrame`.
+- `full` — document mutation, editing scope change, resize, collaboration sync
+- `fullTransformOnly` — shape-preserving changes (move, paste, duplicate). Local bounds stay valid
+- `viewportBlit` — viewport change during a gesture, and selection / cursor changes. Also a `render` dirt during a gesture, which waits for the settle frame
+- `fullInteraction` — viewport change during a gesture while a preview or other volatile content is on screen
+- `viewportSettle` — the frame after a viewport gesture ends
+- `overlayOnly` — preview update, async resource load, and the follow-up frames that replace stale bakes
 
-### Structure
+A strategy is a hint, not a decision. `planStoreRedraw` compares the frame with the store and chooses what to draw. A `viewportBlit` frame draws when the store cannot serve the view, and a `full` frame draws one rect when it knows what changed.
 
-- **`FGTextureHandle`** — a branded number naming a virtual texture. Two
-  kinds of slots:
-  - `createTexture(desc)` — frame-transient; physically acquired from
-    `TexturePool` only at execute time
-  - `importTexture(texture)` — wraps an externally-owned texture (prebuf,
-    swapchain/render target, persistent caches); the graph never
-    acquires or releases it
-- **`addPass(name, { reads, writes, neverCull?, execute })`** — a "pass" is
-  an *encoding span*, not a single `GPURenderPassEncoder`: its `execute`
-  callback may open and close several GPU passes (capture, pyramid, mask,
-  blit) as long as every resource it touches is declared in `reads`/`writes`.
-- **`FGExecuteContext`** — inside `execute`, handles resolve via `ctx.get()`
-  / `ctx.view()`. Accessing a handle the pass did not declare **throws**;
-  `view()` is never cached, so a created texture's view cannot outlive its
-  pass.
+`markDirty` takes the changed element ids. A content dirt without ids loses the tracking for that frame, and the whole store is redrawn. Pass the ids.
 
-### What execute() does
+## One live frame
 
-1. **Declaration-order execution** — passes run in the order added; there is
-   no reordering.
-2. **Dead-pass culling** — walking backwards, a pass survives only if it is
-   `neverCull`-protected or writes a texture that is observable (an imported
-   texture, or a created handle some later surviving pass reads). Consumers
-   mark their producers alive through the handles they read.
-3. **Lifetime interval allocation** — each created texture is acquired from
-   the `TexturePool` right before its first surviving pass and released right
-   after its last, so handles with **disjoint pass ranges alias onto one
-   physical texture**. A texture used only by culled passes is never
-   acquired. A `finally` block releases everything even when a pass throws.
+`RenderOrchestrator.render` acquires the `DocumentCaches` of the document and calls `CanvasTargetPresenter.render`, then `UILayer.render` on the same encoder, then submits.
 
-### Integration in CanvasLayer
+1. **`syncDocument`** brings `DocumentCaches` and `CanvasTargetCaches` up to date with the change list, and resolves the `DocumentPlanStructure` and the `TransientPlan`.
+2. **`planStoreRedraw`** returns `viewport-blit` or `redraw`.
+3. **`drawStore`** acquires a new store texture, calls `planScene` and `planKeptPictures`, and records with `SceneRenderer.render`. Texels that stay are copied from the previous store. The outline view uses `beginRender` / `drawOutlineView` / `finishRender` instead.
+4. **`drawStoreToCanvas`** puts the store onto the canvas with exposure, soft proof, pixel preview, or the dot grid. `encodeScene3DEditorView` draws an open 3D scene editor over it.
+5. **`afterSubmit`** keeps the new store, commits staged cache entries, destroys retired resources, and rewinds the arenas. When recording failed, **`abort`** keeps the previous store and drops the staged entries.
 
-`render` imports the render target (`"render-target"`, and `"swapchain"` for
-the post-process blit), threads the graph plus the imported prebuf
-handle into `renderDocument`, then `executeFrame` runs
-`graph.execute(encoder, texturePool)` and is the **single owner of frame
-commit/abort/release**: it returns a `CanvasFrameTransaction` whose
-`commit`/`abort` settle the frame transaction, and releases per-frame
-resources (filtered textures, backdrop captures/pyramids, filter handler
-GPU pools) on both success and throw paths.
+### What `planStoreRedraw` decides
 
-### Gotchas
+The store is never rotated. It has the density of the view and a pan margin around it.
 
-- **Declare reads/writes precisely.** Culling, lifetime aliasing, and the
-  undeclared-access guard all derive from the declarations. Resolving through
-  `ctx.get()` instead of capturing a raw `GPUTexture` in the closure is what
-  keeps a pass's real accesses in step with its declared ones — capturing a
-  created texture directly would break aliasing silently. (Planned load/store
-  resolution builds on the same declarations.)
-- **`neverCull` is for invisible side effects** — passes whose value the
-  graph cannot see through texture writes (wet-ink simulation updates, cache
-  bakes into persistent atlas slots). Without it, a pass writing only to
-  created handles nobody reads is culled.
-- **A created handle is only valid inside its first-use..last-use pass
-  range** — resolving it outside throws (`resolved outside its pass range`).
+- **`viewport-blit`**: the store is still right for the view. During a zoom gesture the store is stretched until the gesture ends.
+- **`redraw` of one rect**: possible when the view is not rotated, the density and the draw settings are the same, and the changed elements are known. The rect covers the old and the new bounds of what changed and the bands that a pan exposed. It grows until every backdrop read that it touches lies inside it as a whole. The other texels are copied.
+- **`redraw` of the whole store**: everything else. The outline view never redraws one rect.
 
-Unit tests: `canvas/pipeline/FrameGraph.test.ts` (ordering, aliasing,
-culling, undeclared-access rejection, throw-path release).
+Changed, moved, and live elements count as changed. So do the views of a 3D scene whose definition changed. A partial redraw must give the same pixels as a whole one, and `renderer/partialRedraw.visual.test.ts` compares the two.
 
-## Per-frame render phases
+An effect that reads neighbouring pixels must report how far it reads, or a partial redraw leaves a seam. Filters do that with `getBackdropFootprint`.
 
-Each CanvasLayer runs these phases per frame:
+### Bakes that wait after a zoom
 
-### 1. Auxiliary-resource check (`DocumentCache`)
+A zoom gives filter bakes another density. Replacing all of them in one frame would allocate the new set on top of the old one, and WebKit frees a destroyed texture only after its bind groups are collected. So a frame replaces at most `PROGRESSIVE_BAKE_BYTES_PER_FRAME` of kept bakes and draws the others from the old density. They become the store's `deferredPictures`, each with its region and bytes. In the next `overlayOnly` frames `planStoreRedraw` selects from that list what the budget allows and redraws only the regions of those. The others go into `postponedRebakeIds`, and the frame draws them as they are where its rect touches them. The first replacement of a frame is always allowed. An outer bake waits while a bake inside it is stale.
 
-The renderer renders document content directly every frame. `DocumentCache`
-holds the size-matched composite, prebuffer, and previous-frame GPU textures.
-A descriptor hit reuses the resource; a size mismatch replaces it.
-`DocumentCache` owns final destruction and replacement destruction is deferred until
-in-flight GPU work is safe. The complete policy is in
-`references/cache-strategy.md`.
+`canvas/04_scene/planKeptPictures.ts` decides all of this before anything is recorded. It goes through `bakeQueue` once, in draw order, and writes `PlacedScenePlan.filterBakes`: draw the kept bake, bake and keep, or bake for this render only. `encodeFilterBake` follows the plan and keeps nothing that the plan does not mention. Every kept entry that a bake would replace counts, also one that covers too little after a zoom out. What a full cache has to evict for a new bake counts too, and `FilteredElementCache.setEvictionLimit` spreads larger evictions over several frames. A new bake that finds no room is drawn for this render only. It shows the right pixels, so no follow-up frame is asked for. Sizes are those of the pool textures, whose sides are multiples of 128. A bake that the cache would reject is never planned to be kept, or it would use up the budget in every frame.
 
-### 2. Element dispatch (ElementRenderer)
+## Planning (`canvas/04_scene/planScene.ts`)
 
-ElementRenderer.dispatchElementDirect branches on element type and routes to the appropriate renderer:
+- **`DocumentPlanStructure`** holds the draw nodes of the evaluated document, per `DocumentCaches`. A change list that keeps the hierarchy updates it in place in O(changed). Any other change rebuilds it.
+- **`TransientPlan`** holds the nodes of `transientElements`: stroke previews, live strokes of peers, pattern edit ghosts. Its node indices go on after those of the structure. An id that the document holds too always means the document's object.
+- **`planScene`** culls against the view and writes one `DrawNodeMode` per node. It allocates nothing per element that draws inline. It is the only place that decides how a node is drawn: `nodeDrawPlans` holds the element with the filters of its groups, its filter runs, knockout, blending, and whether it reads the backdrop. The draw functions read it and decide none of it again.
+- **`PlacedScenePlan`** is what `planKeptPictures` makes of a `ScenePlan`. `SceneRenderer.render` takes only this type.
 
-- Path with dab / ribbon stroke → BrushRenderer (instanced dab or ribbon rendering); geometric strokes tessellate in PathElementRenderer and rasterize as coverage strips
-- Path with fill → PathElementRenderer (strips laid out on the CPU, coverage computed by the StripCoverage compute pass, drawn by strip.wgsl; GradientRenderer supplies the paint bind group)
-- Image → ImageElementRenderer (texture sampling)
-- Text → TextElementRenderer (glyph paths handed to PathElementRenderer via TextRenderer)
-- Group → Recursive dispatch of children
-- CompoundPath → CompoundPathCache resolves the boolean outline, then the same strip fill
+Both tables are a `DrawNodeTable`, whose arrays are read at `nodeIndex - baseNodeIndex`. Indexing them with a bare `nodeIndex` works for document nodes and fails for transient ones. Use the accessors: `selectNodeTable`, `getNodeBounds`, `getTransformSlot`, `getParentMatrix`, `findNodeById`, `getNodeElement`.
 
-When adding a new element type, this is the dispatch point that must be extended.
+| `DrawNodeMode` | Node | Drawn by |
+| --- | --- | --- |
+| `Hidden` | culled, invisible, or filtered out | nothing |
+| `Inline` | plain element or pass-through group | `drawElement` in the open pass |
+| `OnDemandSurface` | blend mode of the element or of one of its appearances, group opacity, isolation, a clip or a mask that no shader can apply | a surface of its own, composited once |
+| `PrebakedSurface` | raster filter, wash stroke, sub-filter that needs its appearance in a texture, repeat | `encodeFilterBake` / `encodeRepeat` |
+| `BackdropBreak` | backdrop filter, glass, mixing stroke, backdrop blur stroke | `encodeBackdropNode`, after the pass has ended |
 
-### 3. Filter application (FilterRenderer)
+The plan also lists the pictures to make first (`bakeQueue`) and the masks: `maskBakes` in the order to draw them, `masksByNode`, and `inlineMaskedNodes`.
 
-Filters from `ArtObject.filters[]` are applied per-element after rendering. FilterRenderer ping-pongs between one temporary texture and the element's own unpadded texture, so a chain ends in or is copied back to the element's texture. A chain that strips pool padding, reads the backdrop, or follows a self-sizing pass alternates between two temporary textures instead. A chain whose filters all declare `cropSafe` runs on the padded pool texture as it is, and a kept bake of such a chain covers only the part of the element the view needs (`FilteredElementCacheEntry.validBounds` records where it matches the whole bake).
+## Recording (`SceneRenderer.render`)
 
-Pre-filters (`preProcess`) modify path geometry before rendering — they never touch textures. Post-filters (`postProcess`) usually operate on the already-rendered texture (same-size, in place; e.g. blur). But `postProcess` is also the home of **self-sizing geometry filters** (extrude3d): they read `ctx.geometry`, build their own output, and return a self-sized `PostProcessResult` blitted at its own bounds. fill/stroke, by contrast, still produce the flat look in `ElementRenderer`'s appearance loop, not via `FilterRenderer` (see SKILL.md "Two filter hooks").
+The order is fixed, and later steps read what earlier ones drew:
 
-Filter offscreens are rasterized at the fixed **rasterization resolution R** (`getRasterScale()`), not viewport zoom, so results stay stable across zoom — see `references/rasterization-dpi.md`.
+1. `runBakes` for the masks and defs at the start of `bakeQueue`: masks of clip paths, which need no def, then patterns and vector brush tips, then object masks, whose content can be painted with a def
+2. `prepareBackdropReads` announces every backdrop read, so that the first capture covers all of them
+3. `runBakes` for the rest of the queue: filter bakes, surfaces, solids, the sources of repeats, and the shared pages of `ColorBakeAtlas` with the small surfaces
+4. The scene pass: the artboards, then each layer through `encodeDrawNodes` or `encodeLayerSurface`
+5. `encodeIsolationDim` while something is edited in isolation
 
-### 4. Offscreen compositing (OffscreenPresenter / CompositeRenderer)
+New work that draws element content must come after the defs in the queue, or patterns and vector brush tips are missing from it.
 
-Elements with non-normal blend modes or clip groups cannot be rendered directly to the canvas. They need a clean offscreen texture to composite correctly.
+### Passes
 
-OffscreenPresenter creates a temporary texture (from the `TexturePool`) sized to the element bounds, renders the element into it, then CompositeRenderer blits it onto the canvas with the correct blend mode. This is expensive (texture allocation + extra render pass), which is why normal-blend elements bypass this entirely. Note: an offscreen pass sets `viewportState.bounds = null`; treat that as "skip viewport culling", since the null-bounds cull path otherwise falls back to the canvas viewport and drops off-view content (see SKILL.md "Renderer gotchas").
+- `ScenePlan.bakeQueue` lists every picture that is made before something shows it, each after the pictures inside it. `planBakeQueue` in `planScene.ts` decides the order and `lastConsumer`. `planKeptPictures.ts` gives each task its size and leaves out what is kept or not shown. `runBakes.ts` only follows the queue. A new kind of picture needs a `BakeTask` kind in all three, or the pass stops for each node that has one.
+- A task with `postponedWith` runs just before its picture is drawn, which stops the pass: a node that blends with its target, and everything past `MAX_WAITING_BYTES`.
+- `takeNodePicture` finds a picture through `surfaceKeysByNode` of what is being drawn, and what filters put beneath a node through `underlayKeysByNode`. Wrap the drawing of a node that the queue does not hold in `withoutBakedPictures`, or its content takes the pictures that were made for another target.
+- `encodeDrawNodes` gets the open pass and returns the pass that is open at the end. Any step that draws elsewhere ends the pass and reopens it. Always go on with the returned pass.
+- An offscreen pass begins on the GPU with its first draw. A surface whose first child draws elsewhere therefore costs no empty pass.
+- `suspendPass` leaves a target that `reopenPass` continues. `closePass` ends a pass whose target is read next.
+- A target that was left before its clear ran waits in `pendingClears`. `closePass` and `clearPending` run the clear. Read a target without either of them, and it still holds what the pooled texture had before.
+- Ribbons are batched. `suspendPass` flushes them. A blit into an open pass has to call `brushRenderer.ribbons.flush()` first, or the ribbons land on top of it.
 
-Clip groups use texture masks: the clip path is rasterized as a white fill into a mask texture (ClipMaskAtlas), which the children's shaders sample.
+### Surfaces and masks
 
-## GPU resource ownership and destroy() chain
+`openSurface` opens a transparent texture whose texels land one to one on those of its parent, unless the view is rotated. `compositeSurface` puts it back with opacity, blend mode, composition mode, and masks, and releases it.
 
-Every class that allocates GPU resources must release them. The ownership chain:
+A clip group that holds a single plain draw multiplies the mask in the element's shader (`inlineMaskedNodes`). Every other masked node is drawn to a surface and masked once. With a mask per draw, the lower of two overlapping draws would show through on the soft edge of the mask.
 
-- RenderOrchestrator owns: GPU device, BrushTextureManager, FilterRenderer, and per-target CanvasLayers
-- CanvasLayer owns: ViewportManager, DocumentCache textures, StripFrame, all sub-renderers
-- ViewportManager owns: uniform buffer, transform storage buffer
+Masks lie in `MaskAtlas`. `computeMaskCoverage` draws them at the zoom of the target and crops them to the drawn region.
 
-`destroy()` must call children's `destroy()` before releasing own resources. Missing a child destroy causes GPU memory leaks that are silent until the device runs out of memory.
+### Element dispatch
 
-RenderOrchestrator handles device loss by releasing all GPU resources via `releaseGPUResources()`, then re-initializing via `attemptRecovery()`. Any new GPU resource type added must be released in both `destroy()` and `releaseGPUResources()`.
+`drawElement` (`canvas/03_elements/drawElement.ts`) switches over the element type and ends in `neverReached`. Groups never reach it, because `encodeDrawNodes` walks them.
+
+- Path → `drawPath`: fills and geometric strokes become coverage strips, dab and ribbon strokes go to `BrushRenderer`
+- Compound path → `drawCompoundPath`: the boolean outline of its sources, drawn as a path
+- Text → `drawText`: glyph outlines from `DocumentCaches.textPaths` go through the path route
+- Image → `drawImage`: a blit
+- Mesh → `drawMesh`: warped children
+- Blend → `drawBlend`: interpolated paths
+- 3D scene → `drawScene3D`: a blit of the picture that three.js rendered
+- Repeat → nothing here. `encodeRepeat` bakes the sources once and blits every copy
+
+The function returns `true` when the element lacks an image, a brush texture, a text layout, or a scene picture that is still loading. The frame then asks for another one after the load.
+
+`paintBindGroup.ts` supplies the paint of textured fills and strokes.
+
+### Transforms
+
+`TransformTable` holds one composed matrix per element slot. `DocumentCaches` gives the slot numbers, and slot 0 is the identity. Geometry is uploaded in element-local space, so a move rewrites a slot and no geometry.
+
+### Filters
+
+`planElementFilters` splits the appearances of an element into runs, and `encodeFilterBake` carries them out. `FilterRenderer.applyFilters` runs one chain. It alternates between a temporary texture and the element's own texture, so a chain ends in the element's texture or is copied back to it. A chain that strips pool padding or reads the backdrop alternates between two temporary textures instead.
+
+A chain whose filters all declare `cropSafe` runs on the padded pool texture as it is. A kept bake of such a chain covers only the part of the element that the view needs, and `FilteredElementCacheEntry.validBounds` records where it matches the whole bake.
+
+Geometry filters (`preProcess`, `preProcessAppearance`) change the path before it is drawn and never touch textures.
+
+A live bake follows the zoom in steps, two per doubling (`interactiveBakeDensity`). Isolated appearances, washes, repeats, and 3D solids use the raster scale of the document. A filter bake of an export never goes above it. See `references/rasterization-dpi.md`.
+
+### Backdrop reads
+
+An effect that reads what lies beneath it ends the pass, reads the target through `BackdropSnapshot`, draws, and lets the pass go on. Requests of one density share one capture and one blur pyramid. `noteDraw` reports later draws, so that a capture that was drawn over is patched or taken again.
+
+Inside a surface the picture beneath is spread over the scene target and the unfinished surfaces. `openPicture` composes them. Where the picture is unknown, as in a mask, `encodeBackdropNode` returns null and the element draws without the effect.
+
+### 3D solids
+
+`bakeSolid3D.ts` plans the solids and `encodeSolidNode.ts` draws them. Opaque solids are layers in place of the flat look. Glass goes through the backdrop route. The GPU passes are in `renderer/filters/shared/Solid3DPasses.ts`. See `references/extrude-3d-appearance.md`.
+
+## Exports, thumbnails, and the bucket fill
+
+They use one offscreen `SceneRenderer` with `canvasTargetCaches: null`. It then takes its own scratch transforms and masks, which last for one submit, and the scene pictures that `RenderOrchestrator` made for that export. An export through a `targetId` uses the caches of that target.
+
+An export plans and records through the same code as a live frame. Differences are options of `SceneRenderer.render`, such as `isExport` and `excludeDrafts`. A one-shot export must not call `DocumentCaches.applyDocumentChanges`, because it would prune what the live canvases use.
+
+`releasePools` in `afterSubmit` frees the export-sized textures at once.
+
+## Uniforms and submits
+
+WebGPU reads a buffer when the queue runs the commands, not when a draw is recorded. Two draws that share a buffer both see the value written last.
+
+- `BufferArena` gives every use a slot of its own: uniforms, storage, viewports, vertices. `rewind()` makes them available again after the submit.
+- A pass on another target takes its own viewport slot (`bindTarget`, `beginOffscreenPass`). There is no global viewport to save and restore.
+- Filter handlers use `FrameUniformPool` for the same purpose.
+- All passes of a frame record into one command encoder, which is submitted once. `StripCoverage.flush` has an encoder and a submit of its own just before it, called from `SceneRenderer`'s `closeScenePass`.
+
+## GPU resource ownership
+
+- `RenderOrchestrator` owns the device, `SharedBindLayouts`, the pipelines, `FilterRenderer` and its handlers, `BrushTextureStore`, `ImageTextureStore`, the gradient generators, the document cache registry, and the offscreen `SceneRenderer`
+- Per canvas target it owns one `CanvasTargetPresenter`, one `CanvasTargetCaches`, one `SceneRenderer`, and one `UILayer`
+- `SceneRenderer` owns the workspace of a render: `BufferArena`, `BindGroupCache`, `TexturePool`, `StripRenderer`, `BrushRenderer`, `BackdropSnapshot`, `MixStrokeRenderer`, `ColorBakeAtlas`, `Solid3DPasses`
+- `CanvasTargetPresenter` owns the store texture, which it borrows from the `TexturePool` of its `SceneRenderer`
+
+`destroy()` must call the `destroy()` of everything the class owns. A missing call leaks GPU memory silently until the device runs out.
+
+A texture that recorded commands use must outlive the submit. Return pool textures with `TexturePool.release`. Push others to `SceneResources.deferredTextures`, or let the owning cache defer them. `afterSubmit` destroys them.
+
+On device loss `RenderOrchestrator.releaseGPUResources()` releases everything and `attemptRecovery()` initializes again. A new device-wide resource must be released there too.
 
 ## Shader architecture
 
-Shared pipeline WGSL shaders live in `core/renderer/shaders/`; filter-specific shaders live in each filter's folder `core/renderer/filters/<Name>Filter/`. Compiled via `compileShaderModule` from `utils/wgpu-utils.ts`, which also provides typed `uniformViews` for automatic padding/alignment.
+Shaders lie next to the code that uses them. `canvas/00_gpu/` holds the WGSL that several shaders include: `paintCommon`, `maskCommon`, `transformCommon`, `gradientCommon`. `core/renderer/shaders/` holds further shared shaders, and each filter keeps its own in `core/renderer/filters/<Name>Filter/`. `compileShaderModule` from `utils/wgpu-utils.ts` compiles them and returns typed `uniformViews` with automatic padding and alignment.
 
-Uniform binding layout convention:
-- Group 0 = viewport uniforms (shared across all draws)
-- Group 1 = per-element/per-draw uniforms
+Bind groups of the element pipelines (`SharedBindLayouts`):
 
-`UniformScope` provides per-pass uniform buffers for offscreen passes. This prevents offscreen rendering from corrupting the main pass uniform buffer — a subtle bug that is hard to diagnose because it manifests as random visual glitches depending on render order.
+- Group 0 = viewport uniforms
+- Group 1 = transforms, one matrix per element slot
+- Group 2 = paint: gradient uniforms, color stops, mesh gradient storage, pattern texture
+- Group 3 = mask: atlas texture, sampler, atlas rects
+
+Strips add their page textures to group 1. Dab and ribbon shaders have layouts of their own, described in `references/brush-engine.md`.

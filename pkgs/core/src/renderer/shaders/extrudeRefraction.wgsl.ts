@@ -4,7 +4,7 @@ import { PROJECTIVE_QUAD_WGSL } from "./quadProjection.wgsl";
  * Glass refraction shader for the extrude appearance.
  *
  * Run by RefractionCompositor over a BackdropEffectSample (the shared capture
- * + Gaussian-pyramid levels built by BackdropEffectCoordinator).
+ * + Gaussian-pyramid levels built by BackdropSnapshot).
  * Samples the solid's premultiplied color, its screen-space normal
  * (+ coverage, smoothed over a 5-tap cross to soften mesh face seams), and
  * the two pyramid levels bracketing the effect's blur sigma (lerped by a

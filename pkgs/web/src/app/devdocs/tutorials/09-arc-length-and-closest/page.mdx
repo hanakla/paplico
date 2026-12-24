@@ -117,7 +117,7 @@ cumulativeLength = 1つ前までの道のり + stepDistance
 | 累積弧長テーブルの作成と二分探索サンプリング | `pkgs/core/src/utils/geometry/measure/arcLength.ts` | `buildArcLengthTable`, `samplePathAtArcLength`, `approximateBezierArcLength` | 複数セグメントをまたぐパス全体の累積長テーブルを作り、二分探索で任意の距離の座標・法線・筆圧を同時に返します。 |
 | カット編集後のストローク距離の引き継ぎ | `pkgs/core/src/utils/geometry/primitives/strokeRange.ts` | `measureSegmentsLength`, `strokeSpan`, `scaledDistanceRange` | パスを途中で切ったり変形したりしても、ブラシのスタンプ配置がズレないよう前後の距離範囲を保ちます。 |
 | 曲線上の最近傍点探索（粗探し＋精密化） | `pkgs/core/src/utils/geometry/query/meshHitTest.ts` | `findClosestCurveT`, `findClosestMeshEdgePoint` | 64分割の粗探しのあと探索幅を半分ずつ5回縮め、メッシュの曲線エッジへのダブルクリック位置を高精度に特定します。 |
-| 弧長にもとづくリボン模様の描画 (GPU) | `pkgs/core/src/renderer/canvas/pipeline/brush/shaders/ribbonStroke.wgsl.ts` | `RIBBON_STROKE_SHADER` (`vs_main`, `fs_main`) | インスタンスごとの開始弧長 `arcLengthOffset` から UV 座標を計算し、テクスチャを伸び縮みなく反復配置します。 |
+| 弧長にもとづくリボン模様の描画 (GPU) | `pkgs/core/src/renderer/canvas/02_primitives/brush/ribbonStroke.wgsl.ts` | `RIBBON_STROKE_SHADER` (`vs_main`, `fs_main`) | インスタンスごとの開始弧長 `arcLengthOffset` から UV 座標を計算し、テクスチャを伸び縮みなく反復配置します。 |
 
 ---
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { TexturePool } from "../00_gpu/TexturePool";
 import { type FGTextureDesc, FrameGraph } from "./FrameGraph";
-import type { TexturePool } from "./TexturePool";
 
 describe("FrameGraph", () => {
 	it("should run passes in declaration order", () => {

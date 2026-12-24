@@ -11,7 +11,7 @@ import { disposeObject3D } from "./primitives";
  */
 export class GLBMeshCache {
 	private readonly loaded = new Map<string, THREE.Group>();
-	private readonly pending = new Set<string>();
+	private readonly pending = new Map<string, Promise<void>>();
 	private readonly failed = new Set<string>();
 
 	public constructor(private readonly options: { onLoaded: () => void }) {}
@@ -39,25 +39,28 @@ export class GLBMeshCache {
 		) {
 			return;
 		}
-		this.pending.add(resourceUid);
-
 		// Detached copy: parse() reads the buffer and Yjs must not see any
 		// mutation of the stored bytes (same rule as the VRM loader).
 		const buffer = bytes.slice().buffer as ArrayBuffer;
-		new GLTFLoader().parse(
-			buffer,
-			"",
-			(gltf) => {
-				this.pending.delete(resourceUid);
+		const load = new GLTFLoader()
+			.parseAsync(buffer, "")
+			.then((gltf) => {
 				this.loaded.set(resourceUid, gltf.scene);
 				this.options.onLoaded();
-			},
-			(error) => {
-				this.pending.delete(resourceUid);
+			})
+			.catch((error) => {
 				this.failed.add(resourceUid);
 				console.error(`Failed to parse GLB mesh: ${resourceUid}`, error);
-			},
-		);
+			})
+			.finally(() => {
+				this.pending.delete(resourceUid);
+			});
+		this.pending.set(resourceUid, load);
+	}
+
+	/** Models that are being parsed. Each resolves also when it failed. */
+	public listPendingLoads(): readonly Promise<void>[] {
+		return [...this.pending.values()];
 	}
 
 	public disposeAll(): void {

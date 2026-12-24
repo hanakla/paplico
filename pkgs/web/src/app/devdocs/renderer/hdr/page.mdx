@@ -109,7 +109,7 @@ OS カラーマネジメント → ディスプレイ
 
 `rgba16float` と `toneMapping: "extended"` が使われるのは、HDR が有効で、かつ GPU が `rgba16float` の canvas に対応している場合である。それ以外では `navigator.gpu.getPreferredCanvasFormat()` のフォーマットが使われ、`toneMapping` は指定されない。canvas の `colorSpace` はドキュメントの作業色空間（`srgb` または `display-p3`）に合わせて `RenderOrchestrator.setColorSpace()` が切り替える。
 
-Exposure Post-Process Pass は、ドキュメントの `hdr.enabled` が真のときに実行される。exposure が 0 でも実行される。シェーダー（`EXPOSURE_BLIT_SHADER`）は AVIF HDR エクスポートと同じ経路をなぞり、canvas のプレビューを AVIF の表示結果に一致させる。
+Exposure Post-Process Pass は、ドキュメントの `hdr.enabled` が真のときに実行される。exposure が 0 でも実行される。`renderer/canvas/05_canvas/drawStoreToCanvas.ts` が、ストアをキャンバスへ転写する最後の段で行う。アウトライン表示では行わない。シェーダー（`EXPOSURE_BLIT_SHADER`）は AVIF HDR エクスポートと同じ変換をなぞり、canvas のプレビューを AVIF の表示結果に近づける。exposure の倍率を掛けるのはこのパスだけである。エクスポートはこのパスを通らない。
 
 ```
 premultiplied → straight alpha
@@ -135,9 +135,9 @@ sRGB OETF で再エンコード → premultiplied に戻す
 ```
 renderArtboardToFloat32()
     ↓
-CanvasLayer.render() (exposure pass 含む)
+SceneRenderer.render() (書き出し用。exposure pass は通らない)
     ↓
-convertToRgba32Float blit → GPU readback (Float32Array)
+encodeOutputBlitPass で rgba32float へ blit → GPU readback (Float32Array)
     ↓
 convertFloat32ToP3Yuv (BT.709 YCbCr)
   [HDR 無効: transfer = "srgb"] [0,1] にクランプ → sRGB OETF

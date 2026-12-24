@@ -2,7 +2,7 @@ import { readStoredBrushSize } from "../brush/access";
 import {
 	createStrokeHalfWidthSampler,
 	type StrokeHalfWidthSampler,
-} from "../renderer/canvas/pipeline/brush/strokeHalfWidth";
+} from "../renderer/canvas/02_primitives/brush/strokeHalfWidth";
 import { buildStrokeWidthEditOverlay } from "../renderer/ui/builders/strokeWidthEdit";
 import type { OverlayHit } from "../renderer/ui/hitTest";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";

@@ -22,6 +22,16 @@
 import type { AnyArtObject, BoundingBox, Viewport } from "../../../schema";
 import { boundsIntersectionBox } from "../../../utils/geometry/primitives/box";
 import { neverReached } from "../../../utils/lang";
+import { IdleClock, type UseStamp } from "../00_gpu/IdleClock";
+import {
+	MaskAtlasAllocator,
+	type MaskAtlasRect,
+} from "../00_gpu/MaskAtlasAllocator";
+import {
+	createBorrowedTextureRef,
+	type TextureRef,
+} from "../00_gpu/RenderSurface";
+import type { TexturePool } from "../00_gpu/TexturePool";
 import { expandRenderFilter } from "../CanvasLayer.helpers";
 import type {
 	FilteredTextureInfo,
@@ -31,11 +41,7 @@ import type {
 	RenderState,
 	ViewportState,
 } from "../CanvasLayerTypes";
-import { IdleClock, type UseStamp } from "./IdleClock";
-import { MaskAtlasAllocator, type MaskAtlasRect } from "./MaskAtlasAllocator";
 import { snapBoundsToPixelGrid } from "./OffscreenPresenter";
-import { createBorrowedTextureRef, type TextureRef } from "./RenderSurface";
-import type { TexturePool } from "./TexturePool";
 import type { UniformEntry, UniformScope } from "./UniformScope";
 import type { GPUMaskInfo } from "./ViewportManager";
 

@@ -27,7 +27,6 @@ vi.mock("./pathOps", async (importOriginal) => {
 // modules under test are imported afresh to see the spied boolean op.
 let booleanOp: Mock;
 let calculateElementBounds: typeof import("../elementBounds").calculateElementBounds;
-let buildFramePlanStructure: typeof import("../../../renderer/canvas/pipeline/RenderPlanner").buildFramePlanStructure;
 let SpatialIndex: typeof import("../../../document/SpatialIndex").SpatialIndex;
 let CompoundPathCache: typeof import("../../../document/elementGeometry/CompoundPathCache").CompoundPathCache;
 
@@ -35,9 +34,6 @@ beforeAll(async () => {
 	vi.resetModules();
 	booleanOp = vi.mocked((await import("./pathOps")).computeBooleanOperation);
 	({ calculateElementBounds } = await import("../elementBounds"));
-	({ buildFramePlanStructure } = await import(
-		"../../../renderer/canvas/pipeline/RenderPlanner"
-	));
 	({ SpatialIndex } = await import("../../../document/SpatialIndex"));
 	({ CompoundPathCache } = await import(
 		"../../../document/elementGeometry/CompoundPathCache"
@@ -79,7 +75,6 @@ describe("bakeCompoundPathSegments", () => {
 		const elements = elementsOf(...Object.values(document.objects));
 
 		calculateElementBounds(compound, elements);
-		buildFramePlanStructure(document, new Map(), false, new Map());
 		const spatialIndex = new SpatialIndex({
 			document,
 			editingScopeStack: [],

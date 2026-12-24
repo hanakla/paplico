@@ -1560,7 +1560,10 @@ function recordBackdropCaptureWidths(renderer: RenderOrchestrator): number[] {
 	const widths: number[] = [];
 	const originalCreate = device.createTexture.bind(device);
 	device.createTexture = ((descriptor: GPUTextureDescriptor) => {
-		if (descriptor.label === "Backdrop Region Texture") {
+		if (
+			descriptor.label === "Backdrop Region Texture" ||
+			descriptor.label === "Backdrop Capture"
+		) {
 			widths.push((descriptor.size as GPUExtent3DDict).width);
 		}
 		return originalCreate(descriptor);

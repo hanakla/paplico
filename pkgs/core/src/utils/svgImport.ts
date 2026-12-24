@@ -89,7 +89,7 @@ interface ViewBox {
 }
 
 /**
- * Rescales a filter's spatial parameters, the way FilterHandler.onScaleFilter
+ * Rescales a filter's spatial parameters, the way `onScaleFilter` of its handler
  * does; the importer applies it with the element's CTM scale, which the path
  * coordinates absorb but the filter parameters do not.
  */

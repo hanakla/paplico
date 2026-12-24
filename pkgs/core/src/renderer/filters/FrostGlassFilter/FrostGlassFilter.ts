@@ -15,11 +15,11 @@ import {
 } from "../../../schema";
 import { lerpOptionalRGBColor, lerpOptionalScalar } from "../../../utils/color";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
+import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
 import type {
 	FilterHandler,
 	FilterProcessorContext,
 } from "../../canvas/pipeline/FilterRenderer";
-import { FrameUniformPool } from "../../canvas/pipeline/FrameUniformPool";
 import { TEXELS_PER_BLUR_SIGMA } from "../shared/blurDetailDensity";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";

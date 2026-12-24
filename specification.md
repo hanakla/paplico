@@ -619,15 +619,15 @@ type DocumentResource<T = unknown> =
 
 ## WebGPU レンダリングアーキテクチャ
 
-描画は2つの層に分かれる。CanvasLayer がドキュメントを描く。UILayer が、選択枠などのオーバーレイを描く。
+描画は2つの層に分かれる。`renderer/canvas/` がドキュメントを描く。UILayer が、選択枠などのオーバーレイを描く。
 
 実装場所：
 
 - `pkgs/core/src/renderer/`
 
 ```
-Paplico (facade) → RenderOrchestrator → CanvasLayer (ドキュメント描画, renderer/canvas/)
-                                      → UILayer     (UI オーバーレイ, renderer/ui/)
+Paplico (facade) → RenderOrchestrator → CanvasTargetPresenter (ドキュメント描画, renderer/canvas/)
+                                      → UILayer               (UI オーバーレイ, renderer/ui/)
 ```
 
 ### RenderOrchestrator
@@ -638,7 +638,7 @@ RenderOrchestrator は、GPU デバイスと描画先を管理する。
 - `timestamp-query` が使えるなら有効にする。
 - storage buffer の上限を、アダプタの上限まで引き上げる。
 - canvasFormat を HDR の可否で選ぶ。`rgba16float` が使えて HDR が有効なら、`rgba16float` にする。それ以外は、`navigator.gpu.getPreferredCanvasFormat()` の値を使う。colorSpace の既定は `display-p3` である。
-- 1フレームでは、CanvasLayer と UILayer を1つの command encoder に積む。`queue.submit` は1回だけ呼ぶ。
+- 1フレームでは、CanvasTargetPresenter と UILayer を1つの command encoder に積む。`queue.submit` は1回だけ呼ぶ。
 - デバイスロストから復旧する。再初期化は最大5回試す。待ち時間は1秒から始めて、試すたびに倍にする。
 - `GPUTimingProfiler` が、timestamp query で GPU パスの時間を計る。
 
@@ -646,14 +646,29 @@ RenderOrchestrator は、複数の `CanvasTarget` を管理する。各オブジ
 
 | 持つ単位 | 持つもの |
 |---|---|
-| CanvasTarget ごと | CanvasLayer、UILayer、BackdropCaptureManager、RenderCacheManager |
-| CanvasLayer ごと | BrushRenderer |
-| 同じドキュメントを描く CanvasTarget の間で共有 | DocumentRenderScope |
-| GPU デバイスで共有 | パイプライン、BrushTextureManager、FilterRenderer、TextRenderer など |
+| CanvasTarget ごと | CanvasTargetPresenter、SceneRenderer、CanvasTargetCaches、UILayer |
+| SceneRenderer ごと | BrushRenderer、StripRenderer、BackdropSnapshot、TexturePool、BufferArena、BindGroupCache |
+| 同じドキュメントを描く CanvasTarget の間で共有 | DocumentCaches |
+| GPU デバイスで共有 | パイプライン、BrushTextureStore、ImageTextureStore、FilterRenderer、TextRenderer など |
+
+書き出し、サムネイル、塗りつぶしの解析は、キャンバスを持たない SceneRenderer で描く。この SceneRenderer は、CanvasTargetCaches を使わない。
+
+### ドキュメント描画の層
+
+`renderer/canvas/` は、番号の付いた6つの層に分かれる。モジュールは、自分と同じ層か、番号の小さい層だけを import する。
+
+| 層 | 受け持つこと |
+|---|---|
+| `00_gpu` | GPU リソースの確保と再利用。ドキュメントを知らない。 |
+| `01_caches` | フレームをまたいで残すもの。 |
+| `02_primitives` | blit、フィルタ、strip、ブラシなどの描画操作。要素の種類を知らない。 |
+| `03_elements` | 要素の種類ごとの描画関数。`drawElement` が振り分ける。 |
+| `04_scene` | ドキュメント全体を1枚のテクスチャへ描く。 |
+| `05_canvas` | 画面のキャンバスに表示する。 |
 
 ### RenderScheduler：描画戦略の選択
 
-RenderScheduler は、そのフレームで何が変わったかを見て、描き直す範囲を決める。変わった理由は DirtyReason で受け取る。
+RenderScheduler は、そのフレームで何が変わったかを見て、描画戦略を決める。変わった理由は DirtyReason で受け取る。
 
 DirtyReason は10種ある。
 
@@ -661,47 +676,96 @@ DirtyReason は10種ある。
 
 `editingScope` は、編集スコープの変化である。**編集スコープ**は、ユーザーがグループなどの中に入って編集している状態である。入った要素は、スタック `editingScopeStack` に積む。ツールと選択は、スタックの一番上の要素の中だけに効く。それ以外の部分は暗く表示する。編集セッションも、始めるときにこのスタックに積む。
 
-戦略は5種ある。判定は上から順に行う。最初に当てはまった戦略を使う。
+戦略は6種ある。
 
-1. `document`、`editingScope`、`resize`、`collaboration` のどれかを含む：**`full`**。すべて描き直す。
-2. `elementMove` を含む：**`fullTransformOnly`**。要素のローカル bounds のキャッシュを残したまま描き直す。このキャッシュは、要素ごとに、自分の座標系での外接矩形を覚えておくものである。移動や複製では形が変わらない。そのため、キャッシュを捨てずに使える。
-3. インタラクション中で、`viewport` を含む：
-   - `preview` と `render` がなく、transient 要素も override もない：**`viewportBlit`**。transient 要素は、ツールのプレビューなど、そのフレームだけ足す要素である。override は、既存の要素をそのフレームだけ差し替えたものである。どちらもフレームキャッシュに入らない。そのため、どちらかがあると blit できない。ドキュメントは描かない。キャッシュした合成結果を、今のビューポートに投影し直して貼る。
-   - それ以外：**`fullInteraction`**。`full` と同じパスで描き直す。
-4. `selection` か `cursor` だけを含み、blit を妨げる要因がない：**`viewportBlit`**。
-5. それ以外：**`overlayOnly`**。キャッシュをまとめて捨てずに描き直す。`preview`、`render`、操作が落ち着いた後の `viewport` がここに入る。
+> `full` / `fullInteraction` / `fullTransformOnly` / `viewportBlit` / `viewportSettle` / `overlayOnly`
 
-`viewportBlit` が選ばれても、CanvasLayer は次のどれかに当てはまれば通常の描画に戻す。
+判定には、「その場の描画が要る」という条件を使う。`preview` を含むか、transient 要素か override があるときに、この条件が成り立つ。transient 要素は、ツールのプレビューなど、そのフレームだけ足す要素である。override は、既存の要素をそのフレームだけ差し替えたものである。
 
-- 有効な compositeFrameCache がない。
-- キャッシュがビューポートを覆っていない。
-- HDR の露出補正か、ソフトプルーフが必要なフレームである。
+判定は上から順に行う。最初に当てはまった戦略を使う。
+
+1. `document`、`editingScope`、`resize`、`collaboration` のどれかを含む：**`full`**。
+2. `elementMove` を含む：**`fullTransformOnly`**。形から作ったキャッシュを残したまま描き直す。移動や複製では形が変わらない。そのため、キャッシュを捨てずに使える。
+3. インタラクション中で、`render` を含み、その場の描画が要らない：**`viewportBlit`**。`render` による描き直しは、操作が落ち着くまで待たせる。
+4. インタラクション中で、`viewport` を含む：
+   - その場の描画が要らない：**`viewportBlit`**。
+   - それ以外：**`fullInteraction`**。
+5. ドキュメントの描き直しが保留中で、`selection` と `cursor` 以外の理由を含み、その場の描画が要らない：**`viewportBlit`**。保留が解けたら描き直す。
+6. `viewport` を含み、`render` がなく、その場の描画が要らない：**`viewportSettle`**。操作が止まった後のフレームである。
+7. `selection` か `cursor` だけを含み、その場の描画が要らない：**`viewportBlit`**。
+8. それ以外：**`overlayOnly`**。
 
 ビューポートの操作が止まってから100ms待つと、フル品質で描き直す。
 
-### フレームキャッシュ
+戦略は、フレームが起きた理由を表す。実際に描き直す範囲は、次の節のストアとの比較で決める。
 
-フレームキャッシュの目的は、パン、ズーム、回転のときにドキュメントを描き直さないことである。
+### ストア
 
-- `DocumentCache` が、合成結果のテクスチャを持つ。サイズは prebuf と同じである。
-  - prebuf は、CanvasLayer がドキュメントを描き込む中間テクスチャである。毎フレームここに描いてから、最後の blit で canvas に写す。
-  - prebuf はワールドの軸に揃っていて、回転を持たない。回転、背景、ドットグリッドは、最後の blit で付ける。
-  - キャッシュできるフレームでは、prebuf を画面より各辺256px 大きく取る。この余白の中で収まるパンなら、blit だけで済む。
-- `CanvasLayer.compositeFrameCache` が、そのテクスチャの有効性と bounds の情報を持つ。
-- `viewportBlit` 戦略のときは、このテクスチャを今のビューポートに投影し直して貼る。
+ストアは、描いたドキュメントを残しておくテクスチャである。ストアの目的は、パンやズームのたびにドキュメントを描き直さないことである。
 
-再合成するかどうかは、**要素 ID 単位**で決める。変更は、`changedElements` の upserted と deleted のセットで受け取る。再合成するのは、変更された要素と、bounds が連動する祖先と子孫だけである。
+- `CanvasTargetPresenter` が、ストアを1枚持つ。
+- ストアはワールドの軸に揃っていて、回転を持たない。回転、背景、ドットグリッドは、canvas に写すときに付ける。
+- ストアは、画面より各辺を既定で 256 CSS px 大きく取る。この余白の中で収まるパンなら、描き直さずに写すだけで済む。
+
+1フレームは次の順に進む。
+
+1. `syncDocument` が、ドキュメントの変更をキャッシュと描画ノードの表に反映する。
+2. `planStoreRedraw` が、フレームの内容をストアと比べる。結果は `viewport-blit` か `redraw` である。
+3. `redraw` なら、`planScene` が見えるノードを選ぶ。`SceneRenderer.render` が、新しいストアへ描く。
+4. `drawStoreToCanvas` が、ストアを canvas に写す。HDR の露出補正、ソフトプルーフ、ピクセルプレビューもここで掛ける。
+5. `queue.submit` の後に、`afterSubmit` が新しいストアとキャッシュを確定する。記録に失敗したら、`abort` が前のストアを残す。
+
+`viewport-blit` になるのは、次のどれかのときである。
+
+- ドキュメントの描き直しが保留中である。
+- 戦略が `viewportBlit` で、内容が変わっていない。かつ、ストアが画面を覆っているか、ズーム中である。ズーム中は、操作が終わるまでストアを引き伸ばして見せる。
+- 戦略が `viewportBlit` か `viewportSettle` で、ストアが今の画面と正確に一致する。
+
+`redraw` には、全体を描く場合と、矩形1つだけを描く場合がある。
+
+- 矩形は、変更された要素の前と後の範囲、新しく見えた帯、古い焼き込みが残る範囲を合わせたものである。
+- 下の絵を読む要素が矩形に掛かるときは、その要素が読む範囲まで矩形を広げる。
+- 矩形の外は、前のストアからテクセルをコピーする。
+- 濃度が変わったとき、ビューが回転しているとき、変更の範囲が分からないときは、全体を描く。
+
+変更は、`changedElements` の upserted と deleted のセットで受け取る。
+
+### シーンの計画と記録
+
+`planScene` は、GPU のコマンドを出さずに、どのノードをどう描くかを決める。
+
+- `DocumentPlanStructure` は、ドキュメントの描画ノードの表である。階層が変わらない編集では、変わった要素の分だけを更新する。
+- `TransientPlan` は、transient 要素の描画ノードの表である。ドキュメントの表とは別に持つ。
+- ビューポートの外のノードは、`Hidden` にする。
+- 見えるノードには、描き方を1つ割り当てる。
+
+| 描き方 | 意味 |
+|---|---|
+| `Inline` | 開いているパスへ直接描く。 |
+| `PrebakedSurface` | フィルタを持つノードか、リピートである。焼き込んだ絵を合成する。 |
+| `OnDemandSurface` | 専用のオフスクリーンテクスチャへ描いてから合成する。 |
+| `BackdropBreak` | 下にある絵を読む。そのため、先にパスを終える。 |
+
+`SceneRenderer.render` は、次の順に記録する。
+
+1. クリップパスのマスクを描く。
+2. パターンとベクターのブラシ先端を焼く。
+3. オブジェクトマスクを描く。
+4. 下の絵を読むノードの要求をまとめる。
+5. 小さいオフスクリーンの絵を、`ColorBakeAtlas` の共有ページに描く。
+6. アートボードを描き、レイヤーを下から順に描く。
+7. 編集スコープがあれば、その外側を暗くする。
 
 ### パス描画：Sparse Strips
 
 パスは、被覆率ラスタライザで描く。方式は Vello GPU と同じである。画素ごとに、パスがどれだけ覆っているかを面積で求めて塗る。
 
-パス描画では、ステンシルと MSAA をどちらも廃止した。
+パス描画は、ステンシルと MSAA のどちらも使わない。
 
-- ステンシルは、アンチエイリアスの画質の問題で廃止した。
-- MSAA は、メモリ負荷の問題で廃止した。
+- ステンシルでは、アンチエイリアスの画質が足りない。
+- MSAA は、メモリを多く使う。
 
-MSAA が残っているのは、3D フィルタのメッシュを描く `MeshPassRenderer` だけである。
+MSAA を使うのは、3D フィルタのメッシュを描く `MeshLitPass` だけである。
 
 描画は4段で行う。
 
@@ -726,7 +790,7 @@ MSAA が残っているのは、3D フィルタのメッシュを描く `MeshPas
    - `backdrop` カーネルは、帯ごとにタイルを左から順になめる。各タイルに入るときの、行ごとの巻き数を求める。
    - `coverage` カーネルは、タイルごとに非ゼロ巻き数の面積積分を行う。結果を alpha スロットに書く。
    - CPU は画素ごとの積分をしない。
-   - シェーダーは `stripCoverage.wgsl.ts` にある。
+   - 実装は `pkgs/core/src/renderer/canvas/02_primitives/strips/` にある。
 4. **描画**：
    - strip は、GPU 上のページに常駐する。ページは `StripPagePool` が持つ。キャッシュに当たったフレームでは、alpha もインスタンスも書き直さない。
    - alpha ページは、4096×256 の rgba8 テクスチャである。1テクセルが1スロットで、4チャンネルがスロットの4行に当たる。
@@ -761,18 +825,18 @@ lineJoin は miter、round、bevel に対応する。lineCap は butt、round、
 
 ### ブラシストローク：3つのルート
 
-`BrushSettings.engine` が描画のルートを決める。stroke appearance は、`processor: "stroke"` のアピアランスである。線の色とブラシ設定を持つ。ルートと stroke appearance は、呼び出し側が1回だけ解決する。呼び出し側は CanvasLayer と PathElementRenderer である。解決した結果は、`StrokeDrawInput` として描画側へ渡す。
+`BrushSettings.engine` が描画のルートを決める。stroke appearance は、`processor: "stroke"` のアピアランスである。線の色とブラシ設定を持つ。ルートは、`03_elements/drawPath.ts` の `drawPathAppearances` が stroke appearance ごとに選ぶ。dab と ribbon には、ストロークの情報を `StrokeDrawInput` として渡す。
 
 | ルート | 描画側 | 方式 |
 |---|---|---|
-| `geometric` | `PathElementRenderer.renderGeometricStroke` | ストロークテッセレーションの三角形を `OutlineCache` に置く。描画は Sparse Strips で行う。 |
-| `dab` | `BrushRenderer.render` が `DabRenderer.render` へ振り分ける | ベジエ曲線に沿って Dab をインスタンス描画する。先端の形は `BrushSettings.tip` で決まる。Dab の楕円率と回転は、カーブ行列の `ratio` と `angle` で決まる。 |
-| `ribbon` | `RibbonRenderer.enqueue` と `flush`。即時描画は `BrushRenderer.render` | リボンの頂点を生成する。UV は stretch か、tileSpacing 付きの repeat である。バッチにためて描く唯一のルートである。 |
+| `geometric` | `drawGeometricStroke` | ストロークテッセレーションの三角形を `OutlineCache` に置く。描画は Sparse Strips で行う。 |
+| `dab` | `DabRenderer.render` | ベジエ曲線に沿って Dab をインスタンス描画する。先端の形は `BrushSettings.tip` で決まる。Dab の楕円率と回転は、カーブ行列の `ratio` と `angle` で決まる。 |
+| `ribbon` | `RibbonRenderer.enqueue` と `flush` | リボンの頂点を生成する。UV は stretch か、tileSpacing 付きの repeat である。バッチにためて描く唯一のルートである。 |
 
 **Dab の評価**
 
 - Dab ごとのサイズと不透明度は、`DabEvaluator` モジュールの `evaluateDabs` がカーブ行列から決める。
-- `BoundedStampStore` が、Dab を GPU に常駐させる。そのため、パンとズームのフレームでは Dab のアップロードが0になる。
+- `BoundedStampStore` が、Dab を GPU に常駐させる。そのため、パンとズームのフレームでは、常駐している Dab のアップロードが0になる。
 
 **dab ルートの追加経路**
 
@@ -781,19 +845,19 @@ dab ルートは、`resolveBrushRenderRequirements` の結果で追加の経路�
 | 要件 | 担当 | 持ち主 |
 |---|---|---|
 | `wet` | `WetStrokeRenderer`。ウェットレイヤーをシミュレーションする | BrushRenderer |
-| `mixing` | `MixStrokeRenderer` | CanvasLayer の backdrop effect driver |
-| `backdropBlur` | `BlurStrokeRenderer` | CanvasLayer の backdrop effect driver |
-
-backdrop effect driver は、backdrop の上に要素の z 順の位置で合成する処理の差し込み口である。パスの進行は CanvasLayer が受け持つ。CanvasLayer は、各 driver を決まった時点で呼ぶ。3D 押し出しやガラスなどのフィルタも、同じ仕組みで登録する。
+| `mixing` | `MixStrokeRenderer` | SceneRenderer |
+| `backdropBlur` | `BlurStrokeRenderer` | SceneRenderer |
 
 - `backdropBlur` が有効なら、`wet` と `mixing` は無効になる。
-- `mixing` と `backdropBlur` のストロークは、下の合成結果を読む。そのため、メインパスをそこで区切る。ストロークは自分の z 順でインライン描画する。結果は `BlitLayer` として戻す。`BlitLayer` は、1回の blit で合成する描画結果である。テクスチャと、それを置く範囲を持つ。
+- `mixing` と `backdropBlur` のストロークは、下の合成結果を読む。そのため、`planScene` がノードを `BackdropBreak` にする。
+- `encodeBackdropNode` が、メインパスをストロークの z 順で区切る。ストロークは専用のテクスチャに描く。結果は `BackdropEffectLayer` として戻り、開き直したパスに合成する。
+- ガラスの 3D フィルタと backdrop フィルタも、`encodeBackdropNode` を通る。
 
 **wash**
 
 - `paintMode: "wash"` の dab と ribbon は、隔離テクスチャにためる。
 - `strokeOpacity` は、合成時に1回だけ掛ける。
-- `WashCompositor` が、この隔離テクスチャに wet edge を適用する。wet edge は縁の濃淡である。
+- `WetEdgePass` が、この隔離テクスチャに wet edge を適用する。wet edge は縁の濃淡である。
 - wet edge と `wet` は同時に使えない。
 
 **ブラシテクスチャ**
@@ -803,62 +867,78 @@ backdrop effect driver は、backdrop の上に要素の z 順の位置で合成
 
 ### ブレンドモード合成
 
-normal 以外のブレンドは、カスタム WGSL シェーダーの `COMPOSITE_SHADER` で合成する。ブレンドが normal でも、`compositionMode` が `alpha-lock` なら、このシェーダーを使う。それ以外の normal は、通常の premultiplied alpha のブレンドステートで描く。
+normal 以外のブレンドは、カスタム WGSL シェーダーの `COMPOSITE_SHADER` で合成する。ブレンドが normal でも、`compositionMode` が `alpha-lock` か `knockout` なら、このシェーダーを使う。それ以外の normal は、通常の premultiplied alpha のブレンドステートで描く。
 
-- ブレンドモードとインデックスの対応は、`BLEND_MODE_ORDER` にある。normal が0、exclusion が11である。
+- ブレンドモードとインデックスの対応は、`BLEND_MODE_ORDER` にある。normal が0、luminosity が15である。
 - compositionMode とインデックスの対応は、`COMPOSITION_MODE_ORDER` にある。
-- 合成を実行するのは、`CompositeRenderer.compositeSurfaceToCanvas` である。
+- `04_scene/surfaces.ts` の `compositeSurface` が、下の絵をコピーしてから `blendSurface` を呼ぶ。`blendSurface` が、このシェーダーで描く。
 
 シェーダーは次のファイルにある。
 
-- `pkgs/core/src/renderer/shaders/composite.wgsl.ts`
+- `pkgs/core/src/renderer/canvas/02_primitives/composite.wgsl.ts`
+- `pkgs/core/src/renderer/shaders/blendModes.wgsl.ts`
 
 ### フィルタ実行
 
 - **pre-filter**：`preProcess` を実装したフィルタ。ラスタライズの前に、PathSegment 配列を変形する。zigzag などがこれにあたる。実行するのは、`document/elementGeometry/preFilters.ts` の関数 `applyPreFilters` である。
 - **post-filter**：`postProcess` を実装したフィルタ。要素をラスタライズしたテクスチャに、compute パスか render パスを掛ける。実行するのは `FilterRenderer.applyFilters` である。
+- **3D ソリッド**：extrude3d と revolve3d。要素の平らな絵の代わりに、メッシュを描く。描くのは `Solid3DPasses` である。
 - **backdrop**：要素の下にある合成結果にフィルタを掛ける。
-  - `BackdropCaptureManager` が、prebuf からワールド領域を切り出す。
-  - `BackdropEffectCoordinator` が、フレーム内の backdrop 要求をまとめて計画する。
-  - `rasterScale` を指定すると、ワールドに揃えたラスタライズグリッドへ再サンプルする。こうすると、ズームやパンで backdrop フィルタの見た目が変わらない。
-  - アートボードの書き出しでは、切り出した絵の下にアートボードの白い下地を敷く。書き出しは背景色を指定するので、prebuf に下地を描かない。透明背景でも、backdrop フィルタがエディタと同じ絵を映すようにするためである。この白は書き出し結果には描かない。backdrop フィルタが覆う範囲だけが不透明になる。
+  - `BackdropSnapshot` が、描きかけのテクスチャからワールド領域を切り出す。
+  - `prepareBackdropReads` が、シーンを描く前に要求を集める。最初の切り出しは、同じ濃度の要求をまとめて覆う。
+  - `rasterScale` を指定すると、ワールドに揃えたラスタライズグリッドへ再サンプルする。こうすると、パンで backdrop フィルタの見た目が変わらない。
+  - 切り出した後にその範囲へ描いたときは、次に読む前に切り出しを新しくする。
   - ブラーには、`BlurPyramidBuilder` が作るピラミッドを使う。解像度を半分ずつ落とした段を、最大7段持つ。σ は2.0である。2つの段の間は、分散空間で lerp する。
-  - ピラミッドは、backdrop のバッチごとに1つ作る。同じバッチの要求は、そのピラミッドを共有する。
+  - ピラミッドは、切り出しごとに1つ作る。同じ切り出しを使う要求は、そのピラミッドを共有する。
+
+post-filter の焼き込みは、`FilteredElementCache` に残す。
+
+- 画面では、焼き込みの濃度がズームに段階的に追従する。1段は√2倍である。
+- 1フレームで置き換える焼き込みは、32MiB までである。残りは、前の濃度の焼き込みを引き伸ばして見せる。続くフレームで順に置き換える。
 
 ### オフスクリーン合成
 
-- `OffscreenPresenter`：要素、グループ、クリップグループを、オフスクリーンテクスチャに焼き込む。消去マスクの適用と、テクスチャの遅延破棄も行う。
-- `CompositeRenderer`：焼き上がったテクスチャを canvas に貼る。ブレンド合成もここで行う。貼り方は、通常、射影クアッド、メッシュの3つである。
-- `ClipMaskAtlas`：メインパスの前に、マスクを先に描いておく。
+- `surfaces.ts`：`openSurface` が、グループやレイヤーのためのオフスクリーンテクスチャを開く。`compositeSurface` が、描き終えたテクスチャを描画先に合成する。
+- `blit.ts`：テクスチャを貼る操作を集めたもの。貼り方は、軸に揃った矩形、射影クアッド、メッシュの3つである。
+- `ColorBakeAtlas`：小さいオフスクリーンの絵を、共有ページにまとめて描く。こうすると、メインパスを絵ごとに区切らずに済む。
+- オフスクリーンパスは、最初の描画があるまで GPU 上で始めない。何も描かないパスは、テクスチャのクリアが要るときだけ実行する。
+- `MaskAtlas`：メインパスの前に描いたマスクを持つ。
   - クリップパスは、白いシルエットで描く。
   - オブジェクトマスクは、ソースの実際の見た目で描く。マスクとしては輝度を読む。
   - 1辺が `MAX_ATLASED_MASK_DIM` 以下のマスクは、1枚のアトラスを共有する。それより大きいマスクは、専用のテクスチャを持つ。
-  - マスクは、fingerprint をキーにして、フレームをまたいでキャッシュする。fingerprint は、マスクを使い回せるかを判定する文字列である。ソースの ID、テクスチャのサイズ、ズーム、範囲、外側のマスクの fingerprint を含む。形の編集は fingerprint に入れない。変更された要素の通知で、別に捨てる。
-  - ネストしたクリップグループのマスクは、外側の実効マスクを読みながら描く。そのため、1枚のテクスチャが、外側すべてのクリップとの交差を持つ。
-  - メインパスでは、要素ごとにマスクをバインドする。クリップグループの子は、実効マスクを通して描画先へ直接描ける。
-- `TexturePool`：オフスクリーンテクスチャを再利用するプール。予算は `min(1GiB, max(384MiB, canvasBytes×16))` である。予算を超えたら、LRU で退避する。
-- `FrameUniformPool`：フレームごとの uniform バッファを、リングで再利用する。
-- `RenderPlanner`：実行の前に、フレームの計画を純データで作る。GPU の参照は持たない。計画には、レイヤー合成が必要かどうかと、backdrop によるパス分割の宣言が入る。
-- `FrameGraph`：パスの reads と writes から、依存グラフを作る。
+  - マスクは、fingerprint をキーにして、フレームをまたいでキャッシュする。fingerprint は、マスクを使い回せるかを判定する文字列である。ソースの ID、テクスチャのサイズ、ズーム、範囲を含む。オブジェクトマスクでは、ソースの見た目のハッシュも含む。クリップパスの形の編集は fingerprint に入れない。変更された要素の通知で、別に捨てる。
+  - 描画が1つだけのクリップグループでは、要素のシェーダーがマスクを直接掛ける。
+  - それ以外のマスク付きノードは、オフスクリーンテクスチャに描いてから、合成時にマスクを1回掛ける。
+- `TexturePool`：オフスクリーンテクスチャを再利用するプール。サイズは128テクセル単位に切り上げる。予算の既定は384MiB である。予算を超えたら、LRU で退避する。
+- `BufferArena`：1回の描画で使う uniform と頂点の置き場。uniform ごとに専用のスロットを割り当てる。submit の後に先頭へ巻き戻す。
+- `FrameUniformPool`：フィルタが使う uniform バッファのプール。フレームごとに再利用する。
 
 ### レンダーキャッシュ
 
-`RenderCacheManager` は、10種のキャッシュを束ねる。6種は CanvasTarget ごとに持つ。残りの4種は、`DocumentRenderScope` から借りる。`DocumentRenderScope` は、同じドキュメントを描くすべての CanvasTarget で共有する。
+キャッシュは、持つ単位で2つに分かれる。`DocumentCaches` は、見え方に依存しないものを持つ。同じドキュメントを描くすべての CanvasTarget で共有する。直近の4ドキュメント分を残す。`CanvasTargetCaches` は、1つのキャンバスの濃度やビューに依存するものを持つ。
 
-outline と strip は、要素ごとに最大6つの variant を持つ。variant は、同じ要素から作る別々の形である。塗りと線、ジオメトリフィルタが作るコピーなどが、別の variant になる。
+outline は、要素ごとに最大6つの variant を持つ。variant は、同じ要素から作る別々の形である。塗りと線、ジオメトリフィルタが作るコピーなどが、別の variant になる。
 
 | キャッシュ | 持つ単位 | 中身と上限 |
 |---|---|---|
-| `outline` | CanvasTarget | ローカル空間のポリラインと三角形。要素あたり最大6 variant。 |
-| `strip` | CanvasTarget | 被覆率の strip。要素あたり最大6 variant。 |
-| `stamp` | CanvasTarget | 既定の上限は96MiB。 |
-| `gradient` | CanvasTarget | GPU リソースの束。 |
-| `appearance` | CanvasTarget | |
-| `filteredElement` | CanvasTarget | post-filter を適用済みの要素テクスチャ。既定256MiB の LRU。ビューポートだけが変わるフレームでは、フィルタチェーンを再実行せずに再利用する。 |
-| `compoundPath` | DocumentRenderScope | |
-| `groupPath` | DocumentRenderScope | |
-| `meshWarp` | DocumentRenderScope | |
-| `blend` | DocumentRenderScope | |
+| `outline` | DocumentCaches | ローカル空間のポリラインと三角形。要素あたり最大6 variant。 |
+| `stamp` | DocumentCaches | 評価済みの Dab。既定の上限は96MiB。 |
+| `stampStore` | DocumentCaches | GPU に常駐する Dab。上限は最大128MiB。 |
+| `textPaths` | DocumentCaches | テキストのアウトライン。 |
+| `groupPathMemo` と `groupPathUnionMemo` | DocumentCaches | グループの形から作ったパス。 |
+| `meshWarpMemo` | DocumentCaches | メッシュ変形の結果。 |
+| `blendMemo` | DocumentCaches | ブレンドの中間パス。 |
+| `defs` | DocumentCaches | パターンとベクターのブラシ先端のテクスチャ。既定の上限は32件。 |
+| `appearance` | DocumentCaches | 3D フィルタのメッシュと焼き込み、フィルタが作る影の層。 |
+| `transforms` | CanvasTargetCaches | 要素ごとの変換行列。移動では、この行列だけを書き直す。 |
+| `strip` | CanvasTargetCaches | 被覆率の strip。要素あたり最大6件。 |
+| `gradient` | CanvasTargetCaches | グラデーションの GPU バッファ。 |
+| `filteredElement` | CanvasTargetCaches | post-filter を適用済みの要素テクスチャと、wash の結果。LRU で退避する。上限は最低256MiB で、他のキャッシュが使わない分だけ増える。 |
+| `masks` | CanvasTargetCaches | `MaskAtlas`。 |
+| `scene3d` | CanvasTargetCaches | 3D シーンの絵。 |
+| `mixStrokes` | CanvasTargetCaches | 混色ストロークの絵。上限は最大384MiB。 |
+
+1つのキャンバスが使う GPU キャッシュの予算は、既定で1600MiB である。`splitGpuCacheBudget` が、この予算をキャッシュごとに分ける。画像テクスチャは、この予算とは別に持つ。
 
 ### generators/
 
@@ -1562,9 +1642,9 @@ OAuth 認証は、システムのブラウザで行う。トークンをアプ�
 
 1. **レンダリング**
    - ビューポートカリング：見えている範囲だけを描く。
-   - 要素 ID 単位のダーティ追跡と、差分の再合成。
-   - compositeFrameCache の blit：ビューポートの操作中と、選択やカーソルの更新時に使う。戦略名は `viewportBlit` である。
-   - GPU リソースのプールとリングでの再利用：TexturePool、FrameUniformPool、BrushFrameBuffers。
+   - 要素 ID 単位のダーティ追跡と、ストアの部分的な描き直し。
+   - ストアの blit：ビューポートの操作中と、選択やカーソルの更新時に使う。戦略名は `viewportBlit` である。
+   - GPU リソースのプールとリングでの再利用：TexturePool、BufferArena、FrameUniformPool、BrushBuffers。
    - 常駐スタンプ：BoundedStampStore。
 2. **データ転送**
    - papf の Deflate 圧縮と CBOR。

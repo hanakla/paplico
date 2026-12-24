@@ -30,8 +30,8 @@ import type { LocalBBox, WorldBBox } from "../../utils/geometry/primitives/box";
 import type { StructuredView } from "../../utils/wgpu-utils";
 import type { GradientTextureGenerator } from "../generators/GradientTextureGenerator";
 import type { MeshGradientTextureGenerator } from "../generators/MeshGradientTextureGenerator";
-import type { MaskAtlasRect } from "./pipeline/MaskAtlasAllocator";
-import type { RenderSurface, TextureRef } from "./pipeline/RenderSurface";
+import type { MaskAtlasRect } from "./00_gpu/MaskAtlasAllocator";
+import type { RenderSurface, TextureRef } from "./00_gpu/RenderSurface";
 
 // ---------------------------------------------------------------------------
 // State interfaces

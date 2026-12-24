@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment } from "../../../schema";
 import {
+	flattenBezierPath,
 	flattenBezierPathWithPressure,
 	flattenCubicBezier,
 } from "./bezierFlatten";
 
 describe("flattenCubicBezier", () => {
+	it("accepts absolute control points without segment metadata", () => {
+		expect(
+			flattenCubicBezier(
+				{ x: 0, y: 0 },
+				{ x: 10, y: 0 },
+				{ x: 90, y: 0 },
+				{ x: 100, y: 0 },
+			),
+		).toEqual([0, 0, 100, 0]);
+	});
+
 	it("should subdivide finer for tolerances below a hundredth of a unit", () => {
 		const quarterArc = (curveTolerance: number) =>
 			flattenCubicBezier(
@@ -20,6 +32,51 @@ describe("flattenCubicBezier", () => {
 		const fine = quarterArc(0.25 / 640).length;
 
 		expect(fine).toBeGreaterThan(coarse);
+	});
+});
+
+describe("flattenBezierPath", () => {
+	const strongCurve: CubicBezierSegment[] = [
+		{
+			start: { x: 0, y: 0 },
+			cp1: { x: 0, y: 80 },
+			cp2: { x: -80, y: 0 },
+			end: { x: 80, y: 80 },
+			startTiltX: 0,
+			startTiltY: 0,
+			endTiltX: 0,
+			endTiltY: 0,
+			startDeltaTime: 0,
+			endDeltaTime: 0,
+			isMoved: true,
+		},
+	];
+
+	it("subdivides curved segments more when tolerance is smaller", () => {
+		const coarse = flattenBezierPath(strongCurve, { curveTolerance: 8 });
+		const fine = flattenBezierPath(strongCurve, { curveTolerance: 0.25 });
+
+		expect(fine.length).toBeGreaterThan(coarse.length);
+	});
+
+	it("keeps straight segments as endpoints", () => {
+		const straightLine: CubicBezierSegment[] = [
+			{
+				start: { x: 0, y: 0 },
+				cp1: { x: 10, y: 0 },
+				cp2: { x: -10, y: 0 },
+				end: { x: 100, y: 0 },
+				startTiltX: 0,
+				startTiltY: 0,
+				endTiltX: 0,
+				endTiltY: 0,
+				startDeltaTime: 0,
+				endDeltaTime: 0,
+				isMoved: true,
+			},
+		];
+
+		expect(flattenBezierPath(straightLine)).toEqual([0, 0, 100, 0]);
 	});
 });
 

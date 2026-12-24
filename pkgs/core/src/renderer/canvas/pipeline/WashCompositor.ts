@@ -4,9 +4,9 @@ import {
 	BlurPyramidBuilder,
 	requiredPyramidLevels,
 	selectPyramidLevels,
-} from "./BlurPyramid";
-import { WET_EDGE_SHADER } from "./brush/shaders/wetEdge.wgsl";
-import type { TexturePool } from "./TexturePool";
+} from "../00_gpu/BlurPyramid";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import { WET_EDGE_SHADER } from "../02_primitives/wetEdge.wgsl";
 
 /** Erosion tap cap — must match MAX_EROSION_TAPS in wetEdge.wgsl. */
 const MAX_EROSION_RADIUS_PX = 48;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FilterHandler } from "../../renderer/canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../renderer/canvas/02_primitives/FilterRenderer";
 import {
 	type AnyArtObject,
 	type BrushSettings,
@@ -199,7 +199,7 @@ const BLUE = {
 };
 
 /** Handlers the tests resolve: `shift` moves geometry 100 to the right; `blur` post-processes. */
-const HANDLERS: Record<string, FilterHandler> = {
+const HANDLERS: Record<string, Filter2DHandler> = {
 	shift: {
 		preProcess: (segments: CubicBezierSegment[]) =>
 			segments.map((seg) => ({
@@ -209,8 +209,8 @@ const HANDLERS: Record<string, FilterHandler> = {
 					: {}),
 				end: { x: seg.end.x + 100, y: seg.end.y },
 			})),
-	} as unknown as FilterHandler,
-	blur: { postProcess: () => undefined } as unknown as FilterHandler,
+	} as unknown as Filter2DHandler,
+	blur: { postProcess: () => undefined } as unknown as Filter2DHandler,
 };
 
 function deps(elements: AnyArtObject[]) {

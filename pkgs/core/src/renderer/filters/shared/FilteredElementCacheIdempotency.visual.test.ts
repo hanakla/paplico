@@ -31,7 +31,10 @@ const BLURRED_ID = "blurred-1";
 const GROUP_ID = "group-1";
 const BACKGROUND: RawRGBA = { r: 1, g: 1, b: 1, a: 1 };
 const UNCHANGED: ChangedElements = { upserted: new Set(), deleted: new Set() };
-const CACHE_TEXTURE_LABEL = "Filtered Element Cache Texture";
+const CACHE_TEXTURE_LABELS = [
+	"Filtered Element Cache Texture",
+	"Kept Filter Bake",
+];
 
 /**
  * The filtered-element cache must be invisible in the output: a pan frame that
@@ -219,7 +222,7 @@ function trackCacheTextureCreations(device: GPUDevice): { count: number } {
 	const counter = { count: 0 };
 	const original = device.createTexture.bind(device);
 	device.createTexture = ((descriptor: GPUTextureDescriptor) => {
-		if (descriptor.label === CACHE_TEXTURE_LABEL) counter.count++;
+		if (CACHE_TEXTURE_LABELS.includes(descriptor.label ?? "")) counter.count++;
 		return original(descriptor);
 	}) as typeof device.createTexture;
 	return counter;

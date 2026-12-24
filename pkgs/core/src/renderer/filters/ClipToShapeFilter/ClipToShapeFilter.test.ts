@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FilterProcessorContext } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 import {
 	SvgCompositeFilterHandler,
 	type SvgCompositeParams,
@@ -21,7 +21,7 @@ describe("ClipToShapeFilterHandler", () => {
 
 	it("should clip the previous result to SourceAlpha", () => {
 		const composite = spyOnComposite();
-		const context = {} as FilterProcessorContext;
+		const context = {} as Filter2DPassBindings;
 
 		new ClipToShapeFilterHandler().postProcess(context, clipToShape(false));
 
@@ -38,7 +38,7 @@ describe("ClipToShapeFilterHandler", () => {
 		const composite = spyOnComposite();
 
 		new ClipToShapeFilterHandler().postProcess(
-			{} as FilterProcessorContext,
+			{} as Filter2DPassBindings,
 			clipToShape(true),
 		);
 

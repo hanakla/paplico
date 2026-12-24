@@ -4,8 +4,8 @@ import {
 	createDefaultDocument,
 	createStrokeBrushSettings,
 } from "../../document/factory";
-import { BLEND_MODE_ORDER } from "../../renderer/canvas/CanvasLayerTypes";
 import type { SvgFilterInput } from "../../renderer/filters/svg/svgFilterInput";
+import { BLEND_MODE_ORDER } from "../../renderer/shaders/blendModes.wgsl";
 import {
 	type Artboard,
 	type Document,

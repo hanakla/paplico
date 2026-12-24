@@ -3,9 +3,9 @@ import { snapBoundsToRasterGrid } from "../../../utils/geometry/primitives/box";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../PipelineFactory";
-import { BACKDROP_RESAMPLE_SHADER } from "../../shaders/blit.wgsl";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import { BACKDROP_RESAMPLE_SHADER } from "../02_primitives/blit.wgsl";
 import type { FilterRenderer } from "./FilterRenderer";
-import type { TexturePool } from "./TexturePool";
 
 type BackdropCaptureViewport = Pick<Viewport, "x" | "y" | "zoom">;
 

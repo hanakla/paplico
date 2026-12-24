@@ -21,7 +21,10 @@ import type { TimelapseFrame } from "./types";
 
 const PREVIEW_WIDTH = 400;
 const PREVIEW_HEIGHT = 300;
-const CACHE_TEXTURE_LABEL = "Filtered Element Cache Texture";
+const CACHE_TEXTURE_LABELS = [
+	"Filtered Element Cache Texture",
+	"Kept Filter Bake",
+];
 
 /**
  * The preview draws straight to a canvas, which is a different code path from
@@ -496,7 +499,7 @@ function countCacheTextureCreations(device: GPUDevice): { count: number } {
 	const counter = { count: 0 };
 	const original = device.createTexture.bind(device);
 	device.createTexture = ((descriptor: GPUTextureDescriptor) => {
-		if (descriptor.label === CACHE_TEXTURE_LABEL) counter.count++;
+		if (CACHE_TEXTURE_LABELS.includes(descriptor.label ?? "")) counter.count++;
 		return original(descriptor);
 	}) as typeof device.createTexture;
 	return counter;

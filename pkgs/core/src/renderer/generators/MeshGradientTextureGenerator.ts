@@ -242,7 +242,7 @@ function evalCurve(curve: Curve, t: number): [number, number] {
 
 /**
  * Pack vertices + faces + edge curves into the three GPU buffer layouts
- * expected by meshGradientCompute.wgsl.ts.
+ * expected by coonsPatchCompute.wgsl.ts.
  *
  * Note: quad edges are reordered on the GPU side (edges 2 & 3 reversed) so
  * that the inverse Coons map receives edges consistent with the (u, v)

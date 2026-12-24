@@ -41,7 +41,7 @@ describe("glass blur scale", () => {
 	});
 
 	it("should blur an export by the same world size as the editor at that scale", async () => {
-		// The export path drives the same CanvasLayer with viewport.zoom = the
+		// The export path draws the same scene with viewport.zoom = the
 		// export scale, so the two must agree scale for scale — otherwise a
 		// 4× PNG would not look like the canvas at 400%.
 		for (const scale of [1, 2]) {
@@ -56,7 +56,7 @@ describe("glass blur scale", () => {
 
 	it("should not shift the blur between the pre-zoom frame, the zoom blit and the settled render", async () => {
 		// A viewport-only zoom frame blits the cached composite and rescales it
-		// (CanvasLayer.renderViewportBlit) instead of re-rendering, so its edge
+		// instead of re-rendering, so its edge
 		// spread is exactly the pre-zoom frame's spread times the zoom ratio.
 		// Model the three states in device px: before the gesture, during it,
 		// and after it settles into a fresh render. With a screen-fixed blur the

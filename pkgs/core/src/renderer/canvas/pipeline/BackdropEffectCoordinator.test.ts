@@ -2,6 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { BoundingBox } from "../../../schema";
 import { snapBoundsToRasterGrid } from "../../../utils/geometry/primitives/box";
 import {
+	MAX_PYRAMID_LEVELS,
+	pyramidLevelVariance,
+	requiredPyramidLevels,
+	selectPyramidLevels,
+} from "../00_gpu/BlurPyramid";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import {
 	type BackdropCaptureManager,
 	type BackdropPixelRect,
 	calculateBackdropCaptureRegion,
@@ -15,13 +22,6 @@ import {
 	planPyramidDirtyUpdate,
 	shouldRebuildFullPyramid,
 } from "./BackdropEffectCoordinator";
-import {
-	MAX_PYRAMID_LEVELS,
-	pyramidLevelVariance,
-	requiredPyramidLevels,
-	selectPyramidLevels,
-} from "./BlurPyramid";
-import type { TexturePool } from "./TexturePool";
 
 describe("pyramidLevelVariance", () => {
 	it("should be zero at level 0 (the sharp capture)", () => {

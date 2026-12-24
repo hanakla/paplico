@@ -4,7 +4,7 @@ import { captureTexturePixels } from "../../../testUtils/visualRegression";
 import {
 	type FilterCoordinateSpace,
 	FilterRenderer,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	type FrostGlassFilter,
 	FrostGlassFilterHandler,
@@ -197,21 +197,14 @@ async function runRim(
 			: undefined;
 
 	const encoder = device.createCommandEncoder();
-	const { texture } = filterRenderer.applyFilters(
-		source,
-		[filter],
-		encoder,
-		mask,
-		1,
-		undefined,
-		undefined,
-		undefined,
-		undefined,
+	filterRenderer.applyFilters(encoder, source, [filter], {
+		dpiScale: 1,
+		maskTexture: mask,
 		coordinateSpace,
-	);
+	});
 	device.queue.submit([encoder.finish()]);
 	await device.queue.onSubmittedWorkDone();
-	return captureTexturePixels(device, texture, SIZE, SIZE);
+	return captureTexturePixels(device, source, SIZE, SIZE);
 }
 
 /**
@@ -241,16 +234,13 @@ async function runRimOverCircle(params: FrostGlassParams): Promise<Uint8Array> {
 	);
 
 	const encoder = device.createCommandEncoder();
-	const { texture } = filterRenderer.applyFilters(
-		source,
-		[filter],
-		encoder,
-		mask,
-		1,
-	);
+	filterRenderer.applyFilters(encoder, source, [filter], {
+		dpiScale: 1,
+		maskTexture: mask,
+	});
 	device.queue.submit([encoder.finish()]);
 	await device.queue.onSubmittedWorkDone();
-	return captureTexturePixels(device, texture, SIZE, SIZE);
+	return captureTexturePixels(device, source, SIZE, SIZE);
 }
 
 function insideShape(x: number, y: number): boolean {

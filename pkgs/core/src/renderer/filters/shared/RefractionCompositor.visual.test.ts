@@ -4,13 +4,13 @@ import {
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
 import { computeQuadProjectiveWeights } from "../../../utils/geometry/space/quadProjection";
-import { BackdropCaptureManager } from "../../canvas/pipeline/BackdropCaptureManager";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
-	BackdropEffectCoordinator,
-	type BackdropEffectRequest,
-} from "../../canvas/pipeline/BackdropEffectCoordinator";
-import type { FilterRenderer } from "../../canvas/pipeline/FilterRenderer";
-import { TexturePool } from "../../canvas/pipeline/TexturePool";
+	type BackdropRequest,
+	BackdropSnapshot,
+} from "../../canvas/02_primitives/BackdropSnapshot";
 import {
 	RefractionCompositor,
 	type RefractionParams,
@@ -27,7 +27,7 @@ const FULL_BOUNDS = {
 	width: WIDTH,
 	height: HEIGHT,
 };
-const VIEWPORT = { x: 0, y: 0, zoom: 1 };
+const VIEWPORT = { x: 0, y: 0, zoom: 1, rotation: 0 };
 /** An axis-aligned solid filling the whole compose viewport: the quad corners
  *  in NDC (TL,TR / BR,BL) with no projective correction. */
 const FULL_VIEWPORT_QUAD = {
@@ -143,11 +143,11 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		compositor.initialize("rgba8unorm");
 		compositor.beginFrame();
 		const texturePool = new TexturePool(device);
-		const coordinator = new BackdropEffectCoordinator(
+		const bufferArena = new BufferArena(
 			device,
-			texturePool,
-			new BackdropCaptureManager(device, null as unknown as FilterRenderer),
+			new SharedBindLayouts(device).viewport,
 		);
+		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0]);
 		const meshNormal = makeTexture(() => [128, 128, 0, 0]); // coverage 0
@@ -158,21 +158,17 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 				GPUTextureUsage.COPY_DST |
 				GPUTextureUsage.TEXTURE_BINDING,
 		);
-		const request: BackdropEffectRequest = {
+		const request: BackdropRequest = {
 			bounds: FULL_BOUNDS,
 			blurSigma: 0,
 		};
-		coordinator.beginFrame();
-		coordinator.planFrame([request]);
+		snapshot.planRequests([request]);
 
 		// Capture while the target is RED…
 		const captureEncoder = device.createCommandEncoder();
-		const sample = coordinator.acquireSample(
+		const sample = snapshot.acquireSample(
 			captureEncoder,
-			target,
-			VIEWPORT,
-			WIDTH,
-			HEIGHT,
+			{ texture: target, viewport: VIEWPORT },
 			request,
 		);
 		if (!sample) throw new Error("acquireSample returned null");
@@ -209,10 +205,8 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		device.queue.submit([composeEncoder.finish()]);
 
 		const pixels = await captureTexturePixels(device, target, WIDTH, HEIGHT);
-		coordinator.releaseFrame((tex) => {
-			if (!texturePool.release(tex)) tex.destroy();
-		});
-		coordinator.destroy();
+		snapshot.destroy();
+		bufferArena.destroy();
 		texturePool.destroy();
 		meshColor.destroy();
 		meshNormal.destroy();
@@ -233,11 +227,11 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		compositor.initialize("rgba8unorm");
 		compositor.beginFrame();
 		const texturePool = new TexturePool(device);
-		const coordinator = new BackdropEffectCoordinator(
+		const bufferArena = new BufferArena(
 			device,
-			texturePool,
-			new BackdropCaptureManager(device, null as unknown as FilterRenderer),
+			new SharedBindLayouts(device).viewport,
 		);
+		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0], undefined, W, H);
 		const meshNormal = makeTexture(() => [128, 128, 0, 255], undefined, W, H);
@@ -252,25 +246,21 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		);
 
 		// World: canvas spans x ∈ [-8, 8], y ∈ [-4, 4] at zoom 1.
-		const left: BackdropEffectRequest = {
+		const left: BackdropRequest = {
 			bounds: { minX: -8, minY: -4, maxX: 0, maxY: 4, width: 8, height: 8 },
 			blurSigma: 0,
 		};
-		const right: BackdropEffectRequest = {
+		const right: BackdropRequest = {
 			bounds: { minX: 0, minY: -4, maxX: 8, maxY: 4, width: 8, height: 8 },
 			blurSigma: 0,
 		};
-		coordinator.beginFrame();
-		coordinator.planFrame([left, right]);
+		snapshot.planRequests([left, right]);
 
 		const encoder = device.createCommandEncoder();
 		for (const request of [left, right]) {
-			const sample = coordinator.acquireSample(
+			const sample = snapshot.acquireSample(
 				encoder,
-				target,
-				VIEWPORT,
-				W,
-				H,
+				{ texture: target, viewport: VIEWPORT },
 				request,
 			);
 			if (!sample) throw new Error("acquireSample returned null");
@@ -292,10 +282,8 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		device.queue.submit([encoder.finish()]);
 
 		const pixels = await captureTexturePixels(device, target, W, H);
-		coordinator.releaseFrame((tex) => {
-			if (!texturePool.release(tex)) tex.destroy();
-		});
-		coordinator.destroy();
+		snapshot.destroy();
+		bufferArena.destroy();
 		texturePool.destroy();
 		meshColor.destroy();
 		meshNormal.destroy();
@@ -590,13 +578,11 @@ async function composeWithQuad({
 	compositor.initialize("rgba8unorm");
 	compositor.beginFrame();
 	const texturePool = new TexturePool(device);
-	// captureRegion only touches its FilterRenderer when filters are passed —
-	// the coordinator never passes any.
-	const coordinator = new BackdropEffectCoordinator(
+	const bufferArena = new BufferArena(
 		device,
-		texturePool,
-		new BackdropCaptureManager(device, null as unknown as FilterRenderer),
+		new SharedBindLayouts(device).viewport,
 	);
+	const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 	const meshColor = makeTexture(mesh, undefined, size, size);
 	const meshNormal = makeTexture(normal, undefined, size, size);
@@ -610,7 +596,7 @@ async function composeWithQuad({
 		size,
 	);
 
-	const request: BackdropEffectRequest = {
+	const request: BackdropRequest = {
 		bounds: {
 			minX: -size / 2,
 			minY: -size / 2,
@@ -621,16 +607,12 @@ async function composeWithQuad({
 		},
 		blurSigma,
 	};
-	coordinator.beginFrame();
-	coordinator.planFrame([request]);
+	snapshot.planRequests([request]);
 
 	const encoder = device.createCommandEncoder();
-	const sample = coordinator.acquireSample(
+	const sample = snapshot.acquireSample(
 		encoder,
-		target,
-		VIEWPORT,
-		size,
-		size,
+		{ texture: target, viewport: VIEWPORT },
 		request,
 	);
 	if (!sample) throw new Error("acquireSample returned null");
@@ -655,10 +637,8 @@ async function composeWithQuad({
 	device.queue.submit([encoder.finish()]);
 
 	const pixels = await captureTexturePixels(device, target, size, size);
-	coordinator.releaseFrame((tex) => {
-		if (!texturePool.release(tex)) tex.destroy();
-	});
-	coordinator.destroy();
+	snapshot.destroy();
+	bufferArena.destroy();
 	texturePool.destroy();
 	meshColor.destroy();
 	meshNormal.destroy();

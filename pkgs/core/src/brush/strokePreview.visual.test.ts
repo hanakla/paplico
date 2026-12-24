@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { airBrush } from "../assets";
 import { createStrokeBrushSettings } from "../document/factory";
-import type { RenderCacheManager } from "../renderer/canvas/caches/RenderCacheManager";
+import type { DocumentCacheRegistry } from "../renderer/canvas/01_caches/DocumentCaches";
 import type { BrushSettings, EmbeddedFile, PathSegment } from "../schema";
 import { BUILTIN_BRUSH_IDS } from "../schema";
 import { createTestRenderer } from "../testUtils/visualRegression";
@@ -248,10 +248,53 @@ describe("brushStrokePreview", () => {
 		}
 	});
 
+	it("should draw a stroke in an export after a canvas has drawn it", async () => {
+		// The canvas and the export draw one document with different renderers,
+		// and share the stamps that the document keeps on the GPU.
+		const { renderer } = await createTestRenderer();
+		try {
+			const scene = createBrushStrokePreviewScene({
+				brushSettings: imageTipBrush(BUILTIN_BRUSH_IDS.softCircle),
+				textureFile: null,
+				segments: createTestSegments(),
+				width: 96,
+				height: 40,
+			});
+			for (let frame = 0; frame < 2; frame++) {
+				renderer.render(
+					{
+						viewport: {
+							x: scene.bounds.centerX,
+							y: scene.bounds.centerY,
+							zoom: 1,
+							rotation: 0,
+						},
+						document: scene.document,
+						strategy: "full",
+					},
+					{},
+				);
+				await renderer.getDevice()?.queue.onSubmittedWorkDone();
+			}
+
+			const imageData = await renderer.renderElementsToImageData(
+				[scene.pathId],
+				scene.document,
+				scene.bounds,
+				scene.scale,
+				scene.backgroundColor,
+			);
+
+			if (!imageData) throw new Error("Expected a brush preview image");
+			expect(countVisiblePixels(imageData)).toBeGreaterThan(0);
+		} finally {
+			renderer.destroy();
+		}
+	});
+
 	it("should keep another document's cache scope intact across a preview render", async () => {
-		// Regression: preview renders run strategy "full" over a throwaway
-		// document through the shared cache manager; before per-document
-		// scoping, that pruned every entry of the user's document.
+		// A preview renders a throwaway document through the renderer of the
+		// editor, and must not prune the entries of the user's document.
 		const { renderer } = await createTestRenderer();
 		try {
 			const scene = createBrushStrokePreviewScene({
@@ -272,9 +315,7 @@ describe("brushStrokePreview", () => {
 				scene.backgroundColor,
 			);
 
-			const cacheManager = cacheManagerOf(renderer);
-			cacheManager.setActiveDocument("main-doc");
-			const entriesBefore = countScopeEntries(cacheManager);
+			const entriesBefore = countDocumentCacheEntries(renderer, "main-doc");
 			expect(entriesBefore).toBeGreaterThan(0);
 
 			await renderer.renderElementsToImageData(
@@ -285,33 +326,29 @@ describe("brushStrokePreview", () => {
 				scene.backgroundColor,
 			);
 
-			cacheManager.setActiveDocument("main-doc");
-			expect(countScopeEntries(cacheManager)).toBe(entriesBefore);
+			expect(countDocumentCacheEntries(renderer, "main-doc")).toBe(
+				entriesBefore,
+			);
 		} finally {
 			renderer.destroy();
 		}
 	});
 });
 
-/** Total entries in the ACTIVE scope across the caches a stroke render can
- *  populate (geometric strokes fill the outline cache, texture brushes the
- *  stamp cache — sum them so the check is route-agnostic). */
-function countScopeEntries(cacheManager: RenderCacheManager): number {
-	return (
-		[...cacheManager.outline.keys()].length +
-		[...cacheManager.stamp.keys()].length
-	);
-}
-
-/** Reach the primary target's cache manager. Test-only introspection — the
- *  engine deliberately exposes no public cache accessor. */
-function cacheManagerOf(renderer: unknown): RenderCacheManager {
-	const targets = (
-		renderer as { targets: Map<string, { cacheManager: RenderCacheManager }> }
-	).targets;
-	const first = targets.values().next().value;
-	if (!first) throw new Error("Test renderer has no canvas target");
-	return first.cacheManager;
+/** Total entries that the caches of one document hold after a stroke render.
+ *  Geometric strokes fill the outline cache and texture brushes the stamp
+ *  cache, so their sum does not depend on the route. */
+function countDocumentCacheEntries(
+	renderer: unknown,
+	documentId: string,
+): number {
+	const caches = (
+		renderer as {
+			documentCaches: DocumentCacheRegistry | null;
+		}
+	).documentCaches?.peek(documentId);
+	if (!caches) return 0;
+	return [...caches.outline.keys(), ...caches.stamp.keys()].length;
 }
 
 function countVisiblePixels(imageData: ImageData): number {

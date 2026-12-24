@@ -22,7 +22,7 @@ import {
 	FilterRenderer,
 	type RegisterableFilterHandler,
 	resolveRenderConfigure,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { BlurFilterHandler } from "../BlurFilter/BlurFilter";
 import { DropShadowFilterHandler } from "../DropShadowFilter/DropShadowFilter";
 import { HKChromaticAberrationFilterHandler } from "../HKChromaticAberrationFilter/HKChromaticAberrationFilter";
@@ -36,7 +36,10 @@ import { HKTurbulenceFilterHandler } from "../HKTurbulenceFilter/HKTurbulenceFil
 const FORMAT: GPUTextureFormat = "rgba8unorm";
 const CANVAS_WIDTH = 800;
 const CANVAS_HEIGHT = 600;
-const CACHE_TEXTURE_LABEL = "Filtered Element Cache Texture";
+const CACHE_TEXTURE_LABELS = [
+	"Filtered Element Cache Texture",
+	"Kept Filter Bake",
+];
 /** The whole bake, in texels at 1 texel per world px. */
 const WHOLE = { width: 2048, height: 1536 };
 /** A crop cut inside the whole bake on every side, on the 512-texel grid. */
@@ -278,8 +281,9 @@ describe("cropped filter bakes", () => {
 		const whole = await renderKeptBake(createLargeBlurDocument("wrap"));
 
 		expect(cut.cacheTexels).toBeLessThan(whole.cacheTexels);
+		// Each filter of the chain rounds the positions once more.
 		expect(maxDifference(cut.pixels, whole.pixels)).toBeLessThanOrEqual(
-			EXACT_DRIFT,
+			EXACT_DRIFT + 1,
 		);
 	}, 240_000);
 
@@ -321,7 +325,7 @@ async function renderKeptBake(
 	const createTexture = device.createTexture.bind(device);
 	device.createTexture = ((descriptor: GPUTextureDescriptor) => {
 		const texture = createTexture(descriptor);
-		if (descriptor.label === CACHE_TEXTURE_LABEL) {
+		if (CACHE_TEXTURE_LABELS.includes(descriptor.label ?? "")) {
 			cacheTexels = Math.max(cacheTexels, texture.width * texture.height);
 		}
 		return texture;
@@ -522,22 +526,22 @@ async function runChain(
 		{ texture: input },
 		{ width: rect.width, height: rect.height },
 	);
-	const { texture } = filterRenderer.applyFilters(
-		input,
-		[filter],
-		encoder,
-		undefined,
-		1,
-		{ width: rect.width, height: rect.height, texelOffset: { x: 0, y: 0 } },
-		undefined,
-		undefined,
-		undefined,
-		{ worldSize: WHOLE, sourceOffset: { x: rect.x, y: rect.y } },
-	);
+	filterRenderer.applyFilters(encoder, input, [filter], {
+		dpiScale: 1,
+		contentBounds: {
+			width: rect.width,
+			height: rect.height,
+			texelOffset: { x: 0, y: 0 },
+		},
+		coordinateSpace: {
+			worldSize: WHOLE,
+			sourceOffset: { x: rect.x, y: rect.y },
+		},
+	});
 	device.queue.submit([encoder.finish()]);
 	const pixels = await captureTexturePixels(
 		device,
-		texture,
+		input,
 		rect.width,
 		rect.height,
 	);

@@ -6,7 +6,7 @@
 Paplicoにおけるテキストレンダリングは、`TextElement` のデータをマルチステージパイプラインを通じてWebGPU描画可能なグリフパスに変換する処理である。WebGPUには文字列を直接描画する仕組みが存在しないため、フォントファイルから各グリフのアウトラインをベクターパスとして抽出し、既存のパス描画パイプラインに流す方式を採用している。
 
 > [!NOTE]
-> テキストはテクスチャアトラスではなくパスとして描画される。グリフのパスが `renderPath` に委譲されるため、パスと同じアピアランス（フィル・ストローク・フィルター）を適用できる。通常はグリフごとに1回 `renderPath` を呼ぶ。要素がジオメトリフィルターを持つときは、グリフを連結して1つのパスとして渡す。ジオメトリフィルターはグリフ単位ではなくテキスト全体にかかるものだからである。`3d-rotate` は、テキスト全体で共有する1つの投影を使う。
+> テキストはテクスチャアトラスではなくパスとして描画される。グリフのパスが `drawPath` に委譲されるため、パスと同じアピアランス（フィル・ストローク・フィルター）を適用できる。グリフは連結して、少数のパスとして描く。全グリフの塗りが同じテキストは、1つのパスになる。塗りの違うランがあるときは、塗りごとに1つのパスになる。カラーグリフのレイヤーは、重なり順を保つために1つずつ描く。要素のフィルとストロークは、テキスト全体を1つのパスとして塗る。グラデーションがテキスト全体に渡るのはこのためである。`3d-rotate` は、テキスト全体で共有する1つの投影を使う。
 
 ## モジュール概観
 
@@ -14,7 +14,8 @@ Paplicoにおけるテキストレンダリングは、`TextElement` のデー�
 |---|---|
 | `TextLayoutEngine` | テキスト内容とスタイルからグリフの配置情報を生成 |
 | `TextRenderer` | レイアウト結果をPath形式に変換、キャッシュ管理 |
-| `TextElementRenderer` | WebGPUパイプラインへの統合、非同期パスキャッシュ |
+| `drawText`（`03_elements/drawText.ts`） | グリフパスの描画と、非同期の読み込みの開始 |
+| `DocumentCaches` | グリフパスと計測済みバウンズの保持 |
 | `FontManager` | フォントの読み込み・テキストシェイピング・グリフパス抽出 |
 | `GoogleFontsLoader` | Google Fonts APIからのフォント取得・登録 |
 | `LocalFontsLoader` | Local Font Access APIによるOSフォント利用 |
@@ -66,17 +67,17 @@ Paplicoにおけるテキストレンダリングは、`TextElement` のデー�
   <line x1="390" y1="345" x2="390" y2="365" stroke="#a6adc8" strokeWidth="1.5"/>
   <polygon points="385,365 390,375 395,365" fill="#a6adc8"/>
 
-  {/* Stage 6: TextElementRenderer */}
+  {/* Stage 6: drawText */}
   <rect x="200" y="375" width="380" height="50" rx="6" fill="#181825" stroke="#f38ba8" strokeWidth="1.5"/>
-  <text x="390" y="395" textAnchor="middle" fill="#f38ba8" fontWeight="bold" fontSize="12">TextElementRenderer.renderText()</text>
-  <text x="390" y="412" textAnchor="middle" fill="#a6adc8" fontSize="9">pathCache check → renderPath() for each glyph</text>
+  <text x="390" y="395" textAnchor="middle" fill="#f38ba8" fontWeight="bold" fontSize="12">drawText()</text>
+  <text x="390" y="412" textAnchor="middle" fill="#a6adc8" fontSize="9">textPaths check → drawPath() for each merged path</text>
 
   {/* Cache hit/miss branches */}
   <line x1="300" y1="425" x2="300" y2="455" stroke="#a6e3a1" strokeWidth="1"/>
   <polygon points="295,455 300,465 305,455" fill="#a6e3a1"/>
   <rect x="220" y="465" width="160" height="35" rx="4" fill="#181825" stroke="#a6e3a1" strokeWidth="1"/>
   <text x="300" y="483" textAnchor="middle" fill="#a6e3a1" fontSize="10">cache hit</text>
-  <text x="300" y="495" textAnchor="middle" fill="#a6adc8" fontSize="9">renderPath() per glyph</text>
+  <text x="300" y="495" textAnchor="middle" fill="#a6adc8" fontSize="9">drawPath() per path</text>
 
   <line x1="480" y1="425" x2="480" y2="455" stroke="#f9e2af" strokeWidth="1"/>
   <polygon points="475,455 480,465 485,455" fill="#f9e2af"/>
@@ -263,8 +264,8 @@ cp2 = -(end - start) / 3      // relative offset from end
   {/* Level 3: Path Cache */}
   <rect x="30" y="225" width="720" height="65" rx="6" fill="#181825" stroke="#fab387" strokeWidth="1.5"/>
   <text x="50" y="245" fill="#fab387" fontWeight="bold" fontSize="12">L3: Path Cache</text>
-  <text x="50" y="260" fill="#a6adc8" fontSize="10">Owner: TextElementRenderer</text>
-  <text x="50" y="275" fill="#cdd6f4" fontSize="10">Path[] per text cache key, used by renderText() for cache-hit rendering</text>
+  <text x="50" y="260" fill="#a6adc8" fontSize="10">Owner: DocumentCaches (textPaths)</text>
+  <text x="50" y="275" fill="#cdd6f4" fontSize="10">Path[] per text cache key, used by drawText() for cache-hit rendering</text>
   <rect x="630" y="235" width="110" height="45" rx="4" fill="#fab387" opacity="0.1" stroke="#fab387" strokeWidth="0.5"/>
   <text x="685" y="257" textAnchor="middle" fill="#fab387" fontSize="10" fontWeight="bold">invalidation:</text>
   <text x="685" y="272" textAnchor="middle" fill="#fab387" fontSize="9">text edit / style change</text>
@@ -276,7 +277,7 @@ cp2 = -(end - start) / 3      // relative offset from end
   {/* Level 4: Bounds Cache */}
   <rect x="30" y="315" width="720" height="50" rx="6" fill="#181825" stroke="#94e2d5" strokeWidth="1.5"/>
   <text x="50" y="335" fill="#94e2d5" fontWeight="bold" fontSize="12">L4: Bounds Cache</text>
-  <text x="50" y="350" fill="#cdd6f4" fontSize="10">World-space bounds for spatial indexing (hit test, viewport culling)</text>
+  <text x="50" y="350" fill="#cdd6f4" fontSize="10">Measured bounds in DocumentCaches (measuredTextBounds), for culling and hit test</text>
   <rect x="630" y="322" width="110" height="36" rx="4" fill="#94e2d5" opacity="0.1" stroke="#94e2d5" strokeWidth="0.5"/>
   <text x="685" y="340" textAnchor="middle" fill="#94e2d5" fontSize="10" fontWeight="bold">invalidation:</text>
   <text x="685" y="353" textAnchor="middle" fill="#94e2d5" fontSize="9">text edit / move</text>
@@ -286,8 +287,8 @@ cp2 = -(end - start) / 3      // relative offset from end
 |---|---|---|---|---|
 | L1 | Glyph Path Cache | `FontManager` | フォントインスタンス（`WeakMap`）→ グリフID | フォントインスタンスが生きている間。フォントごとに2,048件のLRU |
 | L2 | Layout Cache | `TextRenderer` | element ID。エントリがテキストキャッシュキーを持ち、一致したときだけヒットする | キーが変わると再計算 |
-| L3 | Path Cache | `TextElementRenderer` | テキストキャッシュキー | `invalidateTextCache` で無効化。無効化されたエントリは stale キャッシュへ移る |
-| L4 | Bounds Cache | — | element ID | テキスト編集・移動時に無効化 |
+| L3 | Path Cache | `DocumentCaches`（`textPaths`） | テキストキャッシュキー | `DocumentCaches.invalidateText` で無効化。無効化されたエントリは `staleTextPaths` へ移る。テキストが削除されると消える |
+| L4 | Bounds Cache | `DocumentCaches`（`measuredTextBounds`） | element ID | 要素オブジェクトが置き換わると計測し直す |
 
 L1のGlyph Path Cacheのエントリは不変（immutable）である。同一フォントインスタンス・同一グリフIDのグリフ形状は変化しないため、内容の無効化は必要ない。エントリが消えるのは、LRUの上限を超えたときと、フォントインスタンスが解放されたときだけである。
 
@@ -297,15 +298,17 @@ L1のGlyph Path Cacheのエントリは不変（immutable）である。同一�
 
 テキストレンダリングでは、レイアウト計算とグリフパス抽出が数十ミリ秒を要しうる（特にCJKテキストでは文字数が多く、フォントパースの負荷が高い）。レンダリングフレームをブロックしないよう、非同期ファーストのレンダリングパターンを採用している。
 
-1. `renderText()` が呼び出され、テキストキャッシュキーで `pathCache` をチェック
-2. **キャッシュヒット**: キャッシュ済みパスで即座に `renderPath()` を呼び出して描画。その要素の stale エントリは消す
-3. **キャッシュミス**: `requestTextPathCache()` を非同期で発火する。`stalePathCache` に同じキー、または同じ要素IDの古いエントリがあれば、それで描画してからreturnする。無ければ何も描かずにreturnする
-4. **非同期解決**: パス抽出が完了すると `pathCache` に格納し、再レンダリングを要求
+1. `drawText()` が呼び出され、テキストキャッシュキーで `textPaths` をチェック
+2. **キャッシュヒット**: キャッシュ済みパスで即座に `drawPath()` を呼び出して描画。その要素の stale エントリは消す
+3. **キャッシュミス**: `textElementToPaths()` を非同期で開始する。`staleTextPaths` に同じキー、または同じ要素IDの古いエントリがあれば、それで描画する。無ければ何も描かない。読み込み中であることは戻り値で呼び出し元に伝える
+4. **非同期解決**: パス抽出が完了すると `textPaths` に格納し、待っているキャンバスに再レンダリングを要求
 5. **次フレーム**: キャッシュヒットとなり、新しいグリフパスが描画される
 
-stale キャッシュは、ちらつきを防ぐためにある。`invalidateTextCache` で `pathCache` から外されたエントリは `stalePathCache` に移る。新しいパスが届くまでのフレームは、その古いパスで描かれる。
+stale キャッシュは、ちらつきを防ぐためにある。`invalidateText` で `textPaths` から外されたエントリは `staleTextPaths` に移る。新しいパスが届くまでのフレームは、その古いパスで描かれる。
 
-`pendingPathCacheKeys` セットが重複リクエストを防止する。同一要素に対する `requestTextPathCache()` が複数フレームにわたって重複発火されることを防ぎ、不要な計算を回避する。
+`pendingTextLoads` が重複リクエストを防止する。同じキーの読み込みが進行中なら、新しく開始せずにそれを使う。失敗したキーは `failedTextLoads` に入る。失敗した読み込みは描画のたびに試し直すが、読み込み中としては数えない。数えると、キャンバスが再描画を繰り返し続けるためである。
+
+書き出しには次のフレームが無い。そのため `SceneRenderer.loadTextsAndScenes()` が、描画の前に全テキストのパスを読み込む。
 
 ## データ構造
 

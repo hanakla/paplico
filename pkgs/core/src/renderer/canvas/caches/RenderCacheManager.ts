@@ -1,14 +1,14 @@
 import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import { DocumentRenderScope } from "../../DocumentScopeRegistry";
-import { AppearanceCache } from "./AppearanceCache";
+import { AppearanceCache } from "../01_caches/AppearanceCache";
+import { FilteredElementCache } from "../01_caches/FilteredElementCache";
+import { GradientCache } from "../01_caches/GradientCache";
+import { OutlineCache } from "../01_caches/OutlineCache";
+import { StampCache } from "../01_caches/StampCache";
+import { StripCache } from "../01_caches/StripCache";
 import type { BlendCache } from "./BlendCache";
-import { FilteredElementCache } from "./FilteredElementCache";
-import { GradientCache } from "./GradientCache";
 import type { GroupPathCache } from "./GroupPathCache";
 import type { MeshWarpCache } from "./MeshWarpCache";
-import { OutlineCache } from "./OutlineCache";
-import { StampCache } from "./StampCache";
-import { StripCache } from "./StripCache";
 
 /** This canvas's element caches for one document, swapped as a unit. */
 interface DocumentCacheScope {

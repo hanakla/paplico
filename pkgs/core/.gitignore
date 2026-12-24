@@ -4,7 +4,7 @@ tsconfig.tsbuildinfo
 __visual_diffs__/
 __visual_temp__/
 
-# Render perf baseline results (src/renderer/canvas/RenderPerfBaseline.visual.test.ts)
+# Render perf baseline results (src/renderer/RenderPerfBaseline.visual.test.ts)
 perf-results/
 
 # Build output (tsdown)

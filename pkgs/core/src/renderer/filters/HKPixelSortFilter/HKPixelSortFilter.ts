@@ -1,11 +1,11 @@
 import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
+import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
 import type {
 	FilterHandler,
 	FilterProcessorContext,
 } from "../../canvas/pipeline/FilterRenderer";
-import { FrameUniformPool } from "../../canvas/pipeline/FrameUniformPool";
 import {
 	HK_PIXEL_SORT_SHADER,
 	PIXEL_SORT_CHUNK_SIZE,

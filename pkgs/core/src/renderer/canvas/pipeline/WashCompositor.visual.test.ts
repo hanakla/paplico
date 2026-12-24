@@ -1,5 +1,5 @@
 import { getTestDevice } from "../../../testUtils/shaderTestHarness";
-import { TexturePool } from "./TexturePool";
+import { TexturePool } from "../00_gpu/TexturePool";
 import { WashCompositor } from "./WashCompositor";
 
 /**

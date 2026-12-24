@@ -21,6 +21,7 @@ import {
 } from "../../../typography/textPaint";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
 import {
+	boundsAlmostEqual,
 	brandLocalBBox,
 	brandWorldBBox,
 	type WorldBBox,
@@ -39,7 +40,6 @@ import type {
 	RenderState,
 	TextState,
 } from "../CanvasLayerTypes";
-import { boundsAlmostEqual } from "../pipeline/DocumentCache";
 
 interface TextRendererDeps {
 	textState: TextState;

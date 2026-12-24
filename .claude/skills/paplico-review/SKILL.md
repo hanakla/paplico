@@ -49,13 +49,14 @@ Look for:
 
 - New machinery that an existing mechanism already covers. Before accepting
   any new pipeline, cache, dispatch path, or overlay plumbing, name the
-  existing counterpart (the blit family, the `RenderCacheManager` cache
-  classes, the transient-dispatch patterns, `renderer/ui` builders/lowering)
+  existing counterpart (the blit family, the cache classes in
+  `renderer/canvas/01_caches`, the `encode*` / `bake*` functions in
+  `renderer/canvas/04_scene`, `renderer/ui` builders/lowering)
   and ask what the existing one cannot do. "It cannot" must be traceable to a
   concrete limitation, not convenience.
 - Reducible branching: scattered per-type special cases that belong in an
   existing dispatch (`isContainer` / `getContainerChildIds` /
-  `ElementRenderer` dispatch), repeated identical conditions, nesting that
+  `drawElement` dispatch), repeated identical conditions, nesting that
   early returns would flatten.
 - Over-abstraction: unused options/parameters, exports nothing imports
   (`yarn lint:unused` catches most), identity type intersections

@@ -4,8 +4,9 @@ import {
 	createDefaultDocument,
 	createDefaultTransform,
 } from "../document/factory";
-import type { Document } from "../schema";
-import { expectLayer, layerNodeAt } from "../testUtils/mockElements";
+import type { Document, Group } from "../schema";
+import { expectLayer, layerNodeAt, mockGroup } from "../testUtils/mockElements";
+import { rectPath, solidFillAppearance } from "../testUtils/svgFixtures";
 import { createTestRenderer } from "../testUtils/visualRegression";
 import { CanvasTarget } from "./CanvasTarget";
 import type { RenderOrchestrator } from "./RenderOrchestrator";
@@ -83,6 +84,70 @@ describe("embedded image textures shared by canvas targets", () => {
 		);
 
 		expect(centerPixel(image)).toMatchObject({ r: 0, g: 0, b: 255 });
+	});
+});
+
+describe("exporting some elements of a document", () => {
+	it("should load the image that masks the group around them", async () => {
+		const { renderer } = await createTestRenderer();
+		const doc = createImageDocument([255, 255, 255]);
+		const inside = rectPath("inside", { x: 0, y: 0 }, 60, 60, [
+			solidFillAppearance(1, 0, 0),
+		]);
+		const masked: Group = {
+			...mockGroup("masked", [inside.id]),
+			mask: { elementIds: ["picture"] },
+		};
+		Object.assign(doc.objects, { inside, masked });
+		expectLayer(layerNodeAt(doc, 0)).elementIds = [masked.id];
+
+		const image = await renderer.renderElementsToImageData([inside.id], doc, {
+			centerX: 0,
+			centerY: 0,
+			width: 100,
+			height: 100,
+		});
+
+		expect(centerPixel(image)).toMatchObject({ r: 255, g: 0, b: 0, a: 255 });
+	});
+
+	it("should load the image in a pattern that paints the group around them", async () => {
+		const { renderer } = await createTestRenderer();
+		const doc = createImageDocument([255, 0, 0]);
+		const inside = rectPath("inside", { x: 0, y: 0 }, 60, 60, []);
+		const fill = solidFillAppearance(0, 0, 0);
+		fill.paramData.params.fill = {
+			type: "pattern",
+			defId: "tile",
+			scaleX: 1,
+			scaleY: 1,
+			rotation: 0,
+			offsetX: 0,
+			offsetY: 0,
+		};
+		const painted: Group = {
+			...mockGroup("painted", [inside.id]),
+			filters: [fill],
+		};
+		doc.defs = {
+			tile: {
+				id: "tile",
+				kind: "pattern",
+				rootElementIds: ["picture"],
+				tile: { width: 100, height: 100 },
+			},
+		};
+		Object.assign(doc.objects, { inside, painted });
+		expectLayer(layerNodeAt(doc, 0)).elementIds = [painted.id];
+
+		const image = await renderer.renderElementsToImageData([inside.id], doc, {
+			centerX: 0,
+			centerY: 0,
+			width: 100,
+			height: 100,
+		});
+
+		expect(centerPixel(image)).toMatchObject({ r: 255, g: 0, b: 0, a: 255 });
 	});
 });
 

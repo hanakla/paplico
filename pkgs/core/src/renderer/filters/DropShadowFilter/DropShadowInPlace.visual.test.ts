@@ -4,8 +4,8 @@ import {
 	captureTexturePixels,
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
-import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/pipeline/BlurPyramid";
-import type { FilterProcessorContext } from "../../canvas/pipeline/FilterRenderer";
+import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/00_gpu/BlurPyramid";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 import {
 	type DropShadowFilter,
 	DropShadowFilterHandler,
@@ -184,7 +184,7 @@ async function filter(
 		},
 	}) as GPUCommandEncoder;
 
-	const context: FilterProcessorContext = {
+	const context: Filter2DPassBindings = {
 		device,
 		sourceTexture: source,
 		targetTexture: target,

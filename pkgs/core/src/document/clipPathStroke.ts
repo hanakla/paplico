@@ -43,6 +43,10 @@ export class ClipPathStrokeCache {
 	}
 }
 
+export function getClipPathStrokeId(clipPathId: string): string {
+	return `${clipPathId}:clip-path-stroke`;
+}
+
 /**
  * The element the stroke of `element`'s clip path is drawn as, or null when
  * `element` is no clip group or its clip path has no stroke. The clip path
@@ -64,7 +68,7 @@ export function buildClipPathStrokeElement(
 	if (!filters.some((f) => f.processor === "stroke")) return null;
 	return {
 		...clipPath,
-		id: `${clipPath.id}:clip-path-stroke`,
+		id: getClipPathStrokeId(clipPath.id),
 		filters: filters.filter((f) => f.processor !== "fill"),
 		opacity: (clipPath.opacity ?? 1) * (element.opacity ?? 1),
 		visible: element.visible !== false && clipPath.visible !== false,

@@ -1,12 +1,12 @@
 import { describe, expect, it, type Mock, vi } from "vitest";
 import { mockGroup } from "../../../testUtils/mockElements";
 import { DocumentRenderScope } from "../../DocumentScopeRegistry";
-import { ResidentStrips } from "../pipeline/strips/StripPagePool";
-import type { AppearanceCacheEntry } from "./AppearanceCache";
-import type { FillOutline } from "./OutlineCache";
+import type { AppearanceCacheEntry } from "../01_caches/AppearanceCache";
+import type { FillOutline } from "../01_caches/OutlineCache";
+import type { StampBuffer } from "../01_caches/StampCache";
+import type { StripCache } from "../01_caches/StripCache";
+import { ResidentStrips } from "../01_caches/StripPagePool";
 import { RenderCacheManager } from "./RenderCacheManager";
-import type { StampBuffer } from "./StampCache";
-import type { StripCache } from "./StripCache";
 
 type MockEntry = AppearanceCacheEntry & { destroy: Mock };
 
@@ -276,5 +276,5 @@ function makeStripEntry(): Parameters<StripCache["set"]>[2] {
 }
 
 function makeAppearanceEntry(): MockEntry {
-	return { hash: "hash", destroy: vi.fn() };
+	return { hash: "hash", bytes: 0, destroy: vi.fn() };
 }
