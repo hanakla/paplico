@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [0.24.0] - 2026-12-25
-
 ### Features
 
 - **Filters**
@@ -13,6 +11,7 @@
   - Commands that add or update a filter fill its missing parameters and round whole numbers.
   - `paramsVersion` in `defineFilter` tells `upgradeParams` which version the parameters of a document were saved with.
   - `attributes.sourceResolution: "document"` in `defineFilter` keeps the picture of a filter the same at every zoom.
+  - `@paplico/core/schema` exports `ExtrudeBevel`, the type of `bevel` in `Extrude3DParams`.
 
 ### Performance
 
@@ -23,7 +22,6 @@
   - Panning, zooming and editing no longer drop to a few frames per second in a document with tens of thousands of elements.
   - Drawing a stroke no longer gets slower as the document grows.
   - A long stroke with a width profile no longer takes disproportionately longer to draw as its point count grows.
-  - After a zoom, filtered elements regain their sharpness sooner in a document that holds many of them.
 
 ### Fixes
 
