@@ -3,9 +3,9 @@ import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	HK_PIXEL_SORT_SHADER,
 	PIXEL_SORT_CHUNK_SIZE,
@@ -36,7 +36,7 @@ export interface HKPixelSortFilter extends Appearance<HKPixelSortParams> {
  * partial sorting. In backdrop mode the source is the captured backdrop
  * region and the pipeline masks the result to the element shape afterwards.
  */
-export class HKPixelSortFilterHandler implements FilterHandler {
+export class HKPixelSortFilterHandler implements Filter2DHandler {
 	private computePipeline: GPUComputePipeline | null = null;
 	private blitPipeline: GPURenderPipeline | null = null;
 	private computeBindGroupLayout: GPUBindGroupLayout | null = null;
@@ -121,7 +121,7 @@ export class HKPixelSortFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKPixelSortFilter;
 		const { device, sourceTexture, targetTexture, commandEncoder } = context;
 

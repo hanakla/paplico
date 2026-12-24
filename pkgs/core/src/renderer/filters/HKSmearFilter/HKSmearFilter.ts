@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_SMEAR_SHADER } from "./hk-smear.wgsl";
 
 export interface HKSmearParams {
@@ -23,7 +23,7 @@ export interface HKSmearFilter extends Appearance<HKSmearParams> {
 	processor: "hk:smear";
 }
 
-export class HKSmearFilterHandler implements FilterHandler {
+export class HKSmearFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -77,7 +77,7 @@ export class HKSmearFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKSmearFilter;
 		const {
 			device,

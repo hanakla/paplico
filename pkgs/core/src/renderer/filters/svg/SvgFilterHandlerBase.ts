@@ -1,8 +1,8 @@
 import type { Filter } from "../../../schema";
 import type {
-	FilterHandler,
+	Filter2DHandler,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import type { SvgFullscreenPass } from "./SvgFullscreenPass";
 import {
@@ -21,7 +21,7 @@ import {
  * Intermediate textures come from `scratch`, a pool the orchestrator shares
  * across every SVG handler so equal sizes are not held once per primitive.
  */
-export abstract class SvgFilterHandlerBase<P> implements FilterHandler {
+export abstract class SvgFilterHandlerBase<P> implements Filter2DHandler {
 	public readonly usableAsSubFilter = false;
 
 	protected abstract readonly passes: SvgFullscreenPass[];

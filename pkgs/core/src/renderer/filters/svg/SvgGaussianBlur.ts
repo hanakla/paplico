@@ -1,4 +1,4 @@
-import type { FilterProcessorContext } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 import type { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import { SvgFullscreenPass } from "./SvgFullscreenPass";
 import {
@@ -68,7 +68,7 @@ export class SvgGaussianBlur {
 
 	/** Blur `source` into `target` with sigmas in texels; `inputMode` reduces the source read. */
 	public run(
-		context: FilterProcessorContext,
+		context: Filter2DPassBindings,
 		scratch: ScratchTexturePool,
 		source: GPUTexture,
 		target: GPUTexture,

@@ -1,5 +1,5 @@
 import type { Appearance, Filter } from "../../../../schema";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
@@ -60,7 +60,7 @@ export class SvgComponentTransferFilterHandler extends SvgFilterHandlerBase<SvgC
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const { r, g, b, a, in: input } = this.params(filter);
 		const source = resolveSvgInput(context, input);
 		const tables: number[] = [];

@@ -16,7 +16,7 @@ import {
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
 import { groupRingsByContainment } from "../../../utils/geometry/query/ringContainment";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface PathOffsetParams {
 	offset: number; // -50.0~50.0 (positive=outward, negative=inward)
@@ -79,7 +79,7 @@ export interface PathOffsetFilter extends Appearance<PathOffsetParams> {
  * points. The result is a piecewise cubic approximation of the true
  * offset curve.
  */
-export class PathOffsetFilterHandler implements FilterHandler {
+export class PathOffsetFilterHandler implements Filter2DHandler {
 	public async initialize(
 		_device: GPUDevice,
 		_canvasFormat: GPUTextureFormat,

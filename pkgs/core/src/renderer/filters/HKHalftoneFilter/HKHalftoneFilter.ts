@@ -8,9 +8,9 @@ import {
 } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_HALFTONE_SHADER } from "./hk-halftone.wgsl";
 
 export interface HKHalftoneParams {
@@ -25,7 +25,7 @@ export interface HKHalftoneFilter extends Appearance<HKHalftoneParams> {
 	processor: "hk:halftone";
 }
 
-export class HKHalftoneFilterHandler implements FilterHandler {
+export class HKHalftoneFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -79,7 +79,7 @@ export class HKHalftoneFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKHalftoneFilter;
 		const {
 			device,

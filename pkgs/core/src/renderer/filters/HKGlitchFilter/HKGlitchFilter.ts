@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_GLITCH_SHADER } from "./hk-glitch.wgsl";
 
 export interface HKGlitchParams {
@@ -19,7 +19,7 @@ export interface HKGlitchFilter extends Appearance<HKGlitchParams> {
 	processor: "hk:glitch";
 }
 
-export class HKGlitchFilterHandler implements FilterHandler {
+export class HKGlitchFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -73,7 +73,7 @@ export class HKGlitchFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKGlitchFilter;
 		const {
 			device,

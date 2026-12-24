@@ -19,12 +19,12 @@ import {
 } from "../../../document/factory";
 import type { CubicBezierSegment, Filter } from "../../../schema";
 import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 /** Outline memo capacity: one entry per outlined stroke drawn recently. */
 const RESULT_CACHE_LIMIT = 64;
 
-export class StrokeOutlineFilterHandler implements FilterHandler {
+export class StrokeOutlineFilterHandler implements Filter2DHandler {
 	/**
 	 * Outlining fits curves to a triangle soup and costs tens of ms, while the
 	 * pipeline hands the hook a fresh copy of the segments every frame. The

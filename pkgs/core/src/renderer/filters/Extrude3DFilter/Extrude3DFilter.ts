@@ -1,23 +1,16 @@
 import type { Extrude3DParams, Filter } from "../../../schema";
 import { lerp } from "../../../utils/math";
 import {
-	EXTRUDE_SOLID_STRATEGY,
-	type Solid3DMeshStrategy,
-} from "../shared/ExtrudeMeshBaker";
-import {
 	interpolateMaterial3D,
 	Solid3DFilterHandlerBase,
 } from "../shared/Solid3DFilterHandlerBase";
 
 /**
- * FilterHandler for the "extrude3d" appearance: the shared 3D-solid core
- * (Solid3DFilterHandlerBase) driven by the extrude mesh strategy, plus the
- * extrude-specific params metadata (depth/bevel scaling, expansion margin,
- * blend interpolation).
+ * Handler for the "extrude3d" appearance: the shared 3D-solid metadata
+ * (Solid3DFilterHandlerBase) plus what depends on the extrude params
+ * (depth/bevel scaling, expansion margin, blend interpolation).
  */
 export class Extrude3DFilterHandler extends Solid3DFilterHandlerBase {
-	protected readonly strategy: Solid3DMeshStrategy = EXTRUDE_SOLID_STRATEGY;
-
 	/** Depth is a spatial world-unit field — scale uniformly by √(sx·sy),
 	 *  and the bevel radius follows it. */
 	public onScaleFilter(filter: Filter, scale: [number, number]): Filter {

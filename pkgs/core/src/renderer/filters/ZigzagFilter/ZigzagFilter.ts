@@ -22,7 +22,7 @@ import {
 	samplePathAtArcLength,
 } from "../../../utils/geometry/measure/arcLength";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface ZigzagParams {
 	/** Total number of ridges (direction reversals) across the entire path */
@@ -39,7 +39,7 @@ export interface ZigzagFilter extends Appearance<ZigzagParams> {
 	processor: "zigzag";
 }
 
-export class ZigzagFilterHandler implements FilterHandler {
+export class ZigzagFilterHandler implements Filter2DHandler {
 	public async initialize(
 		_device: GPUDevice,
 		_canvasFormat: GPUTextureFormat,

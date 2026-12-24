@@ -1,9 +1,9 @@
 import type { Appearance, Filter } from "../../../schema";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	SvgCompositeFilterHandler,
 	type SvgCompositeParams,
@@ -38,7 +38,7 @@ export function clipToShapeComposite(
 	};
 }
 
-export class ClipToShapeFilterHandler implements FilterHandler {
+export class ClipToShapeFilterHandler implements Filter2DHandler {
 	private readonly composite = new SvgCompositeFilterHandler();
 
 	public initialize(
@@ -73,7 +73,7 @@ export class ClipToShapeFilterHandler implements FilterHandler {
 		return { needsSourceGraphic: true };
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		this.composite.postProcess(context, {
 			...filter,
 			paramData: {

@@ -4,9 +4,9 @@ import { compileShaderModule } from "../../../utils/wgpu-utils";
 import { getBytesPerTexel } from "../../canvas/00_gpu/TexturePool";
 import type { AppearanceCacheEntry } from "../../canvas/01_caches/AppearanceCache";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_PAPER_V2_SHADER } from "./hk-paper-v2.wgsl";
 import { buildFiberVertices } from "./hk-paper-v2-fibers";
 import { HK_PAPER_V2_GEN_SHADER } from "./hk-paper-v2-gen.wgsl";
@@ -53,7 +53,7 @@ interface PaperGenCacheEntry extends AppearanceCacheEntry {
 	texture: GPUTexture;
 }
 
-export class HKPaperV2FilterHandler implements FilterHandler {
+export class HKPaperV2FilterHandler implements Filter2DHandler {
 	private genBasePipeline: GPURenderPipeline | null = null;
 	private genFiberPipeline: GPURenderPipeline | null = null;
 	private lightPipeline: GPURenderPipeline | null = null;
@@ -175,7 +175,7 @@ export class HKPaperV2FilterHandler implements FilterHandler {
 		this.pendingDestroy.length = 0;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKPaperV2Filter;
 		const {
 			device,
@@ -416,7 +416,7 @@ export class HKPaperV2FilterHandler implements FilterHandler {
 
 	/** Encode stage A: the base field plus fiber strokes into a fresh texture. */
 	private renderPaperTexture(
-		context: FilterProcessorContext,
+		context: Filter2DPassBindings,
 		paper: HKPaperTypeDef,
 		params: HKPaperV2Params,
 		formationStrength: number,

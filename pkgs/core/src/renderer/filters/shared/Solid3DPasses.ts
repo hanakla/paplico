@@ -13,7 +13,7 @@ import type {
 	AppearanceCache,
 	AppearanceCacheEntry,
 } from "../../canvas/01_caches/AppearanceCache";
-import type { UnderlayResult } from "../../canvas/pipeline/FilterRenderer";
+import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { REVOLVE_SOLID_STRATEGY } from "../Revolve3DFilter/Revolve3DFilter";
 import {
@@ -95,7 +95,7 @@ export class Solid3DPasses {
 		outline: ExtrudeOutline | null;
 		pendingTextIds: ReadonlySet<string>;
 	} {
-		return this.getBaker(processor).buildOutlineFromTexts(
+		return this.getBaker(processor).buildOutline(
 			element,
 			elementsMap,
 			parentGroupMap,
@@ -169,7 +169,7 @@ export class Solid3DPasses {
 		solids: readonly ExtrudeFrameEntry[],
 		rasterScale: number,
 		profiler?: GPUTimingProfiler | null,
-	): { layers: UnderlayResult[]; fallbackFilters: Filter[] } {
+	): { layers: FilterUnderlay[]; fallbackFilters: Filter[] } {
 		const { layers, fallbackFilters, writtenUids } = buildGlassUnderlays(
 			this.device,
 			encoder,

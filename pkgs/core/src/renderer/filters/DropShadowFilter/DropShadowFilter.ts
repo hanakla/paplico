@@ -37,16 +37,18 @@ import {
 	requiredPyramidLevels,
 	selectPyramidLevels,
 } from "../../canvas/00_gpu/BlurPyramid";
-import { createBorrowedTextureRef } from "../../canvas/00_gpu/RenderSurface";
+import {
+	computeQuadBounds,
+	createBorrowedTextureRef,
+} from "../../canvas/00_gpu/RenderSurface";
 import { getBytesPerTexel } from "../../canvas/00_gpu/TexturePool";
-import { aabbOfQuad } from "../../canvas/CanvasLayer.helpers";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-	UnderlayProcessorContext,
-	UnderlayResult,
-} from "../../canvas/pipeline/FilterRenderer";
+	FilterUnderlay,
+	FilterUnderlayPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import {
@@ -86,7 +88,7 @@ const MAX_UNDERLAY_TEXTURE_SIDE = 4096;
  *  sigma is half the blurRadius. */
 const SHADOW_TEXELS_PER_SIGMA = 2;
 
-export class DropShadowFilterHandler implements FilterHandler {
+export class DropShadowFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -320,7 +322,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		this.jfa.flushPendingDestroy();
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		if (filter.processor !== "drop-shadow") {
 			throw new Error(
 				"DropShadowFilterHandler can only process drop-shadow filters",
@@ -491,9 +493,9 @@ export class DropShadowFilterHandler implements FilterHandler {
 	 * "appearance-cache" ref — frame-end cleanup must leave it alone.
 	 */
 	public postProcessUnderlay(
-		ctx: UnderlayProcessorContext,
+		ctx: FilterUnderlayPassBindings,
 		filter: Filter,
-	): UnderlayResult | null {
+	): FilterUnderlay | null {
 		if (filter.processor !== "drop-shadow") {
 			throw new Error(
 				"DropShadowFilterHandler can only process drop-shadow filters",
@@ -506,7 +508,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		const p = (filter as DropShadowFilter).paramData.params;
 		const { device, commandEncoder, coverage, rasterScale } = ctx;
 		const margin = this.getExpansionMargin(filter);
-		const bounds = expandBounds(aabbOfQuad(coverage.quad), margin);
+		const bounds = expandBounds(computeQuadBounds(coverage.quad), margin);
 		if (!(bounds.width > 0) || !(bounds.height > 0)) return null;
 
 		// One scale for both axes. The blur and the spread are round in world
@@ -898,7 +900,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		outputTexture: GPUTexture,
 		uniformBuffer: GPUBuffer,
 		label: string,
-		profiler: FilterProcessorContext["profiler"],
+		profiler: Filter2DPassBindings["profiler"],
 		timingLabel?: string,
 	): void {
 		if (!this.pipeline || !this.bindGroupLayout || !this.sampler) return;
@@ -958,7 +960,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 			shadowB: number;
 			shadowOpacity: number;
 		},
-		profiler: FilterProcessorContext["profiler"],
+		profiler: Filter2DPassBindings["profiler"],
 		timingLabel?: string,
 	): void {
 		const spreadTexels = Math.round(Math.abs(spreadRadius));
@@ -1023,7 +1025,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		offsetYTexels: number,
 		spreadRadius: number,
 		spreadTexels: number,
-		profiler: FilterProcessorContext["profiler"],
+		profiler: Filter2DPassBindings["profiler"],
 		timingLabel?: string,
 	): boolean {
 		if (
@@ -1104,7 +1106,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 		blurRadius: number,
 		shadowColor: [number, number, number, number],
 		originalTexture: GPUTexture | null,
-		profiler: FilterProcessorContext["profiler"],
+		profiler: Filter2DPassBindings["profiler"],
 		timingLabel?: string,
 	): void {
 		const { blurPyramid, pyramidPipeline, pyramidBindGroupLayout, sampler } =
@@ -1199,7 +1201,7 @@ export class DropShadowFilterHandler implements FilterHandler {
 	private encodeCoveragePlace(
 		commandEncoder: GPUCommandEncoder,
 		device: GPUDevice,
-		coverage: UnderlayProcessorContext["coverage"],
+		coverage: FilterUnderlayPassBindings["coverage"],
 		bounds: { minX: number; minY: number; maxX: number; maxY: number },
 		targetTexture: GPUTexture,
 		width: number,

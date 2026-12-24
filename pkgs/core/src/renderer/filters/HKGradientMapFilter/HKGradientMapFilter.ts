@@ -7,10 +7,10 @@ import {
 } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_GRADIENT_MAP_SHADER } from "./hk-gradient-map.wgsl";
 
 export interface HKGradientMapParams {
@@ -112,7 +112,7 @@ export const GRADIENT_MAP_PRESET_STOPS: Record<
 	],
 };
 
-export class HKGradientMapFilterHandler implements FilterHandler {
+export class HKGradientMapFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -166,7 +166,7 @@ export class HKGradientMapFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKGradientMapFilter;
 		const {
 			device,

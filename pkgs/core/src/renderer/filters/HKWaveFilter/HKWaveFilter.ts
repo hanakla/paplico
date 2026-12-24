@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_WAVE_SHADER } from "./hk-wave.wgsl";
 
 export interface HKWaveParams {
@@ -18,7 +18,7 @@ export interface HKWaveFilter extends Appearance<HKWaveParams> {
 	processor: "hk:wave";
 }
 
-export class HKWaveFilterHandler implements FilterHandler {
+export class HKWaveFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -72,7 +72,7 @@ export class HKWaveFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKWaveFilter;
 		const {
 			device,

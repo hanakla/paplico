@@ -26,7 +26,7 @@ import type { BufferArena } from "../../00_gpu/BufferArena";
 import type { TexturePool } from "../../00_gpu/TexturePool";
 import { BrushBuffers } from "./BrushBuffers";
 import type { BrushTextureStore } from "./BrushTextureStore";
-import { DabRenderer, type DocumentStamps } from "./DabRenderer";
+import { DabRenderer } from "./DabRenderer";
 import { RibbonRenderer } from "./RibbonRenderer";
 import { WetStrokeRenderer } from "./WetStrokeRenderer";
 
@@ -132,21 +132,6 @@ export class BrushRenderer {
 	public endFrame(): void {
 		this.wet.releaseFrame();
 		this.dabs.endFrame();
-	}
-
-	/** Draw one stroke immediately, on the route its engine names. */
-	public render(
-		pass: GPURenderPassEncoder,
-		input: StrokeDrawInput,
-		bindings: BrushDrawBindings,
-		stamps: DocumentStamps,
-	): void {
-		if (input.segments.length === 0) return;
-		if (input.settings.engine === "ribbon") {
-			this.ribbons.render(pass, input, bindings);
-			return;
-		}
-		this.dabs.render(pass, input, bindings, stamps);
 	}
 
 	public destroy(): void {

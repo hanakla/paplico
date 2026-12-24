@@ -8,9 +8,9 @@ import {
 } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { HK_OUTLINE_RESOLVE_SHADER } from "./hk-outline.wgsl";
 
@@ -23,7 +23,7 @@ export interface HKOutlineFilter extends Appearance<HKOutlineParams> {
 	processor: "hk:outline";
 }
 
-export class HKOutlineFilterHandler implements FilterHandler {
+export class HKOutlineFilterHandler implements Filter2DHandler {
 	private jfa = new JumpFloodDistanceField();
 	private resolvePipeline: GPURenderPipeline | null = null;
 	private resolveBindGroupLayout: GPUBindGroupLayout | null = null;
@@ -84,7 +84,7 @@ export class HKOutlineFilterHandler implements FilterHandler {
 		this.jfa.flushPendingDestroy();
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKOutlineFilter;
 		const {
 			device,

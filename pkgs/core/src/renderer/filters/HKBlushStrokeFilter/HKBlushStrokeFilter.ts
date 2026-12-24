@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_BLUSH_STROKE_SHADER } from "./hk-blush-stroke.wgsl";
 
 export interface HKBlushStrokeParams {
@@ -20,7 +20,7 @@ export interface HKBlushStrokeFilter extends Appearance<HKBlushStrokeParams> {
 	processor: "hk:blush-stroke";
 }
 
-export class HKBlushStrokeFilterHandler implements FilterHandler {
+export class HKBlushStrokeFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -74,7 +74,7 @@ export class HKBlushStrokeFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKBlushStrokeFilter;
 		const {
 			device,

@@ -20,9 +20,9 @@ import {
 	type Material3D,
 	type Path,
 	type Solid3DBaseParams,
+	type TextElement,
 	type Vec3,
 } from "../../../schema";
-import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import {
 	brandWorldBBox,
 	type WorldBBox,
@@ -54,7 +54,6 @@ import {
 import {
 	type BlitUVRect,
 	createBorrowedTextureRef,
-	createFrameTextureRef,
 	type RenderSurface,
 	type TextureRef,
 } from "../../canvas/00_gpu/RenderSurface";
@@ -64,13 +63,11 @@ import {
 	type TexturePool,
 } from "../../canvas/00_gpu/TexturePool";
 import type { AppearanceCacheEntry } from "../../canvas/01_caches/AppearanceCache";
-import type { FilterGeometryContext } from "../../canvas/pipeline/FilterRenderer";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
 	buildExtrudeMesh,
 	type ExtrudeMeshData,
 } from "../../geometry/extrudeMesh";
-import { computePaintHash, hashRenderParams } from "./ExtrudeRenderCache";
 import type { Solid3DFilterLookup } from "./solidCompositing";
 import {
 	buildExtrudeOutline,
@@ -88,9 +85,6 @@ import {
 export interface ScopedAppearanceCache {
 	get(appearanceUid: string): AppearanceCacheEntry | undefined;
 	set(appearanceUid: string, entry: AppearanceCacheEntry): void;
-	/** Drop the entries of per-instance appearances beyond `liveCount` — see
-	 *  AppearanceCache.pruneInstances. Absent on no-op scopes. */
-	pruneInstances?(baseUid: string, liveCount: number): void;
 }
 
 /** The extrusion outline in the space its mesh lives in (element-local for a
@@ -131,8 +125,7 @@ export interface Solid3DMeshStrategy {
 	}): ExtrudeMeshData | null;
 }
 
-/** The extrude3d mesh strategy. The hash fragment is byte-compatible with the
- *  pre-strategy hash (`${depth}:${bevelSize}`), keeping warm caches valid. */
+/** The extrude3d mesh strategy. */
 export const EXTRUDE_SOLID_STRATEGY: Solid3DMeshStrategy = {
 	processor: "extrude3d",
 	isEnabled: (params) => (params as Extrude3DParams).depth > 0,
@@ -154,6 +147,53 @@ export const EXTRUDE_SOLID_STRATEGY: Solid3DMeshStrategy = {
 		});
 	},
 };
+
+/** A rendered solid to draw in the main pass. Its textures can belong to a cache. */
+export interface ExtrudeFrameEntry {
+	texture: TextureRef;
+	/** Projected bounds of the rotated solid in the element's untransformed
+	 *  space (blit destination when no element transform applies). */
+	bounds: {
+		minX: number;
+		minY: number;
+		maxX: number;
+		maxY: number;
+		width: number;
+		height: number;
+	};
+	/**
+	 * Blit corners (TL → TR → BR → BL, world space) with the element's
+	 * composed transform applied — present when the transform is not
+	 * identity. Keeps the 3D result following element/group moves exactly
+	 * like the GPU-transformed fill/stroke geometry.
+	 */
+	quad?: readonly [
+		{ x: number; y: number },
+		{ x: number; y: number },
+		{ x: number; y: number },
+		{ x: number; y: number },
+	];
+	/** Used sub-rect of the pool-quantized texture. */
+	uvRect: BlitUVRect;
+	/**
+	 * Content hash of everything this bake was produced from (mesh geometry +
+	 * render params + the element's paint). Lets a consumer that derives its
+	 * own cached artifact from the bake (the coverage-driven drop shadow) key
+	 * on the bake generation without re-deriving those inputs.
+	 */
+	contentHash: string;
+	/**
+	 * Glass distortion: the screen-space normal MRT + refraction params. When
+	 * present, the element is composited post-pass by the refraction compositor
+	 * (needs the backdrop). Produced for any glass material; rotated glass
+	 * refracts through its projected quad.
+	 */
+	refraction?: {
+		normalTexture: TextureRef;
+		refractScale: number;
+		aberration: number;
+	};
+}
 
 /** Glyph outlines of a text element, as the text path cache holds them. */
 export interface SolidTextOutline {
@@ -233,15 +273,14 @@ interface SolidProjection {
 	readonly height: number;
 }
 
-type OutlineSource = Pick<
-	FilterGeometryContext,
-	"element" | "compoundPathCache" | "getParentGroupMap" | "requestTextOutline"
-> & {
+interface OutlineSource {
+	readonly element: AnyArtObject;
 	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
-	readonly resolveTextOutline: (
-		element: Parameters<FilterGeometryContext["resolveTextOutline"]>[0],
-	) => SolidTextOutline | null;
-};
+	readonly parentGroupMap: ReadonlyMap<string, string>;
+	readonly compoundPathCache: CompoundPathCache;
+	readonly resolveTextOutline: (text: TextElement) => SolidTextOutline | null;
+	readonly requestTextOutline: (text: TextElement) => void;
+}
 
 /** Flattening tolerance at bucket 1 (world units). */
 const BASE_FLATTEN_TOLERANCE = 0.25;
@@ -252,8 +291,8 @@ const BOUNDS_PADDING = 1;
 const NO_ELEMENT_OVERRIDES: ReadonlyMap<string, AnyArtObject> = new Map();
 // Glass distortion tuning. The offset is a screen-uv fraction of the region;
 // the blur sigma is in region texels. Tuned on device.
-export const REFRACTION_OFFSET_SCALE = 0.02;
-export const ABERRATION_SCALE = 0.5;
+const REFRACTION_OFFSET_SCALE = 0.02;
+const ABERRATION_SCALE = 0.5;
 
 /**
  * The 3D-solid rendering core: builds one appearance's outline mesh through
@@ -270,136 +309,13 @@ export class ExtrudeMeshBaker {
 	) {}
 
 	/**
-	 * Build the extrude outline for an element, or null when there is nothing
-	 * to extrude. A path/text element extrudes its own outline in
-	 * element-local space (the blit re-applies the element transform). A
-	 * group extrudes the combined outline of every descendant in WORLD space,
-	 * so its mesh, its baked texture, and its blit all live in one frame — no
-	 * per-face uv remap needed.
-	 *
-	 * Exhaustively switches over every AnyArtObject variant so adding a new
-	 * element type without deciding its extrude behavior here is a type
-	 * error, not a silently-empty outline (the bug class this guards:
-	 * Blend/Text were once unhandled group-child cases that contributed
-	 * nothing, with no compiler signal).
-	 */
-	public buildOutline(geom: OutlineSource): ExtrudeOutline | null {
-		const element = geom.element;
-
-		switch (element.type) {
-			case "path": {
-				const flatSegments = resolveElementGeometry(
-					element.segments,
-					localAppearances(element.filters),
-					this.filterRenderer,
-				);
-				// Fold the stroke's swept outline into the extruded shape so stroked
-				// paths — including open ones, which have no fill area at all —
-				// extrude their painted region, Illustrator-style.
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					flatSegments,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: false };
-			}
-			case "group": {
-				const childrenMatrix = placeElement(
-					composeAncestorMatrix(
-						element,
-						geom.elementsMap,
-						geom.getParentGroupMap(),
-					),
-					element,
-				);
-				const segments = collectGroupExtrudeOutline(
-					element,
-					geom.elementsMap,
-					geom.compoundPathCache,
-					childrenMatrix,
-					this.filterRenderer,
-					geom.resolveTextOutline,
-					geom.requestTextOutline,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: true };
-			}
-			case "text": {
-				const cached = geom.resolveTextOutline(element);
-				if (!cached) {
-					// Font/layout still loading — nothing to extrude yet; warm the
-					// cache for a later frame (same flicker-prevention gap normal
-					// text rendering already tolerates).
-					geom.requestTextOutline(element);
-					return null;
-				}
-				const { segments, flatSegments } = buildTextGlyphOutline(
-					cached,
-					element,
-					this.filterRenderer,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: false };
-			}
-			case "blend": {
-				// Already fully composed (own transform folded in, no ancestor) —
-				// same worldSpace:true convention as a group's pre-baked outline.
-				const segments = collectBlendExtrudeOutline(
-					element,
-					geom.elementsMap,
-					null,
-					this.filterRenderer,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: true };
-			}
-			case "image": {
-				// No vector geometry of its own — extrude the flat rectangular
-				// plane its texture is painted onto.
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					buildImageRectOutline(element),
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: false };
-			}
-			case "compound-path": {
-				// Boolean-combine the sources into their world-space fill outline
-				// (same as normal compound-path rendering); the compound's own
-				// transform is already folded into the sources. Sweep in any
-				// stroke for the mesh silhouette while keeping the fill outline
-				// for the albedo bake.
-				const flatSegments = collectCompoundPathFillOutline(
-					element,
-					geom.elementsMap,
-					geom.compoundPathCache,
-					this.filterRenderer,
-				);
-				if (flatSegments.length === 0) return null;
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					flatSegments,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: true };
-			}
-			case "mesh":
-			case "scene3d":
-			case "repeat":
-				// Not extrudable directly (yet) — no outline.
-				return null;
-			default:
-				return neverReached(element);
-		}
-	}
-
-	/**
-	 * Build the outline from text outlines that are already resolved, by element
-	 * id. A text without one adds nothing, and its id is returned as pending.
+	 * Build the outline that `element` is extruded from, or null when there is
+	 * nothing to extrude. `textOutlines` holds resolved text outlines by id. A
+	 * text without one adds nothing, and its id is returned as pending.
 	 * Pass the cached outline objects themselves: their identity is what keeps
 	 * the stroke sweep of an unchanged text from running again.
 	 */
-	public buildOutlineFromTexts(
+	public buildOutline(
 		element: AnyArtObject,
 		elementsMap: ReadonlyMap<string, AnyArtObject>,
 		parentGroupMap: ReadonlyMap<string, string>,
@@ -410,11 +326,11 @@ export class ExtrudeMeshBaker {
 		pendingTextIds: ReadonlySet<string>;
 	} {
 		const pendingTextIds = new Set<string>();
-		const outline = this.buildOutline({
+		const outline = this.buildElementOutline({
 			element,
 			elementsMap,
 			compoundPathCache,
-			getParentGroupMap: () => parentGroupMap,
+			parentGroupMap,
 			resolveTextOutline: (text) => textOutlines.get(text.id) ?? null,
 			requestTextOutline: (text) => {
 				pendingTextIds.add(text.id);
@@ -453,8 +369,6 @@ export class ExtrudeMeshBaker {
 			params,
 			rasterScale,
 		);
-		// Several texture pools draw one document and share this entry, so its
-		// textures belong to no pool.
 		const mesh = this.getOrBuildMesh(
 			cache,
 			app.uid,
@@ -463,7 +377,6 @@ export class ExtrudeMeshBaker {
 			params,
 			toleranceBucket,
 			uvInset,
-			(texture) => texture.destroy(),
 		);
 		if (!mesh) return null;
 		const projection = projectSolid(
@@ -548,6 +461,126 @@ export class ExtrudeMeshBaker {
 		);
 	}
 
+	/**
+	 * Build the extrude outline for an element, or null when there is nothing
+	 * to extrude. A path/text element extrudes its own outline in
+	 * element-local space (the blit re-applies the element transform). A
+	 * group extrudes the combined outline of every descendant in WORLD space,
+	 * so its mesh, its baked texture, and its blit all live in one frame — no
+	 * per-face uv remap needed.
+	 *
+	 * Exhaustively switches over every AnyArtObject variant so adding a new
+	 * element type without deciding its extrude behavior here is a type
+	 * error, not a silently-empty outline (the bug class this guards:
+	 * Blend/Text were once unhandled group-child cases that contributed
+	 * nothing, with no compiler signal).
+	 */
+	private buildElementOutline(geom: OutlineSource): ExtrudeOutline | null {
+		const element = geom.element;
+
+		switch (element.type) {
+			case "path": {
+				const flatSegments = resolveElementGeometry(
+					element.segments,
+					localAppearances(element.filters),
+					this.filterRenderer,
+				);
+				// Fold the stroke's swept outline into the extruded shape so stroked
+				// paths — including open ones, which have no fill area at all —
+				// extrude their painted region, Illustrator-style.
+				const segments = buildExtrudeOutline(
+					localAppearances(element.filters),
+					flatSegments,
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments, worldSpace: false };
+			}
+			case "group": {
+				const childrenMatrix = placeElement(
+					composeAncestorMatrix(element, geom.elementsMap, geom.parentGroupMap),
+					element,
+				);
+				const segments = collectGroupExtrudeOutline(
+					element,
+					geom.elementsMap,
+					geom.compoundPathCache,
+					childrenMatrix,
+					this.filterRenderer,
+					geom.resolveTextOutline,
+					geom.requestTextOutline,
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments: segments, worldSpace: true };
+			}
+			case "text": {
+				const cached = geom.resolveTextOutline(element);
+				if (!cached) {
+					// Font/layout still loading — nothing to extrude yet; warm the
+					// cache for a later frame (same flicker-prevention gap normal
+					// text rendering already tolerates).
+					geom.requestTextOutline(element);
+					return null;
+				}
+				const { segments, flatSegments } = buildTextGlyphOutline(
+					cached,
+					element,
+					this.filterRenderer,
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments, worldSpace: false };
+			}
+			case "blend": {
+				// Already fully composed (own transform folded in, no ancestor) —
+				// same worldSpace:true convention as a group's pre-baked outline.
+				const segments = collectBlendExtrudeOutline(
+					element,
+					geom.elementsMap,
+					null,
+					this.filterRenderer,
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments: segments, worldSpace: true };
+			}
+			case "image": {
+				// No vector geometry of its own — extrude the flat rectangular
+				// plane its texture is painted onto.
+				const segments = buildExtrudeOutline(
+					localAppearances(element.filters),
+					buildImageRectOutline(element),
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments: segments, worldSpace: false };
+			}
+			case "compound-path": {
+				// Boolean-combine the sources into their world-space fill outline
+				// (same as normal compound-path rendering); the compound's own
+				// transform is already folded into the sources. Sweep in any
+				// stroke for the mesh silhouette while keeping the fill outline
+				// for the albedo bake.
+				const flatSegments = collectCompoundPathFillOutline(
+					element,
+					geom.elementsMap,
+					geom.compoundPathCache,
+					this.filterRenderer,
+				);
+				if (flatSegments.length === 0) return null;
+				const segments = buildExtrudeOutline(
+					localAppearances(element.filters),
+					flatSegments,
+				);
+				if (segments.length === 0) return null;
+				return { segments, flatSegments, worldSpace: true };
+			}
+			case "mesh":
+			case "scene3d":
+			case "repeat":
+				// Not extrudable directly (yet) — no outline.
+				return null;
+			default:
+				return neverReached(element);
+		}
+	}
+
 	private renderSolid(
 		encoder: GPUCommandEncoder,
 		meshPass: MeshLitPass,
@@ -600,230 +633,6 @@ export class ExtrudeMeshBaker {
 		);
 		replaceBake(mesh, solid.bakeKey, color, normal, replacedTextures);
 		return { color, normal };
-	}
-
-	/**
-	 * Encode one enabled extrude3d appearance into a frame-local texture via the
-	 * shared mesh pass. Intermediate textures (bake albedo, glass normal MRT) are
-	 * pushed to `sink` for frame-end release; the returned entry's output color
-	 * texture is the caller's to release. Returns null when the appearance has no
-	 * depth / projects to a degenerate region.
-	 */
-	public bakeAppearance(
-		encoder: GPUCommandEncoder,
-		meshPass: MeshLitPass,
-		app: Filter,
-		outline: ExtrudeOutline,
-		geom: FilterGeometryContext,
-		cache: ScopedAppearanceCache,
-		dpiScale: number,
-		sink: GPUTexture[],
-		glassOnly = false,
-		enableRenderCache = false,
-		// Bake the normal MRT and return a refraction entry even for a
-		// non-distorting material (its refractScale/aberration/blur come out 0,
-		// so the composite is a plain solid-over-backdrop draw). Lets a mixed
-		// glass/opaque blend run every instance through one backdrop-composite
-		// path in paint order.
-		forceBackdropComposite = false,
-		profiler?: GPUTimingProfiler | null,
-		outputMargin = 0,
-	): ExtrudeFrameEntry | null {
-		const params = app.paramData.params as Solid3DBaseParams;
-		if (!this.strategy.isEnabled(params)) return null;
-		// The prepare pre-pass only bakes glass; opaque solids render through
-		// the postProcess filter path.
-		if (glassOnly && !extrudeNeedsBackdrop(params.material)) return null;
-
-		const element = geom.element;
-		const { segments, flatSegments, worldSpace } = outline;
-		const { meshParamsHash, toleranceBucket, uvInset } = this.getMeshSettings(
-			params,
-			dpiScale,
-		);
-
-		// Composed element transform (ancestor groups included). The blit
-		// follows it so the 3D result moves exactly like the flat geometry
-		// would. World-space outlines (groups) already have every transform
-		// baked in, so they stay at identity.
-		const composedTransform = worldSpace
-			? createIdentityTransform()
-			: composeAncestorTransform(
-					element,
-					geom.elementsMap,
-					geom.getParentGroupMap(),
-				);
-
-		// The entry keeps this closure, which must not hold the elements of the
-		// frame that built it.
-		const { texturePool } = geom;
-		const entry = this.getOrBuildMesh(
-			cache,
-			app.uid,
-			`${hashSegments(segments)}:${meshParamsHash}:${toleranceBucket}:${uvInset}`,
-			segments,
-			params,
-			toleranceBucket,
-			uvInset,
-			(texture) => texturePool.release(texture),
-		);
-		if (!entry) return null;
-
-		// Material surface pattern: tile a pattern def across the mesh as the
-		// albedo, independent of the element's own fill. Cold/missing = null.
-		// Computed here, before encodePass, since its revision feeds the
-		// render-cache hash below.
-		const material = params.material;
-		const pattern = material.pattern;
-		const patternResolved = pattern?.defId
-			? geom.resolvePatternTexture(pattern.defId)
-			: null;
-
-		// Cross-frame cache of this appearance's rendered output (color+normal),
-		// gated by a content hash covering everything the bake depends on beyond
-		// the mesh (already covered by entry.hash): rotation/perspective/material/
-		// pattern-revision/dpiScale, plus the element's own paint content — recursively
-		// for a group's descendants. Computed fresh every call (this codebase's
-		// established idiom: no push-type dirty flags exist anywhere, so every
-		// cache here self-validates via a recomputed content hash compared against
-		// the stored one — see AppearanceCache/GradientCache/etc). backdrop
-		// compositing (refractOne) always runs live per-frame regardless of this
-		// cache, so caching the backdrop-independent bake here cannot go stale
-		// with respect to what's behind the glass.
-		const cachingActive = enableRenderCache;
-		const renderHash = cachingActive
-			? `${hashRenderParams(params, dpiScale, patternResolved?.revision ?? null)}::margin:${outputMargin}::${computePaintHash(
-					element,
-					geom.elementsMap,
-					{
-						resolvePatternTexture: geom.resolvePatternTexture,
-						resolveTextOutline: geom.resolveTextOutline,
-						imageLoadState: geom.imageLoadState,
-						filterRenderer: this.filterRenderer,
-					},
-				)}`
-			: null;
-		const cacheHit =
-			cachingActive &&
-			entry.renderHash === renderHash &&
-			entry.colorTexture !== undefined;
-
-		const projection = projectSolid(
-			entry.bounds3d,
-			params,
-			dpiScale,
-			outputMargin,
-		);
-		if (!projection) return null;
-		const { width, height } = projection;
-
-		// A cache hit reuses last frame's color/normal textures verbatim,
-		// skipping texture acquisition, the albedo bake, and encodePass entirely
-		// — this branch and its `else` counterpart (closed further below, right
-		// before the cache-bookkeeping block) span everything that depends on
-		// backdrop-independent render inputs.
-		let colorTexture: GPUTexture;
-		let normalTexture: GPUTexture | null = null;
-		if (cacheHit) {
-			colorTexture = entry.colorTexture!;
-			normalTexture = entry.normalTexture ?? null;
-		} else {
-			// The color texture is the returned output — its lifetime is owned by the
-			// caller (frame entries / filtered textures), not the intermediate sink.
-			// COPY_SRC lets the opaque postProcess path clone a cache-held bake into
-			// a frame-owned texture (see Extrude3DFilterHandler.copyBakeForCaller).
-			colorTexture = geom.texturePool.acquire(
-				width,
-				height,
-				meshPass.colorFormat,
-				1,
-				GPUTextureUsage.RENDER_ATTACHMENT |
-					GPUTextureUsage.TEXTURE_BINDING |
-					GPUTextureUsage.COPY_SRC,
-				"Extrude Appearance Color",
-			);
-
-			// Glass distortion needs the screen-space normal (MRT) to warp the
-			// backdrop at composite time. The capture region is the quad's world
-			// AABB, so rotated glass refracts too (through a larger capture region).
-			const needsRefraction =
-				forceBackdropComposite || extrudeNeedsBackdrop(params.material);
-			normalTexture = needsRefraction
-				? geom.texturePool.acquire(
-						width,
-						height,
-						MeshLitPass.NORMAL_FORMAT,
-						1,
-						GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-						"Extrude Appearance Normal",
-					)
-				: null;
-
-			const albedo = this.buildAlbedoSource(
-				element,
-				app.uid,
-				flatSegments,
-				entry.bounds2d,
-				geom.elementsMap,
-			);
-			const baked =
-				albedo &&
-				geom.renderElementToTexture(
-					encoder,
-					albedo.element,
-					albedo.worldBounds,
-					albedo.element.type === "path"
-						? undefined
-						: albedo.elementOverrides.size > 0
-							? new Map([...geom.elementsMap, ...albedo.elementOverrides])
-							: geom.elementsMap,
-					dpiScale,
-				);
-			if (baked) sink.push(baked.texture.texture);
-
-			this.encodeMesh(
-				encoder,
-				meshPass,
-				geom.texturePool,
-				colorTexture,
-				normalTexture,
-				entry.geometry,
-				projection,
-				element,
-				material,
-				baked && {
-					texture: baked.texture.texture,
-					uvRect: baked.placement.uvRect,
-				},
-				patternResolved,
-				profiler,
-			);
-
-			if (cachingActive) {
-				replaceBake(
-					entry,
-					renderHash ?? undefined,
-					colorTexture,
-					normalTexture,
-					sink,
-				);
-			}
-		}
-
-		const createTextureRef = (texture: GPUTexture): TextureRef =>
-			cachingActive
-				? createBorrowedTextureRef(texture, "appearance-cache")
-				: createFrameTextureRef(texture, (released) =>
-						geom.texturePool.release(released),
-					);
-		return createFrameEntry(
-			createTextureRef(colorTexture),
-			normalTexture && createTextureRef(normalTexture),
-			material,
-			projection,
-			placeProjectedBounds(projection.bounds, composedTransform),
-			`${entry.hash}::${renderHash ?? "uncached"}`,
-		);
 	}
 
 	/**
@@ -1086,8 +895,6 @@ export class ExtrudeMeshBaker {
 		params: Solid3DBaseParams,
 		toleranceBucket: number,
 		uvInset: number,
-		/** Disposes of the textures that the entry holds when it is dropped. */
-		releaseTexture: (texture: GPUTexture) => void,
 	): ExtrudeMeshCacheEntry | null {
 		const cached = cache.get(appearanceUid) as
 			| ExtrudeMeshCacheEntry
@@ -1125,27 +932,22 @@ export class ExtrudeMeshBaker {
 			},
 			bounds2d: mesh.bounds2d,
 			bounds3d: mesh.bounds3d,
+			// Several texture pools draw one document and share this entry, so its
+			// textures belong to no pool. They are read when the entry goes away,
+			// because each new bake replaces them.
 			get bytes() {
 				return (
 					vertexBuffer.size +
 					indexBuffer.size +
 					countTextureBytes(entry.colorTexture) +
-					countTextureBytes(entry.normalTexture) +
-					countTextureBytes(entry.callerClone)
+					countTextureBytes(entry.normalTexture)
 				);
 			},
-			// Reads colorTexture/normalTexture off `entry` itself (not a local
-			// captured at construction time), so bakeAppearance can populate or
-			// replace them on this same entry across many frames — a render-hash-
-			// only change never needs a second cache.set() call (which would
-			// wrongly re-trigger AppearanceCache's deferDestroy-the-previous-entry
-			// path against this very entry).
 			destroy: () => {
 				vertexBuffer.destroy();
 				indexBuffer.destroy();
-				if (entry.colorTexture) releaseTexture(entry.colorTexture);
-				if (entry.normalTexture) releaseTexture(entry.normalTexture);
-				if (entry.callerClone) releaseTexture(entry.callerClone);
+				entry.colorTexture?.destroy();
+				entry.normalTexture?.destroy();
 			},
 		};
 		cache.set(appearanceUid, entry);
@@ -1313,7 +1115,7 @@ function getCurrentBake(
 /** Store a bake on its mesh entry and hand over the textures it replaces. */
 function replaceBake(
 	mesh: ExtrudeMeshCacheEntry,
-	renderHash: string | undefined,
+	renderHash: string,
 	colorTexture: GPUTexture,
 	normalTexture: GPUTexture | null,
 	replacedTextures: GPUTexture[],
@@ -1343,7 +1145,6 @@ function createFrameEntry(
 					(material.thickness ?? 10) *
 					REFRACTION_OFFSET_SCALE,
 				aberration: (material.aberration ?? 0) * ABERRATION_SCALE,
-				blurWorld: material.blur ?? 0,
 			},
 		}),
 		contentHash,
@@ -1373,13 +1174,8 @@ export function extrudeNeedsBackdrop(material: {
 
 /**
  * GPU mesh cached per (elementId, appearanceUid) in the AppearanceCache.
- * `hash` (inherited) covers geometry only (segments/depth/bevel/tolerance/
- * uvInset) and never changes meaning — it stays the sole gate for mesh
- * rebuilds. `renderHash`/`colorTexture`/`normalTexture` are a SEPARATE,
- * independently-gated cache of this appearance's rendered bake output,
- * populated only once a caller passes enableRenderCache=true to
- * bakeAppearance; otherwise they stay undefined forever and behavior is
- * identical to before this cache existed.
+ * `hash` covers what shapes the mesh and alone decides whether it is rebuilt.
+ * `renderHash` tells what the baked textures show.
  */
 export interface ExtrudeMeshCacheEntry extends AppearanceCacheEntry {
 	geometry: MeshPassGeometry;
@@ -1388,60 +1184,6 @@ export interface ExtrudeMeshCacheEntry extends AppearanceCacheEntry {
 	renderHash?: string;
 	colorTexture?: GPUTexture;
 	normalTexture?: GPUTexture | null;
-	/** Caller-owned clone of colorTexture reused across frames (see
-	 *  Solid3DFilterHandlerBase.copyBakeForCaller) and the colorTexture
-	 *  generation it was copied from. */
-	callerClone?: GPUTexture;
-	callerCloneSource?: GPUTexture;
-}
-
-/** A rendered solid to draw in the main pass. Its textures can belong to a cache. */
-export interface ExtrudeFrameEntry {
-	texture: TextureRef;
-	/** Projected bounds of the rotated solid in the element's untransformed
-	 *  space (blit destination when no element transform applies). */
-	bounds: {
-		minX: number;
-		minY: number;
-		maxX: number;
-		maxY: number;
-		width: number;
-		height: number;
-	};
-	/**
-	 * Blit corners (TL → TR → BR → BL, world space) with the element's
-	 * composed transform applied — present when the transform is not
-	 * identity. Keeps the 3D result following element/group moves exactly
-	 * like the GPU-transformed fill/stroke geometry.
-	 */
-	quad?: readonly [
-		{ x: number; y: number },
-		{ x: number; y: number },
-		{ x: number; y: number },
-		{ x: number; y: number },
-	];
-	/** Used sub-rect of the pool-quantized texture. */
-	uvRect: BlitUVRect;
-	/**
-	 * Content hash of everything this bake was produced from (mesh geometry +
-	 * render params + the element's paint). Lets a consumer that derives its
-	 * own cached artifact from the bake (the coverage-driven drop shadow) key
-	 * on the bake generation without re-deriving those inputs.
-	 */
-	contentHash: string;
-	/**
-	 * Glass distortion: the screen-space normal MRT + refraction params. When
-	 * present, the element is composited post-pass by the refraction compositor
-	 * (needs the backdrop). Produced for any glass material; rotated glass
-	 * refracts through its projected quad.
-	 */
-	refraction?: {
-		normalTexture: TextureRef;
-		refractScale: number;
-		aberration: number;
-		/** Backdrop blur radius in world px. */
-		blurWorld: number;
-	};
 }
 
 function computeToleranceBucket(dpiScale: number): number {

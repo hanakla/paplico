@@ -15,10 +15,10 @@ import {
 	selectPyramidLevels,
 } from "../../canvas/00_gpu/BlurPyramid";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { TEXELS_PER_BLUR_SIGMA } from "../shared/blurDetailDensity";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import { BLUR_PYRAMID_RESOLVE_SHADER, BLUR_SHADER } from "./blur.wgsl";
@@ -31,7 +31,7 @@ export interface BlurFilter extends Appearance<BlurParams> {
 	processor: "blur";
 }
 
-export class BlurFilterHandler implements FilterHandler {
+export class BlurFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -153,7 +153,7 @@ export class BlurFilterHandler implements FilterHandler {
 		);
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		if (filter.processor !== "blur") {
 			throw new Error("BlurFilterHandler can only process blur filters");
 		}
@@ -389,7 +389,7 @@ export class BlurFilterHandler implements FilterHandler {
 
 	/** Blur source -> target through the pyramid levels bracketing the sigma. */
 	private encodePyramidResolve(
-		context: FilterProcessorContext,
+		context: Filter2DPassBindings,
 		scaledRadius: number,
 	): void {
 		const {

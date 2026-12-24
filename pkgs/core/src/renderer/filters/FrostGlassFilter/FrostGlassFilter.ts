@@ -17,9 +17,9 @@ import { lerpOptionalRGBColor, lerpOptionalScalar } from "../../../utils/color";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { TEXELS_PER_BLUR_SIGMA } from "../shared/blurDetailDensity";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
@@ -56,7 +56,7 @@ export interface FrostGlassFilter extends Appearance<FrostGlassParams> {
 	processor: "frost-glass";
 }
 
-export class FrostGlassFilterHandler implements FilterHandler {
+export class FrostGlassFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -281,7 +281,7 @@ export class FrostGlassFilterHandler implements FilterHandler {
 
 	/** Blur and tint the source, then, when the filter has a rim, refract and
 	 *  light the blurred result along the element's edge. */
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		if (filter.processor !== "frost-glass") {
 			throw new Error(
 				"FrostGlassFilterHandler can only process frost-glass filters",
@@ -378,7 +378,7 @@ export class FrostGlassFilterHandler implements FilterHandler {
 
 	/** Write the blurred, saturated and tinted source to `output`. */
 	private encodeFrost(
-		context: FilterProcessorContext,
+		context: Filter2DPassBindings,
 		filter: Filter,
 		output: GPUTexture,
 	): void {
@@ -726,7 +726,7 @@ function hasRim(p: FrostGlassParams): boolean {
  * element route has no backdrop around the element, so it reads in place.
  */
 function paneZoom(
-	context: FilterProcessorContext,
+	context: Filter2DPassBindings,
 	filter: FrostGlassFilter,
 ): { zoomCenter: [number, number]; zoom: number } {
 	const distance = filter.paramData.params.distance ?? 0;

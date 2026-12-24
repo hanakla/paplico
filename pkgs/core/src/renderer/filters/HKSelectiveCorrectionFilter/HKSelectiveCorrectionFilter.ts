@@ -2,10 +2,10 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_SELECTIVE_CORRECTION_SHADER } from "./hk-selective-correction.wgsl";
 
 export interface HKSelectiveCorrectionParams {
@@ -41,7 +41,7 @@ const DEFAULT_CONDITION = {
 	brightnessMax: 1.0,
 };
 
-export class HKSelectiveCorrectionFilterHandler implements FilterHandler {
+export class HKSelectiveCorrectionFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -95,7 +95,7 @@ export class HKSelectiveCorrectionFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKSelectiveCorrectionFilter;
 		const {
 			device,

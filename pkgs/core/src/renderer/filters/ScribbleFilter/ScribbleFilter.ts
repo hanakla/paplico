@@ -62,7 +62,7 @@ import { DEVICE_CURVE_TOLERANCE_PX } from "../../../utils/geometry/measure/curve
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
 import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface ScribbleParams {
 	/** Direction of the hatching, in degrees counterclockwise from horizontal */
@@ -98,7 +98,7 @@ const OUTLINE_PRECISION = 1 / 40;
 /** Most rows one shape is cut into, so a tiny spacing can't explode. */
 const MAX_ROWS = 2000;
 
-export class ScribbleFilterHandler implements FilterHandler {
+export class ScribbleFilterHandler implements Filter2DHandler {
 	/**
 	 * Outlining fits curves to a triangle soup and costs tens of ms, while the
 	 * pipeline hands the hook a fresh copy of the segments every frame. The

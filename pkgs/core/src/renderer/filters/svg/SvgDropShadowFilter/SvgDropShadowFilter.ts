@@ -1,6 +1,6 @@
 import type { Appearance, Color, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { effectiveSigma, SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import {
 	adjustSvgFloodColor,
@@ -55,7 +55,7 @@ export class SvgDropShadowFilterHandler extends SvgFilterHandlerBase<SvgDropShad
 		);
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const {
 			dx,
 			dy,

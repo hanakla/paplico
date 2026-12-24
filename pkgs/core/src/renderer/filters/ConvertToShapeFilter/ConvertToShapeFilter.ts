@@ -5,7 +5,7 @@ import {
 	generateRectangleSegments,
 } from "../../../utils/geometry/generate/shapeSegments";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface ConvertToShapeParams {
 	shape: "rectangle" | "ellipse";
@@ -19,7 +19,7 @@ export interface ConvertToShapeFilter extends Appearance<ConvertToShapeParams> {
 	processor: "convert-to-shape";
 }
 
-export class ConvertToShapeFilterHandler implements FilterHandler {
+export class ConvertToShapeFilterHandler implements Filter2DHandler {
 	public async initialize(): Promise<void> {}
 
 	public preProcess(

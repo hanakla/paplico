@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	HK_BLOOM_BLUR_SHADER,
 	HK_BLOOM_COMPOSITE_SHADER,
@@ -22,7 +22,7 @@ export interface HKBloomFilter extends Appearance<HKBloomParams> {
 	processor: "hk:bloom";
 }
 
-export class HKBloomFilterHandler implements FilterHandler {
+export class HKBloomFilterHandler implements Filter2DHandler {
 	private extractPipeline: GPURenderPipeline | null = null;
 	private blurPipeline: GPURenderPipeline | null = null;
 	private compositePipeline: GPURenderPipeline | null = null;
@@ -159,7 +159,7 @@ export class HKBloomFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKBloomFilter;
 		const {
 			device,

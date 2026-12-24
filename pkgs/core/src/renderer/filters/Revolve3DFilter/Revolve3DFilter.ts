@@ -44,14 +44,11 @@ export const REVOLVE_SOLID_STRATEGY: Solid3DMeshStrategy = {
 const REVOLVE_PROFILE_ALLOWANCE = 256;
 
 /**
- * FilterHandler for the "revolve3d" appearance ("3D and Materials" Revolve):
- * the shared 3D-solid core (Solid3DFilterHandlerBase) driven by the revolve
- * mesh strategy, plus the revolve-specific params metadata (offset scaling,
- * expansion margin, blend interpolation).
+ * Handler for the "revolve3d" appearance ("3D and Materials" Revolve): the
+ * shared 3D-solid metadata (Solid3DFilterHandlerBase) plus what depends on the
+ * revolve params (offset scaling, expansion margin, blend interpolation).
  */
 export class Revolve3DFilterHandler extends Solid3DFilterHandlerBase {
-	protected readonly strategy: Solid3DMeshStrategy = REVOLVE_SOLID_STRATEGY;
-
 	/** Offset is the only spatial world-unit field — scale by √(sx·sy);
 	 *  angleDeg is angular and never scales. */
 	public onScaleFilter(filter: Filter, scale: [number, number]): Filter {

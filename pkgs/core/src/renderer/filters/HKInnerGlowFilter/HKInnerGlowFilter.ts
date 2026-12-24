@@ -8,9 +8,9 @@ import {
 } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { JumpFloodDistanceField } from "../shared/JumpFloodDistanceField";
 import { HK_INNER_GLOW_RESOLVE_SHADER } from "./hk-inner-glow.wgsl";
 
@@ -23,7 +23,7 @@ export interface HKInnerGlowFilter extends Appearance<HKInnerGlowParams> {
 	processor: "hk:inner-glow";
 }
 
-export class HKInnerGlowFilterHandler implements FilterHandler {
+export class HKInnerGlowFilterHandler implements Filter2DHandler {
 	private jfa = new JumpFloodDistanceField();
 	private resolvePipeline: GPURenderPipeline | null = null;
 	private resolveBindGroupLayout: GPUBindGroupLayout | null = null;
@@ -84,7 +84,7 @@ export class HKInnerGlowFilterHandler implements FilterHandler {
 		this.jfa.flushPendingDestroy();
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKInnerGlowFilter;
 		const {
 			device,

@@ -28,7 +28,6 @@ import {
 import { RIBBON_STROKE_SHADER } from "./ribbonStroke.wgsl";
 import {
 	COLOR_STOP_FLOATS,
-	uploadSingleStrokeMeta,
 	writeColorStop,
 	writeSinglePathMeta,
 } from "./strokeMeta";
@@ -99,42 +98,6 @@ export class RibbonRenderer {
 		this.strokeMetaBindGroupLayout = deps.strokeMetaBindGroupLayout;
 		this.transformsBindGroupLayout = deps.transformsBindGroupLayout;
 		this.maskBindGroupLayout = deps.maskBindGroupLayout;
-	}
-
-	/** Draw one ribbon stroke immediately. */
-	public render(
-		pass: GPURenderPassEncoder,
-		input: StrokeDrawInput,
-		bindings: BrushDrawBindings,
-	): void {
-		const ribbon = ribbonConfigOf(input.settings);
-		if (!ribbon) return;
-		const texture = this.resolveTexture(ribbon);
-		if (!texture) return;
-		const { path, segments, settings } = input;
-		const ribbonBuf = generateRibbonInstances(
-			segments,
-			ribbonStrokeInputOf(settings),
-			0,
-			path,
-			ribbonOptionsWithCurves(settings, ribbon, path.strokeWidthsBaked),
-		);
-		if (ribbonBuf.segmentCount === 0) return;
-
-		const ribbonBuffer = this.uploadInstances(
-			ribbonBuf.data.subarray(
-				0,
-				ribbonBuf.segmentCount * RIBBON_FLOATS_PER_INSTANCE,
-			),
-		);
-		this.draw(
-			pass,
-			bindings,
-			texture,
-			ribbonBuffer,
-			uploadSingleStrokeMeta(this.buffers, input, texture.aspectRatio),
-			ribbonBuf.segmentCount,
-		);
 	}
 
 	/**

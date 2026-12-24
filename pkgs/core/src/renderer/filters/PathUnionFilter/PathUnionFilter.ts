@@ -26,7 +26,7 @@ import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { GeometryEpsilon } from "../../../utils/geometry/primitives/bezier";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import type { Segment } from "../../../utils/geometry/query/segmentIntersection";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export type { PathUnionMode };
 
@@ -43,7 +43,7 @@ export interface PathUnionFilter extends Appearance<PathUnionParams> {
  *  outline, albedo bake) — a small LRU turns those into hash lookups. */
 const RESULT_CACHE_LIMIT = 32;
 
-export class PathUnionFilterHandler implements FilterHandler {
+export class PathUnionFilterHandler implements Filter2DHandler {
 	/** Memoized boolean-op results keyed by input-geometry hash + mode
 	 *  (content-hash self-validation, the same idiom the extrude mesh cache
 	 *  uses with this hash). Insertion-ordered; oldest evicted past the cap. */

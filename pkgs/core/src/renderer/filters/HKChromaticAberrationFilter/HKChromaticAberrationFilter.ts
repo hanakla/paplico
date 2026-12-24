@@ -2,10 +2,10 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_CHROMATIC_ABERRATION_SHADER } from "./hk-chromatic-aberration.wgsl";
 
 export interface HKChromaticAberrationParams {
@@ -25,7 +25,7 @@ export interface HKChromaticAberrationFilter
 	processor: "hk:chromatic-aberration";
 }
 
-export class HKChromaticAberrationFilterHandler implements FilterHandler {
+export class HKChromaticAberrationFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -79,7 +79,7 @@ export class HKChromaticAberrationFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKChromaticAberrationFilter;
 		const {
 			device,

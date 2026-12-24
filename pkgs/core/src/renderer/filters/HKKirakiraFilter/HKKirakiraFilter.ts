@@ -12,10 +12,10 @@ import {
 	pyramidLevelVariance,
 } from "../../canvas/00_gpu/BlurPyramid";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import { ScratchTexturePool } from "../shared/ScratchTexturePool";
 import {
 	HK_KIRAKIRA_HORIZONTAL_SHADER,
@@ -41,7 +41,7 @@ export interface HKKirakiraFilter extends Appearance<HKKirakiraParams> {
 	processor: "hk:kirakira";
 }
 
-export class HKKirakiraFilterHandler implements FilterHandler {
+export class HKKirakiraFilterHandler implements Filter2DHandler {
 	private verticalPipeline: GPURenderPipeline | null = null;
 	private horizontalPipeline: GPURenderPipeline | null = null;
 	private verticalBindGroupLayout: GPUBindGroupLayout | null = null;
@@ -194,7 +194,7 @@ export class HKKirakiraFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKKirakiraFilter;
 		const {
 			device,

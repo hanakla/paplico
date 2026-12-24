@@ -38,7 +38,7 @@ import {
 	invertAffine,
 } from "../../../utils/geometry/space/affine";
 import { degToRad, lerp, mulberry32 } from "../../../utils/math";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export type TransformOrigin =
 	| "top-left"
@@ -83,7 +83,7 @@ export interface TransformFilter extends Appearance<TransformParams> {
 	processor: "transform";
 }
 
-export class TransformFilterHandler implements FilterHandler {
+export class TransformFilterHandler implements Filter2DHandler {
 	/**
 	 * Placement is appearance-independent, but the hook runs once per
 	 * appearance drawing the same input; remember the last placement per input

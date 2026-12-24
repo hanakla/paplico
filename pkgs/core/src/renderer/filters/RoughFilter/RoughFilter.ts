@@ -22,7 +22,7 @@ import {
 } from "../../../utils/geometry/measure/arcLength";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import { mulberry32 } from "../../../utils/math";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface RoughParams {
 	/** Maximum displacement perpendicular to the path (in logical units) */
@@ -39,7 +39,7 @@ export interface RoughFilter extends Appearance<RoughParams> {
 	processor: "rough";
 }
 
-export class RoughFilterHandler implements FilterHandler {
+export class RoughFilterHandler implements Filter2DHandler {
 	public async initialize(
 		_device: GPUDevice,
 		_canvasFormat: GPUTextureFormat,

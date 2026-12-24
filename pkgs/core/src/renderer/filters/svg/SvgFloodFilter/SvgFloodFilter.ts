@@ -7,7 +7,7 @@ import {
 } from "../../../../schema";
 import { lerpOptionalRGBColor } from "../../../../utils/color";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { SVG_FLOOD_SHADER } from "./svg-flood.wgsl";
@@ -44,7 +44,7 @@ export class SvgFloodFilterHandler extends SvgFilterHandlerBase<SvgFloodParams> 
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		this.pass.run(
 			context,
 			{ color: svgFloodColor(this.params(filter)) },

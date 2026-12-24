@@ -15,7 +15,7 @@ import type {
 	Filter,
 } from "../../../schema";
 import { degToRad } from "../../../utils/math";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 import {
 	type Point,
 	transformSegmentsWithProjection,
@@ -59,7 +59,7 @@ const PROJECTION_ERROR_THRESHOLD_RATIO = 0.0005; // 0.05% of source bounds diago
 const MIN_PROJECTION_ERROR_THRESHOLD = 0.01;
 const MIN_NEAR_PLANE_MARGIN = 1e-3;
 
-export class Rotate3DFilterHandler implements FilterHandler {
+export class Rotate3DFilterHandler implements Filter2DHandler {
 	public async initialize(
 		_device: GPUDevice,
 		_canvasFormat: GPUTextureFormat,

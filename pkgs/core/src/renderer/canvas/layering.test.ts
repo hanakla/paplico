@@ -34,9 +34,6 @@ const LAYER_DIRS = new Map<string, number>([
 	["05_canvas", 5],
 ]);
 
-/** Files of `CanvasLayer`, which no layer may import. */
-const CANVAS_LAYER_FILES = /^(pipeline|elements|caches)\/|^CanvasLayer/;
-
 /**
  * Modules outside `renderer/canvas/` and `renderer/filters/` that
  * `canvas/` implementation files may import via relative paths. Any other
@@ -76,8 +73,6 @@ describe("renderer/canvas unidirectional layering & Biome boundary rules", () =>
 
 		for (const entry of entries) {
 			if (entry.name.startsWith(".")) continue;
-			const entryPath = entry.isDirectory() ? `${entry.name}/` : entry.name;
-			if (CANVAS_LAYER_FILES.test(entryPath)) continue;
 			if (entry.isFile()) {
 				if (entry.name !== "layering.test.ts") {
 					violations.push(
@@ -104,7 +99,6 @@ describe("renderer/canvas unidirectional layering & Biome boundary rules", () =>
 
 		for (const filePath of files) {
 			const relFromCanvas = toPosix(path.relative(CANVAS_ROOT, filePath));
-			if (CANVAS_LAYER_FILES.test(relFromCanvas)) continue;
 			const topSegment = relFromCanvas.split("/")[0] ?? "";
 			const importerLayer = LAYER_DIRS.get(topSegment);
 			if (importerLayer === undefined) {
@@ -196,7 +190,6 @@ describe("renderer/canvas unidirectional layering & Biome boundary rules", () =>
 
 				if (isInside(resolved, CANVAS_ROOT)) {
 					const targetRel = toPosix(path.relative(CANVAS_ROOT, resolved));
-					if (CANVAS_LAYER_FILES.test(targetRel)) continue;
 					const targetTop = targetRel.split("/")[0] ?? "";
 					const targetLayer = LAYER_DIRS.get(targetTop);
 					if (

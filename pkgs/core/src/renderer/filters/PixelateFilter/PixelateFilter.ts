@@ -9,9 +9,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { PIXELATE_SHADER } from "./pixelate.wgsl";
 
 export interface PixelateParams {
@@ -27,7 +27,7 @@ export interface PixelateFilter extends Appearance<PixelateParams> {
 	processor: "pixelate";
 }
 
-export class PixelateFilterHandler implements FilterHandler {
+export class PixelateFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -81,7 +81,7 @@ export class PixelateFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as PixelateFilter;
 		const {
 			device,

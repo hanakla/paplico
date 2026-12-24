@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_DIRECTIONAL_BLUR_SHADER } from "./hk-directional-blur.wgsl";
 
 export interface HKDirectionalBlurParams {
@@ -21,7 +21,7 @@ export interface HKDirectionalBlurFilter
 	processor: "hk:directional-blur";
 }
 
-export class HKDirectionalBlurFilterHandler implements FilterHandler {
+export class HKDirectionalBlurFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -75,7 +75,7 @@ export class HKDirectionalBlurFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKDirectionalBlurFilter;
 		const {
 			device,

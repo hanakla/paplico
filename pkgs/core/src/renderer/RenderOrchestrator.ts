@@ -1912,11 +1912,11 @@ export class RenderOrchestrator {
 		filterRenderer.registerHandler("3d-rotate", rotate3dProcessor);
 
 		const extrude3dHandler = new Extrude3DFilterHandler();
-		await extrude3dHandler.initialize(device, this.canvasFormat);
+		await extrude3dHandler.initialize();
 		filterRenderer.registerHandler("extrude3d", extrude3dHandler);
 
 		const revolve3dHandler = new Revolve3DFilterHandler();
-		await revolve3dHandler.initialize(device, this.canvasFormat);
+		await revolve3dHandler.initialize();
 		filterRenderer.registerHandler("revolve3d", revolve3dHandler);
 
 		// Hanakla Kit filters

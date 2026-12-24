@@ -1,89 +1,26 @@
-import { localAppearances } from "../../../document/appearancePresets";
-import { createIdentityTransform } from "../../../document/factory";
 import {
 	type Color,
 	colorToRawRGBA,
 	type Filter,
 	type Material3D,
-	type Path,
 	type Solid3DBaseParams,
 	toRGBColor,
 } from "../../../schema";
 import { lerpOptionalRGBColor, lerpOptionalScalar } from "../../../utils/color";
 import { lerp } from "../../../utils/math";
-import { MeshLitPass } from "../../canvas/00_gpu/MeshLitPass";
-import {
-	createBorrowedTextureRef,
-	createFrameTextureRef,
-	type TextureRef,
-} from "../../canvas/00_gpu/RenderSurface";
-import { instanceAppearanceUid } from "../../canvas/01_caches/AppearanceCache";
-import type { BlitUVRect } from "../../canvas/CanvasLayerTypes";
 import type {
-	BackdropEffectCanvasResources,
-	BackdropEffectDriver,
-	FilterGeometryContext,
-	FilterHandler,
-	FilterProcessorContext,
-	FilterRenderer,
+	Filter2DHandler,
 	FilterRenderRequirements,
-	PostProcessResult,
-} from "../../canvas/pipeline/FilterRenderer";
-import { ExtrudeAppearanceRenderer } from "./ExtrudeAppearanceRenderer";
-import {
-	type ExtrudeFrameEntry,
-	ExtrudeMeshBaker,
-	type ExtrudeMeshCacheEntry,
-	type ExtrudeOutline,
-	extrudeNeedsBackdrop,
-	type ScopedAppearanceCache,
-	type Solid3DMeshStrategy,
-} from "./ExtrudeMeshBaker";
-import { RefractionCompositor } from "./RefractionCompositor";
-import {
-	computeDownstreamExpansion,
-	createSolidSurface,
-} from "./solidCompositing";
-import { collectBlendExtrudeInstances } from "./solidOutline";
+} from "../../canvas/02_primitives/FilterRenderer";
+import { extrudeNeedsBackdrop } from "./ExtrudeMeshBaker";
 
 /**
- * Shared FilterHandler core for 3D solid appearances (extrude3d / revolve3d).
- * It owns the per-processor MeshLitPass (initialize = WGSL compile) and
- * ExtrudeMeshBaker (parameterized by the subclass's Solid3DMeshStrategy), and
- * drives them two ways:
- *   • opaque solids — postProcess() builds and bakes the 3D solid from
- *     ctx.geometry and returns it as a self-sized PostProcessResult, which the
- *     main pass blits at its own bounds/quad. getRenderConfigure reports
- *     needsSourceTexture=false, so the flat-look render is skipped.
- *   • glass solids (ior > 1 / aberration / blur) — the handler owns one
- *     glass-refraction driver per registered canvas (attachCanvas); the
- *     driver bakes the solid before the main pass and composites its
- *     refraction over the backdrop at the element's z-order, driven by the
- *     CanvasLayer through the generic BackdropEffectDriver interface.
- * Subclasses supply the mesh strategy and the params-shape-specific metadata
- * (onScaleFilter, getExpansionMargin, onInterpolate).
+ * Shared core of the 3D solid filters (extrude3d / revolve3d). It describes the
+ * solid to the renderer, which draws it with `Solid3DPasses`. Subclasses supply
+ * what depends on the shape of their params.
  */
-export abstract class Solid3DFilterHandlerBase implements FilterHandler {
+export abstract class Solid3DFilterHandlerBase implements Filter2DHandler {
 	public readonly usableAsSubFilter = false;
-
-	/** The per-processor mesh strategy (also names the processor served). */
-	protected abstract readonly strategy: Solid3DMeshStrategy;
-
-	private device: GPUDevice | null = null;
-	private meshPass: MeshLitPass | null = null;
-	private baker: ExtrudeMeshBaker | null = null;
-	private filterRenderer: FilterRenderer | null = null;
-	/** Intermediate bake/normal textures acquired this frame, released after it. */
-	private readonly frameTextures: GPUTexture[] = [];
-	/** One glass-refraction driver per registered canvas, so the single shared
-	 *  handler instance serves every canvas target without state collision. */
-	private readonly canvasDrivers = new Map<
-		string,
-		{
-			driver: ExtrudeAppearanceRenderer;
-			refractionCompositor: RefractionCompositor;
-		}
-	>();
 
 	/** Scale the params' spatial fields for an element resize. */
 	public abstract onScaleFilter(
@@ -92,6 +29,8 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 	): Filter;
 	/** Upper bound on how far the solid can escape the flat outline. */
 	public abstract getExpansionMargin(filter: Filter): number;
+	/** Lerp the params between a blend's adjacent keys. */
+	public abstract onInterpolate(a: unknown, b: unknown, t: number): unknown;
 
 	/** A glass solid refracts the backdrop by a fraction of its own size, so
 	 *  the read may reach anywhere it captured. An opaque solid reads none. */
@@ -108,177 +47,13 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 	public getDetailDensity(): number {
 		return Number.POSITIVE_INFINITY;
 	}
-	/** Lerp the params between a blend's adjacent keys. */
-	public abstract onInterpolate(a: unknown, b: unknown, t: number): unknown;
 
-	/** Inject the FilterRenderer the mesh baker needs (pre-filter application).
-	 *  Call before initialize(). */
-	public setFilterRenderer(filterRenderer: FilterRenderer): void {
-		this.filterRenderer = filterRenderer;
-	}
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat = "rgba8unorm",
-	): Promise<void> {
-		this.device = device;
-		this.meshPass = new MeshLitPass(device, canvasFormat);
-		this.meshPass.initialize();
-		if (this.filterRenderer) {
-			this.baker = new ExtrudeMeshBaker(
-				device,
-				this.filterRenderer,
-				this.strategy,
-			);
-		}
-	}
+	/** The filter owns no GPU resources. */
+	public async initialize(): Promise<void> {}
 
 	/**
-	 * Register a canvas's per-canvas resources, creating its glass-refraction
-	 * driver (bakes glass solids before the main pass, composites their
-	 * refraction over the backdrop at element z-order). Called once per
-	 * CanvasLayer at construction, after initialize().
-	 */
-	public attachCanvas(
-		canvasId: string,
-		resources: BackdropEffectCanvasResources,
-	): void {
-		if (!this.device || !this.meshPass || !this.baker || !this.filterRenderer) {
-			return;
-		}
-		const refractionCompositor = new RefractionCompositor(this.device);
-		refractionCompositor.initialize(resources.canvasFormat);
-		const driver = new ExtrudeAppearanceRenderer({
-			device: this.device,
-			texturePool: resources.texturePool,
-			// Accessors, not snapshots: the resources' cache fields resolve the
-			// cache manager's active document scope per access, and this chain
-			// must not collapse them into fixed instances.
-			get appearanceCache() {
-				return resources.appearanceCache;
-			},
-			filterRenderer: this.filterRenderer,
-			processor: this.strategy.processor,
-			getParentGroupMap: resources.getParentGroupMap,
-			get compoundPathCache() {
-				return resources.compoundPathCache;
-			},
-			renderElementToTexture: resources.renderElementToTexture,
-			resolvePatternTexture: resources.resolvePatternTexture,
-			resolveTextOutline: resources.resolveTextOutline,
-			requestTextOutline: resources.requestTextOutline,
-			imageLoadState: resources.imageLoadState,
-			meshPass: this.meshPass,
-			baker: this.baker,
-			refractionCompositor,
-			backdropEffectCoordinator: resources.backdropEffectCoordinator,
-			deferDestroy: resources.deferDestroy,
-		});
-		this.canvasDrivers.set(canvasId, { driver, refractionCompositor });
-	}
-
-	/** Drop and dispose the driver for a canvas being destroyed. */
-	public detachCanvas(canvasId: string): void {
-		const held = this.canvasDrivers.get(canvasId);
-		if (!held) return;
-		held.refractionCompositor.destroy();
-		this.canvasDrivers.delete(canvasId);
-	}
-
-	/** The glass-refraction driver for a registered canvas, or null. */
-	public getBackdropEffectDriver(
-		canvasId: string,
-	): BackdropEffectDriver | null {
-		return this.canvasDrivers.get(canvasId)?.driver ?? null;
-	}
-
-	/** Shared lit-mesh pass + baker, available after initialize(). Null until
-	 *  then, or if setFilterRenderer() was never called. */
-	public getGeometryPassDrivers(): {
-		meshPass: MeshLitPass;
-		baker: ExtrudeMeshBaker;
-	} | null {
-		return this.meshPass && this.baker
-			? { meshPass: this.meshPass, baker: this.baker }
-			: null;
-	}
-
-	/** Reset the shared mesh pass's per-frame uniform pool once per frame. */
-	public startFrame(): void {
-		this.meshPass?.beginFrame();
-	}
-
-	/**
-	 * Render one 3D solid appearance as a self-sized filtered texture: the
-	 * baker builds + bakes the projected 3D solid and the result is blitted at
-	 * its own bounds/quad in the main pass. A blend bakes one solid PER
-	 * INSTANCE (each key + interpolated intermediate, at its own shape
-	 * params/rotation/perspective) instead of a single combined mesh, so
-	 * returns an array in that case. Returns void for contexts without an
-	 * element scope (the caller falls back to flat rendering).
-	 */
-	public postProcess(
-		ctx: FilterProcessorContext,
-		filter: Filter,
-	): PostProcessResult | PostProcessResult[] | void {
-		const { geometry } = ctx;
-		if (!geometry || !this.meshPass || !this.baker) return;
-
-		if (geometry.element.type === "blend") {
-			return this.bakeBlendInstances(ctx, geometry, filter);
-		}
-
-		const outline = this.baker.buildOutline(geometry);
-		if (!outline) return;
-		// A no-op cache when no appearance scope was wired — the mesh is then
-		// rebuilt each frame but still correct. The cross-frame render cache is
-		// only enabled over a REAL scope: with the no-op cache the entry holding
-		// the cached textures is dropped on the floor, which would leak them.
-		const enableRenderCache = ctx.appearanceCache !== undefined;
-		const cache: ScopedAppearanceCache = ctx.appearanceCache ?? {
-			get: () => undefined,
-			set: () => {},
-		};
-		const entry = this.baker.bakeAppearance(
-			ctx.commandEncoder,
-			this.meshPass,
-			filter,
-			outline,
-			geometry,
-			cache,
-			ctx.sceneInfo.dpiScale,
-			this.frameTextures,
-			false,
-			enableRenderCache,
-			false,
-			undefined,
-			this.getDownstreamExpansionMargin(geometry.element, filter),
-		);
-		if (!entry) return;
-		const output = enableRenderCache
-			? this.copyBakeForCaller(ctx, geometry, entry, cache, filter.uid)
-			: {
-					texture: entry.texture,
-					uvRect: entry.uvRect,
-				};
-		return {
-			...createSolidSurface(entry, output.texture, output.uvRect),
-			opacity: filter.opacity,
-		};
-	}
-
-	/** Return the frame's intermediate bake/normal textures to the pool. */
-	public releaseFrame(release: (texture: GPUTexture) => void): void {
-		for (const tex of this.frameTextures) release(tex);
-		this.frameTextures.length = 0;
-	}
-
-	/**
-	 * postProcess builds its solid entirely from ctx.geometry (never the
-	 * element's rasterized flat look), so needsSourceTexture is always false.
-	 * Glass solids (ior > 1 / aberration / blur) warp the backdrop and are
-	 * composited by the refraction compositor instead of being baked as an
-	 * opaque solid, so needsBackdrop follows the material.
+	 * A solid is built from geometry, never from the element's flat look. Glass
+	 * (ior > 1 / aberration / blur) warps the picture beneath it.
 	 */
 	public getRenderConfigure(
 		filter: Filter<Solid3DBaseParams>,
@@ -331,211 +106,6 @@ export abstract class Solid3DFilterHandlerBase implements FilterHandler {
 					fresnelColor: adjustColor(material.fresnelColor),
 				}),
 			},
-		};
-	}
-
-	public destroy(): void {
-		for (const { refractionCompositor } of this.canvasDrivers.values()) {
-			refractionCompositor.destroy();
-		}
-		this.canvasDrivers.clear();
-		this.meshPass?.destroy();
-		this.meshPass = null;
-		this.baker = null;
-		this.device = null;
-	}
-
-	/**
-	 * Bake each of a blend's instances (keys + interpolated intermediates) as
-	 * its own solid. Reuses ExtrudeMeshBaker.bakeAppearance's existing "path"
-	 * albedo baking verbatim by swapping `geometry.element` for a synthetic
-	 * per-instance Path (its own flat fill/stroke, no 3D appearance) — the
-	 * mesh's own outline/params still come from the instance itself, so each
-	 * solid gets its own shape and its own flat color instead of the whole
-	 * blend's.
-	 */
-	private bakeBlendInstances(
-		ctx: FilterProcessorContext,
-		geometry: FilterGeometryContext,
-		filter: Filter,
-	): PostProcessResult[] | void {
-		if (!this.meshPass || !this.baker || !this.filterRenderer) return;
-		const instances = collectBlendExtrudeInstances(
-			geometry.element as Extract<
-				FilterGeometryContext["element"],
-				{ type: "blend" }
-			>,
-			geometry.elementsMap,
-			this.filterRenderer,
-			this.strategy.processor,
-		);
-		if (instances.length === 0) return;
-
-		// Same real-scope gate as postProcess: no scope → no cross-frame cache.
-		const enableRenderCache = ctx.appearanceCache !== undefined;
-		const cache: ScopedAppearanceCache = ctx.appearanceCache ?? {
-			get: () => undefined,
-			set: () => {},
-		};
-		// Lowering the blend's step count leaves the dropped instances' bakes in
-		// the cache — nothing asks for their uid again, and stale-entry pruning
-		// only looks at whether the BLEND still exists.
-		cache.pruneInstances?.(filter.uid, instances.length);
-		const results: PostProcessResult[] = [];
-		instances.forEach((instance, i) => {
-			const tempPath: Path = {
-				type: "path",
-				id: `${geometry.element.id}:instance-${i}`,
-				opacity: 1,
-				blendMode: "normal",
-				transform: createIdentityTransform(),
-				segments: instance.flatSegments,
-				filters: instance.filters,
-			};
-			const instanceGeometry: FilterGeometryContext = {
-				...geometry,
-				element: tempPath,
-			};
-			const outline: ExtrudeOutline = {
-				segments: instance.segments,
-				flatSegments: instance.flatSegments,
-				worldSpace: true,
-			};
-			const instanceFilter: Filter = {
-				...filter,
-				uid: instanceAppearanceUid(filter.uid, i),
-				paramData: { ...filter.paramData, params: instance.params },
-			};
-			const entry = this.baker!.bakeAppearance(
-				ctx.commandEncoder,
-				this.meshPass!,
-				instanceFilter,
-				outline,
-				instanceGeometry,
-				cache,
-				ctx.sceneInfo.dpiScale,
-				this.frameTextures,
-				false,
-				enableRenderCache,
-				false,
-				undefined,
-				this.getDownstreamExpansionMargin(geometry.element, filter),
-			);
-			if (!entry) return;
-			const output = enableRenderCache
-				? this.copyBakeForCaller(
-						ctx,
-						geometry,
-						entry,
-						cache,
-						instanceFilter.uid,
-					)
-				: {
-						texture: entry.texture,
-						uvRect: entry.uvRect,
-					};
-			results.push({
-				...createSolidSurface(entry, output.texture, output.uvRect),
-				opacity: filter.opacity,
-			});
-		});
-		return results.length > 0 ? results : undefined;
-	}
-
-	private getDownstreamExpansionMargin(
-		element: FilterGeometryContext["element"],
-		filter: Filter,
-	): number {
-		if (!this.filterRenderer) return 0;
-		return computeDownstreamExpansion(
-			localAppearances(element.filters),
-			filter.uid,
-			this.filterRenderer,
-		);
-	}
-
-	/**
-	 * Clone a cache-held bake output into a caller-owned texture. With the
-	 * render cache enabled, bakeAppearance's returned texture belongs to the
-	 * cache entry (reused next frame) — but CanvasLayer's filteredTextures
-	 * pipeline deferDestroys every PostProcessResult texture at frame end, and
-	 * a downstream in-place filter may even rewrite it.
-	 *
-	 * The clone itself is also cached on the mesh entry and reused while the
-	 * bake generation it was copied from stays current: panning re-composites
-	 * the same bake every frame, and re-cloning a multi-MB texture per frame
-	 * stalled the GPU process even though no render pass ran. Reused clones
-	 * are returned as borrowed texture refs so frame cleanup leaves them alone.
-	 */
-	private copyBakeForCaller(
-		ctx: FilterProcessorContext,
-		geometry: FilterGeometryContext,
-		entry: ExtrudeFrameEntry,
-		cache: ScopedAppearanceCache,
-		appearanceUid: string,
-	): { texture: TextureRef; uvRect: BlitUVRect } {
-		// The pool quantizes sizes; recover the used extent from the uv rect
-		// (both factors are exact integers, so the round is lossless).
-		const width = Math.round(entry.uvRect.maxU * entry.texture.texture.width);
-		const height = Math.round(entry.uvRect.maxV * entry.texture.texture.height);
-
-		const meshEntry = cache.get(appearanceUid) as
-			| ExtrudeMeshCacheEntry
-			| undefined;
-		if (
-			meshEntry?.callerClone &&
-			meshEntry.callerCloneSource === entry.texture.texture
-		) {
-			const clone = meshEntry.callerClone;
-			return {
-				texture: createBorrowedTextureRef(clone, "appearance-cache"),
-				uvRect: {
-					minU: 0,
-					minV: 0,
-					maxU: width / clone.width,
-					maxV: height / clone.height,
-				},
-			};
-		}
-
-		const copy = geometry.texturePool.acquire(
-			width,
-			height,
-			entry.texture.texture.format,
-			1,
-			GPUTextureUsage.RENDER_ATTACHMENT |
-				GPUTextureUsage.TEXTURE_BINDING |
-				GPUTextureUsage.COPY_SRC |
-				GPUTextureUsage.COPY_DST,
-			"Extrude Bake Frame Copy",
-		);
-		ctx.commandEncoder.copyTextureToTexture(
-			{ texture: entry.texture.texture },
-			{ texture: copy },
-			{ width, height },
-		);
-		const uvRect = {
-			minU: 0,
-			minV: 0,
-			maxU: width / copy.width,
-			maxV: height / copy.height,
-		};
-		if (meshEntry) {
-			// A stale clone (its source bake was replaced) joins the frame sink;
-			// the fresh one becomes the retained cross-frame clone.
-			if (meshEntry.callerClone) this.frameTextures.push(meshEntry.callerClone);
-			meshEntry.callerClone = copy;
-			meshEntry.callerCloneSource = entry.texture.texture;
-			return {
-				texture: createBorrowedTextureRef(copy, "appearance-cache"),
-				uvRect,
-			};
-		}
-		return {
-			texture: createFrameTextureRef(copy, (texture) =>
-				geometry.texturePool.release(texture),
-			),
-			uvRect,
 		};
 	}
 }

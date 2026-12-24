@@ -2,9 +2,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_POSTERIZATION_SHADER } from "./hk-posterization.wgsl";
 
 export interface HKPosterizationParams {
@@ -16,7 +16,7 @@ export interface HKPosterizationFilter
 	processor: "hk:posterization";
 }
 
-export class HKPosterizationFilterHandler implements FilterHandler {
+export class HKPosterizationFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -70,7 +70,7 @@ export class HKPosterizationFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKPosterizationFilter;
 		const {
 			device,

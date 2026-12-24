@@ -1,9 +1,9 @@
 import type { Appearance, Color, Filter } from "../../../../schema";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../../canvas/pipeline/FilterRenderer";
+} from "../../../canvas/02_primitives/FilterRenderer";
 import { ScratchTexturePool } from "../../shared/ScratchTexturePool";
 import {
 	needsSourceGraphic,
@@ -47,13 +47,13 @@ export interface SvgFilterGraphFilter extends Appearance<SvgFilterGraphParams> {
  * node, so the graph needs as many textures as it has simultaneously live
  * results.
  */
-export class SvgFilterGraphFilterHandler implements FilterHandler {
+export class SvgFilterGraphFilterHandler implements Filter2DHandler {
 	public readonly usableAsSubFilter = false;
 
 	private device: GPUDevice | null = null;
 
 	public constructor(
-		private readonly primitives: ReadonlyMap<string, FilterHandler>,
+		private readonly primitives: ReadonlyMap<string, Filter2DHandler>,
 		private readonly scratch: ScratchTexturePool = new ScratchTexturePool(),
 	) {}
 
@@ -71,7 +71,7 @@ export class SvgFilterGraphFilterHandler implements FilterHandler {
 		};
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const nodes = this.nodes(filter);
 		const { width, height } = context.sceneInfo.textureSize;
 		const copy = (from: GPUTexture, to: GPUTexture) =>

@@ -1,6 +1,6 @@
 import type { Appearance, BlendMode, Filter } from "../../../../schema";
-import { BLEND_MODE_ORDER } from "../../../canvas/CanvasLayerTypes";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
+import { BLEND_MODE_ORDER } from "../../../shaders/blendModes.wgsl";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { resolveSvgInput, type SvgFilterInput2Params } from "../svgFilterInput";
@@ -37,7 +37,7 @@ export class SvgBlendFilterHandler extends SvgFilterHandlerBase<SvgBlendParams> 
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const { mode, in: input, in2 } = this.params(filter);
 		const source = resolveSvgInput(context, input);
 		const source2 = resolveSvgInput(context, in2);

@@ -245,16 +245,6 @@ export class TexturePool {
 		return true;
 	}
 
-	/**
-	 * Destroy a borrowed texture instead of returning it. For callers freeing
-	 * cached results between frames, where a released texture would count as
-	 * used in the last frame and survive the trim that freed its owner.
-	 */
-	public discard(texture: GPUTexture): void {
-		this.inUse.delete(texture);
-		texture.destroy();
-	}
-
 	/** Give a borrowed texture away for good. The caller owns it from then on. */
 	public detach(texture: GPUTexture): void {
 		this.inUse.delete(texture);

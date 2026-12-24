@@ -8,9 +8,9 @@ import type { StructuredView } from "webgpu-utils";
 import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_RADIAL_ROT_DIR_SHADER } from "./hk-radial-rot-dir.wgsl";
 
 export interface HKRadialRotDirParams {
@@ -28,7 +28,7 @@ export interface HKRadialRotDirFilter extends Appearance<HKRadialRotDirParams> {
 	processor: "hk:radial-rot-dir";
 }
 
-export class HKRadialRotDirFilterHandler implements FilterHandler {
+export class HKRadialRotDirFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -82,7 +82,7 @@ export class HKRadialRotDirFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKRadialRotDirFilter;
 		const {
 			device,

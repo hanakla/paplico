@@ -1,6 +1,6 @@
 import type { Appearance, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { svgRegionOriginTexel } from "../svgFilterInput";
@@ -66,7 +66,7 @@ export class SvgTurbulenceFilterHandler extends SvgFilterHandlerBase<SvgTurbulen
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const {
 			type,
 			baseFrequencyX,

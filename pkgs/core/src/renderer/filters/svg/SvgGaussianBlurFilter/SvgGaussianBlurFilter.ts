@@ -1,6 +1,6 @@
 import type { Appearance, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { TEXELS_PER_BLUR_SIGMA } from "../../shared/blurDetailDensity";
 import { effectiveSigma, SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import {
@@ -31,7 +31,7 @@ export class SvgGaussianBlurFilterHandler extends SvgFilterHandlerBase<SvgGaussi
 		this.blur.initialize(device, canvasFormat, "SVG Gaussian Blur");
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const { stdDeviationX, stdDeviationY, in: input } = this.params(filter);
 		const { dpiScale } = context.sceneInfo;
 		const source = resolveSvgInput(context, input);

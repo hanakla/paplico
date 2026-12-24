@@ -1,4 +1,4 @@
-import type { FilterProcessorContext } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 
 /** Prefix of an input that names another node of the same `svg:filter` graph. */
 export const SVG_NODE_REF_PREFIX = "ref:";
@@ -55,7 +55,7 @@ export const SVG_INPUT_MODE_ALPHA = 1;
  * The context an `svg:filter` graph hands each node: the graph's earlier
  * node results are reachable by id for `ref:` inputs.
  */
-export interface SvgNodeProcessorContext extends FilterProcessorContext {
+export interface SvgNodeProcessorContext extends Filter2DPassBindings {
 	nodeOutputs?: ReadonlyMap<string, GPUTexture>;
 }
 
@@ -88,7 +88,7 @@ export function resolveSvgInput(
  * falls. A viewport-clamped bake covers a sub-rect of the region; anything
  * anchored to the region (noise coordinates, block grids) starts here.
  */
-export function svgRegionOriginTexel(context: FilterProcessorContext): {
+export function svgRegionOriginTexel(context: Filter2DPassBindings): {
 	x: number;
 	y: number;
 } {

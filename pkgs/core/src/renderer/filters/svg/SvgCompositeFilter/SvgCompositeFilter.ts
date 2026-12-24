@@ -1,6 +1,6 @@
 import type { Appearance, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { resolveSvgInput, type SvgFilterInput2Params } from "../svgFilterInput";
@@ -62,7 +62,7 @@ export class SvgCompositeFilterHandler extends SvgFilterHandlerBase<SvgComposite
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const { operator, k1, k2, k3, k4, in: input, in2 } = this.params(filter);
 		const source = resolveSvgInput(context, input);
 		const source2 = resolveSvgInput(context, in2);

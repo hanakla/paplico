@@ -53,7 +53,6 @@ export function splitGpuCacheBudget(totalBytes: number) {
 		/** Floor of the idle offscreen textures kept for reuse. */
 		texturePool: share(0.24),
 		mixStrokeResults: share(0.24),
-		washResults: share(0.24),
 		filteredElements: share(0.16),
 		residentDabs: share(0.08),
 		stripPages: share(0.04),

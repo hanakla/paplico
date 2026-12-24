@@ -3,10 +3,10 @@ import type { Appearance, Filter } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import { evictIdleOverBudget } from "../../canvas/00_gpu/IdleClock";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
+	Filter2DHandler,
+	Filter2DPassBindings,
 	FilterRenderRequirements,
-} from "../../canvas/pipeline/FilterRenderer";
+} from "../../canvas/02_primitives/FilterRenderer";
 import {
 	HK_HUSKY_BLEED_SHADER,
 	HK_HUSKY_BLUR_SHADER,
@@ -38,7 +38,7 @@ const MAX_STAGE_TEXTURES = 8;
  *  per-step sizes do not outlive it. */
 const MAX_IDLE_STAGE_BYTES = 128 * 1024 * 1024;
 
-export class HKHuskyFilterHandler implements FilterHandler {
+export class HKHuskyFilterHandler implements Filter2DHandler {
 	private meltPipeline: GPURenderPipeline | null = null;
 	private blurPipeline: GPURenderPipeline | null = null;
 	private bleedPipeline: GPURenderPipeline | null = null;
@@ -203,7 +203,7 @@ export class HKHuskyFilterHandler implements FilterHandler {
 		return entry.texture;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKHuskyFilter;
 		const {
 			device,

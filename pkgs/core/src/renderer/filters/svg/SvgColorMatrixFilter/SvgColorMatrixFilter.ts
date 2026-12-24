@@ -1,6 +1,6 @@
 import type { Appearance, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { SVG_COLOR_MATRIX_SHADER } from "../svg-color-matrix.wgsl";
@@ -57,7 +57,7 @@ export class SvgColorMatrixFilterHandler extends SvgFilterHandlerBase<SvgColorMa
 		return Number.POSITIVE_INFINITY;
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const params = this.params(filter);
 		runColorMatrixPass(
 			this.pass,
@@ -87,7 +87,7 @@ export class SvgColorMatrixFilterHandler extends SvgFilterHandlerBase<SvgColorMa
  */
 export function runColorMatrixPass(
 	pass: SvgFullscreenPass,
-	context: FilterProcessorContext,
+	context: Filter2DPassBindings,
 	m: readonly number[],
 	source: { texture: GPUTexture; mode: number },
 ): void {

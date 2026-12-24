@@ -1,12 +1,12 @@
 import type { Filter } from "../../../schema";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 /**
  * Handler for the appearance processors (fill, stroke, content). The element
  * renderer draws them itself; registering a handler lets these processors
  * declare what they support, like every other filter.
  */
-export class AppearanceFilterHandler implements FilterHandler {
+export class AppearanceFilterHandler implements Filter2DHandler {
 	public readonly usableAsSubFilter = false;
 
 	public async initialize(): Promise<void> {

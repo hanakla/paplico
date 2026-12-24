@@ -1,6 +1,6 @@
 import type { StructuredView } from "webgpu-utils";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
-import type { FilterProcessorContext } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 
 /**
  * One fullscreen render pass with a `uniforms` block, N input textures and an
@@ -70,7 +70,7 @@ export class SvgFullscreenPass {
 
 	public run(
 		context: Pick<
-			FilterProcessorContext,
+			Filter2DPassBindings,
 			"device" | "commandEncoder" | "profiler" | "timingLabel"
 		>,
 		uniforms: Record<string, unknown>,

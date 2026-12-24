@@ -1,6 +1,6 @@
 import type { Appearance, Filter } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import {
@@ -44,7 +44,7 @@ export class SvgMorphologyFilterHandler extends SvgFilterHandlerBase<SvgMorpholo
 		);
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const { operator, radiusX, radiusY, in: input } = this.params(filter);
 		const { dpiScale } = context.sceneInfo;
 		const source = resolveSvgInput(context, input);

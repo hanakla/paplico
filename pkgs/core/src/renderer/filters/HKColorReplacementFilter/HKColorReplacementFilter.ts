@@ -8,9 +8,9 @@ import {
 } from "../../../schema";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
 import type {
-	FilterHandler,
-	FilterProcessorContext,
-} from "../../canvas/pipeline/FilterRenderer";
+	Filter2DHandler,
+	Filter2DPassBindings,
+} from "../../canvas/02_primitives/FilterRenderer";
 import { HK_COLOR_REPLACEMENT_SHADER } from "./hk-color-replacement.wgsl";
 
 export interface HKColorReplacementParams {
@@ -28,7 +28,7 @@ export interface HKColorReplacementFilter
 	processor: "hk:color-replacement";
 }
 
-export class HKColorReplacementFilterHandler implements FilterHandler {
+export class HKColorReplacementFilterHandler implements Filter2DHandler {
 	private pipeline: GPURenderPipeline | null = null;
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private uniformView: StructuredView | null = null;
@@ -82,7 +82,7 @@ export class HKColorReplacementFilterHandler implements FilterHandler {
 		});
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const f = filter as HKColorReplacementFilter;
 		const {
 			device,

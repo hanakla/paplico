@@ -24,7 +24,7 @@ import {
 	resolveCP2,
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
-import type { FilterHandler } from "../../canvas/pipeline/FilterRenderer";
+import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
 
 export interface PuckerBloatParams {
 	/** -2.0 (pucker 200%) ~ +2.0 (bloat 200%). 0 = no effect. */
@@ -35,7 +35,7 @@ export interface PuckerBloatFilter extends Appearance<PuckerBloatParams> {
 	processor: "pucker-bloat";
 }
 
-export class PuckerBloatFilterHandler implements FilterHandler {
+export class PuckerBloatFilterHandler implements Filter2DHandler {
 	public async initialize(
 		_device: GPUDevice,
 		_canvasFormat: GPUTextureFormat,

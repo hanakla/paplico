@@ -1,5 +1,5 @@
 import type { Appearance, Filter } from "../../../../schema";
-import type { FilterProcessorContext } from "../../../canvas/pipeline/FilterRenderer";
+import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
 import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
 import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
@@ -53,7 +53,7 @@ export class SvgConvolveMatrixFilterHandler extends SvgFilterHandlerBase<SvgConv
 		);
 	}
 
-	public postProcess(context: FilterProcessorContext, filter: Filter): void {
+	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
 		const params = this.params(filter);
 		const source = resolveSvgInput(context, params.in);
 		const order = clampSvgConvolveOrder(params.order);
