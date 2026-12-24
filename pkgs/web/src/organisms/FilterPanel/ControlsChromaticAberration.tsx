@@ -198,13 +198,9 @@ export const ChromaticAberrationFilterControls = memo(
 	},
 );
 
-function clamp01(v: number): number {
-	return Math.min(1, Math.max(0, v));
-}
-
 function parsePercent(val: string | undefined): number | null {
 	if (val == null) return null;
 	const parsed = Number.parseFloat(val.trim());
 	if (Number.isNaN(parsed)) return null;
-	return clamp01(parsed / 100);
+	return parsed / 100;
 }

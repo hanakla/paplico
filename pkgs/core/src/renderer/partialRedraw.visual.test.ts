@@ -418,7 +418,7 @@ describe("object masks", () => {
 		const { renderer, canvas } = await createTestRenderer();
 		const device = renderer.getDevice();
 		if (!device) throw new Error("no GPU device");
-		const blurPasses = trackPassLabel(device, "Blur Filter Pass (Horizontal)");
+		const blurPasses = trackPassLabel(device, "Blur Filter Pass");
 		const doc = createObjectMaskDocument(true);
 
 		renderFrame(renderer, doc, UNCHANGED);
@@ -550,7 +550,7 @@ describe("fill with its own filter", () => {
 		const { renderer, canvas } = await createTestRenderer();
 		const device = renderer.getDevice();
 		if (!device) throw new Error("no GPU device");
-		const blurPasses = trackPassLabel(device, "Blur Filter Pass (Horizontal)");
+		const blurPasses = trackPassLabel(device, "Blur Filter Pass");
 		const doc = createSoftFillDocument(2, 100);
 
 		renderZoomed(renderer, doc, 1);

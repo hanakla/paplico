@@ -60,7 +60,7 @@ The store is never rotated. It has the density of the view and a pan margin arou
 
 Changed, moved, and live elements count as changed. So do the views of a 3D scene whose definition changed. A partial redraw must give the same pixels as a whole one, and `renderer/partialRedraw.visual.test.ts` compares the two.
 
-An effect that reads neighbouring pixels must report how far it reads, or a partial redraw leaves a seam. Filters do that with `getBackdropFootprint`.
+An effect that reads neighbouring pixels must report how far it reads, or a partial redraw leaves a seam. Filters do that with `getMaxSampleWorldDistance`.
 
 ### Bakes that wait after a zoom
 
@@ -173,7 +173,7 @@ WebGPU reads a buffer when the queue runs the commands, not when a draw is recor
 
 - `BufferArena` gives every use a slot of its own: uniforms, storage, viewports, vertices. `rewind()` makes them available again after the submit.
 - A pass on another target takes its own viewport slot (`bindTarget`, `beginOffscreenPass`). There is no global viewport to save and restore.
-- Filter handlers use `FrameUniformPool` for the same purpose.
+- Filter handlers are shared by all `SceneRenderer`s, so they get the `BufferArena` of the running one with the bindings of each pass.
 - All passes of a frame record into one command encoder, which is submitted once. `StripCoverage.flush` has an encoder and a submit of its own just before it, called from `SceneRenderer`'s `closeScenePass`.
 
 ## GPU resource ownership

@@ -1,10 +1,18 @@
-import type { Appearance, Filter } from "../../../../schema";
+import type { Appearance } from "../../../../schema";
 import { lerp } from "../../../../utils/math";
-import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
-import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
-import { SvgFullscreenPass } from "../SvgFullscreenPass";
+import {
+	defineFilter,
+	type InferFilterParams,
+} from "../../shared/defineFilter";
+import type { CompiledFilterPass, FilterIO } from "../../shared/FilterHost";
+import { p } from "../../shared/filterParams";
 import { SVG_COLOR_MATRIX_SHADER } from "../svg-color-matrix.wgsl";
-import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
+import {
+	needsSourceGraphic,
+	resolveSvgInput,
+	type SvgFilterInput,
+	svgInputParam,
+} from "../svgFilterInput";
 
 export type SvgColorMatrixType =
 	| "matrix"
@@ -12,88 +20,84 @@ export type SvgColorMatrixType =
 	| "hueRotate"
 	| "luminanceToAlpha";
 
-/**
- * feColorMatrix. `values` follows the SVG attribute per type: 20 row-major
- * numbers for "matrix", [s] for "saturate", [degrees] for "hueRotate", and
- * nothing for "luminanceToAlpha".
- */
-export interface SvgColorMatrixParams extends SvgFilterInputParams {
-	type: SvgColorMatrixType;
-	values: number[];
-}
-
-export interface SvgColorMatrixFilter extends Appearance<SvgColorMatrixParams> {
-	processor: "svg:color-matrix";
-}
-
 /** The 4x5 matrix that leaves every channel unchanged. */
 export const SVG_COLOR_MATRIX_IDENTITY: readonly number[] = [
 	1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
 ];
 
-export class SvgColorMatrixFilterHandler extends SvgFilterHandlerBase<SvgColorMatrixParams> {
-	private readonly pass = new SvgFullscreenPass();
-	protected readonly passes = [this.pass];
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		this.pass.initialize(
-			device,
-			canvasFormat,
-			"SVG Color Matrix",
-			SVG_COLOR_MATRIX_SHADER,
-			{ textures: 1 },
-		);
-	}
-
-	/** Reads only the input pixel under each output pixel. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const params = this.params(filter);
-		runColorMatrixPass(
-			this.pass,
-			context,
-			resolveColorMatrix(params),
-			resolveSvgInput(context, params.in),
-		);
-	}
-
-	public onInterpolate(a: unknown, b: unknown, t: number): unknown {
-		const pa = a as SvgColorMatrixParams;
-		const pb = b as SvgColorMatrixParams;
-		if (pa.type !== pb.type || pa.values.length !== pb.values.length) {
-			return pa;
-		}
+/**
+ * feColorMatrix. `values` follows the SVG attribute per type: 20 row-major
+ * numbers for "matrix", [s] for "saturate", [degrees] for "hueRotate", and
+ * nothing for "luminanceToAlpha".
+ */
+export const svgColorMatrixFilter = defineFilter({
+	abi: 1,
+	id: "svg:color-matrix",
+	params: {
+		in: svgInputParam,
+		type: p.choice<SvgColorMatrixType>({
+			options: ["matrix", "saturate", "hueRotate", "luminanceToAlpha"],
+			default: "matrix",
+			interpolate: "keep",
+		}),
+		values: p.custom<number[]>({
+			createDefault: () => [...SVG_COLOR_MATRIX_IDENTITY],
+			interpolate: "keep",
+		}),
+	},
+	attributes: {
+		usableAsSubFilter: false,
+		sourceRenderArea: "full-element",
+	},
+	getReads: (params) => ({ sourceGraphic: needsSourceGraphic(params) }),
+	/** Matrices of one type mix entry by entry. */
+	onInterpolateParams: (from, to, t) =>
+		from.type === to.type && from.values.length === to.values.length
+			? {
+					...from,
+					values: from.values.map((value, i) => lerp(value, to.values[i], t)),
+				}
+			: from,
+	setup() {
+		let pass: CompiledFilterPass | null = null;
 		return {
-			...pa,
-			values: pa.values.map((v, i) => lerp(v, pb.values[i], t)),
+			initialize(host) {
+				pass = host.compileFullscreenPass({
+					label: "SVG Color Matrix",
+					wgsl: SVG_COLOR_MATRIX_SHADER,
+				});
+			},
+			postProcess(io, params) {
+				if (!pass) return;
+				drawColorMatrix(io, pass, resolveColorMatrix(params), params.in);
+			},
 		};
-	}
+	},
+});
+
+export type SvgColorMatrixParams = InferFilterParams<
+	typeof svgColorMatrixFilter
+>;
+export interface SvgColorMatrixFilter extends Appearance<SvgColorMatrixParams> {
+	processor: "svg:color-matrix";
 }
 
 /**
- * Apply a 4x5 row-major color matrix (the SVG `values` layout) to `source`,
- * writing the target of `context`. Shared with the CSS color functions,
- * which are all color matrices too.
+ * Apply a 4x5 row-major color matrix (the SVG `values` layout) to `input`,
+ * writing the target of `io`. Shared with the CSS color functions, which are
+ * all color matrices too.
  */
-export function runColorMatrixPass(
-	pass: SvgFullscreenPass,
-	context: Filter2DPassBindings,
+export function drawColorMatrix(
+	io: FilterIO,
+	pass: CompiledFilterPass,
 	m: readonly number[],
-	source: { texture: GPUTexture; mode: number },
+	input: SvgFilterInput,
 ): void {
-	pass.run(
-		context,
-		{
+	const source = resolveSvgInput(io, input);
+	pass.draw(io, {
+		input: source.texture,
+		output: io.target,
+		uniforms: {
 			// WGSL mat4x4f is column-major, so each column gathers one
 			// spec-matrix column across the four rows.
 			matrix: [0, 1, 2, 3].flatMap((column) => [
@@ -105,9 +109,7 @@ export function runColorMatrixPass(
 			offset: [m[4], m[9], m[14], m[19]],
 			inputMode: source.mode,
 		},
-		[source.texture],
-		context.targetTexture,
-	);
+	});
 }
 
 /**
@@ -115,7 +117,9 @@ export function runColorMatrixPass(
  * type="matrix") that `params` denotes, using the feColorMatrix spec
  * formulas for the shorthand types.
  */
-export function resolveColorMatrix(params: SvgColorMatrixParams): number[] {
+export function resolveColorMatrix(
+	params: Pick<SvgColorMatrixParams, "type" | "values">,
+): number[] {
 	const { type, values } = params;
 	switch (type) {
 		case "matrix":

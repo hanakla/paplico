@@ -37,11 +37,8 @@ struct Uniforms {
 	strength: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var srcTex: texture_2d<f32>;
-@group(0) @binding(2) var sortTex: texture_storage_2d<rgba8unorm, write>;
-// Bound only by the blit entry points below, never by sortPass
-@group(0) @binding(3) var blitTexture: texture_2d<f32>;
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var sortTex: texture_storage_2d<rgba8unorm, write>;
 
 // groupCache entry: original chunk-local index in the high 16 bits and the
 // f16 brightness in the low 16 bits, so a compare-exchange is a u32 swap.
@@ -62,7 +59,7 @@ fn texelFor(c: i32, t: u32) -> vec2i {
 
 fn copyTexel(dst: vec2i, src: vec2i, dims: vec2i) {
 	if (all(dst >= vec2i(0)) && all(dst < dims)) {
-		textureStore(sortTex, vec2u(dst), textureLoad(srcTex, src, 0));
+		textureStore(sortTex, vec2u(dst), textureLoad(papInput, src, 0));
 	}
 }
 
@@ -76,7 +73,7 @@ fn sortPass(
 	let gtid = localId.x;
 
 	let ascendingOrder = uniforms.ordering != 0u;
-	let dims = vec2i(textureDimensions(srcTex));
+	let dims = vec2i(textureDimensions(papInput));
 	let majorSize = u32(select(dims.y, dims.x, uniforms.xMajor == 1u));
 	let size = min(majorSize - chunkBase, MAX_SIZE);
 
@@ -95,8 +92,8 @@ fn sortPass(
 		let inRectL = all(posL >= vec2i(0)) && all(posL < dims);
 		let inRectR = all(posR >= vec2i(0)) && all(posR < dims);
 
-		let brL = brightness(textureLoad(srcTex, posL, 0));
-		let brR = brightness(textureLoad(srcTex, posR, 0));
+		let brL = brightness(textureLoad(papInput, posL, 0));
+		let brR = brightness(textureLoad(papInput, posR, 0));
 
 		let inL = xL < size && inRectL && uniforms.thresholdMin <= brL && brL <= uniforms.thresholdMax;
 		let inR = xR < size && inRectR && uniforms.thresholdMin <= brR && brR <= uniforms.thresholdMax;
@@ -322,22 +319,12 @@ fn sortPass(
 		}
 	}
 }
+`;
 
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	return output;
-}
-
+/** Copies the sorted texels into the target of the filter. */
+export const HK_PIXEL_SORT_BLIT_SHADER = /* wgsl */ `
 @fragment
-fn blitMain(input: VertexOutput) -> @location(0) vec4f {
-	return textureLoad(blitTexture, vec2u(input.position.xy), 0);
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+	return textureLoad(papInput, vec2u(input.position.xy), 0);
 }
 `;

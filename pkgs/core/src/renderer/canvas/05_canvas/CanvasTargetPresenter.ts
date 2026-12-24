@@ -486,7 +486,7 @@ export class CanvasTargetPresenter {
 		targetCaches.bindAppearancePresets(docCaches.appearancePresetsRevision);
 		this.sceneRenderer.measureTexts(document, docCaches);
 		const planOptions = {
-			filterLookup: this.sceneRenderer.getFilterCapabilities(),
+			filterLookup: this.sceneRenderer.getFilterCapabilities(docCaches),
 			localBoundsCache: targetCaches.transforms.localBounds,
 		};
 		const structure = resolveDocumentPlanStructure(document, docCaches, {
@@ -558,7 +558,7 @@ export class CanvasTargetPresenter {
 			const scenePlan = planScene(structure, transient, storeViewport, {
 				targetSize: { width, height },
 				cullBounds: plan.cullBounds,
-				filterLookup: this.sceneRenderer.getFilterCapabilities(),
+				filterLookup: this.sceneRenderer.getFilterCapabilities(docCaches),
 				filterHandlers: this.sceneRenderer.resources.filterRenderer,
 				localBoundsCache: targetCaches.transforms.localBounds,
 				drawModeBuffer: targetCaches.acquireDrawModeBuffer(

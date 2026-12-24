@@ -5,11 +5,12 @@ import {
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
 import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/00_gpu/BlurPyramid";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
-import {
-	type DropShadowFilter,
-	DropShadowFilterHandler,
-} from "./DropShadowFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type DropShadowFilter, dropShadowFilter } from "./DropShadowFilter";
 
 /** Side of the square texture every case filters. */
 const SIZE = 160;
@@ -40,19 +41,14 @@ describe("drop shadow in-place chain", () => {
 			const run = await filter({ blurRadius: PYRAMID_BLUR_MIN_RADIUS * 2 });
 
 			expect(run.passLabels).toContain("Blur Pyramid Pass");
-			expect(run.passLabels).toContain("Drop Shadow Pass (Pyramid Resolve)");
-			expect(run.passLabels).not.toContain(
-				"Drop Shadow Pass (Vertical Blur + Composite)",
-			);
+			expect(run.passLabels).toContain("Drop Shadow Pyramid Resolve Pass");
 		});
 
 		it("should keep a small radius on the direct separable kernel", async () => {
 			const run = await filter({ blurRadius: PYRAMID_BLUR_MIN_RADIUS / 4 });
 
-			expect(run.passLabels).toContain("Drop Shadow Pass (Horizontal Blur)");
-			expect(run.passLabels).toContain(
-				"Drop Shadow Pass (Vertical Blur + Composite)",
-			);
+			expect(run.passLabels).toContain("Drop Shadow Pass");
+			expect(run.passLabels).not.toContain("Drop Shadow Pyramid Resolve Pass");
 			expect(run.passLabels).not.toContain("Blur Pyramid Pass");
 		});
 	});
@@ -142,7 +138,7 @@ describe("drop shadow in-place chain", () => {
 async function filter(
 	overrides: Partial<DropShadowFilter["paramData"]["params"]>,
 ) {
-	const processor = new DropShadowFilterHandler();
+	const processor = createFilterHandler(dropShadowFilter);
 	await processor.initialize(device, "rgba8unorm");
 
 	const usage =
@@ -189,9 +185,15 @@ async function filter(
 		sourceTexture: source,
 		targetTexture: target,
 		commandEncoder: proxy,
+		bufferArena: new BufferArena(
+			device,
+			new SharedBindLayouts(device).viewport,
+		),
+
+		texturePool: new TexturePool(device),
 		sceneInfo: { textureSize: { width: SIZE, height: SIZE }, dpiScale: 1 },
 	};
-	processor.postProcess(context, createDropShadow(overrides));
+	processor.postProcess?.(context, createDropShadow(overrides));
 	device.queue.submit([encoder.finish()]);
 
 	const pixels = await captureTexturePixels(device, target, SIZE, SIZE);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PuckerBloatFilterHandler } from "../../renderer/filters/PuckerBloatFilter/PuckerBloatFilter";
+import { puckerBloatFilter } from "../../renderer/filters/PuckerBloatFilter/PuckerBloatFilter";
+import { createFilterHandler } from "../../renderer/filters/shared/defineFilter";
 import type {
 	AnyArtObject,
 	CubicBezierSegment,
@@ -115,7 +116,7 @@ describe("collectGroupSegments", () => {
 	});
 
 	it("should resolve child path geometry filters and nested compound path transforms when filterRenderer is supplied", () => {
-		const bloatHandler = new PuckerBloatFilterHandler();
+		const bloatHandler = createFilterHandler(puckerBloatFilter);
 		const lookup: FilterCapabilityLookup = {
 			getHandler: (processor) =>
 				processor === "pucker-bloat" ? bloatHandler : undefined,
@@ -159,7 +160,7 @@ describe("collectGroupSegments", () => {
 	});
 
 	it("should subtract a deformed front child from the back child and inherit the back child's fill in resolveGroupPathUnion", () => {
-		const puckerHandler = new PuckerBloatFilterHandler();
+		const puckerHandler = createFilterHandler(puckerBloatFilter);
 		const lookup: FilterCapabilityLookup = {
 			getHandler: (processor) =>
 				processor === "pucker-bloat" ? puckerHandler : undefined,

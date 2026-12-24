@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
+import { createFilterHandler } from "../shared/defineFilter";
 import {
 	type ConvertToShapeFilter,
-	ConvertToShapeFilterHandler,
 	type ConvertToShapeParams,
+	convertToShapeFilter,
 } from "./ConvertToShapeFilter";
 
-describe("ConvertToShapeFilterHandler", () => {
-	const handler = new ConvertToShapeFilterHandler();
+describe("convertToShapeFilter", () => {
+	const handler = createFilterHandler(convertToShapeFilter);
 	const original = generateRectangleSegments(
 		{ x: 10, y: 20 },
 		{ x: 50, y: 80 },
 	);
 
 	it("extends the source bounds by the requested relative dimensions", () => {
-		const result = handler.preProcess(
+		const result = handler.preProcess!(
 			original,
 			filter({ width: 20, height: 10 }),
 		);
@@ -28,7 +29,7 @@ describe("ConvertToShapeFilterHandler", () => {
 	});
 
 	it("centers an absolute ellipse on the source", () => {
-		const result = handler.preProcess(
+		const result = handler.preProcess!(
 			original,
 			filter({ shape: "ellipse", sizeMode: "absolute", width: 20, height: 30 }),
 		);
@@ -45,7 +46,7 @@ describe("ConvertToShapeFilterHandler", () => {
 	});
 
 	it("rounds each rectangle corner", () => {
-		const result = handler.preProcess(original, filter({ cornerRadius: 8 }));
+		const result = handler.preProcess!(original, filter({ cornerRadius: 8 }));
 		expect(result.length).toBeGreaterThan(4);
 		expect(calculateSegmentListBounds(result)).toMatchObject({
 			minX: 10,

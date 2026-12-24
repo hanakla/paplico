@@ -1,14 +1,15 @@
 import type { CubicBezierSegment } from "../../../schema";
-import { type ZigzagFilter, ZigzagFilterHandler } from "./ZigzagFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type ZigzagFilter, zigzagFilter } from "./ZigzagFilter";
 
-describe("ZigzagFilterHandler", () => {
+describe("zigzagFilter", () => {
 	describe("preProcess with rounded corners", () => {
 		it.each([
 			0.5, 5, 20, 40,
 		])("should keep the wave height at amplitude %s", (amplitude) => {
-			const result = new ZigzagFilterHandler().preProcess(
+			const result = createFilterHandler(zigzagFilter).preProcess!(
 				[straightLine(500)],
-				zigzagFilter(amplitude, 0.5),
+				createZigzagFilter(amplitude, 0.5),
 			);
 
 			expect(maxAbsY(result)).toBeCloseTo(amplitude, 0);
@@ -32,7 +33,10 @@ function straightLine(length: number): CubicBezierSegment {
 	};
 }
 
-function zigzagFilter(amplitude: number, roundCorners: number): ZigzagFilter {
+function createZigzagFilter(
+	amplitude: number,
+	roundCorners: number,
+): ZigzagFilter {
 	return {
 		uid: "zigzag",
 		processor: "zigzag",

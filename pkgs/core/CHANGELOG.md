@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Filters**
+  - `Paplico.registerFilter` and the `filters` option add a filter written with `defineFilter` from `@paplico/core/filters`.
+  - `postProcessUnderlay` in `defineFilter` draws what a filter adds beneath an element, such as a shadow, from the silhouette of the element.
+  - `io.dispatchDeferredTask` lets a filter process its pixels with Canvas 2D or WASM. An export waits for the result.
+  - Commands that add or update a filter fill its missing parameters and round whole numbers.
+  - `paramsVersion` in `defineFilter` tells `upgradeParams` which version the parameters of a document were saved with.
+  - `attributes.sourceResolution: "document"` in `defineFilter` keeps the picture of a filter the same at every zoom.
+
 ### Performance
 
 - **Renderer**
@@ -30,11 +40,21 @@
   - Fix the opacity of an element not applying to its glass `extrude3d` or `revolve3d`. Such solids now look more transparent in existing documents.
   - Fix the path that a text runs along showing in only one copy inside a repeat or a pattern.
   - Fix a 3D scene staying without a figure or a model that finished loading after the scene was drawn.
+- **Filters**
+  - Fix `hk:pixel-sort` changing its picture with the zoom. It runs at `rasterizationDpi`, as in an export.
+  - Fix `hk:glitch` smearing a faded edge at some zooms.
+  - Fix color adjustments leaving out the custom stops of `hk:gradient-map`.
+  - Fix negative values of `hk:chromatic-aberration`, `hk:wave`, `hk:spraying`, `hk:turbulence`, `hk:blush-stroke`, `hk:directional-blur` and `hk:radial-rot-dir` cutting the picture off at the element's bounds.
+  - Fix a size of 0 in `pixelate`, `hk:halftone`, `hk:comic-tone`, `hk:kaleidoscope`, `hk:spraying` and `hk:blush-stroke` breaking the picture. Commands stop at a small positive value.
+  - Commands stop `roundCorners` of `zigzag` and `rough` at 1.
+  - Fix `extrude3d` and `revolve3d` leaving parts of a long shape behind when it is turned around the Z axis and edited.
 
 ### Refactoring
 
 - **Renderer**
   - The document renderer consists of layers that import only downward. Imports of `@paplico/core` are unchanged.
+- **Filters**
+  - Every built-in filter is declared with `defineFilter`. Imports of `@paplico/core/filters` are unchanged.
 
 ## [0.23.0] - 2026-12-19
 

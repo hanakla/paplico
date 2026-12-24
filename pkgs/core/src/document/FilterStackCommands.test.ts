@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import {
+	createFilterHandler,
+	defineFilter,
+} from "../renderer/filters/shared/defineFilter";
+import { p } from "../renderer/filters/shared/filterParams";
 import type { Filter, FilterEntry } from "../schema";
 import type { FilterCapabilities } from "./elementGeometry/filterCapabilities";
 import { FilterStackCommands } from "./FilterStackCommands";
@@ -35,6 +40,87 @@ describe("FilterStackCommands.addSubFilter", () => {
 		stack.addSubFilter(0, filter("unknown"));
 
 		expect((filters[0] as Filter).subFilters).toBeUndefined();
+	});
+});
+
+describe("FilterStackCommands parameter updates", () => {
+	it("should bring added and updated parameters to what the filter accepts", () => {
+		let filters: FilterEntry[] = [filter("fill")];
+		const stack = new FilterStackCommands(
+			() => filters,
+			(next) => {
+				filters = next;
+			},
+			{
+				getHandler: () => ({
+					postProcess: () => {},
+					onNormalizeFilter: (updated, isNew) => ({
+						...updated,
+						paramData: {
+							...updated.paramData,
+							params: {
+								...(updated.paramData.params as object),
+								...(isNew ? { added: true } : { normalized: true }),
+							},
+						},
+					}),
+				}),
+			},
+		);
+
+		stack.addFilter(filter("blur"));
+		stack.updateFilter(0, { params: { a: 1 } });
+		stack.addSubFilter(0, filter("blur"));
+		stack.updateSubFilterParams(0, 0, { b: 2 });
+
+		const [fill, blur] = filters as Filter[];
+		expect(blur.paramData.params).toEqual({ added: true });
+		expect(fill.paramData.params).toEqual({ a: 1, normalized: true });
+		expect(fill.subFilters?.[0].paramData.params).toEqual({
+			b: 2,
+			added: true,
+			normalized: true,
+		});
+	});
+});
+
+describe("FilterStackCommands with a filter of a newer version", () => {
+	it("should apply an update over the upgraded parameters", () => {
+		const handler = createFilterHandler(
+			defineFilter({
+				abi: 1,
+				id: "test:renamed",
+				params: { radius: p.number({ default: 5 }) },
+				paramsVersion: 2,
+				upgradeParams: ({ size }) => ({ radius: size }),
+				setup: () => ({ postProcess: () => {} }),
+			}),
+		);
+		let filters: FilterEntry[] = [
+			{
+				...filter("test:renamed"),
+				paramData: { version: "1", params: { size: 20 } },
+			},
+		];
+		const stack = new FilterStackCommands(
+			() => filters,
+			(next) => {
+				filters = next;
+			},
+			{ getHandler: () => handler },
+		);
+
+		stack.updateFilter(0, { opacity: 0.5 });
+		expect((filters[0] as Filter).paramData).toEqual({
+			version: "1",
+			params: { size: 20 },
+		});
+
+		stack.updateFilter(0, { params: { radius: 30 } });
+		expect((filters[0] as Filter).paramData).toEqual({
+			version: "2",
+			params: { radius: 30 },
+		});
 	});
 });
 

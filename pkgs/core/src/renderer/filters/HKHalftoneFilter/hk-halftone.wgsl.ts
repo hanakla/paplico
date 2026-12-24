@@ -1,10 +1,5 @@
 export const HK_HALFTONE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	elementSize: vec2f,
-	dpiScale: f32,
 	size: f32,
 	angle: f32,
 	placementPattern: f32,
@@ -16,53 +11,26 @@ struct Uniforms {
 	colorA: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn rgbToGray(color: vec3f, alpha: f32) -> f32 {
 	return dot(color.rgb, vec3f(0.299, 0.587, 0.114)) * alpha;
 }
 
-// World-anchored position: the editor clamps the bake to the viewport, so
-// texCoord 0 is not the element corner and the texture scale follows the live
-// zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the dot grid to the FULL element rect, keeping the
-// pattern fixed while zooming or panning.
-fn halftoneWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
-// Inverse of halftoneWorldPos * dpiScale: world-anchored texel back to a
+// Inverse of papUvToWorld * dpiScale: world-anchored texel back to a
 // sampleable texCoord of the (possibly clamped) bake.
 fn halftoneTexCoord(worldTexel: vec2f) -> vec2f {
-	return (worldTexel - uniforms.worldOrigin * uniforms.dpiScale + uniforms.contentOffset)
-		/ uniforms.resolution;
+	return (worldTexel - papFrame.contentOrigin * papFrame.texelsPerWorld + papFrame.contentOffset)
+		/ papFrame.sourceSize;
 }
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 
-	let currentPixel = halftoneWorldPos(texCoord) * dpiScale;
+	let currentPixel = papUvToWorld(texCoord) * dpiScale;
 
 	// Calculate rotation matrices
 	let radians = uniforms.angle * 3.14159265359 / 180.0;
@@ -81,7 +49,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 	// Rotate around the element center in world-anchored texels — a pivot
 	// tied to the clamped bake would shift the grid phase on every pan/zoom.
-	let center = uniforms.elementSize * dpiScale * 0.5;
+	let center = papFrame.regionSize * dpiScale * 0.5;
 	let centered = currentPixel - center;
 	let rotated = rotMatrix * centered;
 	let rotatedPixel = rotated + center;
@@ -117,7 +85,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 	// Sample original image
 	let sampleTexCoord = halftoneTexCoord(samplePoint);
-	let origColor = textureSample(inputTexture, inputSampler, sampleTexCoord);
+	let origColor = textureSample(papInput, papLinearSampler, sampleTexCoord);
 	let grayscale = rgbToGray(origColor.rgb, origColor.a);
 
 	// Adjust brightness and calculate dot size
@@ -148,7 +116,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	}
 
 	// Restrict the tone to the source's opaque coverage
-	let sourceAlpha = textureSample(inputTexture, inputSampler, texCoord).a;
+	let sourceAlpha = textureSample(papInput, papLinearSampler, texCoord).a;
 	finalAlpha = finalAlpha * mix(1.0, sourceAlpha, uniforms.opaqueOnly);
 
 	return vec4f(dotColor, finalAlpha);

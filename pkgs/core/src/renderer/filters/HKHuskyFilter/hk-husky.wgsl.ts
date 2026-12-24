@@ -6,11 +6,6 @@
 
 const HUSKY_COMMON = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	elementSize: vec2f,
-	dpiScale: f32,
 	angle: f32,
 	horizontalEnabled: f32,
 	verticalEnabled: f32,
@@ -22,24 +17,7 @@ struct Uniforms {
 	randomSeed: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn random(co: vec2f) -> f32 {
 	return fract(sin(dot(co, vec2f(12.9898, 78.233))) * 43758.5453);
@@ -92,20 +70,10 @@ fn huskyFlowDirection(posPx: vec2f, noiseSeed: f32) -> vec2f {
 	return vec2f(cos(dirAngle), sin(dirAngle));
 }
 
-// World-anchored noise position: the editor clamps the bake to the viewport,
-// so texCoord 0 is not the element corner and the texture scale follows the
-// live zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors every noise field to the FULL element rect, keeping the
-// pattern fixed while zooming or panning.
-fn huskyWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
 // World-anchored noise domain: three noise periods across the full element
 // rect, independent of viewport clamping and zoom.
 fn huskyNoiseUV(posPx: vec2f) -> vec2f {
-	return posPx / uniforms.elementSize * 3.0;
+	return posPx / papFrame.regionSize * 3.0;
 }
 `;
 
@@ -116,13 +84,13 @@ ${HUSKY_COMMON}
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let coord = input.texCoord;
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 	let noiseSeed = uniforms.randomSeed * 100.0;
-	let posPx = huskyWorldPos(coord);
+	let posPx = papUvToWorld(coord);
 
-	let sourceColor = textureSample(inputTexture, inputSampler, coord);
+	let sourceColor = textureSample(papInput, papLinearSampler, coord);
 
 	// Eat the rim first: noise bites erode coverage in the boundary band,
 	// so the contour dissolves raggedly instead of staying a clean blurred
@@ -131,10 +99,10 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	// mid-range" also fires across semi-transparent interiors, biting where
 	// there is no edge at all.
 	let gradUv = vec2f(3.0 * dpiScale, 3.0 * dpiScale) / dims;
-	let aL = textureSample(inputTexture, inputSampler, clamp(coord - vec2f(gradUv.x, 0.0), vec2f(0.0), vec2f(1.0))).a;
-	let aR = textureSample(inputTexture, inputSampler, clamp(coord + vec2f(gradUv.x, 0.0), vec2f(0.0), vec2f(1.0))).a;
-	let aT = textureSample(inputTexture, inputSampler, clamp(coord - vec2f(0.0, gradUv.y), vec2f(0.0), vec2f(1.0))).a;
-	let aB = textureSample(inputTexture, inputSampler, clamp(coord + vec2f(0.0, gradUv.y), vec2f(0.0), vec2f(1.0))).a;
+	let aL = textureSample(papInput, papLinearSampler, clamp(coord - vec2f(gradUv.x, 0.0), vec2f(0.0), vec2f(1.0))).a;
+	let aR = textureSample(papInput, papLinearSampler, clamp(coord + vec2f(gradUv.x, 0.0), vec2f(0.0), vec2f(1.0))).a;
+	let aT = textureSample(papInput, papLinearSampler, clamp(coord - vec2f(0.0, gradUv.y), vec2f(0.0), vec2f(1.0))).a;
+	let aB = textureSample(papInput, papLinearSampler, clamp(coord + vec2f(0.0, gradUv.y), vec2f(0.0), vec2f(1.0))).a;
 	let edgeBand = clamp((abs(aR - aL) + abs(aB - aT)) * 1.5, 0.0, 1.0);
 	let biteNoise = fractalNoise(posPx / 22.0 + vec2f(8.4, 3.2), noiseSeed + 140.0);
 	let bite = uniforms.melt * edgeBand * smoothstep(0.35, 0.85, biteNoise) * 0.85;
@@ -149,7 +117,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	) * 2.0 - 1.0;
 	let meltPx = flowUV * uniforms.melt * 40.0 * dpiScale;
 	let meltCoord = clamp(coord + meltPx / dims, vec2f(0.0), vec2f(1.0));
-	let meltSample = textureSample(inputTexture, inputSampler, meltCoord);
+	let meltSample = textureSample(papInput, papLinearSampler, meltCoord);
 
 	// Wisps appear only where the displaced source has more substance than
 	// this spot originally had — i.e. just outside the silhouette. Inside
@@ -181,11 +149,11 @@ ${HUSKY_COMMON}
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let coord = input.texCoord;
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 	let noiseSeed = uniforms.randomSeed * 100.0;
-	let posPx = huskyWorldPos(coord);
+	let posPx = papUvToWorld(coord);
 	let noiseUV = huskyNoiseUV(posPx);
 	// 30 stays the reference full-strength point (documents tuned below 30
 	// look identical), but the slider now reaches 50: the overshoot keeps
@@ -223,7 +191,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		blurOffset = blurOffset * (maxLen / len);
 	}
 
-	let center = textureSample(inputTexture, inputSampler, coord);
+	let center = textureSample(papInput, papLinearSampler, coord);
 
 	var blurred = vec4f(0.0, 0.0, 0.0, 0.0);
 	var totalWeight = 0.0;
@@ -243,7 +211,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let sampleCoord = coord + sampleOffset / dims;
 
 		let clampedCoord = clamp(sampleCoord, vec2f(0.0), vec2f(1.0));
-		let sampleColor = textureSample(inputTexture, inputSampler, clampedCoord);
+		let sampleColor = textureSample(papInput, papLinearSampler, clampedCoord);
 		let inBounds = f32(sampleCoord.x >= 0.0 && sampleCoord.x <= 1.0 && sampleCoord.y >= 0.0 && sampleCoord.y <= 1.0);
 		blurred = blurred + sampleColor * weight * inBounds;
 		totalWeight = totalWeight + weight * inBounds;
@@ -265,19 +233,19 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 export const HK_HUSKY_BLEED_SHADER = /* wgsl */ `
 ${HUSKY_COMMON}
 
-@group(0) @binding(3) var sourceAlphaTexture: texture_2d<f32>;
+@group(1) @binding(1) var sourceAlphaTexture: texture_2d<f32>;
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let texCoord = input.texCoord;
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 	let noiseSeed = uniforms.randomSeed * 100.0;
-	let posPx = huskyWorldPos(texCoord);
+	let posPx = papUvToWorld(texCoord);
 	let noiseUV = huskyNoiseUV(posPx);
 	let direction = huskyFlowDirection(posPx, noiseSeed);
 
-	var finalColor = textureSample(inputTexture, inputSampler, texCoord);
+	var finalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	if (uniforms.bleedIntensity > 0.0) {
 		let redNoiseValue = fractalNoise(noiseUV + vec2f(1.234, 5.678), noiseSeed);
@@ -297,15 +265,15 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		// Each channel samples the finished body so bleed engulfs the blurred
 		// melt as well. With bleed → 0 the samples converge to the local body
 		// color, keeping the ramp-in continuous.
-		let redSample = textureSample(inputTexture, inputSampler, clamp(redTexCoord, vec2f(0.0), vec2f(1.0)));
+		let redSample = textureSample(papInput, papLinearSampler, clamp(redTexCoord, vec2f(0.0), vec2f(1.0)));
 		let redInBounds = f32(redTexCoord.x >= 0.0 && redTexCoord.x <= 1.0 && redTexCoord.y >= 0.0 && redTexCoord.y <= 1.0);
 		let redValue = mix(finalColor.r, redSample.r, redInBounds);
 
-		let greenSample = textureSample(inputTexture, inputSampler, clamp(greenTexCoord, vec2f(0.0), vec2f(1.0)));
+		let greenSample = textureSample(papInput, papLinearSampler, clamp(greenTexCoord, vec2f(0.0), vec2f(1.0)));
 		let greenInBounds = f32(greenTexCoord.x >= 0.0 && greenTexCoord.x <= 1.0 && greenTexCoord.y >= 0.0 && greenTexCoord.y <= 1.0);
 		let greenValue = mix(finalColor.g, greenSample.g, greenInBounds);
 
-		let blueSample = textureSample(inputTexture, inputSampler, clamp(blueTexCoord, vec2f(0.0), vec2f(1.0)));
+		let blueSample = textureSample(papInput, papLinearSampler, clamp(blueTexCoord, vec2f(0.0), vec2f(1.0)));
 		let blueInBounds = f32(blueTexCoord.x >= 0.0 && blueTexCoord.x <= 1.0 && blueTexCoord.y >= 0.0 && blueTexCoord.y <= 1.0);
 		let blueValue = mix(finalColor.b, blueSample.b, blueInBounds);
 
@@ -327,7 +295,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let a = finalColor.a;
 		// Key the veil on the source boundary: post-effect alpha thins across
 		// the interior at high intensity, which whitened the whole object.
-		let srcA = textureSample(sourceAlphaTexture, inputSampler, texCoord).a;
+		let srcA = textureSample(sourceAlphaTexture, papLinearSampler, texCoord).a;
 		let edgeWeight = clamp(srcA * (1.0 - srcA) * 4.0 + srcA * 0.25, 0.0, 1.0);
 		let veil = uniforms.breathiness * breath * edgeWeight * 0.55;
 		finalColor = vec4f(

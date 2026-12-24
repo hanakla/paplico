@@ -147,7 +147,7 @@ const FILTER_DEFS: Record<string, () => ReturnType<typeof Object>> = {
 		uid: generateUid("filter"),
 		processor: "pixelate",
 		paramData: {
-			version: "1",
+			version: "2",
 			params: {
 				blockWidth: 8,
 				blockHeight: 8,
@@ -722,7 +722,7 @@ const FILTER_DEFS: Record<string, () => ReturnType<typeof Object>> = {
 		uid: generateUid("filter"),
 		processor: "hk:pixel-sort",
 		paramData: {
-			version: "1",
+			version: "2",
 			params: {
 				angle: 0,
 				strength: 1,

@@ -66,6 +66,7 @@ import {
 	beginOffscreenPass,
 	closePass,
 	type DrawTarget,
+	getFilterTextureScope,
 	type OngoingSceneRender,
 	reopenPass,
 	resolveTextAxisPath,
@@ -141,7 +142,7 @@ export function computeUnfilteredBounds(
 	return planBoundsOf(
 		element,
 		plan.transient.elementsMap,
-		planning.resources.filterRenderer,
+		planning.resources.filterCapabilities,
 		planning.options?.transientElementIds?.has(element.id)
 			? undefined
 			: planning.canvasTargetCaches?.transforms.localBounds,
@@ -552,20 +553,24 @@ function bakeUnderlay(
 		buildFilterUnderlay(
 			resources.device,
 			encoder,
+			resources.bufferArena,
+			resources.texturePool,
 			resources.filterRenderer,
 			chain.filters[0],
 			surface,
 			isFinal ? (kept?.contentHash ?? "") : "",
-			resources.deferredTextures,
 		);
 	if (!underlay) {
 		return chain
 			? applyFiltersToSurface(
 					resources.filterRenderer,
 					encoder,
+					resources.bufferArena,
+					resources.texturePool,
 					surface,
 					chain.filters,
 					plan.patternBounds,
+					getFilterTextureScope(render, plan.element.id),
 				)
 			: surface;
 	}
@@ -589,7 +594,7 @@ function bakeTrackingPending(
 
 function applyChain(
 	render: OngoingSceneRender,
-	{ runs, patternBounds }: ElementBakePlan,
+	{ element, runs, patternBounds }: ElementBakePlan,
 	{ surface, target }: DrawnPicture,
 ): BakedPicture {
 	const chain = runs.find((run) => run.kind === "filter-chain");
@@ -598,9 +603,12 @@ function applyChain(
 			? applyFiltersToSurface(
 					render.resources.filterRenderer,
 					render.encoder,
+					render.resources.bufferArena,
+					render.resources.texturePool,
 					surface,
 					chain.filters,
 					patternBounds,
+					getFilterTextureScope(render, element.id),
 				)
 			: surface),
 		backdropCoverage: getBackdropCoverage(target),
@@ -866,9 +874,12 @@ function drawIsolatedAppearances(
 		applyFiltersToSurface(
 			resources.filterRenderer,
 			encoder,
+			resources.bufferArena,
+			resources.texturePool,
 			surface,
 			appearance.postFilters,
 			patternBounds,
+			getFilterTextureScope(render, filtered.element.id),
 		);
 		if (appearance.wetEdge) {
 			resources.wetEdge.applyWetEdge(

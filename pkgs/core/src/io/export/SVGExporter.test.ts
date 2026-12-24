@@ -132,6 +132,7 @@ const makeMockRenderer = (): ExportRenderer => {
 	return {
 		getTextRenderer: () => null,
 		getFilterHandler,
+		getGeometryResults: () => undefined,
 		calculateFilterExpansion: (filters: Filter[]) =>
 			Math.max(
 				0,
@@ -1027,6 +1028,7 @@ function makeGlyphRenderer(
 				flowChain.some((member) => member.id === el.id) ? flowChain : null,
 		}),
 		getFilterHandler: () => undefined,
+		getGeometryResults: () => undefined,
 		ensureTextDocumentResolver: () => () => {},
 		dropDocumentCaches: vi.fn(),
 	} as unknown as ExportRenderer;

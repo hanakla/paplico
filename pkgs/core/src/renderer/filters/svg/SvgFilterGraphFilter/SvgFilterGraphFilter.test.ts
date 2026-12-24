@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Filter } from "../../../../schema";
+import type { BufferArena } from "../../../canvas/00_gpu/BufferArena";
+import type { TexturePool } from "../../../canvas/00_gpu/TexturePool";
 import type {
 	Filter2DHandler,
 	Filter2DPassBindings,
+	FilterRegistry,
 } from "../../../canvas/02_primitives/FilterRenderer";
-import type { SvgNodeProcessorContext } from "../svgFilterInput";
-import { SvgFilterGraphFilterHandler } from "./SvgFilterGraphFilter";
+import { createFilterHandler } from "../../shared/defineFilter";
+import { svgFilterGraphFilter } from "./SvgFilterGraphFilter";
 
 const texture = (label: string) =>
 	({
@@ -39,7 +42,9 @@ const graph = (nodes: object[]): Filter => ({
 	paramData: { version: "1", params: { nodes } },
 });
 
-function context(): Filter2DPassBindings {
+function context(
+	primitives: ReadonlyMap<string, Filter2DHandler>,
+): Filter2DPassBindings {
 	return {
 		device,
 		sourceTexture: texture("source"),
@@ -48,24 +53,25 @@ function context(): Filter2DPassBindings {
 		commandEncoder: {
 			copyTextureToTexture: vi.fn(),
 		} as unknown as GPUCommandEncoder,
+		bufferArena: {} as BufferArena,
+		texturePool: createTexturePool(),
+		filterRegistry: { getHandler: (processor) => primitives.get(processor) },
 		sceneInfo: { textureSize: { width: 8, height: 8 }, dpiScale: 1 },
 	};
 }
 
-describe("SvgFilterGraphFilterHandler", () => {
-	it("should run nodes in order, chaining outputs and exposing them by id", async () => {
+describe("svgFilterGraphFilter", () => {
+	it("should run nodes in order, chaining outputs and exposing them by id", () => {
 		const first = vi.fn();
 		const second = vi.fn();
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([
-				["svg:offset", primitive(first)],
-				["svg:composite", primitive(second)],
-			]),
-		);
-		await handler.initialize(device);
-		const ctx = context();
+		const primitives = new Map([
+			["svg:offset", primitive(first)],
+			["svg:composite", primitive(second)],
+		]);
+		const handler = createGraph(primitives);
+		const ctx = context(primitives);
 
-		handler.postProcess(
+		handler.postProcess?.(
 			ctx,
 			graph([
 				{ id: "a", processor: "svg:offset", params: { in: "previous" } },
@@ -77,19 +83,20 @@ describe("SvgFilterGraphFilterHandler", () => {
 			]),
 		);
 
-		const firstCtx = first.mock.calls[0][0] as SvgNodeProcessorContext;
-		const secondCtx = second.mock.calls[0][0] as SvgNodeProcessorContext;
+		const firstCtx = first.mock.calls[0][0] as Filter2DPassBindings;
+		const secondCtx = second.mock.calls[0][0] as Filter2DPassBindings;
 		expect(firstCtx.sourceTexture).toBe(ctx.sourceTexture);
 		expect(firstCtx.targetTexture).not.toBe(ctx.targetTexture);
 		expect(secondCtx.sourceTexture).toBe(firstCtx.targetTexture);
 		expect(secondCtx.targetTexture).toBe(ctx.targetTexture);
-		expect(secondCtx.nodeOutputs?.get("a")).toBe(firstCtx.targetTexture);
+		expect(secondCtx.namedInputs?.get("a")).toBe(firstCtx.targetTexture);
 		expect(secondCtx.sourceGraphicTexture).toBe(ctx.sourceGraphicTexture);
 		expect((first.mock.calls[0][1] as Filter).processor).toBe("svg:offset");
 	});
 
 	it("should ask for the chain input only when a node reads it", () => {
-		const handler = new SvgFilterGraphFilterHandler(new Map());
+		const primitives = new Map<string, Filter2DHandler>();
+		const handler = createGraph(primitives);
 		expect(
 			handler.getRenderConfigure(
 				graph([{ id: "a", processor: "svg:offset", params: { in: "ref:x" } }]),
@@ -104,19 +111,17 @@ describe("SvgFilterGraphFilterHandler", () => {
 		).toBe(true);
 	});
 
-	it("should reuse a node's texture once its last reader has run", async () => {
+	it("should reuse a node's texture once its last reader has run", () => {
 		const targets: GPUTexture[] = [];
-		const record = vi.fn((ctx: SvgNodeProcessorContext) => {
+		const record = vi.fn((ctx: Filter2DPassBindings) => {
 			targets.push(ctx.targetTexture);
 		});
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", primitive(record)]]),
-		);
-		await handler.initialize(device);
-		const ctx = context();
+		const primitives = new Map([["svg:offset", primitive(record)]]);
+		const handler = createGraph(primitives);
+		const ctx = context(primitives);
 		const createdBefore = vi.mocked(device.createTexture).mock.calls.length;
 
-		handler.postProcess(
+		handler.postProcess?.(
 			ctx,
 			graph([
 				{ id: "a", processor: "svg:offset", params: { in: "previous" } },
@@ -137,16 +142,14 @@ describe("SvgFilterGraphFilterHandler", () => {
 		).toBe(3);
 	});
 
-	it("should forward a disabled node's input to its readers and skip its margin", async () => {
+	it("should forward a disabled node's input to its readers and skip its margin", () => {
 		const targets: GPUTexture[] = [];
-		const record = vi.fn((ctx: SvgNodeProcessorContext) => {
+		const record = vi.fn((ctx: Filter2DPassBindings) => {
 			targets.push(ctx.targetTexture);
 		});
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", primitive(record)]]),
-		);
-		await handler.initialize(device);
-		const ctx = context();
+		const primitives = new Map([["svg:offset", primitive(record)]]);
+		const handler = createGraph(primitives);
+		const ctx = context(primitives);
 		const nodes = [
 			{ id: "a", processor: "svg:offset", params: { in: "previous" } },
 			{
@@ -158,23 +161,21 @@ describe("SvgFilterGraphFilterHandler", () => {
 			{ id: "c", processor: "svg:offset", params: { in: "ref:b" } },
 		];
 
-		handler.postProcess(ctx, graph(nodes));
+		handler.postProcess?.(ctx, graph(nodes));
 
 		expect(record).toHaveBeenCalledTimes(2);
-		const readerCtx = record.mock.calls[1][0] as SvgNodeProcessorContext;
-		expect(readerCtx.nodeOutputs?.get("b")).toBe(targets[0]);
+		const readerCtx = record.mock.calls[1][0] as Filter2DPassBindings;
+		expect(readerCtx.namedInputs?.get("b")).toBe(targets[0]);
 		expect(readerCtx.sourceTexture).toBe(targets[0]);
 		expect(targets[1]).toBe(ctx.targetTexture);
 		expect(handler.getExpansionMargin(graph(nodes))).toBe(4);
 	});
 
-	it("should copy the input through when the last node is disabled", async () => {
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", primitive()]]),
-		);
-		await handler.initialize(device);
-		const ctx = context();
-		handler.postProcess(
+	it("should copy the input through when the last node is disabled", () => {
+		const primitives = new Map([["svg:offset", primitive()]]);
+		const handler = createGraph(primitives);
+		const ctx = context(primitives);
+		handler.postProcess?.(
 			ctx,
 			graph([
 				{
@@ -195,26 +196,40 @@ describe("SvgFilterGraphFilterHandler", () => {
 	it("should hand every node's colors to its primitive's onAdjustColor", () => {
 		const flood: Filter2DHandler = {
 			...primitive(),
-			onAdjustColor: (params, adjust) => ({
-				...(params as object),
-				color: adjust({ type: "rgb", r: 1, g: 0, b: 0, a: 1 }),
+			onAdjustColor: (filter, adjust) => ({
+				...filter,
+				paramData: {
+					...filter.paramData,
+					params: {
+						...(filter.paramData.params as object),
+						color: adjust({ type: "rgb", r: 1, g: 0, b: 0, a: 1 }),
+					},
+				},
 			}),
 		};
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([
-				["svg:flood", flood],
-				["svg:offset", primitive()],
-			]),
-		);
+		const primitives = new Map([
+			["svg:flood", flood],
+			["svg:offset", primitive()],
+		]);
+		const handler = createGraph(primitives);
 		const adjusted = handler.onAdjustColor(
 			{
-				nodes: [
-					{ id: "f", processor: "svg:flood", params: { opacity: 1 } },
-					{ id: "o", processor: "svg:offset", params: { dx: 1 } },
-				],
+				uid: "graph",
+				processor: "svg:filter",
+				opacity: 1,
+				blendMode: "normal",
+				paramData: {
+					version: "1",
+					params: {
+						nodes: [
+							{ id: "f", processor: "svg:flood", params: { opacity: 1 } },
+							{ id: "o", processor: "svg:offset", params: { dx: 1 } },
+						],
+					},
+				},
 			},
 			() => ({ type: "rgb", r: 0, g: 0, b: 1, a: 1 }),
-		) as { nodes: { params: Record<string, unknown> }[] };
+		).paramData.params as { nodes: { params: Record<string, unknown> }[] };
 		expect(adjusted.nodes[0].params.color).toEqual({
 			type: "rgb",
 			r: 0,
@@ -225,11 +240,9 @@ describe("SvgFilterGraphFilterHandler", () => {
 		expect(adjusted.nodes[1].params).toEqual({ dx: 1 });
 	});
 
-	it("should count a dangling reference as the previous result in the margin", async () => {
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", primitive()]]),
-		);
-		await handler.initialize(device);
+	it("should count a dangling reference as the previous result in the margin", () => {
+		const primitives = new Map([["svg:offset", primitive()]]);
+		const handler = createGraph(primitives);
 		expect(
 			handler.getExpansionMargin(
 				graph([
@@ -240,11 +253,9 @@ describe("SvgFilterGraphFilterHandler", () => {
 		).toBe(4);
 	});
 
-	it("should take the margin of the longest input path and pass an empty graph through", async () => {
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", primitive()]]),
-		);
-		await handler.initialize(device);
+	it("should take the margin of the longest input path and pass an empty graph through", () => {
+		const primitives = new Map([["svg:offset", primitive()]]);
+		const handler = createGraph(primitives);
 		expect(
 			handler.getExpansionMargin(
 				graph([
@@ -261,8 +272,8 @@ describe("SvgFilterGraphFilterHandler", () => {
 			),
 		).toBe(6);
 
-		const ctx = context();
-		handler.postProcess(ctx, graph([]));
+		const ctx = context(primitives);
+		handler.postProcess?.(ctx, graph([]));
 		expect(ctx.commandEncoder.copyTextureToTexture).toHaveBeenCalledWith(
 			{ texture: ctx.sourceTexture },
 			{ texture: ctx.targetTexture },
@@ -271,9 +282,8 @@ describe("SvgFilterGraphFilterHandler", () => {
 	});
 
 	it("should take the backdrop footprint of the longest input path", () => {
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", reaching(3)]]),
-		);
+		const primitives = new Map([["svg:offset", reaching(3)]]);
+		const handler = createGraph(primitives);
 		expect(
 			handler.getBackdropFootprint(
 				graph([
@@ -293,9 +303,8 @@ describe("SvgFilterGraphFilterHandler", () => {
 	});
 
 	it("should count an unknown primitive as reading the previous result in the backdrop footprint", () => {
-		const handler = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", reaching(3)]]),
-		);
+		const primitives = new Map([["svg:offset", reaching(3)]]);
+		const handler = createGraph(primitives);
 		expect(
 			handler.getBackdropFootprint(
 				graph([
@@ -307,6 +316,22 @@ describe("SvgFilterGraphFilterHandler", () => {
 		).toBe(3);
 	});
 });
+
+function createGraph(primitives: ReadonlyMap<string, Filter2DHandler>) {
+	const registry: FilterRegistry = {
+		getHandler: (processor) => primitives.get(processor),
+	};
+	return createFilterHandler(svgFilterGraphFilter, registry);
+}
+
+/** Lends a texture again once it was released. */
+function createTexturePool(): TexturePool {
+	const free: GPUTexture[] = [];
+	return {
+		acquireExact: () => free.pop() ?? device.createTexture({} as never),
+		release: (released: GPUTexture) => free.push(released),
+	} as unknown as TexturePool;
+}
 
 function reaching(footprint: number): Filter2DHandler {
 	return { ...primitive(), getBackdropFootprint: () => footprint };

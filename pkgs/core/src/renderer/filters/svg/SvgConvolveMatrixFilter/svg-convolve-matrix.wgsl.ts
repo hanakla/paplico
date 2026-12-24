@@ -1,5 +1,4 @@
 import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
 	SVG_PREMULTIPLY_WGSL,
 	SVG_TEXEL_FETCH_WGSL,
 } from "../svg-wgsl-includes";
@@ -35,10 +34,8 @@ export const SVG_CONVOLVE_MATRIX_SHADER = /* wgsl */ `
 		kernel: array<vec4f, ${SVG_CONVOLVE_KERNEL_VEC4_COUNT}>,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_PREMULTIPLY_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
@@ -51,14 +48,14 @@ export const SVG_CONVOLVE_MATRIX_SHADER = /* wgsl */ `
 	}
 
 	fn fetchEdge(p: vec2i) -> vec4f {
-		let dim = vec2i(textureDimensions(inputTexture));
+		let dim = vec2i(textureDimensions(papInput));
 		if (uniforms.edgeMode == EDGE_DUPLICATE) {
-			return fetchInput(inputTexture, clamp(p, vec2i(0), dim - vec2i(1)), uniforms.inputMode);
+			return fetchInput(papInput, clamp(p, vec2i(0), dim - vec2i(1)), uniforms.inputMode);
 		}
 		if (uniforms.edgeMode == EDGE_WRAP) {
-			return fetchInput(inputTexture, vec2i(wrapCoord(p.x, dim.x), wrapCoord(p.y, dim.y)), uniforms.inputMode);
+			return fetchInput(papInput, vec2i(wrapCoord(p.x, dim.x), wrapCoord(p.y, dim.y)), uniforms.inputMode);
 		}
-		return fetchInput(inputTexture, p, uniforms.inputMode);
+		return fetchInput(papInput, p, uniforms.inputMode);
 	}
 
 	fn fetchSample(p: vec2i) -> vec4f {

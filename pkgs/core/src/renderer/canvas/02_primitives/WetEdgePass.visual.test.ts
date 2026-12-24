@@ -84,7 +84,6 @@ async function createPass() {
 		wetEdgePass.applyWetEdge(encoder, texture, wetEdge, worldPerPixel, 100);
 		device.queue.submit([encoder.finish()]);
 		arena.rewind();
-		wetEdgePass.resetAfterSubmit();
 		const pixels = await captureTexturePixels(device, texture, SIZE, SIZE);
 		texture.destroy();
 		return pixels;

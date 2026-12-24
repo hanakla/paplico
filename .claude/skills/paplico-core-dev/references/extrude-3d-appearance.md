@@ -5,16 +5,15 @@ Image / Blend): a filter that puts the element's outline on screen as a lit,
 extruded solid in place of its flat fill/stroke, via a self-built WebGPU mesh
 pipeline. `revolve3d` is the same machinery with another mesh.
 
-## Handler & core
+## Definition & core
 
-`Extrude3DFilterHandler` only describes the solid. It has no `postProcess` and owns
-no GPU resources. `Solid3DFilterHandlerBase` (`renderer/filters/shared/`) supplies
+`extrude3DFilter` only describes the solid. It has no `setup` and owns no GPU
+resources. `solid3DParams.ts` (`renderer/filters/shared/`) supplies
 what extrude and revolve share:
 
-- `replacesElementRender()` returns true: the solid replaces the flat 2D look.
-- `getRenderConfigure()` returns `needsSourceTexture: false`, because the solid is
-  built from geometry. It returns `needsBackdrop: true` for glass.
-- `getExpansionMargin()` is an upper bound on how far the solid can escape the
+- It is in `SOLID_3D_PROCESSORS`: the solid replaces the flat 2D look.
+- `getReads()` returns `backdrop: true` for glass.
+- `getExpansionWorldMargin()` is an upper bound on how far the solid can escape the
   flat outline. Viewport culling uses it, so a bound that is too small makes a
   solid vanish at the edge of the view.
 

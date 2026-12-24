@@ -497,10 +497,10 @@ type FilterEntry = Filter | AppearancePresetRef;
 
 **backdrop** は、要素の z 順の位置で、それより下にすでに合成されている画素のことである。`applyToBackdrop` を真にしたアピアランスは、要素自身の画像ではなく backdrop を加工する。加工した結果は、要素の形で切り抜く。
 
-フィルタは、FilterHandler が実装するメソッドで3種類に分かれる。
+フィルタは `defineFilter` で定義する。`setup` が返すフックで3種類に分かれる。
 
 - **ジオメトリ**：`preProcess` か `preProcessAppearance` を実装する。ラスタライズの前に形を変える。
-- **ラスタ**：`postProcess` を実装する。ラスタライズした後のテクスチャを加工する。
+- **ラスタ**：`postProcess` を実装する。ラスタライズした後のテクスチャを加工する。CPU で加工するときは `io.dispatchDeferredTask` を使う。
 - **パッシブ**：どちらも実装しない。`fill`、`stroke`、`content` のアピアランスがこれにあたる。
 
 ジオメトリとラスタは、型の上で両立できない。
@@ -911,7 +911,6 @@ post-filter の焼き込みは、`FilteredElementCache` に残す。
   - それ以外のマスク付きノードは、オフスクリーンテクスチャに描いてから、合成時にマスクを1回掛ける。
 - `TexturePool`：オフスクリーンテクスチャを再利用するプール。サイズは128テクセル単位に切り上げる。予算の既定は384MiB である。予算を超えたら、LRU で退避する。
 - `BufferArena`：1回の描画で使う uniform と頂点の置き場。uniform ごとに専用のスロットを割り当てる。submit の後に先頭へ巻き戻す。
-- `FrameUniformPool`：フィルタが使う uniform バッファのプール。フレームごとに再利用する。
 
 ### レンダーキャッシュ
 
@@ -1644,7 +1643,7 @@ OAuth 認証は、システムのブラウザで行う。トークンをアプ�
    - ビューポートカリング：見えている範囲だけを描く。
    - 要素 ID 単位のダーティ追跡と、ストアの部分的な描き直し。
    - ストアの blit：ビューポートの操作中と、選択やカーソルの更新時に使う。戦略名は `viewportBlit` である。
-   - GPU リソースのプールとリングでの再利用：TexturePool、BufferArena、FrameUniformPool、BrushBuffers。
+   - GPU リソースのプールとリングでの再利用：TexturePool、BufferArena、BrushBuffers。
    - 常駐スタンプ：BoundedStampStore。
 2. **データ転送**
    - papf の Deflate 圧縮と CBOR。

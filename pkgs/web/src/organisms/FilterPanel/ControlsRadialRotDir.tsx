@@ -77,14 +77,14 @@ export const RadialRotDirFilterControls = memo(
 		);
 		const handleDirectionXChange = useEventCallback(
 			(val: string | undefined) => {
-				const parsed = parseSignedPercent(val);
+				const parsed = parsePercent(val);
 				if (parsed == null) return;
 				handleUpdate({ directionX: parsed });
 			},
 		);
 		const handleDirectionYChange = useEventCallback(
 			(val: string | undefined) => {
-				const parsed = parseSignedPercent(val);
+				const parsed = parsePercent(val);
 				if (parsed == null) return;
 				handleUpdate({ directionY: parsed });
 			},
@@ -187,12 +187,5 @@ function parsePercent(val: string | undefined): number | null {
 	if (val == null) return null;
 	const parsed = Number.parseFloat(val.trim());
 	if (Number.isNaN(parsed)) return null;
-	return Math.min(1, Math.max(0, parsed / 100));
-}
-
-function parseSignedPercent(val: string | undefined): number | null {
-	if (val == null) return null;
-	const parsed = Number.parseFloat(val.trim());
-	if (Number.isNaN(parsed)) return null;
-	return Math.min(1, Math.max(-1, parsed / 100));
+	return parsed / 100;
 }

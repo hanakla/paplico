@@ -44,7 +44,7 @@ export function Vec2Pad({
 			<div className="absolute inset-x-0 top-1/2 h-px bg-foreground/20" />
 			<div
 				className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent shadow"
-				style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+				style={{ left: `${clamp01(x) * 100}%`, top: `${clamp01(y) * 100}%` }}
 			/>
 		</div>
 	);

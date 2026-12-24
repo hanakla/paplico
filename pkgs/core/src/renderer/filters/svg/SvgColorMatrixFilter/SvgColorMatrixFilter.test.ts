@@ -69,5 +69,5 @@ function matrix(
 	type: SvgColorMatrixParams["type"],
 	values: number[],
 ): number[] {
-	return resolveColorMatrix({ in: "previous", type, values });
+	return resolveColorMatrix({ type, values });
 }

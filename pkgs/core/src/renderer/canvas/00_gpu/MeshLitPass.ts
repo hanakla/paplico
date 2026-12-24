@@ -3,7 +3,7 @@ import {
 	type StructuredView,
 } from "../../../utils/wgpu-utils";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
-import { FrameUniformPool } from "./FrameUniformPool";
+import type { BufferArena } from "./BufferArena";
 import { MESH_LIT_SHADER } from "./meshLit.wgsl";
 import type { TexturePool } from "./TexturePool";
 
@@ -117,17 +117,15 @@ export class MeshLitPass {
 	private patternSampler: GPUSampler | null = null;
 	/** 1x1 transparent stand-in bound when a draw has no fill/pattern texture. */
 	private placeholderTexture: GPUTexture | null = null;
-	private readonly uniformPool: FrameUniformPool;
 
 	/** Normal MRT attachment format (screen-space normal xy + coverage). */
 	public static readonly NORMAL_FORMAT: GPUTextureFormat = "rgba8unorm";
 
 	public constructor(
 		private readonly device: GPUDevice,
+		private readonly bufferArena: BufferArena,
 		public readonly colorFormat: GPUTextureFormat = "rgba8unorm",
-	) {
-		this.uniformPool = new FrameUniformPool(device, "Mesh Pass Uniforms");
-	}
+	) {}
 
 	public initialize(): void {
 		if (this.pipeline) return;
@@ -268,11 +266,6 @@ export class MeshLitPass {
 		});
 	}
 
-	/** Reset the per-draw uniform buffer pool. Call once per frame. */
-	public beginFrame(): void {
-		this.uniformPool.beginFrame();
-	}
-
 	/** Lazily build the color+normal MRT pipeline (glass refraction only). */
 	private getMRTPipeline(): GPURenderPipeline {
 		if (this.pipelineMRT) return this.pipelineMRT;
@@ -396,7 +389,9 @@ export class MeshLitPass {
 				0,
 			],
 		});
-		const uniformBuffer = this.uniformPool.write(this.uniformsView.arrayBuffer);
+		const { buffer: uniformBuffer } = this.bufferArena.writeUniform(
+			this.uniformsView.arrayBuffer,
+		);
 
 		const bindGroup = this.device.createBindGroup({
 			label: "Mesh Pass Bind Group",
@@ -516,7 +511,6 @@ export class MeshLitPass {
 	}
 
 	public destroy(): void {
-		this.uniformPool.destroy();
 		this.placeholderTexture?.destroy();
 		this.placeholderTexture = null;
 		this.sampler = null;

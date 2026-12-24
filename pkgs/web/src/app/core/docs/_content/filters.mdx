@@ -1,0 +1,175 @@
+import { CustomFilterDemo } from "../../_components/demos/CustomFilterDemo";
+import { SourceCode } from "../../_components/SourceCode";
+
+# Filters
+
+A filter is an entry in the `filters` array of an element. The engine draws the element, runs the filters in order, and keeps their parameters in the document, so every effect stays editable.
+
+```ts
+import type { DropShadowFilter } from "@paplico/core/filters";
+import { generateUid } from "@paplico/core/schema";
+
+const shadow: DropShadowFilter = {
+	uid: generateUid("filter"),
+	processor: "drop-shadow",
+	opacity: 1,
+	blendMode: "normal",
+	paramData: {
+		version: "1",
+		params: { offsetX: 4, offsetY: -4, blurRadius: 8 },
+	},
+};
+
+paplico.commands.updateElement(layerId, element.id, {
+	filters: [...(element.filters ?? []), shadow],
+});
+```
+
+`FILTER_CATALOG` from `@paplico/core/filters` lists the processors that come with the engine.
+
+## Writing your own filter
+
+Describe the filter with `defineFilter`, then register it. The built-in filters are written the same way.
+
+```ts
+await paplico.registerFilter(stripesFilter);
+```
+
+You can also pass filters to `Paplico.create` as `filters: [stripesFilter]`. Register a filter before you open a document that uses it. An element whose filter is missing is drawn without it.
+
+This one paints stripes. Drag the sliders to change its parameters on a live document:
+
+<CustomFilterDemo />
+
+Here is the whole filter:
+
+<SourceCode file="app/core/_components/demos/stripesFilter.ts" />
+
+After that, an element takes it like any other filter, with `processor: "my-app:stripes"`. Put your app's name before the colon, so the id never collides with a filter of the engine.
+
+### Parameters
+
+The types of `params` follow from the schema, so you never write them twice. The engine also uses the schema to resize, blend and recolor a filter together with its element.
+
+- `space: "world"` marks a length. It grows when the element is resized.
+- `slider` is the range a slider covers. Values beyond it are allowed.
+- `min` and `max` are for values your filter cannot handle.
+- `missing` is the value for documents saved before you added the parameter.
+
+To rename a parameter or give it another meaning, raise `paramsVersion` and convert the saved ones:
+
+```ts
+defineFilter({
+	// ...
+	params: { angle: p.number({ default: 0 }) }, // Degrees. Version 1 held radians.
+	paramsVersion: 2,
+	upgradeParams: (saved, savedVersion) =>
+		savedVersion < 2
+			? { ...saved, angle: (Number(saved.angle) * 180) / Math.PI }
+			: saved,
+});
+```
+
+A document keeps the version as `paramData.version`, `"1"` by default. When your code writes parameters itself, write the current version with them. Opening a document does not change it. The converted parameters are saved when the filter is edited.
+
+### Shader
+
+Your WGSL comes after a prelude that the engine supplies. It declares the vertex stage and `@group(0)`, which holds the input texture, two samplers and the position of the element.
+
+- `@group(1) @binding(0)` holds your uniforms. Name the variable `uniforms`. Extra textures follow from binding 1.
+- `papFragToWorld(input.position)` gives the position inside the element in world units. A pattern placed by it does not move when the user pans or zooms.
+- `papSampleInputWorldLinear(position)` reads the input at such a position.
+- Colors are premultiplied by alpha.
+
+### Reaching past the element
+
+A blur or a shadow draws outside the element and reads pixels around each point. Declare both distances in world units, or the effect is cut off:
+
+```ts
+defineFilter({
+	// ...
+	getExpansionWorldMargin: ({ radius }) => radius * 3,
+	getMaxSampleWorldDistance: ({ radius }) => radius * 3,
+});
+```
+
+`attributes` tells the engine how to treat the filter.
+
+With `sourceRenderArea: "visible-part"`, the engine draws only the part of the element that the screen shows, so a magnified element stays sharp and draws faster. Use it when a pixel depends only on the input within `getMaxSampleWorldDistance`. Leave it out when the filter uses the size or the center of the element.
+
+With `sourceResolution: "document"`, a zoom does not change the picture, which looks coarse when it is magnified. Use it when the picture depends on the number of pixels, as a sort of pixels does.
+
+## Changing the shape
+
+Return `preProcess` instead of `postProcess` to edit the path before it is drawn. The result stays vector, also in an SVG export.
+
+```ts
+const shearFilter = defineFilter({
+	abi: 1,
+	id: "my-app:shear",
+	params: { amount: p.number({ default: 0.3, slider: [-1, 1] }) },
+	setup: () => ({
+		preProcess: (segments, { amount }) => {
+			const shear = <P extends { x: number; y: number }>(point: P): P => ({
+				...point,
+				x: point.x + point.y * amount,
+			});
+			return segments.map((segment) => ({
+				...segment,
+				...(segment.start && { start: shear(segment.start) }),
+				cp1: shear(segment.cp1),
+				cp2: shear(segment.cp2),
+				end: shear(segment.end),
+			}));
+		},
+	}),
+});
+```
+
+The control points `cp1` and `cp2` are offsets from their anchors. A shear is linear, so it applies to them unchanged.
+
+## Using Canvas 2D or WASM
+
+`io.dispatchDeferredTask` runs a function on the pixels of the element, after the render. It returns the texture that the function made last, or `null` while there is none.
+
+```ts
+const invertFilter = defineFilter({
+	abi: 1,
+	id: "my-app:invert",
+	params: { amount: p.number({ default: 1, min: 0, max: 1 }) },
+	setup: () => {
+		let pass: CompiledFilterPass | null = null;
+		return {
+			initialize(host) {
+				pass = host.compileFullscreenPass({ label: "Invert", wgsl: COPY_WGSL });
+			},
+			postProcess(io, { amount }) {
+				const result = io.dispatchDeferredTask(async ({ pixels }) => {
+					const { data } = pixels;
+					for (let i = 0; i < data.length; i += 4) {
+						for (let c = i; c < i + 3; c++) {
+							data[c] += (255 - 2 * data[c]) * amount;
+						}
+					}
+					return pixels;
+				});
+				if (!result) return io.copySourceToTarget();
+				pass?.draw(io, { input: result, output: io.target });
+			},
+		};
+	},
+});
+
+const COPY_WGSL = `
+	@fragment
+	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+		return textureSampleLevel(papInput, papLinearSampler, input.texCoord, 0.0);
+	}
+`;
+```
+
+- When a result arrives, the canvas draws again and calls `postProcess` once more. An export waits for the result.
+- The function does not run again for the same pixels, frame and parameters. Its result must depend on nothing else, such as the time.
+- A filter can dispatch one task per run.
+- Colors have 8 bits per channel, so HDR values are cut off at white.
+- Prefer a shader for an effect that has to follow a drag. Reading pixels back takes time.

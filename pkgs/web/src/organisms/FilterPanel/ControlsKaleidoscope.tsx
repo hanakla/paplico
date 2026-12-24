@@ -239,5 +239,5 @@ function parsePercent(val: string | undefined): number | null {
 	if (val == null) return null;
 	const parsed = Number.parseFloat(val.trim());
 	if (Number.isNaN(parsed)) return null;
-	return Math.min(1, Math.max(0, parsed / 100));
+	return parsed / 100;
 }

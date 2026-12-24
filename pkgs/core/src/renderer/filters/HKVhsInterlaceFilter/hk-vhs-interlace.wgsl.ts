@@ -1,8 +1,6 @@
 export const HK_VHS_INTERLACE_SHADER = /* wgsl */ `
 struct Uniforms {
-	worldSize: vec2f,
 	sourceWorldSize: vec2f,
-	sourceOffset: vec2f,
 	intensity: f32,
 	generation: f32,
 	chromaBleed: f32,
@@ -35,24 +33,7 @@ struct Uniforms {
 	applyToTransparent: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn rand(co: vec2f) -> f32 {
 	return fract(sin(dot(co, vec2f(12.9898, 78.233))) * 43758.5453);
@@ -81,24 +62,24 @@ fn yiqToRgb(c: vec3f) -> vec3f {
 }
 
 fn toSourceUV(coord: vec2f) -> vec2f {
-	return (coord * uniforms.worldSize - uniforms.sourceOffset) / uniforms.sourceWorldSize;
+	return (coord * papFrame.regionSize - papFrame.contentOrigin) / uniforms.sourceWorldSize;
 }
 
 fn lumaAt(coord: vec2f) -> f32 {
-	return rgbToYiq(textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord), 0.0).rgb).x;
+	return rgbToYiq(textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord), 0.0).rgb).x;
 }
 
 fn chromaAt(coord: vec2f) -> vec2f {
-	return rgbToYiq(textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord), 0.0).rgb).yz;
+	return rgbToYiq(textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord), 0.0).rgb).yz;
 }
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
-	let worldSize = uniforms.worldSize;
-	let effectTexCoord = (uniforms.sourceOffset + texCoord * uniforms.sourceWorldSize) / worldSize;
+	let worldSize = papFrame.regionSize;
+	let effectTexCoord = (papFrame.contentOrigin + texCoord * uniforms.sourceWorldSize) / worldSize;
 
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	let strength = uniforms.intensity;
 	if (strength <= 0.0) {
@@ -170,7 +151,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	}
 
 	// ---- Signal: band-limited luma, delayed and smeared chroma ----
-	let centerSample = textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord), 0.0);
+	let centerSample = textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord), 0.0);
 	var outAlpha = centerSample.a;
 
 	// Luma: small horizontal blur (limited horizontal resolution)
@@ -248,7 +229,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 			let segStart = rand(vec2f(line, seed * 3.0)) * 0.9;
 			let segLength = (0.02 + uniforms.dropoutLength * 0.25) * (0.3 + rand(vec2f(line, seed * 5.0)) * 0.7);
 			if (coord.x > segStart && coord.x < segStart + segLength) {
-				let previousLine = textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord - vec2f(0.0, pxY)), 0.0);
+				let previousLine = textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord - vec2f(0.0, pxY)), 0.0);
 				rgb = mix(vec3f(0.92), previousLine.rgb, 0.35);
 				if (uniforms.applyToTransparent > 0.5) {
 					outAlpha = max(outAlpha, 0.9);
@@ -272,8 +253,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 		if (uniforms.trackingError > 0.0) {
 			let trackOffset = noise1D(line * 0.1 + seed) * uniforms.trackingError * strength * 10.0;
-			let redSample = textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord + vec2f(trackOffset * 0.015, 0.0)), 0.0);
-			let blueSample = textureSampleLevel(inputTexture, inputSampler, toSourceUV(coord - vec2f(trackOffset * 0.010, 0.0)), 0.0);
+			let redSample = textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord + vec2f(trackOffset * 0.015, 0.0)), 0.0);
+			let blueSample = textureSampleLevel(papInput, papLinearSampler, toSourceUV(coord - vec2f(trackOffset * 0.010, 0.0)), 0.0);
 			let wobble = vec3f(redSample.r, rgb.g, blueSample.b);
 			rgb = mix(rgb, wobble, min(1.0, uniforms.trackingError * strength) * 0.7);
 			outAlpha = max(outAlpha, max(redSample.a, blueSample.a));

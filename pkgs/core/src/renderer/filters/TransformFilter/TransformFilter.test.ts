@@ -14,12 +14,10 @@ import {
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
 import { applyAffineToPoint } from "../../../utils/geometry/space/affine";
-import {
-	TransformFilterHandler,
-	type TransformParams,
-} from "./TransformFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type TransformParams, transformFilter } from "./TransformFilter";
 
-describe("TransformFilterHandler", () => {
+describe("transformFilter", () => {
 	describe("deformation", () => {
 		it("returns the same segments when every parameter is neutral", () => {
 			const rect = makeRect(0, 0, 100, 100);
@@ -159,11 +157,11 @@ describe("TransformFilterHandler", () => {
 
 	describe("preProcessAppearance", () => {
 		it("keeps one geometry when neither patterns nor strokes follow", () => {
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const rect = makeRect(0, 0, 100, 100);
 			const filter = makeFilter({ moveX: 10, copies: 1 });
 
-			const geometries = handler.preProcessAppearance(
+			const geometries = handler.preProcessAppearance!(
 				{ appearance: solidFill(), path: { segments: rect } },
 				filter,
 			);
@@ -176,7 +174,7 @@ describe("TransformFilterHandler", () => {
 		});
 
 		it("gives each copy the pattern transform that maps it back onto the original", () => {
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const rect = makeRect(0, 0, 100, 100);
 			const filter = makeFilter({
 				scaleX: 0.5,
@@ -187,7 +185,7 @@ describe("TransformFilterHandler", () => {
 				transformPatterns: true,
 			});
 
-			const geometries = handler.preProcessAppearance(
+			const geometries = handler.preProcessAppearance!(
 				{ appearance: patternFill(), path: { segments: rect } },
 				filter,
 			);
@@ -205,7 +203,7 @@ describe("TransformFilterHandler", () => {
 		});
 
 		it("scales from the brush default when the settings omit a size", () => {
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const stroke = geometricStroke(4);
 			const settings = stroke.paramData.params.brushSettings!;
 			const sizeless = {
@@ -219,7 +217,7 @@ describe("TransformFilterHandler", () => {
 				},
 			} as StrokeAppearance;
 
-			const [, copy] = handler.preProcessAppearance(
+			const [, copy] = handler.preProcessAppearance!(
 				{ appearance: sizeless, path: { segments: makeRect(0, 0, 100, 100) } },
 				makeFilter({ scaleX: 0.5, scaleY: 0.5, copies: 1, scaleStrokes: true }),
 			);
@@ -233,8 +231,8 @@ describe("TransformFilterHandler", () => {
 		});
 
 		it("scales each copy's stroke width by the copy's uniform scale", () => {
-			const handler = new TransformFilterHandler();
-			const geometries = handler.preProcessAppearance(
+			const handler = createFilterHandler(transformFilter);
+			const geometries = handler.preProcessAppearance!(
 				{
 					appearance: geometricStroke(4),
 					path: { segments: makeRect(0, 0, 100, 100) },
@@ -255,26 +253,18 @@ describe("TransformFilterHandler", () => {
 		});
 	});
 
-	describe("placement sharing", () => {
-		it("recomputes when the parameters change", () => {
-			const handler = new TransformFilterHandler();
-			const rect = makeRect(0, 0, 100, 100);
+	it("accepts at most 100 copies", () => {
+		const handler = createFilterHandler(transformFilter);
 
-			const before = deform(
-				handler,
-				rect,
-				makeFilter({ moveX: 10, copies: 1 }),
-			);
-			const after = deform(handler, rect, makeFilter({ moveX: 20, copies: 1 }));
-
-			expect(extractAnchors(splitCopies(before, 2)[1])[0].x).toBe(10);
-			expect(extractAnchors(splitCopies(after, 2)[1])[0].x).toBe(20);
-		});
+		expect(
+			handler.onNormalizeFilter(makeFilter({ copies: 100_000 })).paramData
+				.params,
+		).toMatchObject({ copies: 100 });
 	});
 
 	describe("getExpansionMargin", () => {
 		it("grows with every cumulative copy", () => {
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const margin = handler.getExpansionMargin(
 				makeFilter({ moveX: 10, copies: 3 }),
 				{ width: 100, height: 100 },
@@ -285,7 +275,7 @@ describe("TransformFilterHandler", () => {
 
 	describe("onScaleFilter", () => {
 		it("scales only the move distances", () => {
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const scaled = handler.onScaleFilter(
 				makeFilter({ moveX: 10, moveY: 20, scaleX: 2, angle: 30 }),
 				[2, 3],
@@ -387,11 +377,11 @@ function geometricStroke(width: number): StrokeAppearance {
 
 /** The whole deformed shape, as an appearance-less caller sees it. */
 function deform(
-	handler: TransformFilterHandler,
+	handler: ReturnType<typeof createFilterHandler>,
 	segments: CubicBezierSegment[],
 	filter: Filter,
 ): CubicBezierSegment[] {
-	const geometries = handler.preProcessAppearance(
+	const geometries = handler.preProcessAppearance!(
 		{ path: { segments } },
 		filter,
 	);
@@ -400,22 +390,15 @@ function deform(
 		: geometries.flatMap((geometry) => geometry.path.segments);
 }
 
-/** Split a concatenated output back into its `count` equally long copies. */
-function splitCopies(
-	segments: CubicBezierSegment[],
-	count: number,
-): CubicBezierSegment[][] {
-	const size = segments.length / count;
-	return Array.from({ length: count }, (_, i) =>
-		segments.slice(i * size, (i + 1) * size),
-	);
-}
-
 function applyTransform(
 	segments: CubicBezierSegment[],
 	params: Partial<TransformParams>,
 ): CubicBezierSegment[] {
-	return deform(new TransformFilterHandler(), segments, makeFilter(params));
+	return deform(
+		createFilterHandler(transformFilter),
+		segments,
+		makeFilter(params),
+	);
 }
 
 /** Closed rectangle: bottom-left → bottom-right → top-right → top-left. */

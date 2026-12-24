@@ -8,8 +8,18 @@ describe("createDefaultFilter", () => {
 			const filter = createDefaultFilter(entry.processor);
 			expect(filter, entry.processor).not.toBeNull();
 			expect(filter?.processor).toBe(entry.processor);
-			expect(filter?.paramData.version).toBe("1");
 		}
+	});
+
+	it("should label the parameters with the version that their filter reads", () => {
+		const laterVersions = FILTER_CATALOG.map(({ processor }) => [
+			processor,
+			createDefaultFilter(processor)?.paramData.version,
+		]).filter(([, version]) => version !== "1");
+		expect(Object.fromEntries(laterVersions)).toEqual({
+			"hk:pixel-sort": "2",
+			pixelate: "2",
+		});
 	});
 
 	it("should give every call a fresh uid", () => {

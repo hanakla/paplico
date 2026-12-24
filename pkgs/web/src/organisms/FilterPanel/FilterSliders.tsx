@@ -7,6 +7,7 @@ import { useEventCallback } from "@/utils/hooks";
 export interface FilterSliderDef {
 	labelKey: LocalizeKeys;
 	paramKey: string;
+	/** Range of the slider thumb. The number input accepts values beyond it. */
 	min: number;
 	max: number;
 	step: number;
@@ -61,10 +62,7 @@ export function FilterSliders<P extends object>({
 									if (val == null) return;
 									const parsed = Number.parseFloat(val.trim());
 									if (Number.isNaN(parsed)) return;
-									const clamped = Math.min(s.max, Math.max(s.min, parsed));
-									handleUpdate({
-										[s.paramKey]: clamped / scale,
-									});
+									handleUpdate({ [s.paramKey]: parsed / scale });
 								}}
 							/>
 						</div>

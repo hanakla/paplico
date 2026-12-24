@@ -1,9 +1,5 @@
 export const HK_BLUSH_STROKE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	dpiScale: f32,
 	angle: f32,
 	brushSize: f32,
 	strokeLength: f32,
@@ -13,43 +9,16 @@ struct Uniforms {
 	blendWithOriginal: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn hash(n: f32) -> f32 {
 	return fract(sin(n) * 43758.5453);
 }
 
-// World-anchored position: the editor clamps the bake to the viewport, so
-// texCoord 0 is not the element corner and the texture scale follows the live
-// zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the stroke grid to the FULL element rect, keeping the
-// pattern fixed while zooming or panning.
-fn blushWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
-// Inverse of blushWorldPos: world position back to bake-texture UV.
+// Inverse of papUvToWorld: world position back to bake-texture UV.
 fn blushWorldToUV(worldPos: vec2f) -> vec2f {
-	return ((worldPos - uniforms.worldOrigin) * uniforms.dpiScale + uniforms.contentOffset)
-		/ uniforms.resolution;
+	return ((worldPos - papFrame.contentOrigin) * papFrame.texelsPerWorld + papFrame.contentOffset)
+		/ papFrame.sourceSize;
 }
 
 @fragment
@@ -57,7 +26,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
 	// Original image color
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	// Final color (initialized to original)
 	var finalColor = originalColor;
@@ -68,7 +37,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	// Convert angle to radians
 	let baseAngleRad = uniforms.angle * 3.14159265359 / 180.0;
 
-	// Grid structure in world units, anchored by blushWorldPos so cells stay
+	// Grid structure in world units, anchored by papUvToWorld so cells stay
 	// fixed while zooming or panning
 	let physicalBrushSize = uniforms.brushSize;
 	let physicalCellSize = sqrt(physicalBrushSize) * 5.0;
@@ -79,7 +48,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		physicalCellSize / (uniforms.strokeDensity * 1.5)
 	);
 
-	let pixelWorld = blushWorldPos(texCoord);
+	let pixelWorld = papUvToWorld(texCoord);
 	let gridCoord = floor(pixelWorld / cellSize);
 
 	// Scan from bottom to top so upper strokes overwrite lower ones
@@ -96,7 +65,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 			// Cell center in world units; sample unconditionally (textureSample
 			// requires uniform control flow)
 			let cellCenter = (cellPos + vec2f(0.5)) * cellSize;
-			let sampledColor = textureSample(inputTexture, inputSampler, blushWorldToUV(cellCenter));
+			let sampledColor = textureSample(papInput, papLinearSampler, blushWorldToUV(cellCenter));
 
 			if (cellHash < cellDrawProb) {
 

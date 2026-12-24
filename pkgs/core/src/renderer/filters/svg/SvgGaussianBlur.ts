@@ -1,6 +1,8 @@
-import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
-import type { ScratchTexturePool } from "../shared/ScratchTexturePool";
-import { SvgFullscreenPass } from "./SvgFullscreenPass";
+import type {
+	CompiledFilterPass,
+	FilterHost,
+	FilterIO,
+} from "../shared/FilterHost";
 import {
 	SVG_BLUR_DOWNSAMPLE_SHADER,
 	SVG_BLUR_UPSAMPLE_SHADER,
@@ -20,6 +22,13 @@ const DOWNSAMPLE_SIGMA = 8;
  *  3.3 sigmas, past the 3 of the direct path. */
 export const SVG_GAUSSIAN_BLUR_READ_SIGMAS = 3.5;
 
+/** Below this sigma (in texels) SVG renderers skip a Gaussian blur entirely. */
+const MIN_SIGMA = 0.05;
+
+export function effectiveSigma(sigma: number): number {
+	return sigma < MIN_SIGMA ? 0 : sigma;
+}
+
 /**
  * Separable Gaussian blur shared by the SVG primitives that blur. Sigmas
  * beyond DOWNSAMPLE_SIGMA texels blur a box-downsampled copy and bilinearly
@@ -27,73 +36,57 @@ export const SVG_GAUSSIAN_BLUR_READ_SIGMAS = 3.5;
  * instead of growing with sigma squared.
  */
 export class SvgGaussianBlur {
-	private readonly blurPass = new SvgFullscreenPass();
-	private readonly downsamplePass = new SvgFullscreenPass();
-	private readonly upsamplePass = new SvgFullscreenPass();
-	public readonly passes = [
-		this.blurPass,
-		this.downsamplePass,
-		this.upsamplePass,
-	];
+	private readonly blurPass: CompiledFilterPass;
+	private readonly downsamplePass: CompiledFilterPass;
+	private readonly upsamplePass: CompiledFilterPass;
 
-	public initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-		label: string,
-	): void {
-		this.blurPass.initialize(
-			device,
-			canvasFormat,
+	public constructor(host: FilterHost, label: string) {
+		this.blurPass = host.compileFullscreenPass({
 			label,
-			SVG_GAUSSIAN_BLUR_SHADER,
-			{
-				textures: 1,
-			},
-		);
-		this.downsamplePass.initialize(
-			device,
-			canvasFormat,
-			`${label} Downsample`,
-			SVG_BLUR_DOWNSAMPLE_SHADER,
-			{ textures: 1 },
-		);
-		this.upsamplePass.initialize(
-			device,
-			canvasFormat,
-			`${label} Upsample`,
-			SVG_BLUR_UPSAMPLE_SHADER,
-			{ textures: 1 },
-		);
+			wgsl: SVG_GAUSSIAN_BLUR_SHADER,
+		});
+		this.downsamplePass = host.compileFullscreenPass({
+			label: `${label} Downsample`,
+			wgsl: SVG_BLUR_DOWNSAMPLE_SHADER,
+		});
+		this.upsamplePass = host.compileFullscreenPass({
+			label: `${label} Upsample`,
+			wgsl: SVG_BLUR_UPSAMPLE_SHADER,
+		});
 	}
 
 	/** Blur `source` into `target` with sigmas in texels; `inputMode` reduces the source read. */
 	public run(
-		context: Filter2DPassBindings,
-		scratch: ScratchTexturePool,
+		io: FilterIO,
 		source: GPUTexture,
 		target: GPUTexture,
 		sigmaX: number,
 		sigmaY: number,
 		inputMode: number,
 	): void {
-		const { device } = context;
 		const strideX = Math.max(1, Math.floor(sigmaX / DOWNSAMPLE_SIGMA));
 		const strideY = Math.max(1, Math.floor(sigmaY / DOWNSAMPLE_SIGMA));
 		if (strideX === 1 && strideY === 1) {
-			const blurredX = scratch.acquireLike(device, target, "SVG Blur Scratch");
-			this.blurPass.run(
-				context,
-				{ direction: [1, 0], sigma: sigmaX, inputMode },
-				[source],
-				blurredX,
-			);
-			this.blurPass.run(
-				context,
-				{ direction: [0, 1], sigma: sigmaY, inputMode: SVG_INPUT_MODE_COLOR },
-				[blurredX],
-				target,
-			);
-			scratch.release(blurredX);
+			const blurredX = io.acquireScratchTexture("SVG Blur Scratch", {
+				width: target.width,
+				height: target.height,
+				format: target.format,
+			});
+			this.blurPass.draw(io, {
+				input: source,
+				output: blurredX,
+				uniforms: { direction: [1, 0], sigma: sigmaX, inputMode },
+			});
+			this.blurPass.draw(io, {
+				input: blurredX,
+				output: target,
+				uniforms: {
+					direction: [0, 1],
+					sigma: sigmaY,
+					inputMode: SVG_INPUT_MODE_COLOR,
+				},
+			});
+			io.releaseScratchTexture(blurredX);
 			return;
 		}
 
@@ -101,59 +94,46 @@ export class SvgGaussianBlur {
 		// texture's: a viewport-clamped bake starts at a different texel of
 		// the region every pan, and a grid that moved with it would shift the
 		// blur by up to a stride.
-		const origin = svgRegionOriginTexel(context);
+		const origin = svgRegionOriginTexel(io.frame);
 		const phaseX = gridPhase(Math.round(origin.x), strideX);
 		const phaseY = gridPhase(Math.round(origin.y), strideY);
 		const small = {
 			width: Math.ceil((target.width - phaseX) / strideX),
 			height: Math.ceil((target.height - phaseY) / strideY),
 		};
-		const reduced = scratch.acquireLike(
-			device,
-			target,
-			"SVG Blur Scratch",
-			small,
-		);
-		const blurredX = scratch.acquireLike(
-			device,
-			target,
-			"SVG Blur Scratch",
-			small,
-		);
-		this.downsamplePass.run(
-			context,
-			{ stride: [strideX, strideY], phase: [phaseX, phaseY], inputMode },
-			[source],
-			reduced,
-		);
-		this.blurPass.run(
-			context,
-			{
+		const reduced = io.acquireScratchTexture("SVG Blur Scratch", small);
+		const blurredX = io.acquireScratchTexture("SVG Blur Scratch", small);
+		const grid = { stride: [strideX, strideY], phase: [phaseX, phaseY] };
+		this.downsamplePass.draw(io, {
+			input: source,
+			output: reduced,
+			uniforms: { ...grid, inputMode },
+		});
+		this.blurPass.draw(io, {
+			input: reduced,
+			output: blurredX,
+			uniforms: {
 				direction: [1, 0],
 				sigma: sigmaX / strideX,
 				inputMode: SVG_INPUT_MODE_COLOR,
 			},
-			[reduced],
-			blurredX,
-		);
-		this.blurPass.run(
-			context,
-			{
+		});
+		this.blurPass.draw(io, {
+			input: blurredX,
+			output: reduced,
+			uniforms: {
 				direction: [0, 1],
 				sigma: sigmaY / strideY,
 				inputMode: SVG_INPUT_MODE_COLOR,
 			},
-			[blurredX],
-			reduced,
-		);
-		this.upsamplePass.run(
-			context,
-			{ stride: [strideX, strideY], phase: [phaseX, phaseY] },
-			[reduced],
-			target,
-		);
-		scratch.release(reduced);
-		scratch.release(blurredX);
+		});
+		this.upsamplePass.draw(io, {
+			input: reduced,
+			output: target,
+			uniforms: grid,
+		});
+		io.releaseScratchTexture(reduced);
+		io.releaseScratchTexture(blurredX);
 	}
 }
 

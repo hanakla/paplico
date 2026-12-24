@@ -1,3 +1,4 @@
+import { SOLID_3D_PROCESSORS } from "../renderer/filters/shared/solid3DParams";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import { type RGBA, UI_THEME } from "../renderer/ui/theme";
 import {
@@ -77,9 +78,7 @@ const ROTATE_AXES: ReadonlyArray<{
 	},
 ];
 
-/** The 3D solid processors the gizmo serves, in appearance-priority order. */
-const SOLID3D_GIZMO_PROCESSORS = ["extrude3d", "revolve3d"] as const;
-type Solid3DGizmoProcessor = (typeof SOLID3D_GIZMO_PROCESSORS)[number];
+type Solid3DGizmoProcessor = (typeof SOLID_3D_PROCESSORS)[number];
 
 interface Solid3DGizmoTarget {
 	filterIndex: number;
@@ -101,7 +100,7 @@ export function resolveSolid3DTarget(
 	const filterIndex = element.filters.findIndex(
 		(f) =>
 			!isAppearancePresetRef(f) &&
-			(SOLID3D_GIZMO_PROCESSORS as readonly string[]).includes(f.processor) &&
+			(SOLID_3D_PROCESSORS as readonly string[]).includes(f.processor) &&
 			f.enabled !== false,
 	);
 	if (filterIndex < 0) return null;

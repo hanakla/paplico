@@ -15,7 +15,8 @@ import { localAppearances } from "../appearancePresets";
  * renderer's filter handlers implement it.
  */
 export interface FilterCapabilities {
-	/** Pre-filter: transform geometry before rendering. */
+	/** Pre-filter: transform geometry before rendering. It must not change
+	 *  `segments`, which other callers share. */
 	preProcess?(
 		segments: CubicBezierSegment[],
 		filter: Filter,
@@ -23,7 +24,8 @@ export interface FilterCapabilities {
 
 	/** Pre-filter that changes the appearance it outputs — a copy-placing
 	 *  transform that scales the copies' stroke widths or carries pattern
-	 *  paints along. One geometry in, the geometries to draw out; with
+	 *  paints along. One geometry in, which it must not change, and the
+	 *  geometries to draw out; with
 	 *  no appearance on the input it returns the whole deformed shape. */
 	preProcessAppearance?(
 		geometry: AppearanceGeometry,
@@ -45,6 +47,9 @@ export interface FilterCapabilities {
 	 *  checks whether it exists. */
 	postProcess?(...args: never[]): unknown;
 
+	/** Bring the parameters of an added or an updated filter to what it accepts. */
+	onNormalizeFilter?(filter: Filter, isNew?: boolean): Filter;
+
 	/** Whether the filter may sit under a fill or stroke as a sub-filter.
 	 *  Omitted = it may. */
 	readonly usableAsSubFilter?: boolean;
@@ -53,6 +58,21 @@ export interface FilterCapabilities {
 /** Looks up the implementation registered for a filter processor. */
 export interface FilterCapabilityLookup {
 	getHandler(processor: string): FilterCapabilities | undefined;
+	/** Number that changes when the image of a filter does without an edit. */
+	getResultRevision?(filterUid: string): number;
+	/** Where the results of geometry filters are kept. Without it they are
+	 *  computed at every call. */
+	readonly geometryResults?: GeometryResultMemo;
+}
+
+/** The results of geometry filters, kept with the caches of one document. */
+export interface GeometryResultMemo {
+	/** The value kept under `key`, computed again when `fingerprint` differs. */
+	getOrCompute(
+		key: string,
+		fingerprint: string,
+		compute: () => AppearanceGeometry[],
+	): AppearanceGeometry[];
 }
 
 /** Whether a processor may sit under a fill or stroke as a sub-filter. A

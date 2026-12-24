@@ -1,610 +1,316 @@
 # フィルターオーサリングガイド
 
 > [!TIP]
-> **前提ページ:** [フィルターシステム](/devdocs/renderer/filters)。フィルターアーキテクチャの全体像、プリフィルターとポストフィルターの違い、テクスチャピンポンの仕組みを先に把握しておくと読みやすい。
+> **前提ページ:** [フィルターシステム](/devdocs/renderer/filters)。プリフィルターとポストフィルターの違いと、テクスチャピンポンの仕組みを先に把握しておくと読みやすい。
 
-このページでは、Paplico のフィルターシステムに新しいカスタムフィルターを追加する具体的な手順を解説する。`Filter2DHandler` インターフェースの各メソッドの実装方法、WGSL シェーダーの書き方、`RenderOrchestrator` への登録方法、フィルターパネルから追加できるようにするための登録をステップバイステップで示す。
+このページでは、Paplico に新しいフィルターを追加する手順を解説する。内蔵フィルターも外部のフィルターも、`defineFilter` で同じ形に書く。
 
-## `Filter2DHandler` インターフェース
+## 最小のフィルター
 
-すべてのフィルターは `Filter2DHandler` を実装する。定義は `renderer/canvas/02_primitives/FilterRenderer.ts` にある。継承元の `FilterCapabilities` は `document/elementGeometry/filterCapabilities.ts` にある。以下は、通常のフィルターが実装するメンバーである。
-
-```typescript
-interface Filter2DHandler extends FilterCapabilities {
-  // GPU パイプラインの初期化。プリフィルターは no-op で良い。
-  initialize(device: GPUDevice, canvasFormat: GPUTextureFormat): Promise<void>;
-
-  // 要素リサイズ時にフィルターパラメータをスケーリングする。
-  onScaleFilter(params: Filter, scale: [number, number]): Filter;
-
-  // フィルター効果がはみ出す範囲をワールド単位で返す。
-  getExpansionMargin(
-    filter: Filter,
-    bounds?: { width: number; height: number },
-  ): number;
-
-  // 出力がそれ以上細かくならない密度。入力の細かさを保つなら Number.POSITIVE_INFINITY。
-  getDetailDensity(filter: Filter): number;
-
-  // 出力の1点が読む入力の距離をワールド単位で返す。
-  getBackdropFootprint(
-    filter: Filter,
-    bounds: { width: number; height: number },
-  ): number;
-
-  // リソース解放（任意）。
-  destroy?(): void;
-
-  // 描画要件の宣言（任意）。省略時は通常の in-place 画像フィルターとして扱われる。
-  getRenderConfigure?(filter: Filter): Partial<FilterRenderRequirements>;
-
-  // プリフィルター: ラスタライズ前にジオメトリを変形する。
-  preProcess?(
-    segments: CubicBezierSegment[],
-    filter: Filter,
-  ): CubicBezierSegment[];
-
-  // プリフィルター: 出力するアピアランスも変える。
-  preProcessAppearance?(
-    geometry: AppearanceGeometry,
-    filter: Filter,
-  ): AppearanceGeometry[];
-
-  // ポストフィルター: ラスタライズ済みテクスチャに GPU 処理を適用する。
-  postProcess?(bindings: Filter2DPassBindings, filter: Filter): void;
-
-  // 2組のパラメータの補間（任意）。
-  onInterpolate?(paramsA: unknown, paramsB: unknown, t: number): unknown;
-
-  // パラメータ内の全ての色を adjustColor に通す（任意）。
-  onAdjustColor?(params: unknown, adjustColor: (color: Color) => Color): unknown;
-}
-```
-
-1つのハンドラーが実装できるのは、プリフィルターのメソッド（`preProcess` か `preProcessAppearance` のどちらか一方）か `postProcess` のどちらかである。両方を持つハンドラーは型 `RegisterableFilterHandler` に当てはまらない。`RenderOrchestrator` の `filterHandlers` 配列はこの型を要求するので、コンパイルエラーになる。両方が必要なときは2つのハンドラーに分けて登録する。
-
-このほかに、要素の描画を置き換える3Dソリッド向けの `replacesElementRender` と `collectReferencedDefIds`、フレーム単位のGPU状態を持つハンドラー向けの `startFrame` と `releaseFrame`、被覆率だけから下敷きを作る `postProcessUnderlay` がある。多くの画像フィルターでは実装しない。
-
-### `postProcess` -- ポストフィルターの実装
-
-`postProcess` は、ラスタライズ済みの要素テクスチャに対して GPU レンダーパスを実行するメソッドである。`Filter2DPassBindings` として以下のフィールドが渡される。
+フィルターは1つの値である。パラメータの型は `params` から推論されるので、別に型を書かない。
 
 ```typescript
-interface Filter2DPassBindings {
-  device: GPUDevice;
-  sourceTexture: GPUTexture;   // 入力テクスチャ（前段フィルターの出力）
-  targetTexture: GPUTexture;   // 出力先テクスチャ（ここに描画結果を書き込む）
-  commandEncoder: GPUCommandEncoder;
-  profiler?: GPUTimingProfiler | null;
-  timingLabel?: string;
-  sceneInfo: {
-    textureSize: { width: number; height: number };
-    dpiScale: number;            // sourceTexture のラスタライズ倍率（ワールド1pxあたりのテクセル数）
-  };
-  sourceWorldSize?: { width: number; height: number };
-  sourceContentOffset?: { x: number; y: number };
-  coordinateSpace?: {
-    worldSize: { width: number; height: number };
-    sourceOffset: { x: number; y: number };
-    elementRect?: { x: number; y: number; width: number; height: number };
-  };
-  sourceGraphicTexture?: GPUTexture;
-  maskTexture?: GPUTexture;
-  backdropBlur?: (sigma: number) => FilterBackdropBlurLevels | null;
-  appearanceCache?: { /* get / set / pruneInstances */ };
-}
-```
-
-| フィールド | 用途 |
-|---|---|
-| `sceneInfo.textureSize` | `sourceTexture` の幅と高さ。プールのパディングが除去された後の内容サイズである。チェーンの全フィルターが `cropSafe` を宣言したときはパディングが残り、プールのテクスチャの寸法になる |
-| `sceneInfo.dpiScale` | 空間パラメータ（ぼかし半径など）に掛ける倍率 |
-| `sourceWorldSize` | UV [0,1] が対応する内容領域の正確なワールドサイズ。テクスチャ寸法の切り上げの影響を受けないため、テクスチャ内のパターンをワールドpxで組むときに使う。チェーンの全フィルターが `cropSafe` を宣言したときは、パディングを含むテクスチャ全体のサイズになる。要素のサイズは `coordinateSpace.worldSize` で得る |
-| `sourceContentOffset` | `sourceTexture` の中で内容の左上が置かれているテクセル位置（小数）。グリッドやパターンを内容に固定するフィルター（`pixelate`）が使う |
-| `coordinateSpace` | `sourceTexture` が領域全体の一部しか含まないときの、切り取られていない座標空間。`sourceOffset` は、その一部分の左上のワールドpx位置である。`elementRect` は、領域の中で要素自身が占める矩形で、バックドロップ経路でだけ渡される。要素に固定した模様を描くフィルター（`hk:glitch`, `hk:paper-v2` など）が使う |
-| `sourceGraphicTexture` | チェーンの入力そのもの。`needsSourceGraphic` を宣言したハンドラーがチェーンにあるときだけ渡される |
-| `maskTexture` | 要素の形。アルファが被覆率である。バックドロップ経路で、`needsMask` を宣言したハンドラーに渡される |
-| `backdropBlur` | バックドロップ経路でだけ渡される、共有ブラーピラミッドへのアクセサ |
-| `appearanceCache` | 処理中の要素に束縛された `AppearanceCache` のビュー。自分のアピアランス uid のエントリだけに届く |
-| `profiler` / `timingLabel` | GPUタイミング計測用。レンダーパスの `timestampWrites` に渡す |
-
-実装上の要点:
-
-- `sourceTexture` からサンプリングし、`targetTexture` に描画する。**source と target が同一テクスチャであることはないため**、読み書きの競合を気にする必要はない。
-- 空間パラメータ（ぼかし半径など）は `sceneInfo.dpiScale` でスケーリングすること。パラメータはワールド単位であり、テクスチャはワールド1pxあたり `dpiScale` テクセルでラスタライズされているためである。
-- `commandEncoder` に対して `beginRenderPass` でレンダーパスを発行する。`queue.submit` は呼ばない。エンコーダーは呼び出し元のものであり、フレームの他のパスと一緒に送信される。
-- テクスチャの色はプリマルチプライドアルファである。
-
-以下は `BlurFilterHandler` から抜粋したポストフィルターの実装パターンである。2パス分離型ガウシアンブラーの水平パスを示す。半径の大きいぼかしは、別の経路でブラーピラミッドを使う。
-
-```typescript
-public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-  const { device, sourceTexture, targetTexture, commandEncoder,
-          sceneInfo: { textureSize, dpiScale } } = context;
-  const scaledRadius = (filter as BlurFilter).paramData.params.radius * dpiScale;
-
-  // ユニフォームバッファを作成・書き込み
-  const uniformBuffer = this.createUniformBuffer(
-    device,
-    "Blur Uniform Buffer (Horizontal)",
-    [textureSize.width, textureSize.height],
-    [1.0, 0.0],  // horizontal direction
-    scaledRadius,
-  );
-
-  const bindGroup = device.createBindGroup({
-    layout: this.bindGroupLayout!,
-    entries: [
-      { binding: 0, resource: { buffer: uniformBuffer } },
-      { binding: 1, resource: sourceTexture.createView() },
-      { binding: 2, resource: sampler },
-    ],
-  });
-
-  // レンダーパスを発行（source -> target）
-  const pass = commandEncoder.beginRenderPass({
-    colorAttachments: [{
-      view: targetTexture.createView(),
-      loadOp: "clear",
-      storeOp: "store",
-      clearValue: { r: 0, g: 0, b: 0, a: 0 },
-    }],
-  });
-  pass.setPipeline(this.pipeline!);
-  pass.setBindGroup(0, bindGroup);
-  pass.draw(3, 1, 0, 0);  // full-screen triangle
-  pass.end();
-}
-```
-
-### `preProcess` -- プリフィルター（ジオメトリ変形）の実装
-
-`preProcess` は、ラスタライズ前に `CubicBezierSegment[]` を受け取り、変形した新しい配列を返す純粋関数である。GPU は使用しない。出力アピアランスを変更しないフィルターはこちらを実装する。
-
-実装上の要点:
-
-- 入力セグメントは `document/elementGeometry/preFilters.ts` の関数が `deepClone` 済みのコピーを渡すため、破壊的変更が許可されている。フィルター自体も `deepClone` されたコピーが渡される。ただし慣例として新しい配列を返す実装が推奨される。
-- グループのジオメトリフィルターは子要素に引き継がれる。`preProcess` は子のセグメントに対しても呼ばれる。
-- `initialize` は no-op で良い（GPU パイプライン不要）。
-
-以下は `ZigzagFilterHandler` の `preProcess` である。サブパスごとに変形し、各サブパスの先頭セグメントに `isMoved` を立て直している。
-
-```typescript
-public preProcess(
-  segments: CubicBezierSegment[],
-  filter: Filter,
-): CubicBezierSegment[] {
-  const subPaths = splitIntoSubPaths(segments);
-  const result: CubicBezierSegment[] = [];
-
-  for (const sub of subPaths) {
-    // 弧長に沿ってサンプリングし、法線方向に三角波でオフセットする
-    const processed = applyZigzagFilter(sub, filter as ZigzagFilter);
-    if (processed.length === 0) continue;
-    result.push({ ...processed[0], isMoved: true });
-    for (let i = 1; i < processed.length; i++) {
-      result.push(processed[i]);
-    }
-  }
-
-  return result;
-}
-```
-
-### `preProcessAppearance` -- 出力アピアランスを変更するプリフィルターの実装
-
-出力アピアランスを変更するプリフィルターは、`preProcess` の代わりに `preProcessAppearance` を実装する。入力は `AppearanceGeometry`（形状の `path` と、あれば `appearance`、パターン用の `patternTransform`）で、描画するジオメトリの配列を返す。1つの入力から複数のジオメトリを返せば、それぞれが別の描画パスになる。
-
-実装上の要点:
-
-- `appearance` が無い呼び出し（バウンズ計算・書き出し・アウトライン化）では、描画する形状全体を1つのジオメトリで返す。
-- アピアランスを分けて描く必要が無いときは連結した1つのジオメトリを返す。nonzero ルールで重なりが合成されるのはこの場合だけである。
-- 線幅を変えるときは `appearance` を書き換えたものを返す。パターンをコピーに追従させるときは、コピーの配置の逆変換を `patternTransform` に合成する。
-
-`TransformFilterHandler` が実装例である。
-
-### `getRenderConfigure` -- 描画要件の宣言
-
-`getRenderConfigure` は、このフィルターの `postProcess` をどう呼ぶべきかをフィルターごとに返す。パラメータに応じて値を変えてよい。省略した項目は既定値になる。
-
-```typescript
-interface FilterRenderRequirements {
-  needsBackdrop: boolean;       // 既定値 false
-  needsMask: boolean;           // 既定値 false
-  needsSourceTexture: boolean;  // 既定値 true
-  needsSourceGraphic: boolean;  // 既定値 false
-  cropSafe: boolean;            // 既定値 false
-}
-```
-
-| 項目 | 真のときの意味 |
-|---|---|
-| `needsBackdrop` | フィルターの実行前に、レンダラーが要素の背後の内容をキャプチャする |
-| `needsMask` | バックドロップ経路で、`postProcess` が要素の形を `context.maskTexture` から読む。レンダラーはチェーンの実行前に形を描く |
-| `needsSourceTexture` | フィルターが `sourceTexture` を読む。偽を返すのは、要素のジオメトリから出力を作る3Dソリッドである |
-| `needsSourceGraphic` | `postProcess` がチェーンの入力そのものを `context.sourceGraphicTexture` から読む。レンダラーはチェーン入力のコピーをチェーンの間保持するので、前段のフィルターがピンポン用テクスチャを上書きしても失われない |
-| `cropSafe` | 出力のある点が、入力のうち `getBackdropFootprint` の距離より内側だけを読む。読む位置はすべて `context.coordinateSpace` から求める |
-
-`ClipToShapeFilterHandler` は `{ needsSourceGraphic: true }` を返す。チェーンの現在の結果を、チェーン入力のアルファで切り抜くためである。
-
-#### `cropSafe` を宣言する
-
-`cropSafe` を真にすると、レンダラーは2つのことを行う。どちらも、チェーンの全フィルターが宣言したときだけ行われる。宣言しないフィルターが1つあると、チェーン全体が要素の全体を焼き、中間テクスチャも自分のサイズで持つ。
-
-1つ目は焼き込みの切り出しである。キャッシュに残す焼き込みは、ビューに必要な範囲にチェーンの `getBackdropFootprint` の合計を足した範囲だけになる。そのため `getBackdropFootprint` は、バックドロップを読まないフィルターでも、シェーダーのサンプリングのずれをすべて数えた値を返さなければならない。小さい値を返すと、切り出した焼き込みの縁に誤った画素が残る。
-
-2つ目はパディングを残したままの実行である。チェーンはプールのテクスチャの上でそのまま走る。このとき次のことが成り立つ。
-
-- `sceneInfo.textureSize` と `sourceWorldSize` はパディングを含む。
-- UV [0,1] は内容より広い範囲を指す。
-- 内容は `sourceContentOffset` のテクセル位置から始まる。
-
-テクスチャのUV、中心、寸法、端から位置を決めるフィルターは `cropSafe` を宣言できない。読む位置は、次の式で求めた要素全体の中のワールドpx位置から決める。
-
-```
-位置 = (テクセル位置 - sourceContentOffset) / dpiScale + coordinateSpace.sourceOffset
-```
-
-`coordinateSpace.worldSize` は要素全体のサイズである。`coordinateSpace.sourceOffset` は、テクスチャの内容の左上が要素全体の左上からどれだけ離れているかを、下向きを正として表す。
-
-宣言したフィルターは `filters/shared/CroppedBake.visual.test.ts` の `CASES` に追加する。このテストは、切り出した焼き込みと全体の焼き込みの画素が一致することと、パディングが結果を変えないことを確かめる。
-
-#### バックドロップに適用する
-
-`postProcess` を持つフィルターは、アピアランス共通のフラグ `applyToBackdrop` が立つと要素の背後にかかる。ハンドラー側の対応は要らない。`resolveRenderConfigure` がこのフラグを見て `needsBackdrop` を真にする。要素の描画を置き換えるフィルター（`replacesElementRender` が真）にはこのフラグは効かない。
-
-`needsBackdrop` が真のとき、レンダラーは以下の処理を行う。
-
-1. **`planScene`** がバックドロップフィルターを持つ要素を検出し、`DrawNodeMode.BackdropBreak` に分類する。描画はこの要素の位置でパスを終わらせるので、キャプチャには要素より下の内容だけが入る。
-2. **`BackdropSnapshot`** が、要素の領域を切り出したテクスチャを用意する。キャプチャは同じフレームの背後を読む要素どうしで共有される。領域はワールド空間のグリッドに再サンプリングされる。グリッドの密度は、ドキュメントのラスタライズ倍率（`rasterizationDpi / 72`）を上限とし、zoom が小さいときは zoom に合わせて下がる。
-3. **`encodeBackdropNode`** が要素の形状をテクスチャに描く。
-4. 切り出したテクスチャが `sourceTexture` として `postProcess` に渡される。`sceneInfo.dpiScale` はグリッドの密度である。
-5. フィルター処理後、**`drawBackdropFilter`** がフィルター結果を形状で切り抜き、描画先の背景と置き換える。
-
-バックドロップ経路でも `postProcess` が読むのは `sourceTexture` である。通常経路との違いはテクスチャの中身だけなので、多くのフィルターは同じ実装のまま両方の経路で動く。マスク合成はレンダラーが行うため、ハンドラー側でマスク処理を実装する必要はない。
-
-バックドロップをぼかすフィルターは、共有ブラーピラミッドを使える。`getBackdropBlurSigma(filter, rasterScale)` で必要なガウスシグマをキャプチャのテクセル単位で宣言し、`postProcess` の中で `context.backdropBlur(sigma)` を呼ぶ。戻り値は、そのシグマを挟む2つのピラミッド段と補間係数である。`null` が返ったときは自前でぼかす。`FrostGlassFilterHandler` が実装例である。
-
-### `getExpansionMargin` -- 描画領域の拡張量
-
-`getExpansionMargin` は、フィルター効果が要素の元の境界からはみ出す量をワールド単位で返す。`planScene` が描画ノードのバウンズを、`planElementFilters` がオフスクリーンテクスチャのサイズを決定する際に使用する。第2引数 `bounds` には内容の幅と高さが渡されることがある。はみ出す量が内容の大きさに比例するフィルター（ズームブラーや回転ブラー）はこれを読む。
-
-- **ブラー**: 半径の3倍を返す（ガウス分布の99.7%がカバーされる範囲）。
-- **ジグザグ**: 振幅をそのまま返す（法線方向の最大オフセット量）。
-- **バックドロップ経路**: 効果は要素形状の内側で完結するため、多くの場合はみ出しは要らない。`FrostGlassFilterHandler` は `filter.applyToBackdrop` が真のとき、縁の表現と `distance` に要る分だけを返す。偽なら `radius + scatter` を返す。
-
-```typescript
-// BlurFilterHandler の例
-public getExpansionMargin(filter: Filter): number {
-  return ((filter as BlurFilter).paramData.params.radius ?? 0) * 3;
-}
-
-// ZigzagFilterHandler の例
-public getExpansionMargin(filter: Filter): number {
-  return (filter as ZigzagFilter).paramData.params.amplitude ?? 0;
-}
-```
-
-返却値が小さすぎるとフィルター効果がテクスチャ境界でクリップされ、大きすぎるとメモリを無駄に消費する。
-
-### `onScaleFilter` -- リサイズ時のパラメータスケーリング
-
-要素がリサイズされたときに呼ばれる。空間パラメータをスケール係数に応じて調整する。均一スケールでないリサイズには `Math.sqrt(scaleX * scaleY)` で幾何平均を取るのが一般的なパターンである。
-
-```typescript
-public onScaleFilter(params: Filter, [scaleX, scaleY]: [number, number]): Filter {
-  const f = params as BlurFilter;
-  const uniformScale = Math.sqrt(scaleX * scaleY);
-  return {
-    ...f,
-    paramData: {
-      ...f.paramData,
-      params: { ...f.paramData.params, radius: f.paramData.params.radius * uniformScale },
-    },
-  };
-}
-```
-
-### `onInterpolate` -- パラメータの補間
-
-2組のフィルターパラメータを補間するメソッドである。ブレンドオブジェクトが中間インスタンスを作るとき、2つのキーが持つ同じ processor のアピアランスを補間するのに使われる。引数 `t` は `[0, 1]` の範囲を超えることがある。実装しないフィルターは、補間されずに片方のキーの値がそのまま使われる。
-
-```typescript
-public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-  const a = paramsA as BlurParams;
-  const b = paramsB as BlurParams;
-  return { radius: a.radius + (b.radius - a.radius) * t };
-}
-```
-
-### `onAdjustColor` -- パラメータ内の色
-
-パラメータに色を持つフィルターは `onAdjustColor` を実装する。パラメータ内の全ての色を `adjustColor` に通し、その結果で置き換えたパラメータを返す。色を集めたい呼び出し側は、色を記録するだけの恒等関数を渡す。色を調整したい呼び出し側は、実際の変換関数を渡す。
-
-## ステップバイステップ: 新しいフィルターの追加手順
-
-レンダラーへの登録（手順1〜4）で、`filters` 配列に入ったフィルターが描画されるようになる。フィルターパネルから追加・編集できるようにするには、カタログとUIへの登録（手順5〜7）も要る。`clip-to-shape` フィルターが、これらの手順を一通り踏んだ小さな実例である。
-
-### 1. ハンドラーのファイルに Filter 型を定義する
-
-フィルターの Params 型と Filter 型は、ハンドラーのファイル自身が持つ。`pkgs/core/src/renderer/filters/` に `MyCustomFilter/` フォルダを作り、その中の `MyCustomFilter.ts` に`Appearance<Params>` を継承した型を定義する。`schema.ts` の `Filter` は `Appearance` の別名であり、フィルターごとのユニオンではないため、`schema.ts` を変更する必要はない。
-
-```typescript
-// renderer/filters/MyCustomFilter/MyCustomFilter.ts
+// renderer/filters/MyDotsFilter/MyDotsFilter.ts
 import type { Appearance } from "../../../schema";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import type { CompiledFilterPass } from "../shared/FilterHost";
+import { p } from "../shared/filterParams";
+import { MY_DOTS_SHADER } from "./my-dots.wgsl";
 
-export interface MyCustomParams {
-  intensity: number;
-}
-
-export interface MyCustomFilter extends Appearance<MyCustomParams> {
-  processor: "my-custom";
-}
-```
-
-`core/` の外（フィルターパネルなど）から使う型は、`renderer/filters/index.ts` から再エクスポートする。`core/` の中のコードは、ハンドラーのファイルから直接 import する。
-
-```typescript
-// renderer/filters/index.ts
-export type {
-  MyCustomFilter,
-  MyCustomParams,
-} from "./MyCustomFilter/MyCustomFilter";
-```
-
-### 2. `Filter2DHandler` を実装するクラスを作成する
-
-同じファイルにハンドラークラスを書く。
-
-```typescript
-// renderer/filters/MyCustomFilter/MyCustomFilter.ts
-import type { Appearance, Filter } from "../../../schema";
-import { compileShaderModule } from "../../../utils/wgpu-utils";
-import type {
-  Filter2DHandler,
-  Filter2DPassBindings,
-} from "../../canvas/02_primitives/FilterRenderer";
-import { MY_CUSTOM_SHADER } from "./myCustom.wgsl";
-
-export class MyCustomFilterHandler implements Filter2DHandler {
-  private pipeline: GPURenderPipeline | null = null;
-  private bindGroupLayout: GPUBindGroupLayout | null = null;
-
-  public async initialize(
-    device: GPUDevice,
-    canvasFormat: GPUTextureFormat,
-  ): Promise<void> {
-    const { module, uniformViews } = compileShaderModule(device, {
-      label: "MyCustom Filter Shader",
-      code: MY_CUSTOM_SHADER,
-    });
-
-    this.bindGroupLayout = device.createBindGroupLayout({
-      label: "MyCustom Bind Group Layout",
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT,
-          buffer: { type: "uniform" } },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: "float" } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT,
-          sampler: { type: "filtering" } },
-      ],
-    });
-
-    this.pipeline = device.createRenderPipeline({
-      label: "MyCustom Filter Pipeline",
-      layout: device.createPipelineLayout({
-        bindGroupLayouts: [this.bindGroupLayout],
-      }),
-      vertex: { module, entryPoint: "vertexMain" },
-      fragment: {
-        module,
-        entryPoint: "fragmentMain",
-        targets: [{ format: canvasFormat }],
+export const myDotsFilter = defineFilter({
+  abi: 1,
+  id: "my-dots",
+  params: {
+    cellSize: p.number({ default: 12, slider: [2, 128], min: 0, space: "world" }),
+    contrast: p.number({ default: 1, slider: [0, 2] }),
+  },
+  attributes: { sourceRenderArea: "visible-part" },
+  setup() {
+    let pass: CompiledFilterPass | null = null;
+    return {
+      initialize(host) {
+        pass = host.compileFullscreenPass({ label: "My Dots", wgsl: MY_DOTS_SHADER });
       },
-      primitive: { topology: "triangle-list" },
-    });
-  }
+      postProcess(io, { cellSize, contrast }) {
+        pass?.draw(io, {
+          input: io.source,
+          output: io.target,
+          uniforms: { cellSize, contrast },
+        });
+      },
+    };
+  },
+});
 
-  public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-    // sourceTexture からサンプリングして targetTexture に描画する
-    // (具体的なシェーダー処理はここで bind group を組み立てて実行)
-  }
-
-  public getExpansionMargin(filter: Filter): number {
-    return 0; // 効果が要素境界をはみ出さないなら 0
-  }
-
-  public getBackdropFootprint(): number {
-    return 0; // 出力の各ピクセルが真下の入力だけを読むなら 0
-  }
-
-  public getDetailDensity(): number {
-    return Number.POSITIVE_INFINITY; // 入力の細かさを保つ
-  }
-
-  public onScaleFilter(
-    params: Filter,
-    [scaleX, scaleY]: [number, number],
-  ): Filter {
-    return params; // 空間パラメータがなければそのまま返す
-  }
-
-  public destroy(): void {
-    this.pipeline = null;
-    this.bindGroupLayout = null;
-  }
+export type MyDotsParams = InferFilterParams<typeof myDotsFilter>;
+export interface MyDotsFilter extends Appearance<MyDotsParams> {
+  processor: "my-dots";
 }
 ```
-
-### 3. WGSL シェーダーを作成する
-
-ハンドラーと同じ `renderer/filters/MyCustomFilter/` フォルダに、`*.wgsl.ts` のシェーダーファイルを作成する。`renderer/shaders/` は複数のパイプラインが共有するシェーダーの置き場であり、フィルター固有の WGSL は置かない。Paplico のポストフィルターシェーダーは全画面三角形（full-screen triangle）パターンを使用する。頂点シェーダーでクリップ空間を覆う1枚の三角形を生成し、フラグメントシェーダーでテクスチャをサンプリングして加工する。
-
-```wgsl
-// renderer/filters/MyCustomFilter/myCustom.wgsl.ts で `export const MY_CUSTOM_SHADER` の文字列として定義
-struct Uniforms {
-  resolution: vec2f,
-  intensity: f32,
-};
-
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-  @builtin(position) position: vec4f,
-  @location(0) uv: vec2f,
-};
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-  // Full-screen triangle (3 vertices cover the entire clip space)
-  var pos = array<vec2f, 3>(
-    vec2f(-1.0, -1.0),
-    vec2f( 3.0, -1.0),
-    vec2f(-1.0,  3.0),
-  );
-  var uv = array<vec2f, 3>(
-    vec2f(0.0, 1.0),
-    vec2f(2.0, 1.0),
-    vec2f(0.0, -1.0),
-  );
-  var output: VertexOutput;
-  output.position = vec4f(pos[vertexIndex], 0.0, 1.0);
-  output.uv = uv[vertexIndex];
-  return output;
-}
-
-@fragment
-fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-  let color = textureSample(inputTexture, inputSampler, input.uv);
-  // Apply custom effect using uniforms.intensity
-  return color;
-}
-```
-
-### 4. `RenderOrchestrator` に登録する
-
-`RenderOrchestrator.ts` の初期化処理にある `filterHandlers` 配列にエントリを足す。配列のハンドラーは `Promise.all` でまとめて `initialize` され、続けて `filterRenderer.registerHandler` で登録される。processor ID は Filter 型の `processor` フィールドと一致させること。
 
 ```typescript
-// RenderOrchestrator.ts の初期化処理内
-const filterHandlers: [string, RegisterableFilterHandler][] = [
-  // ...existing handlers...
-  ["my-custom", new MyCustomFilterHandler()],
-];
+// renderer/filters/MyDotsFilter/my-dots.wgsl.ts
+export const MY_DOTS_SHADER = /* wgsl */ `
+  struct Uniforms {
+    cellSize: f32,
+    contrast: f32,
+  }
+
+  @group(1) @binding(0) var<uniform> uniforms: Uniforms;
+
+  @fragment
+  fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+    let world = papFragToWorld(input.position);
+    let cell = (floor(world / uniforms.cellSize) + 0.5) * uniforms.cellSize;
+    let color = papSampleInputWorldLinear(cell);
+    return vec4f(color.rgb * uniforms.contrast, color.a);
+  }
+`;
 ```
 
-これで `FilterRenderer` と `planScene` が新しいフィルターを認識し、要素の `filters` 配列に `{ processor: "my-custom", ... }` が含まれていれば描画に適用される。
+`abi` は、フィルターが前提とする契約の版である。エンジンが知らない版のフィルターは、定義した時点でエラーになる。
 
-### 5. カタログに登録する
+## `params` のスキーマ
 
-`renderer/filters/filterCatalog.ts` の `FILTER_CATALOG` にエントリを足す。`category` はフィルター追加メニューでの分類になる。
+スキーマの各フィールドは `p` の関数で作る。エンジンは、初期値、リサイズ、ブレンド、色の一括変換、更新時の正規化を、すべてスキーマから行う。
 
-```typescript
-// renderer/filters/filterCatalog.ts
-{ processor: "my-custom", category: "Stylize" },
-```
+| 関数 | 値 | ブレンドの既定 |
+|---|---|---|
+| `p.number` | 数値 | 線形に混ぜる |
+| `p.seed` | 乱数の種。混ぜると中間の形が全部変わるので混ぜない | 1つ目のキーの値 |
+| `p.color` | 色 | RGB で混ぜる |
+| `p.boolean` | 真偽値 | 半分で切り替える |
+| `p.choice` | 選択肢 | 半分で切り替える |
+| `p.custom<T>` | フィルターだけが中身を知る構造 | 半分で切り替える |
+| `p.optional` | 無くてもよい数値、色、構造 | 中身と同じ |
 
-塗りや線のアピアランスの下にサブフィルターとして置けないフィルターは、ハンドラーに `usableAsSubFilter = false` を宣言する。省略すれば置ける。
+`p.number` には次の項目を指定できる。
 
-```typescript
-export class MyCustomFilterHandler implements Filter2DHandler {
-	public readonly usableAsSubFilter = false;
-	// ...
-}
-```
-
-新しいカテゴリを作る場合は、`locales/en.ts` と `locales/ja.ts` の `filterPanel.category` にカテゴリ名の訳を足す。ラスター系のカテゴリは `organisms/FilterPanel/constants.tsx` の `CATEGORY_ICONS` でアイコンを共有するので、そこにも足す。
-
-### 6. フィルターパネルに登録する
-
-`pkgs/web/src/organisms/FilterPanel/` の以下のファイルを更新する。
-
-| ファイル | 追加するもの |
+| 項目 | 意味 |
 |---|---|
-| `constants.tsx` | `FILTER_TEXT_KEYS` に、processor ID から表示名の翻訳キーへの対応 |
-| `createDefaultFilter.ts` | `FILTER_DEFS` に、追加直後のフィルターを作るファクトリ。`DefaultFilter` ユニオンに Filter 型も足す。`createDefaultFilter.test.ts` は、カタログの全エントリにファクトリがあることを検査する |
-| `Controls<名前>.tsx` | パラメータを編集するコントロール。`filter` と `onUpdate` を props に取る |
-| `FilterItem.tsx` | トップレベルのフィルター行で、processor ID に応じてコントロールを出す分岐 |
-| `FilterEffectControls.tsx` | サブフィルター行で、processor ID に応じてコントロールを出す分岐 |
+| `default` | 追加した直後の値 |
+| `missing` | フィールドが無い古い文書で使う値。`default` を使うと古い文書の見た目が変わるときに書く |
+| `slider` | スライダーのつまみが動く範囲。数値入力欄は、この範囲の外の値も受け付ける |
+| `min` / `max` | フィルターが受け付けない値の境界。負の半径のように、仕様で禁じる値があるときだけ書く |
+| `space` | 長さの値に書く。`world` は縦横の倍率の幾何平均、`world-x` と `world-y` はそれぞれの軸の倍率で拡大される |
+| `integer` | 更新、拡大、ブレンドのたびに整数へ丸める |
+| `interpolate` | `linear`、`step`、`keep` のどれか |
+
+エンジンは値をスライダーの範囲に丸めない。要素を拡大すると `space` の付いた値も拡大され、スライダーの範囲を超えるためである。
+
+### 更新時の正規化
+
+パラメータを追加または更新するコマンドは、書き込む前に `normalizeParams` を通す。足りないフィールドを補い、追加のときは `default`、更新のときは `missing` を使う。整数へ丸め、`min` と `max` の境界で止める。読み込んだだけの文書の値は変えない。
+
+### パラメータの版
+
+フィールドの名前や意味を変えるときは、`paramsVersion` を上げて `upgradeParams` を書く。
+
+```ts
+defineFilter({
+  // …
+  params: { angle: p.number({ default: 0 }) }, // 度。版 1 はラジアンだった
+  paramsVersion: 2,
+  upgradeParams: (saved, savedVersion) =>
+    savedVersion < 2
+      ? { ...saved, angle: (Number(saved.angle) * 180) / Math.PI }
+      : saved,
+});
+```
+
+- 版は `paramData.version` に、パラメータと一緒に保存される。書かなければ 1 である。
+- `upgradeParams` は、保存された版が古いときだけ呼ばれる。版は飛ぶことがあるので、`savedVersion` を見て順に直す。
+- 読み込んだだけの文書の値は変えない。編集、拡大、色調整の結果は、新しい版で保存される。
+- 新しいアプリが保存した版のほうが大きいときは、変換せずに読み、版も下げない。
+- コマンドを通さずに `paramData` を書くときは、今の版を一緒に書く。`"1"` のままだと、もう一度変換される。
+- `runSubFilter` と `registry` に渡すパラメータは、内側のフィルターの今の版として扱う。
+- フィールドを足すだけなら、版を上げずに `missing` を使う。
+
+### スキーマで足りないとき
+
+次のフックは、スキーマの処理を置き換える。`fallback()` を呼ぶと、スキーマどおりの結果が返る。`registry` からは、ほかの登録済みフィルターを引ける。
+
+| フック | 使う場面 |
+|---|---|
+| `onNormalizeParams` | 構造の中の値を正規化する |
+| `onScaleParams` | 周波数のように、拡大すると小さくなる値を持つ |
+| `onInterpolateParams` | 複数のフィールドを合わせて混ぜる |
+| `onAdjustColors` | 構造の中に色を持つ |
+
+`svg:filter` が、ノードごとの処理をほかのフィルターへ渡す実例である。
+
+## フィルターが宣言すること
+
+距離はすべて world 単位で返す。テクセルへの換算はエンジンが行う。省略したときの値は表のとおりである。
+
+| 項目 | 意味 | 省略時 |
+|---|---|---|
+| `attributes.sourceRenderArea` | 元の画像を描く範囲。`visible-part` は、画面に見えている部分とその周りだけを描く。拡大してもぼやけず、速い | `full-element` |
+| `attributes.sourceResolution` | 元の画像を描く解像度。`document` は、どの表示倍率でも文書のラスタライズ解像度で描く。ズームで絵が変わらないが、拡大すると粗く見える | `view` |
+| `getExpansionWorldMargin` | 出力が要素の外へはみ出す距離 | 0 |
+| `getMaxSampleWorldDistance` | 出力の1画素が読む入力の距離 | 0 |
+| `getDetailDensity` | 出力がそれ以上細かくならない密度 | 入力の細かさを保つ |
+| `getReads` | `io.source` のほかに読むもの | なし |
+| `attributes.usableAsSubFilter` | 塗りや線の下に置けるか | 置ける |
+| `collectReferencedDefIds` | パラメータが参照する def | なし |
+
+`getExpansionWorldMargin` が小さいと、効果が端で切れる。大きいと、テクスチャが無駄に広がる。
+
+### `sourceRenderArea: "visible-part"` の条件
+
+これを宣言すると、レンダラーはビューに必要な部分だけを焼ける。次の2つを守れるときだけ宣言する。
+
+- 位置を Prelude の関数で求める。テクスチャの UV、中心、寸法、端から位置を決めない。
+- `getMaxSampleWorldDistance` で、シェーダーのすべてのずれを数える。小さい値を返すと、切り出した焼き込みの縁に誤った画素が残る。
+
+守れないフィルターが宣言すると、パンやズームで模様が動く。宣言したフィルターは `filters/shared/CroppedBake.visual.test.ts` の `CASES` に足す。
+
+### `getReads`
+
+| 項目 | 使えるようになるもの |
+|---|---|
+| `backdrop` | 要素の背後の絵。3Dソリッドのガラスが使う |
+| `sourceGraphic` | `io.sourceGraphic`。チェーンの最初の入力 |
+| `coverageMask` | `io.coverageMask`。背後にかけたときの要素の形 |
+| `backdropBlurWorldSigma` | `io.getBackdropBlur`。ほかの要素と共有するぼかし |
+
+`postProcess` を持つフィルターは、共通フラグ `applyToBackdrop` が立つと要素の背後にかかる。フィルター側の対応は要らない。
+
+## `setup` が返すもの
+
+`setup` は、デバイスごとに1回呼ばれる。パイプラインやテーブルは `setup` の中の変数に持つ。返せるフックは次の3つのうち1つである。2つを返すと型エラーになる。
+
+| フック | 段 | 実例 |
+|---|---|---|
+| `preProcess` | ラスタライズ前。セグメントを変形する | `zigzag` |
+| `preProcessAppearance` | ラスタライズ前。塗りや線も書き換える | `transform` |
+| `postProcess` | ラスタライズ後。画像を加工する | `blur` |
+
+### `preProcess`
+
+セグメントの配列を受け取り、新しい配列を返す。GPU を使わない。グループのフィルターは子に引き継がれるので、子のセグメントに対しても呼ばれる。同じ形とパラメータの結果は、呼び出し側が `DocumentCaches.geometryFilterMemo` に残す。描画、バウンズの計算、当たり判定、書き出しがそれを共有する。そのため、受け取った配列を書き換えてはならない。
+
+### `preProcessAppearance`
+
+1つの `AppearanceGeometry` を受け取り、描く形の配列を返す。`appearance` が無い呼び出しでは、全体を1つの形で返す。バウンズの計算や書き出しがこの呼び方をする。
+
+### `postProcess`
+
+`io` は、1回の実行で使うものをまとめて持つ。
+
+| メンバー | 用途 |
+|---|---|
+| `source` / `target` | 入力と、書き込み先。必ず別のテクスチャである |
+| `frame` | `PapFilterFrame` と同じ値。CPU で位置を計算するときに使う |
+| `acquireScratchTexture` | 中間テクスチャ。フィルターが終わるとエンジンが回収する |
+| `releaseScratchTexture` | 中間テクスチャを早めに返す |
+| `memoTexture` | フレームをまたいで残すテクスチャ。ハッシュが変わると描き直す |
+| `buildBlurPyramid` | 広いぼかしに使う縮小画像 |
+| `runSubFilter` | 登録済みのほかのフィルターを、自分の一部として実行する |
+| `dispatchDeferredTask` | 画素を CPU で加工するタスクを、描画の後に実行する |
+| `copySourceToTarget` | 何も変えずに終わる |
+
+守ることは次の4つである。
+
+- `io.source` に書き込まない。背景のぼかしや、`svg:filter` のほかのノードが、同じテクスチャを読む。書き込み先には `acquireScratchTexture` を使う。
+- `queue.submit` を呼ばない。エンコーダーは、フレームのほかのパスと一緒に送信される。
+- 中間テクスチャを次の描画まで持ち越さない。中身が変わるか、破棄される。
+- 色はプリマルチプライドアルファとして扱う。
+
+### `postProcessUnderlay`
+
+`postProcess` と一緒に返せる任意のフックである。影のように、要素の下に足す部分が要素の色によらないフィルターで使う。
+
+- `io.source` のアルファに、要素の輪郭が入っている。色は入っていない。
+- `io.target` には、要素の下に敷く部分だけを描く。要素はエンジンが上に描く。結果は `postProcess` の絵と同じにならなければならない。
+- テクスチャは、輪郭から `getExpansionWorldMargin` の分か、それ以上広い。大きさの決定とテクスチャの用意は、エンジンが行う。
+- エンジンは、輪郭かパラメータが変わるまで結果を残す。ガラスの立体の影は、パンのたびにぼかし直さずに済む。
+- `io.dispatchDeferredTask` は、ここではいつも `null` を返す。
+
+このフックを使うのは、グループのフィルターがこれ1つのときと、ガラスの立体の直後にあるときである。ほかの場合は `postProcess` を呼ぶ。`drop-shadow` が実例である。
+
+### `io.dispatchDeferredTask`
+
+Canvas 2D や WASM で画素を加工するときに使う。タスクは入力の画素を `ImageData` で受け取り、結果を `ImageData` で返す。戻り値は最後に届いた結果のテクスチャで、まだ無ければ `null` になる。
 
 ```typescript
-// createDefaultFilter.ts の FILTER_DEFS
-"my-custom": () => ({
-  uid: generateUid("filter"),
-  processor: "my-custom",
-  paramData: { version: "1", params: { intensity: 1 } },
-}),
+postProcess(io, { gain }) {
+  const result = io.dispatchDeferredTask(({ pixels }) => runWasm(pixels, gain));
+  if (!result) return io.copySourceToTarget();
+  pass.draw(io, { input: result, output: io.target });
+}
 ```
 
-### 7. 翻訳を足す
+- 結果が届くと、キャンバスが描き直され、`postProcess` がもう一度呼ばれる。
+- 入力の画素、`frame`、パラメータが前と同じなら、タスクは実行されない。結果は、この3つだけで決まらなければならない。
+- 1回の `postProcess` で渡せるタスクは1つである。2つ目は例外になる。
+- 入力が変わった直後は、前の結果が返る。ズームの直後は、テクスチャのサイズが入力と違うことがある。
+- 書き出しは、結果が揃うまで待つ。
+- 1チャンネル8ビットなので、白より明るい値は切り捨てられる。
+- タスクで例外が起きると、`null` が返る。
 
-`locales/en.ts` と `locales/ja.ts` の `filterPanel` に、フィルターの表示名とコントロールのラベルを足す。キーは手順6で `FILTER_TEXT_KEYS` に書いたものと一致させる。
+## シェーダーの契約
 
-### 8. SVG 書き出しでネイティブに出力する（任意）
+`compileFullscreenPass` は、フィルターの WGSL の前に Prelude を付ける。Prelude は `filters/shared/filterPrelude.wgsl.ts` にある。
 
-何もしなければ、フィルターのかかった要素は SVG 書き出しでラスタライズされる。フィルターが SVG のフィルタープリミティブで正確に表現できる場合は、`core/io/export/svg/svgFilterPrimitives.ts` の `SVG_PRIMITIVE_EMITTERS` にエミッターを足すと、`<fe*>` 要素として出力される。
+| 組 | 持ち主 | 中身 |
+|---|---|---|
+| `@group(0)` | エンジン | `papFrame`、`papInput`、`papLinearSampler`、`papNearestSampler`、`papSourceGraphic`、`papCoverageMask` |
+| `@group(1)` | パス | binding 0 が `uniforms`、1 から先が `textures`、その次が `storage` |
+| `@group(2)` | フィルター | フィルターが自分で作って持ち続ける BindGroup |
+| `@group(3)` | 予約 | 宣言するとエラーになる |
 
-`clip-to-shape` はこの形を取っている。`clipToShapeComposite` 関数がパラメータを `feComposite` のパラメータに変換し、GPU のパスと SVG のエミッターの両方がこの関数を通る。2つの出力が食い違わないようにするためである。
+位置は、フィルターが覆う領域の左上を原点とし、下向きを正とする world 単位で表す。
 
-## テクスチャピンポン: 入出力テクスチャの扱い
+| 関数 | 働き |
+|---|---|
+| `papFragToWorld(position)` | 画素の位置を領域の位置にする |
+| `papUvToWorld(uv)` / `papWorldToUv(world)` | UV と領域の位置を変換する |
+| `papSampleInputWorldLinear(world)` | 領域の位置の入力を読む。余白は読まない |
 
-`FilterRenderer` は2枚のテクスチャ間でピンポンしながらフィルターチェーンを実行する。各フィルターハンドラーの `postProcess` が守るべきルールは以下の通りである。
+`uniforms` のパディングはエンジンが計算する。`@group(1)` には、`rg32float` のように線形サンプラーで読めないテクスチャも `textures` で種類を指定して束縛できる。
 
-1. **`sourceTexture` から読み取り、`targetTexture` に書き込む。** この2つは必ず別のテクスチャである。
-2. **`commandEncoder` にレンダーパスを追加するだけで、`queue.submit` は呼ばない。** エンコーダーは呼び出し元のものであり、フィルターのパスはフレームの他のパスと同じ `CommandBuffer` に入る。
-3. **複数パスが必要な場合**、`FilterRenderer` のピンポンは各ハンドラーの呼び出し間でのみ切り替わるため、ハンドラー内部の中間結果は自前で管理する。既存のハンドラーには2つのやり方がある。
+## アプリへの登録
 
+### 内蔵フィルター
+
+1. `renderer/filters/filterDefinitions.ts` の `FILTER_DEFINITIONS` に定義を足す。これで描画されるようになる。
+2. 型をアプリから使うときは、`renderer/filters/index.ts` から再エクスポートする。
+3. `renderer/filters/filterCatalog.ts` の `FILTER_CATALOG` に、processor ID とカテゴリを足す。
+4. `pkgs/web/src/organisms/FilterPanel/` を更新する。
+
+| ファイル | 足すもの |
+|---|---|
+| `constants.tsx` | `FILTER_TEXT_KEYS` に、表示名の翻訳キー |
+| `createDefaultFilter.ts` | `FILTER_DEFS` に、追加直後のフィルターを作る関数 |
+| `Controls<名前>.tsx` | パラメータのコントロール |
+| `FilterItem.tsx` と `FilterEffectControls.tsx` | コントロールを出す分岐 |
+
+5. `locales/en.ts` と `locales/ja.ts` の `filterPanel` に、表示名とラベルを足す。
+
+### 外部のフィルター
+
+`Paplico` の `filters` オプションか `registerFilter` で渡す。すでに登録された ID はエラーになる。
+
+```typescript
+import { defineFilter, p } from "@paplico/core/filters";
+
+await paplico.registerFilter(myDotsFilter);
 ```
-FilterRenderer のピンポン:
-  Filter A: source=tex1, target=tex2   (Filter A の postProcess が tex1→tex2 に書き込む)
-  Filter B: source=tex2, target=tex1   (Filter B の postProcess が tex2→tex1 に書き込む)
-  Filter C: source=tex1, target=tex2   (...)
-```
 
-### source に書き戻す
+専用のコントロールが無いので、フィルターパネルはスキーマからコントロールを作る。`p.custom` のフィールドにはコントロールを出さない。
 
-`BlurFilterHandler` は、1パス目で `source -> target` に書き込んだ後、`copyTextureToTexture` で `target` の内容を `source` にコピーし、2パス目で再び `source -> target` に書き込む。追加のテクスチャを確保しない。
+### SVG 書き出し
 
-```
-Filter A 内部の複数パス (blur):
-  Pass 1: source(tex1) → target(tex2)
-  copy:   tex2 → tex1  (source に書き戻す)
-  Pass 2: source(tex1) → target(tex2)
-```
+何もしなければ、フィルターのかかった要素は SVG 書き出しで画像になる。SVG のプリミティブで正確に表せるときは、`io/export/svg/svgFilterPrimitives.ts` の `SVG_PRIMITIVE_EMITTERS` に足す。`clip-to-shape` は、GPU のパスと SVG の出力の両方を `clipToShapeComposite` から作る。
 
-### `ScratchTexturePool` から中間テクスチャを借りる
+## うまく動かないとき
 
-`svg:*` のハンドラーは、`renderer/filters/shared/ScratchTexturePool.ts` のプールから中間テクスチャを借りる。`acquireLike(device, target, label)` で `target` と同じフォーマット・サイズのテクスチャを受け取り、使い終わったら `release(texture)` で返す。借りている間、同じテクスチャが同じチェーンに二重に渡ることはない。`RenderOrchestrator` は1つのプールを全 SVG ハンドラーで共有させており、同じサイズのテクスチャがプリミティブごとに保持されることを避けている。
-
-```
-SvgDropShadowFilterHandler 内部:
-  scratch = pool.acquireLike(target)
-  ぼかし: 入力 → scratch
-  合成:   scratch + 入力 → target
-  pool.release(scratch)
-```
-
-> [!TIP]
-> **デバッグのコツ:**
-> - フィルターが何も効果を出さない場合、まず `postProcess` 内で `sourceTexture` と `targetTexture` の `width`/`height` をログ出力し、テクスチャサイズが 0 でないことを確認する。
-> - シェーダーのコンパイルエラーは `device.createShaderModule` 時にコンソールに出力される。Chrome DevTools の Console タブを確認すること。
-> - `getExpansionMargin` が小さすぎてフィルター効果がクリップされる場合、要素の境界にフィルター効果が不自然に途切れる症状として現れる。
-> - `sceneInfo.dpiScale` でパラメータをスケーリングし忘れると、ラスタライズ倍率が変わったときにフィルター効果の強さが変わって見える。
-> - `webgpu-utils` の `compileShaderModule` を使うと、ユニフォームバッファのパディングとアライメントが自動計算される。手動でバッファレイアウトを計算する必要はない。
-
-## よくある落とし穴
-
-- **`queue.submit` をハンドラー内で呼んでしまう。** エンコーダーは呼び出し元がフレームの他のパスと一緒に送信するため、ハンドラー内で `submit` を呼ぶとコマンドの実行順序が壊れる。
-- **`sourceTexture` に書き込んでしまう。** `sourceTexture` は読み取り専用として扱うこと。書き込み先は常に `targetTexture` である（ハンドラー内部の複数パスで `copyTextureToTexture` を使う場合を除く）。
-- **`getExpansionMargin` で 0 を返しているのにフィルター効果が要素境界をはみ出す。** ブラーやドロップシャドウなど、効果が元の境界の外に広がるフィルターでは、はみ出し量を正確に計算して返す必要がある。返却値が不足するとテクスチャ境界で効果がクリップされる。
-- **`sceneInfo.dpiScale` を無視する。** 空間パラメータはワールド単位であり、テクスチャはワールド1pxあたり `dpiScale` テクセルでラスタライズされている。半径やオフセット量には `dpiScale` を掛ける。
-- **processor ID の不一致。** Filter 型の `processor` フィールド、`registerHandler` の第1引数、`FILTER_CATALOG`、`FILTER_TEXT_KEYS`、`FILTER_DEFS` のキーはすべて同じ文字列にする。ハンドラーが登録されていない processor は、警告を出して無視される。
-- **プリフィルターと `postProcess` を1つのハンドラーに同居させる。** `filterHandlers` 配列の型 `RegisterableFilterHandler` で弾かれる。2つのハンドラーに分ける。
-- **カタログに足したのにファクトリが無い。** `createDefaultFilter` が `null` を返し、`createDefaultFilter.test.ts` が失敗する。
-- **`onScaleFilter` で元のオブジェクトを変更する。** イミュータブルに新しいオブジェクトを返すこと。スプレッド構文で浅いコピーを作り、変更したいフィールドだけ上書きするパターンが標準的である。
+- **パンやズームで模様が動く。** UV やテクスチャの寸法から位置を決めている。Prelude の関数で領域の位置を使う。
+- **ズームで効果の強さが変わる。** 長さをテクセルとして扱っている。world 単位のまま計算するか、`papFrame.texelsPerWorld` を掛ける。
+- **要素の端で効果が切れる。** `getExpansionWorldMargin` が小さい。
+- **何も描かれない。** 登録した ID と、文書の `processor` が一致しているか確かめる。登録の無い processor は、警告を出して無視される。
+- **古い文書の見た目が変わる。** 後から足したフィールドに `missing` を書く。
 
 > [!TIP]
 > **次に読むページ:** [用語集](/devdocs/renderer/glossary)

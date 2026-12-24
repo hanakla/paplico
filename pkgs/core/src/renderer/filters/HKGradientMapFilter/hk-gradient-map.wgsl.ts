@@ -2,32 +2,13 @@ import { SVG_PREMULTIPLY_WGSL } from "../svg/svg-wgsl-includes";
 
 export const HK_GRADIENT_MAP_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	preset: i32,
 	strength: f32,
 	stopCount: i32,
 	stops: array<vec4f, 16>,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn getLuminance(color: vec3f) -> f32 {
 	return dot(color, vec3f(0.2126, 0.7152, 0.0722));
@@ -112,7 +93,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 	// The input is premultiplied. Processing it as is would skew the color of
 	// semi-transparent edges toward black.
-	let originalColor = unpremultiply(textureSample(inputTexture, inputSampler, texCoord));
+	let originalColor = unpremultiply(textureSample(papInput, papLinearSampler, texCoord));
 
 	let luminance = getLuminance(originalColor.rgb);
 	let gradientColor = getGradientColor(luminance);

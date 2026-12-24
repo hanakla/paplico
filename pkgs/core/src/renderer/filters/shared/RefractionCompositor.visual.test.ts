@@ -139,14 +139,13 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		// (coverage 0) the compose must not write at all — rewriting the rect
 		// with the stale capture used to roll the glass BBox back to the old
 		// backdrop.
-		const compositor = new RefractionCompositor(device);
-		compositor.initialize("rgba8unorm");
-		compositor.beginFrame();
 		const texturePool = new TexturePool(device);
 		const bufferArena = new BufferArena(
 			device,
 			new SharedBindLayouts(device).viewport,
 		);
+		const compositor = new RefractionCompositor(device, bufferArena);
+		compositor.initialize("rgba8unorm");
 		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0]);
@@ -223,14 +222,13 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		// remap bug would bleed the neighbor's color across.
 		const W = 16;
 		const H = 8;
-		const compositor = new RefractionCompositor(device);
-		compositor.initialize("rgba8unorm");
-		compositor.beginFrame();
 		const texturePool = new TexturePool(device);
 		const bufferArena = new BufferArena(
 			device,
 			new SharedBindLayouts(device).viewport,
 		);
+		const compositor = new RefractionCompositor(device, bufferArena);
+		compositor.initialize("rgba8unorm");
 		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0], undefined, W, H);
@@ -574,14 +572,13 @@ async function composeWithQuad({
 	aberration?: number;
 	blurSigma?: number;
 }): Promise<Uint8Array> {
-	const compositor = new RefractionCompositor(device);
-	compositor.initialize("rgba8unorm");
-	compositor.beginFrame();
 	const texturePool = new TexturePool(device);
 	const bufferArena = new BufferArena(
 		device,
 		new SharedBindLayouts(device).viewport,
 	);
+	const compositor = new RefractionCompositor(device, bufferArena);
+	compositor.initialize("rgba8unorm");
 	const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 	const meshColor = makeTexture(mesh, undefined, size, size);

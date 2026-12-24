@@ -127,7 +127,7 @@ them depends on where a view is.
 | `appearance` (`AppearanceCache`) | Opaque `{ hash, destroy() }` per appearance; key `${elementId}::${appearanceUid}` | The handler compares the hash. See "3D solids". |
 | `appearancePasses`, `fillGeometryHashes`, `textDraws`, `blendDraws`, `placedTextOutlines`, `washKeys`, `hoistedBlends`, `clipPathStrokes` | What is worked out of an object; `WeakMap` by object | An edit replaces the object, and its entry goes with it. |
 | `elementOwners` | The elements that each element shapes; `WeakMap` by `Document.objects` | Every change of the document replaces the key. |
-| `expandAppearancePresets` | Elements with the filters of their preset refs | `appearancePresetsRevision` grows when the presets change. The structure, the bounds and the defs compare it. |
+| `expandAppearancePresets` | Elements with the filters of their preset refs | `appearancePresetsRevision` grows when the presets change, and when a filter is registered. The structure, the bounds and the defs compare it. |
 | `textPaths` and its companions | See "Text and font caches" | |
 
 `DocumentCaches.applyDocumentChanges` drops the entries of deleted elements. It
@@ -306,15 +306,23 @@ Sources: `typography/TextRenderer.ts`, `canvas/03_elements/drawText.ts`,
 
 ## Filter and appearance caches
 
-- A normal filter handler keeps its initialized pipeline/layout/structured
-  views for the handler lifetime. `RenderOrchestrator.releaseGPUResources`
-  destroys the handlers.
-- `ScratchTexturePool` is a size-keyed pool for the intermediates of one
-  handler, such as pyramid levels.
-- `DropShadowFilterHandler` keeps one copy of the original per size and defers
-  the destruction of an evicted one.
-- `PathUnionFilterHandler` caches boolean results on the CPU and returns copies.
-- `FrameUniformPool` gives each pass of a handler a uniform buffer of its own.
+- A filter keeps its pipelines in the closure of `setup()` for the lifetime of
+  the device. `RenderOrchestrator.releaseGPUResources` destroys the handlers.
+- Intermediates of a filter come from `TexturePool` through
+  `io.acquireScratchTexture` and go back when the filter ends.
+- `io.memoTexture` keeps a texture across frames in `filterTextures`
+  (`canvas/01_caches/filterTextures.ts`): that of `CanvasTargetCaches`, or of
+  `DocumentCaches` for a render without a canvas. Past
+  `MAX_KEPT_FILTER_TEXTURE_BYTES` the oldest ones that the last render did not
+  ask for go.
+- `DocumentCaches.geometryFilterMemo` holds the results of geometry filters,
+  keyed by the content of the segments and the parameters.
+- The results of `io.dispatchDeferredTask` lie in `filterTextures` too, by
+  element, filter and frame, so two views never replace each other's. When one
+  changes, `FilterRenderer.getResultRevision` does too. The paint hash contains
+  it, so every cached picture of the element misses.
+- `Filter2DPassBindings.bufferArena` gives each pass of a filter a uniform
+  buffer of its own.
 
 ### 3D solids
 
@@ -338,7 +346,7 @@ the element is deleted.
 
 Sources: `canvas/02_primitives/FilterRenderer.ts`, `canvas/04_scene/bakeSolid3D.ts`,
 `renderer/filters/{DropShadowFilter,PathUnionFilter}/*Filter.ts`,
-`renderer/filters/shared/{ScratchTexturePool,ExtrudeMeshBaker,Solid3DPasses,RefractionCompositor}.ts`.
+`renderer/filters/shared/{DeferredTaskRunner,ExtrudeMeshBaker,Solid3DPasses,RefractionCompositor}.ts`.
 
 ## Scene3D caches
 

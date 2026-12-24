@@ -2,19 +2,11 @@
 // field" (value = height, grayscale, a = 1). Two entry-point pairs share one
 // uniform struct: a fullscreen base pass (formation mottle, laid/chain lines,
 // wire mark, specks, micro roughness) and a vertex-buffer fiber pass drawn on
-// top. Every spatial term is anchored in world px through the same
-// resolution/contentOffset idiom as pixelate.wgsl.ts, so the generated sheet
+// top. Every spatial term is anchored in world px, so the generated sheet
 // is invariant to the rasterization DPI.
 
 export const HK_PAPER_V2_GEN_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	// Texture top-left relative to the element rect's top-left, in world px
-	// (Y-down). Non-zero when the bake is clamped to the viewport, so every
-	// world-anchored term stays fixed to the element instead of the bake.
-	worldOrigin: vec2f,
-	dpiScale: f32,
 	seed: f32,
 	roughnessAmp: f32,
 	formationAmp: f32,
@@ -29,22 +21,7 @@ struct Uniforms {
 	speckDarkness: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn hash(n: f32) -> f32 {
 	return fract(sin(n) * 43758.5453);
@@ -70,10 +47,9 @@ fn vnoise(p: vec2f, seed: f32) -> f32 {
 
 @fragment
 fn baseFragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	// World px anchored to the element rect corner (pixelate.wgsl.ts idiom,
-	// shifted by worldOrigin so a viewport-clamped bake samples the same field).
-	let world = (input.texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
+	// World px anchored to the region, so a bake cut to the view samples the
+	// same field.
+	let world = papUvToWorld(input.texCoord);
 
 	// Micro surface roughness: per-world-px noise, matching the original's
 	// 255 - rand * roughness * 40 base texture depth.
@@ -134,8 +110,8 @@ struct FiberVertexOut {
 @vertex
 fn fiberVertexMain(input: FiberVertexIn) -> FiberVertexOut {
 	var output: FiberVertexOut;
-	let texel = (input.posWorld - uniforms.worldOrigin) * uniforms.dpiScale + uniforms.contentOffset;
-	let ndc = texel / uniforms.resolution * 2.0 - 1.0;
+	let texel = (input.posWorld - papFrame.contentOrigin) * papFrame.texelsPerWorld + papFrame.contentOffset;
+	let ndc = texel / papFrame.sourceSize * 2.0 - 1.0;
 	output.position = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
 	output.gray = input.gray;
 	return output;

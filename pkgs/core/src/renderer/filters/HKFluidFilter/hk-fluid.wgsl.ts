@@ -1,10 +1,5 @@
 export const HK_FLUID_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	elementSize: vec2f,
-	dpiScale: f32,
 	intensity: f32,
 	speed: f32,
 	scale: f32,
@@ -13,24 +8,7 @@ struct Uniforms {
 	timeSeed: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 // Simplex noise functions based on https://gist.github.com/patriciogonzalezvivo/670c22f3966e662d2f83
 fn permute4(x: vec4f) -> vec4f {
@@ -108,16 +86,6 @@ fn noise3D(v: vec3f) -> f32 {
 	return 42.0 * dot(m * m, vec4f(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
 
-// World-anchored noise position: the editor clamps the bake to the viewport,
-// so texCoord 0 is not the element corner and the texture scale follows the
-// live zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the noise field to the FULL element rect, keeping the
-// pattern fixed while zooming or panning.
-fn fluidWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
 // Function to create fluid-like distortion
 fn fluidDistortion(uv: vec2f, time: f32, scale: f32, turbulence: f32) -> vec2f {
 	let t = time * 0.1;
@@ -167,18 +135,18 @@ fn fluidDistortion(uv: vec2f, time: f32, scale: f32, turbulence: f32) -> vec2f {
 // pixels, and smearing them reads as a translucent ghost of the source.
 fn sampleBounded(coord: vec2f) -> vec4f {
 	let inside = f32(all(coord >= vec2f(0.0)) && all(coord <= vec2f(1.0)));
-	return textureSample(inputTexture, inputSampler, coord) * inside;
+	return textureSample(papInput, papLinearSampler, coord) * inside;
 }
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let texCoord = input.texCoord;
 
 	// Stable UV: world position normalized by the full element rect, the
 	// texCoord domain of an unclamped bake, so the noise pattern stays fixed
 	// while zooming or panning.
-	let stableUV = fluidWorldPos(texCoord) / uniforms.elementSize;
+	let stableUV = papUvToWorld(texCoord) / papFrame.regionSize;
 
 	let distortionVec = fluidDistortion(
 		stableUV,
@@ -192,7 +160,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let distortionAmount = (uniforms.intensity / 1000.0) * turbulenceBoost;
 	// The distortion is sized in element-rect UV units; convert to bake UV so
 	// it covers the same world distance at any zoom (identity when unclamped)
-	let uvScale = uniforms.elementSize * uniforms.dpiScale / uniforms.resolution;
+	let uvScale = papFrame.regionSize * papFrame.texelsPerWorld / papFrame.sourceSize;
 	let distortedCoord = texCoord + distortionVec * distortionAmount * uvScale;
 
 	// Apply chromatic aberration

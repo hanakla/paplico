@@ -1,5 +1,4 @@
 import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
 	SVG_PREMULTIPLY_WGSL,
 	SVG_TEXEL_FETCH_WGSL,
 } from "./svg-wgsl-includes";
@@ -17,17 +16,15 @@ export const SVG_COLOR_MATRIX_SHADER = /* wgsl */ `
 		inputMode: u32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_PREMULTIPLY_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let p = vec2i(floor(input.position.xy));
-		let straight = unpremultiply(fetchInput(inputTexture, p, uniforms.inputMode));
+		let straight = unpremultiply(fetchInput(papInput, p, uniforms.inputMode));
 		let mapped = clamp(uniforms.matrix * straight + uniforms.offset, vec4f(0.0), vec4f(1.0));
 		return premultiply(mapped);
 	}

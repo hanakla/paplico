@@ -1,15 +1,14 @@
-import type { Appearance, Color, Filter } from "../../../../schema";
-import type {
-	Filter2DHandler,
-	Filter2DPassBindings,
-	FilterRenderRequirements,
-} from "../../../canvas/02_primitives/FilterRenderer";
-import { ScratchTexturePool } from "../../shared/ScratchTexturePool";
+import type { Appearance } from "../../../../schema";
+import {
+	defineFilter,
+	type SubFilter,
+	type SubFilterRegistry,
+} from "../../shared/defineFilter";
+import { p } from "../../shared/filterParams";
 import {
 	needsSourceGraphic,
 	type SvgFilterInput,
 	type SvgFilterInput2Params,
-	type SvgNodeProcessorContext,
 	svgInputNodeRef,
 } from "../svgFilterInput";
 
@@ -31,242 +30,183 @@ export function isSvgFilterNodeEnabled(node: SvgFilterNode): boolean {
  * feFilter as a whole: a directed graph of SVG primitives whose nodes read
  * "previous", the chain input, or any earlier node through `ref:<id>`. The
  * last node is the graph's output.
+ *
+ * It runs the nodes in order through the filters that serve the standalone
+ * `svg:*` processors. A node's output stays alive only until its last reader
+ * has run; its texture then goes back for a later node, so the graph needs as
+ * many textures as it has simultaneously live results.
  */
+export const svgFilterGraphFilter = defineFilter({
+	abi: 1,
+	id: "svg:filter",
+	params: {
+		nodes: p.custom<SvgFilterNode[]>({
+			createDefault: () => [],
+			interpolate: "keep",
+		}),
+	},
+	attributes: {
+		usableAsSubFilter: false,
+		sourceRenderArea: "full-element",
+	},
+	// `getDetailDensity` is left out even for a graph that ends in a blur. The
+	// nodes before it may change the result, not only its sharpness, on a coarser
+	// input.
+	getReads: ({ nodes }) => ({
+		sourceGraphic: nodes.some(
+			(node) =>
+				isSvgFilterNodeEnabled(node) &&
+				needsSourceGraphic(node.params as Partial<SvgFilterInput2Params>),
+		),
+	}),
+	getExpansionWorldMargin: ({ nodes }, { bounds }, registry) =>
+		measureLongestPath(
+			nodes,
+			(node) =>
+				getPrimitive(registry, node)?.getExpansionWorldMargin(
+					node.params,
+					bounds,
+				) ?? 0,
+		),
+	/** A dangling reference reads the previous result on the GPU, and an
+	 *  unknown primitive copies it. */
+	getMaxSampleWorldDistance: ({ nodes }, bounds, registry) =>
+		measureLongestPath(
+			nodes,
+			(node) =>
+				getPrimitive(registry, node)?.getMaxSampleWorldDistance(
+					node.params,
+					bounds,
+				) ?? "copies-previous",
+		),
+	onNormalizeParams: ({ nodes }, _fallback, registry) => ({
+		nodes: updateNodeParams(nodes, registry, (primitive, params) =>
+			primitive.normalizeParams(params),
+		),
+	}),
+	onScaleParams: ({ nodes }, scale, _fallback, registry) => ({
+		nodes: updateNodeParams(nodes, registry, (primitive, params) =>
+			primitive.scaleParams(params, scale),
+		),
+	}),
+	onAdjustColors: ({ nodes }, adjustColor, _fallback, registry) => ({
+		nodes: updateNodeParams(nodes, registry, (primitive, params) =>
+			primitive.adjustColors(params, adjustColor),
+		),
+	}),
+	setup: () => ({
+		initialize: () => {},
+		postProcess(io, { nodes }) {
+			const copy = (from: GPUTexture, to: GPUTexture) =>
+				io.commandEncoder.copyTextureToTexture(
+					{ texture: from },
+					{ texture: to },
+					io.frame.sourceSize,
+				);
+			if (nodes.length === 0) {
+				copy(io.source, io.target);
+				return;
+			}
+
+			const lastUse = lastUseIndices(nodes);
+			const nodeOutputs = new Map<string, GPUTexture>();
+			let previous = io.source;
+			for (const [index, node] of nodes.entries()) {
+				const isLast = index === nodes.length - 1;
+				if (!isSvgFilterNodeEnabled(node)) {
+					// A disabled node forwards its input: references to it read the
+					// same texture, and as the graph's last node it copies through.
+					nodeOutputs.set(node.id, previous);
+					if (isLast) copy(previous, io.target);
+					continue;
+				}
+				const output = isLast
+					? io.target
+					: io.acquireScratchTexture("SVG Filter Graph Node");
+				const ran =
+					isPrimitive(node.processor) &&
+					io.runSubFilter(node.processor, node.params, {
+						input: previous,
+						output,
+						namedInputs: nodeOutputs,
+					});
+				// An unknown primitive passes its input through so the rest of the
+				// graph keeps rendering.
+				if (!ran) copy(previous, output);
+				nodeOutputs.set(node.id, output);
+				previous = output;
+				// Results nobody reads after this node are free for a later one.
+				for (const [id, last] of lastUse) {
+					const texture = nodeOutputs.get(id);
+					if (last === index && texture) io.releaseScratchTexture(texture);
+				}
+			}
+		},
+	}),
+});
+
 export interface SvgFilterGraphParams {
 	nodes: SvgFilterNode[];
 }
-
 export interface SvgFilterGraphFilter extends Appearance<SvgFilterGraphParams> {
 	processor: "svg:filter";
 }
 
-/**
- * Runs the graph's nodes in order through the same handlers that serve the
- * standalone `svg:*` filters. A node's output stays alive only until its last
- * reader has run; its texture then returns to the scratch pool for a later
- * node, so the graph needs as many textures as it has simultaneously live
- * results.
- */
-export class SvgFilterGraphFilterHandler implements Filter2DHandler {
-	public readonly usableAsSubFilter = false;
+/** Whether a node may run `processor`. A graph holds no graph. */
+function isPrimitive(processor: string): boolean {
+	return processor.startsWith("svg:") && processor !== "svg:filter";
+}
 
-	private device: GPUDevice | null = null;
+function getPrimitive(
+	registry: SubFilterRegistry,
+	{ processor }: SvgFilterNode,
+): SubFilter | undefined {
+	return isPrimitive(processor) ? registry.getFilter(processor) : undefined;
+}
 
-	public constructor(
-		private readonly primitives: ReadonlyMap<string, Filter2DHandler>,
-		private readonly scratch: ScratchTexturePool = new ScratchTexturePool(),
-	) {}
-
-	public async initialize(device: GPUDevice): Promise<void> {
-		this.device = device;
-	}
-
-	public getRenderConfigure(filter: Filter): Partial<FilterRenderRequirements> {
-		return {
-			needsSourceGraphic: this.nodes(filter).some(
-				(node) =>
-					isSvgFilterNodeEnabled(node) &&
-					needsSourceGraphic(node.params as Partial<SvgFilterInput2Params>),
-			),
-		};
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const nodes = this.nodes(filter);
-		const { width, height } = context.sceneInfo.textureSize;
-		const copy = (from: GPUTexture, to: GPUTexture) =>
-			context.commandEncoder.copyTextureToTexture(
-				{ texture: from },
-				{ texture: to },
-				{ width, height },
-			);
-		if (nodes.length === 0 || !this.device) {
-			copy(context.sourceTexture, context.targetTexture);
-			return;
-		}
-
-		const lastUse = lastUseIndices(nodes);
-		const nodeOutputs = new Map<string, GPUTexture>();
-		let previous = context.sourceTexture;
-		for (const [index, node] of nodes.entries()) {
-			const isLast = index === nodes.length - 1;
-			if (!isSvgFilterNodeEnabled(node)) {
-				// A disabled node forwards its input: references to it read the
-				// same texture, and as the graph's last node it copies through.
-				nodeOutputs.set(node.id, previous);
-				if (isLast) copy(previous, context.targetTexture);
-				continue;
-			}
-			const handler = this.primitives.get(node.processor);
-			const target = isLast
-				? context.targetTexture
-				: this.scratch.acquireLike(
-						this.device,
-						context.targetTexture,
-						"SVG Filter Graph Node",
-					);
-			const nodeContext: SvgNodeProcessorContext = {
-				...context,
-				sourceTexture: previous,
-				targetTexture: target,
-				nodeOutputs,
-			};
-			if (handler?.postProcess) {
-				handler.postProcess(nodeContext, this.nodeFilter(filter, node));
-			} else {
-				// An unknown primitive passes its input through so the rest
-				// of the graph keeps rendering.
-				copy(previous, target);
-			}
-			nodeOutputs.set(node.id, target);
-			previous = target;
-			// Results nobody reads after this node go back to the pool.
-			for (const [id, last] of lastUse) {
-				if (last !== index) continue;
-				const texture = nodeOutputs.get(id);
-				if (texture && texture !== context.targetTexture) {
-					this.scratch.release(texture);
-				}
-			}
-		}
-	}
-
-	public getExpansionMargin(
-		filter: Filter,
-		bounds?: { width: number; height: number },
-	): number {
-		// Paint travels along the dependency edges, so the output reaches as far
-		// as the longest input path. Summing every node would also count
-		// branches that never feed each other.
-		const nodes = this.nodes(filter);
-		const reach = new Map<string, number>();
-		let previous = 0;
-		for (const node of nodes) {
-			if (!isSvgFilterNodeEnabled(node)) {
-				reach.set(node.id, previous);
-				continue;
-			}
-			const own =
-				this.primitives
-					.get(node.processor)
-					?.getExpansionMargin(this.nodeFilter(filter, node), bounds) ?? 0;
-			const inputs = nodeInputs(node).map((input) => {
-				if (input === "previous") return previous;
-				const ref = svgInputNodeRef(input);
-				if (ref === null) return 0;
-				// A dangling reference reads the previous result on the GPU.
-				return reach.get(ref) ?? previous;
-			});
-			previous = own + Math.max(0, ...inputs);
-			reach.set(node.id, previous);
-		}
-		return previous;
-	}
-
-	/** Reads travel along the dependency edges like the margin. An unknown
-	 *  primitive copies the previous result on the GPU, so it reads that. */
-	public getBackdropFootprint(
-		filter: Filter,
-		bounds: { width: number; height: number },
-	): number {
-		const reach = new Map<string, number>();
-		let previous = 0;
-		for (const node of this.nodes(filter)) {
-			if (!isSvgFilterNodeEnabled(node)) {
-				reach.set(node.id, previous);
-				continue;
-			}
-			const handler = this.primitives.get(node.processor);
-			if (!handler) {
-				reach.set(node.id, previous);
-				continue;
-			}
-			const own = handler.getBackdropFootprint(
-				this.nodeFilter(filter, node),
-				bounds,
-			);
-			const inputs = nodeInputs(node).map((input) => {
-				if (input === "previous") return previous;
-				const ref = svgInputNodeRef(input);
-				if (ref === null) return 0;
-				return reach.get(ref) ?? previous;
-			});
-			previous = own + Math.max(0, ...inputs);
-			reach.set(node.id, previous);
-		}
-		return previous;
-	}
-
-	/** Nodes before a final blur may change the result, not only its
-	 *  sharpness, on a coarser input. */
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onScaleFilter(filter: Filter, scale: [number, number]): Filter {
-		const nodes = this.nodes(filter).map((node) => {
-			const handler = this.primitives.get(node.processor);
-			if (!handler) return node;
-			const scaled = handler.onScaleFilter(
-				this.nodeFilter(filter, node),
-				scale,
-			);
-			return {
-				...node,
-				params: scaled.paramData.params as SvgFilterNode["params"],
-			};
-		});
-		return {
-			...filter,
-			paramData: { ...filter.paramData, params: { nodes } },
-		};
-	}
-
-	public onAdjustColor(
-		params: unknown,
-		adjustColor: (color: Color) => Color,
-	): unknown {
-		const { nodes } = params as SvgFilterGraphParams;
-		return {
-			nodes: nodes.map((node) => {
-				const handler = this.primitives.get(node.processor);
-				if (!handler?.onAdjustColor) return node;
-				return {
+/** Replace the parameters of the nodes whose filter is registered. */
+function updateNodeParams(
+	nodes: readonly SvgFilterNode[],
+	registry: SubFilterRegistry,
+	update: (primitive: SubFilter, params: SvgFilterNode["params"]) => unknown,
+): SvgFilterNode[] {
+	return nodes.map((node) => {
+		const primitive = getPrimitive(registry, node);
+		return primitive
+			? {
 					...node,
-					params: handler.onAdjustColor(
-						node.params,
-						adjustColor,
-					) as SvgFilterNode["params"],
-				};
-			}),
-		};
-	}
+					params: update(primitive, node.params) as SvgFilterNode["params"],
+				}
+			: node;
+	});
+}
 
-	public flushPendingDestroy(): void {
-		this.scratch.flushPendingDestroy();
+/**
+ * Longest sum of `measure` over the paths that lead to the last node. Paint and
+ * reads travel along the dependency edges, so summing every node would also
+ * count branches that never feed each other.
+ */
+function measureLongestPath(
+	nodes: readonly SvgFilterNode[],
+	measure: (node: SvgFilterNode) => number | "copies-previous",
+): number {
+	const reach = new Map<string, number>();
+	let previous = 0;
+	for (const node of nodes) {
+		const own = isSvgFilterNodeEnabled(node)
+			? measure(node)
+			: "copies-previous";
+		if (own !== "copies-previous") {
+			const inputs = nodeInputs(node).map((input) => {
+				if (input === "previous") return previous;
+				const ref = svgInputNodeRef(input);
+				return ref === null ? 0 : (reach.get(ref) ?? previous);
+			});
+			previous = own + Math.max(0, ...inputs);
+		}
+		reach.set(node.id, previous);
 	}
-
-	public trimUnusedTextures(): void {
-		this.scratch.trimUnused();
-	}
-
-	public destroy(): void {
-		this.scratch.destroy();
-	}
-
-	private nodes(filter: Filter): SvgFilterNode[] {
-		return (filter.paramData.params as SvgFilterGraphParams).nodes ?? [];
-	}
-
-	/** The node as the Filter its primitive handler expects. */
-	private nodeFilter(filter: Filter, node: SvgFilterNode): Filter {
-		return {
-			...filter,
-			uid: node.id,
-			processor: node.processor,
-			paramData: { version: filter.paramData.version, params: node.params },
-		};
-	}
+	return previous;
 }
 
 /** The declared inputs of a node; primitives without `in` read nothing. */

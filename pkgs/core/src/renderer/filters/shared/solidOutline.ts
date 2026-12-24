@@ -521,21 +521,8 @@ export function collectBlendExtrudeInstances(
 	 *  ("extrude3d" / "revolve3d"). */
 	processor: string,
 ): BlendExtrudeInstance[] {
-	const interpolateOtherFilter: FilterInterpolator = (a, b, t) => {
-		const handler = filterRenderer.getHandler(a.processor);
-		if (!handler?.onInterpolate) return a;
-		return {
-			...a,
-			paramData: {
-				...a.paramData,
-				params: handler.onInterpolate(
-					a.paramData.params,
-					b.paramData.params,
-					t,
-				),
-			},
-		};
-	};
+	const interpolateOtherFilter: FilterInterpolator = (a, b, t) =>
+		filterRenderer.getHandler(a.processor)?.onInterpolate?.(a, b, t) ?? a;
 	const resolved = resolveBlendItems(
 		blend,
 		elementsMap,

@@ -1,5 +1,6 @@
 import { localAppearances } from "../../../document/appearancePresets";
 import { buildClipPathStrokeElement } from "../../../document/clipPathStroke";
+import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
 import { calculatePreFilteredElementBounds } from "../../../document/elementGeometry/filteredBounds";
 import {
 	type GeometricStrokeShape,
@@ -104,7 +105,8 @@ export interface SerializeContext {
 	 * it are dropped instead of shipping invisible markup.
 	 */
 	cullBounds: BoundingBox;
-	filterResolver: Pick<FilterRenderer, "getHandler" | "calculateExpansion">;
+	filterResolver: Pick<FilterRenderer, "getHandler" | "calculateExpansion"> &
+		Pick<FilterCapabilityLookup, "geometryResults">;
 	/** Paint glyph strokes as the filled shape of their band (SVGExporter's outlineStrokes). */
 	outlineStrokes: boolean;
 	outlineText(element: TextElement): Promise<{

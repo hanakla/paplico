@@ -63,7 +63,7 @@ export class FilterStackCommands {
 		const filters = this.read();
 		if (!filters) return;
 
-		const newFilters = [...filters, filter];
+		const newFilters = [...filters, this.normalize(filter, true)];
 		this.write(newFilters);
 	}
 
@@ -117,20 +117,7 @@ export class FilterStackCommands {
 			}
 			if (!params) return { ...filter, ...topUpdates };
 
-			const currentParams = filter.paramData.params;
-			return {
-				...filter,
-				...topUpdates,
-				paramData: {
-					...filter.paramData,
-					params: {
-						...(typeof currentParams === "object" && currentParams !== null
-							? currentParams
-							: {}),
-						...params,
-					},
-				},
-			};
+			return this.updateParams({ ...filter, ...topUpdates }, params);
 		});
 
 		this.write(newFilters);
@@ -151,7 +138,10 @@ export class FilterStackCommands {
 			if (i !== filterIndex || isAppearancePresetRef(filter)) return filter;
 			return {
 				...filter,
-				subFilters: [...(filter.subFilters ?? []), subFilter],
+				subFilters: [
+					...(filter.subFilters ?? []),
+					this.normalize(subFilter, true),
+				],
 			} as Filter;
 		});
 
@@ -223,17 +213,7 @@ export class FilterStackCommands {
 				...filter,
 				subFilters: filter.subFilters?.map((sub, si) => {
 					if (si !== subFilterIndex) return sub;
-					const existing = sub as {
-						paramData?: { version: string; params: Record<string, unknown> };
-					};
-					if (!existing.paramData) return sub;
-					return {
-						...sub,
-						paramData: {
-							...existing.paramData,
-							params: { ...existing.paramData.params, ...paramUpdates },
-						},
-					};
+					return sub.paramData ? this.updateParams(sub, paramUpdates) : sub;
 				}),
 			} as Filter;
 		});
@@ -422,6 +402,31 @@ export class FilterStackCommands {
 		}
 
 		this.write(newFilters);
+	}
+
+	private normalize(filter: Filter, isNew = false): Filter {
+		return (
+			this.filterLookup
+				.getHandler(filter.processor)
+				?.onNormalizeFilter?.(filter, isNew) ?? filter
+		);
+	}
+
+	/** The filter with `updates`, which name the current parameters. Saved ones can
+	 *  have other names, so they are brought up to date first. */
+	private updateParams(
+		filter: Filter,
+		updates: Record<string, unknown>,
+	): Filter {
+		const current = this.normalize(filter);
+		const { params } = current.paramData;
+		return this.normalize({
+			...current,
+			paramData: {
+				...current.paramData,
+				params: { ...(params as object | null), ...updates },
+			},
+		});
 	}
 }
 

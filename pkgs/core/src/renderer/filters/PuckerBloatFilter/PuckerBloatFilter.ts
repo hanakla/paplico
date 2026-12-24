@@ -16,7 +16,6 @@ import type {
 	Appearance,
 	BezierPoint,
 	CubicBezierSegment,
-	Filter,
 } from "../../../schema";
 import {
 	getStartAnchor,
@@ -24,70 +23,37 @@ import {
 	resolveCP2,
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
 
-export interface PuckerBloatParams {
-	/** -2.0 (pucker 200%) ~ +2.0 (bloat 200%). 0 = no effect. */
-	amount: number;
-}
+export const puckerBloatFilter = defineFilter({
+	abi: 1,
+	id: "pucker-bloat",
+	params: {
+		/** -1 = pucker by 100%, 1 = bloat by 100%, 0 = no effect */
+		amount: p.number({ default: 0, slider: [-2, 2] }),
+	},
+	setup: () => ({
+		preProcess(segments, { amount }) {
+			if (segments.length === 0 || Math.abs(amount) < 1e-9) return segments;
 
+			const result: CubicBezierSegment[] = [];
+			for (const sub of splitIntoSubPaths(segments)) {
+				const processed = applyPuckerBloat(sub, amount);
+				if (processed.length === 0) continue;
+				result.push({ ...processed[0], isMoved: true });
+				for (let i = 1; i < processed.length; i++) {
+					result.push(processed[i]);
+				}
+			}
+			return result;
+		},
+	}),
+});
+
+export type PuckerBloatParams = InferFilterParams<typeof puckerBloatFilter>;
 export interface PuckerBloatFilter extends Appearance<PuckerBloatParams> {
 	processor: "pucker-bloat";
-}
-
-export class PuckerBloatFilterHandler implements Filter2DHandler {
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: Pre-filter does not use GPU pipelines */
-	}
-
-	public preProcess(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): CubicBezierSegment[] {
-		const { amount } = (filter as PuckerBloatFilter).paramData.params;
-		if (segments.length === 0 || Math.abs(amount) < 1e-9) return segments;
-
-		const subPaths = splitIntoSubPaths(segments);
-		const result: CubicBezierSegment[] = [];
-
-		for (const sub of subPaths) {
-			const processed = applyPuckerBloat(sub, amount);
-			if (processed.length === 0) continue;
-			result.push({ ...processed[0], isMoved: true });
-			for (let i = 1; i < processed.length; i++) {
-				result.push(processed[i]);
-			}
-		}
-
-		return result;
-	}
-
-	public onScaleFilter(params: Filter, _scale: [number, number]): Filter {
-		// amount is a dimensionless ratio — scaling does not affect it
-		return params;
-	}
-
-	public getExpansionMargin(_filter: Filter): number {
-		return 0;
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as PuckerBloatParams;
-		const b = paramsB as PuckerBloatParams;
-		return { amount: a.amount + (b.amount - a.amount) * t };
-	}
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ import {
 } from "../../schema";
 import { bakeCompoundPathSegments } from "../../utils/geometry/generate/compoundBake";
 import { applyCornerRadius } from "../../utils/geometry/generate/cornerRadius";
+import { hashSegmentsWithMetadata } from "../../utils/geometry/measure/segmentHash";
 import { scaledDistanceRange } from "../../utils/geometry/primitives/strokeRange";
 import { toWorldPath } from "../../utils/geometry/space/worldSegments";
 import { deepClone } from "../../utils/lang";
@@ -273,7 +274,9 @@ export function resolveAppearanceGeometries(
 		const plainFilter = deepClone(filter);
 		if (handler.preProcessAppearance) {
 			geometries = geometries.map((own) =>
-				own.flatMap((geometry) => runPreFilter(handler, geometry, plainFilter)),
+				own.flatMap((geometry) =>
+					runPreFilter(filterRenderer, handler, geometry, plainFilter),
+				),
 			);
 			continue;
 		}
@@ -283,7 +286,7 @@ export function resolveAppearanceGeometries(
 			own.flatMap((geometry) => {
 				let result = deformed.get(geometry.path.segments);
 				if (!result) {
-					result = runPreFilter(handler, geometry, plainFilter);
+					result = runPreFilter(filterRenderer, handler, geometry, plainFilter);
 					deformed.set(geometry.path.segments, result);
 				}
 				// A plain deformation leaves the paint alone, so the requesting
@@ -337,7 +340,7 @@ export function applyPreFiltersToGeometry(
 		const handler = filterRenderer.getHandler(filter.processor)!;
 		const plainFilter = deepClone(filter);
 		geometries = geometries.flatMap((g) =>
-			runPreFilter(handler, g, plainFilter),
+			runPreFilter(filterRenderer, handler, g, plainFilter),
 		);
 	}
 	return geometries;
@@ -345,26 +348,50 @@ export function applyPreFiltersToGeometry(
 
 /** One geometry filter over one geometry, through whichever hook it has. */
 function runPreFilter(
+	{ geometryResults }: FilterCapabilityLookup,
 	handler: FilterCapabilities,
 	geometry: AppearanceGeometry,
 	plainFilter: Filter,
 ): AppearanceGeometry[] {
-	if (handler.preProcessAppearance) {
-		return handler.preProcessAppearance(geometry, plainFilter);
-	}
+	const { path, appearance, patternTransform } = geometry;
+	const { segments, ...band } = path;
+	const { preProcess } = handler;
+	const compute = (): AppearanceGeometry[] =>
+		handler.preProcessAppearance
+			? handler.preProcessAppearance(geometry, plainFilter)
+			: [
+					{
+						path: { segments: preProcess?.(segments, plainFilter) ?? segments },
+					},
+				];
+	// A blend runs one filter over the segments of each instance in turn, so the
+	// segments are part of the key. A filter that gets no appearance gives bounds
+	// and drawing the same result.
+	const appearanceUid = handler.preProcessAppearance
+		? (appearance?.uid ?? "")
+		: "";
+	const results = geometryResults
+		? geometryResults.getOrCompute(
+				`${plainFilter.uid}:${appearanceUid}:${hashSegmentsWithMetadata(segments)}:${segments.length}`,
+				JSON.stringify([
+					plainFilter.processor,
+					plainFilter.paramData,
+					handler.preProcessAppearance && [appearance, band, patternTransform],
+				]),
+				compute,
+			)
+		: compute();
+	if (handler.preProcessAppearance) return results;
 	// A plain deformation moves the segments; the band's profile stays with
 	// the shape it was drawn along, and so does its span on the stroke.
-	const segments = handler.preProcess!(geometry.path.segments, plainFilter);
-	return [
-		{
-			...geometry,
-			path: {
-				...geometry.path,
-				segments,
-				...scaledDistanceRange(geometry.path, segments),
-			},
+	return results.map(({ path: { segments: deformed } }) => ({
+		...geometry,
+		path: {
+			...path,
+			segments: deformed,
+			...scaledDistanceRange(path, deformed),
 		},
-	];
+	}));
 }
 
 /** Ids of the group children or compound path sources of `element`. */

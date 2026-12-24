@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Filter, Revolve3DParams } from "../../../schema";
-import { Revolve3DFilterHandler } from "./Revolve3DFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { revolve3DFilter } from "./Revolve3DFilter";
 
-describe("Revolve3DFilterHandler", () => {
+describe("revolve3DFilter", () => {
 	describe("onScaleFilter", () => {
 		it("should scale the offset uniformly by √(sx·sy) and keep the angle", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const scaled = handler.onScaleFilter(
 				revolveFilter({ angleDeg: 270, offset: 10 }),
 				[4, 1],
@@ -15,13 +16,13 @@ describe("Revolve3DFilterHandler", () => {
 		});
 
 		it("should return the filter unchanged for identity scale", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const filter = revolveFilter({ offset: 10 });
-			expect(handler.onScaleFilter(filter, [1, 1])).toBe(filter);
+			expect(handler.onScaleFilter(filter, [1, 1])).toEqual(filter);
 		});
 
 		it("should not mutate the original params", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const filter = revolveFilter({ offset: 10 });
 			handler.onScaleFilter(filter, [2, 2]);
 			expect(params(filter).offset).toBe(10);
@@ -30,7 +31,7 @@ describe("Revolve3DFilterHandler", () => {
 
 	describe("getExpansionMargin", () => {
 		it("should cover the profile allowance plus the offset mirror under orthographic projection", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			expect(handler.getExpansionMargin(revolveFilter({ offset: 0 }))).toBe(
 				256 + 16,
 			);
@@ -40,7 +41,7 @@ describe("Revolve3DFilterHandler", () => {
 		});
 
 		it("should amplify the margin under perspective, capped at 4×", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			// FOV=60° → amplification 1/cos(30°).
 			expect(
 				handler.getExpansionMargin(
@@ -58,21 +59,21 @@ describe("Revolve3DFilterHandler", () => {
 
 	describe("getRenderConfigure", () => {
 		it("should never need the source texture (it builds its own from geometry)", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			expect(
 				handler.getRenderConfigure(revolveFilter()).needsSourceTexture,
 			).toBe(false);
 		});
 
 		it("should not need the backdrop for an opaque material", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			expect(handler.getRenderConfigure(revolveFilter()).needsBackdrop).toBe(
 				false,
 			);
 		});
 
 		it("should need the backdrop for a glass material (ior > 1)", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const glass = revolveFilter({
 				material: {
 					shading: "lambert",
@@ -86,7 +87,7 @@ describe("Revolve3DFilterHandler", () => {
 
 	describe("onInterpolate", () => {
 		it("should lerp angle/offset/rotation/perspective and the material", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const a = baseParams({
 				angleDeg: 360,
 				offset: 0,
@@ -104,7 +105,8 @@ describe("Revolve3DFilterHandler", () => {
 					refraction: 2,
 				} as Revolve3DParams["material"],
 			});
-			const mid = handler.onInterpolate(a, b, 0.5) as Revolve3DParams;
+			const mid = handler.onInterpolate(revolveFilter(a), revolveFilter(b), 0.5)
+				.paramData.params as Revolve3DParams;
 			expect(mid.angleDeg).toBeCloseTo(270);
 			expect(mid.offset).toBeCloseTo(10);
 			expect(mid.perspective).toBeCloseTo(30);
@@ -114,17 +116,25 @@ describe("Revolve3DFilterHandler", () => {
 		});
 
 		it("should keep the discrete axis/cap fields from the source key", () => {
-			const handler = new Revolve3DFilterHandler();
+			const handler = createFilterHandler(revolve3DFilter);
 			const a = baseParams({ axis: "left", cap: true });
 			const b = baseParams({ axis: "right", cap: false });
-			const mid = handler.onInterpolate(a, b, 0.75) as Revolve3DParams;
+			const mid = handler.onInterpolate(
+				revolveFilter(a),
+				revolveFilter(b),
+				0.75,
+			).paramData.params as Revolve3DParams;
 			expect(mid.axis).toBe("left");
 			expect(mid.cap).toBe(true);
 		});
 	});
 
 	it("should replace the element's flat render", () => {
-		expect(new Revolve3DFilterHandler().replacesElementRender()).toBe(true);
+		expect(
+			createFilterHandler(revolve3DFilter).replacesElementRender?.({
+				uid: "r",
+			} as never),
+		).toBe(true);
 	});
 });
 

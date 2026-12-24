@@ -5,6 +5,9 @@ import {
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
 import { PYRAMID_BLUR_MIN_RADIUS } from "../../canvas/00_gpu/BlurPyramid";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
 	AppearanceCache,
 	type AppearanceCacheEntry,
@@ -13,10 +16,8 @@ import type {
 	FilterUnderlay,
 	FilterUnderlayPassBindings,
 } from "../../canvas/02_primitives/FilterRenderer";
-import {
-	type DropShadowFilter,
-	DropShadowFilterHandler,
-} from "./DropShadowFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type DropShadowFilter, dropShadowFilter } from "./DropShadowFilter";
 
 /** World size of the square coverage mask every case starts from. */
 const COVERAGE_SIZE = 40;
@@ -120,12 +121,7 @@ describe("drop shadow coverage underlay", () => {
 			});
 
 			expect(scene.passLabels()).toContain("Blur Pyramid Pass");
-			expect(scene.passLabels()).toContain(
-				"Drop Shadow Pass (Pyramid Resolve)",
-			);
-			expect(scene.passLabels()).not.toContain(
-				"Drop Shadow Pass (Underlay Horizontal Blur)",
-			);
+			expect(scene.passLabels()).toContain("Drop Shadow Pyramid Resolve Pass");
 			scene.destroy();
 		});
 
@@ -138,11 +134,9 @@ describe("drop shadow coverage underlay", () => {
 				},
 			});
 
-			expect(scene.passLabels()).toContain(
-				"Drop Shadow Pass (Underlay Horizontal Blur)",
-			);
-			expect(scene.passLabels()).toContain(
-				"Drop Shadow Pass (Underlay Vertical Blur)",
+			expect(scene.passLabels()).toContain("Drop Shadow Pass");
+			expect(scene.passLabels()).not.toContain(
+				"Drop Shadow Pyramid Resolve Pass",
 			);
 			expect(scene.passLabels()).not.toContain("Blur Pyramid Pass");
 			scene.destroy();
@@ -301,7 +295,7 @@ interface RunOptions {
  * are observable without touching the processor's internals.
  */
 async function createScene() {
-	const processor = new DropShadowFilterHandler();
+	const processor = createFilterHandler(dropShadowFilter);
 	await processor.initialize(device, "rgba8unorm");
 
 	const coverageTexture = createCoverageTexture();
@@ -315,7 +309,6 @@ async function createScene() {
 	const shadowTextures = new Set<GPUTexture>();
 
 	const run = (options: RunOptions = {}): FilterUnderlay | null => {
-		processor.flushPendingDestroy();
 		labels = [];
 		const encoder = device.createCommandEncoder();
 		const proxy = new Proxy(encoder, {
@@ -337,6 +330,12 @@ async function createScene() {
 		const ctx: FilterUnderlayPassBindings = {
 			device,
 			commandEncoder: proxy,
+			bufferArena: new BufferArena(
+				device,
+				new SharedBindLayouts(device).viewport,
+			),
+
+			texturePool: new TexturePool(device),
 			coverage: {
 				texture: coverageTexture,
 				uvRect: { minU: 0, minV: 0, maxU: 1, maxV: 1 },
@@ -351,10 +350,11 @@ async function createScene() {
 			appearanceCache,
 			coverageHash: options.coverageHash ?? "bake-1",
 		};
-		const result = processor.postProcessUnderlay(
-			ctx,
-			createDropShadow(options.filterOverrides),
-		);
+		const result =
+			processor.postProcessUnderlay?.(
+				ctx,
+				createDropShadow(options.filterOverrides),
+			) ?? null;
 		device.queue.submit([encoder.finish()]);
 		if (result) shadowTextures.add(result.texture.texture);
 		return result;

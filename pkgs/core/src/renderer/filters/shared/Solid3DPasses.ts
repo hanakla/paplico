@@ -6,6 +6,7 @@ import {
 	isFilterEnabled,
 	type Solid3DBaseParams,
 } from "../../../schema";
+import type { BufferArena } from "../../canvas/00_gpu/BufferArena";
 import { MeshLitPass } from "../../canvas/00_gpu/MeshLitPass";
 import type { RenderSurface } from "../../canvas/00_gpu/RenderSurface";
 import type { TexturePool } from "../../canvas/00_gpu/TexturePool";
@@ -64,12 +65,13 @@ export class Solid3DPasses {
 
 	public constructor(
 		private readonly device: GPUDevice,
+		private readonly bufferArena: BufferArena,
 		colorFormat: GPUTextureFormat,
 		public readonly filterLookup: Solid3DFilterLookup,
 	) {
-		this.meshPass = new MeshLitPass(device, colorFormat);
+		this.meshPass = new MeshLitPass(device, bufferArena, colorFormat);
 		this.meshPass.initialize();
-		this.refraction = new RefractionCompositor(device);
+		this.refraction = new RefractionCompositor(device, bufferArena);
 		this.refraction.initialize(colorFormat);
 		this.bakers = new Map(
 			[EXTRUDE_SOLID_STRATEGY, REVOLVE_SOLID_STRATEGY].map((strategy) => [
@@ -91,6 +93,7 @@ export class Solid3DPasses {
 		parentGroupMap: ReadonlyMap<string, string>,
 		compoundPathCache: CompoundPathCache,
 		textOutlines: ReadonlyMap<string, SolidTextOutline>,
+		filterLookup: Solid3DFilterLookup,
 	): {
 		outline: ExtrudeOutline | null;
 		pendingTextIds: ReadonlySet<string>;
@@ -101,6 +104,7 @@ export class Solid3DPasses {
 			parentGroupMap,
 			compoundPathCache,
 			textOutlines,
+			filterLookup,
 		);
 	}
 
@@ -162,6 +166,7 @@ export class Solid3DPasses {
 	 */
 	public bakeUnderlays(
 		encoder: GPUCommandEncoder,
+		texturePool: TexturePool,
 		cache: AppearanceCache,
 		elementId: string,
 		processor: string,
@@ -173,6 +178,8 @@ export class Solid3DPasses {
 		const { layers, fallbackFilters, writtenUids } = buildGlassUnderlays(
 			this.device,
 			encoder,
+			this.bufferArena,
+			texturePool,
 			this.filterLookup,
 			underlayFilters,
 			solids,
@@ -221,10 +228,9 @@ export class Solid3DPasses {
 		}
 	}
 
-	/** Make the uniform buffers available again. Call right after the submit. */
+	/** Keep the recorded cache entries. Call right after the submit. */
 	public afterSubmit(): void {
 		this.recordedEntries.length = 0;
-		this.rewindUniforms();
 	}
 
 	/**
@@ -236,18 +242,12 @@ export class Solid3DPasses {
 			cache.deleteEntry(elementId, appearanceUid);
 		}
 		this.recordedEntries.length = 0;
-		this.rewindUniforms();
 	}
 
 	public destroy(): void {
 		this.recordedEntries.length = 0;
 		this.meshPass.destroy();
 		this.refraction.destroy();
-	}
-
-	private rewindUniforms(): void {
-		this.meshPass.beginFrame();
-		this.refraction.beginFrame();
 	}
 
 	private replaceUnderlayRecord(

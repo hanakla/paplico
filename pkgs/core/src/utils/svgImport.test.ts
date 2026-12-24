@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { localAppearances } from "../document/appearancePresets";
+import { createFilterHandler } from "../renderer/filters/shared/defineFilter";
 import {
-	SvgFilterGraphFilterHandler,
 	type SvgFilterNode,
+	svgFilterGraphFilter,
 } from "../renderer/filters/svg/SvgFilterGraphFilter/SvgFilterGraphFilter";
-import { SvgOffsetFilterHandler } from "../renderer/filters/svg/SvgOffsetFilter/SvgOffsetFilter";
+import { svgOffsetFilter } from "../renderer/filters/svg/SvgOffsetFilter/SvgOffsetFilter";
 import type {
 	FillAppearance,
 	Group,
@@ -1317,9 +1318,12 @@ describe("parseSvgToArtObjects – filter effects", () => {
 	});
 
 	it("scales the filter's spatial parameters with the element's CTM", async () => {
-		const graph = new SvgFilterGraphFilterHandler(
-			new Map([["svg:offset", new SvgOffsetFilterHandler()]]),
-		);
+		const graph = createFilterHandler(svgFilterGraphFilter, {
+			getHandler: (processor) =>
+				processor === "svg:offset"
+					? createFilterHandler(svgOffsetFilter)
+					: undefined,
+		});
 		const result = await parseSvgToArtObjects(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
         <defs><filter id="f"><feOffset dx="10" dy="4"/></filter></defs>

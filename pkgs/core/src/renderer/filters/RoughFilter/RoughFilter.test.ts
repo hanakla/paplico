@@ -1,30 +1,33 @@
 import type { CubicBezierSegment } from "../../../schema";
-import { type RoughFilter, RoughFilterHandler } from "./RoughFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type RoughFilter, roughFilter } from "./RoughFilter";
 
-describe("RoughFilterHandler", () => {
+describe("roughFilter", () => {
 	describe("preProcess", () => {
 		it("should return the same shape for the same seed", () => {
-			const handler = new RoughFilterHandler();
+			const handler = createFilterHandler(roughFilter);
 
-			expect(handler.preProcess([straightLine(500)], roughFilter(3))).toEqual(
-				handler.preProcess([straightLine(500)], roughFilter(3)),
-			);
+			expect(
+				handler.preProcess!([straightLine(500)], createRoughFilter(3)),
+			).toEqual(handler.preProcess!([straightLine(500)], createRoughFilter(3)));
 		});
 
 		it("should return a different shape for a different seed", () => {
-			const handler = new RoughFilterHandler();
+			const handler = createFilterHandler(roughFilter);
 
 			expect(
-				handler.preProcess([straightLine(500)], roughFilter(3)),
-			).not.toEqual(handler.preProcess([straightLine(500)], roughFilter(4)));
+				handler.preProcess!([straightLine(500)], createRoughFilter(3)),
+			).not.toEqual(
+				handler.preProcess!([straightLine(500)], createRoughFilter(4)),
+			);
 		});
 
 		it("should move every point across the path by at most size", () => {
 			const size = 8;
 			const detail = 20;
-			const result = new RoughFilterHandler().preProcess(
+			const result = createFilterHandler(roughFilter).preProcess!(
 				[straightLine(500)],
-				roughFilter(1, size, detail),
+				createRoughFilter(1, size, detail),
 			);
 
 			expect(result).toHaveLength(detail + 1);
@@ -36,9 +39,9 @@ describe("RoughFilterHandler", () => {
 		});
 
 		it("should keep the anchors of an open path in place", () => {
-			const result = new RoughFilterHandler().preProcess(
+			const result = createFilterHandler(roughFilter).preProcess!(
 				[straightLine(500)],
-				roughFilter(1),
+				createRoughFilter(1),
 			);
 
 			expect(result[0].start).toMatchObject({ x: 0, y: 0 });
@@ -63,7 +66,7 @@ function straightLine(length: number): CubicBezierSegment {
 	};
 }
 
-function roughFilter(seed: number, size = 5, detail = 10): RoughFilter {
+function createRoughFilter(seed: number, size = 5, detail = 10): RoughFilter {
 	return {
 		uid: "rough",
 		processor: "rough",

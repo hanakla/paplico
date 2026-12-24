@@ -5,34 +5,11 @@
 
 export const BLUR_SHADER = /* wgsl */ `
 	struct Uniforms {
-		resolution: vec2f,
 		direction: vec2f, // (1, 0) for horizontal, (0, 1) for vertical
 		radius: f32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-	@group(0) @binding(2) var inputSampler: sampler;
-
-	struct VertexOutput {
-		@builtin(position) position: vec4f,
-		@location(0) texCoord: vec2f,
-	}
-
-	// Fullscreen quad vertex shader
-	@vertex
-	fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-		var output: VertexOutput;
-
-		// Generate fullscreen triangle
-		let x = f32((vertexIndex & 1u) << 1u);
-		let y = f32(vertexIndex & 2u);
-
-		output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-		output.texCoord = vec2f(x, y);
-
-		return output;
-	}
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 	// Standard Gaussian blur for premultiplied alpha textures.
 	// Premultiplied alpha is a linear color space, so separable 2-pass
@@ -41,7 +18,7 @@ export const BLUR_SHADER = /* wgsl */ `
 	// sampler is linear), halving texture reads with identical output.
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-		let texelSize = 1.0 / uniforms.resolution;
+		let texelSize = 1.0 / papFrame.sourceSize;
 		let offset = uniforms.direction * texelSize;
 
 		let kernelSize = i32(ceil(uniforms.radius * 2.0)) | 1;
@@ -50,7 +27,7 @@ export const BLUR_SHADER = /* wgsl */ `
 		let sigma = uniforms.radius / 2.0;
 		let sigma2 = sigma * sigma;
 
-		var colorSum = textureSample(inputTexture, inputSampler, input.texCoord);
+		var colorSum = textureSample(papInput, papLinearSampler, input.texCoord);
 		var totalWeight = 1.0;
 
 		for (var i = 1; i <= halfKernel; i = i + 2) {
@@ -60,14 +37,14 @@ export const BLUR_SHADER = /* wgsl */ `
 				let w = w1 + w2;
 				let t = (f32(i) * w1 + f32(i + 1) * w2) / w;
 
-				colorSum += textureSample(inputTexture, inputSampler, input.texCoord + t * offset) * w;
-				colorSum += textureSample(inputTexture, inputSampler, input.texCoord - t * offset) * w;
+				colorSum += textureSample(papInput, papLinearSampler, input.texCoord + t * offset) * w;
+				colorSum += textureSample(papInput, papLinearSampler, input.texCoord - t * offset) * w;
 				totalWeight += 2.0 * w;
 			} else {
 				// Odd tail tap: sample it alone so the tap set (and thus the
 				// output) stays exactly the pre-optimization kernel.
-				colorSum += textureSample(inputTexture, inputSampler, input.texCoord + f32(i) * offset) * w1;
-				colorSum += textureSample(inputTexture, inputSampler, input.texCoord - f32(i) * offset) * w1;
+				colorSum += textureSample(papInput, papLinearSampler, input.texCoord + f32(i) * offset) * w1;
+				colorSum += textureSample(papInput, papLinearSampler, input.texCoord - f32(i) * offset) * w1;
 				totalWeight += 2.0 * w1;
 			}
 		}
@@ -95,29 +72,13 @@ export const BLUR_PYRAMID_RESOLVE_SHADER = /* wgsl */ `
 		hiCtl: vec4f,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var samp: sampler;
-	@group(0) @binding(2) var loTexture: texture_2d<f32>;
-	@group(0) @binding(3) var hiTexture: texture_2d<f32>;
-
-	struct VertexOutput {
-		@builtin(position) position: vec4f,
-		@location(0) texCoord: vec2f,
-	}
-
-	@vertex
-	fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-		var output: VertexOutput;
-		let x = f32((vertexIndex & 1u) << 1u);
-		let y = f32(vertexIndex & 2u);
-		output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-		output.texCoord = vec2f(x, y);
-		return output;
-	}
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(1) @binding(1) var loTexture: texture_2d<f32>;
+	@group(1) @binding(2) var hiTexture: texture_2d<f32>;
 
 	fn sampleLevel(tex: texture_2d<f32>, ctl: vec4f, regionUv: vec2f) -> vec4f {
 		let clamped = clamp(regionUv, ctl.zw, vec2f(1.0) - ctl.zw);
-		return textureSampleLevel(tex, samp, clamped * ctl.xy, 0.0);
+		return textureSampleLevel(tex, papLinearSampler, clamped * ctl.xy, 0.0);
 	}
 
 	@fragment

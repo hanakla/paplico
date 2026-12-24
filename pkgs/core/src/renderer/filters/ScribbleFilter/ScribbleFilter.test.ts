@@ -7,9 +7,10 @@ import type {
 } from "../../../schema";
 import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
-import { ScribbleFilterHandler, type ScribbleParams } from "./ScribbleFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type ScribbleParams, scribbleFilter } from "./ScribbleFilter";
 
-describe("ScribbleFilterHandler", () => {
+describe("scribbleFilter", () => {
 	it("should hatch the whole area of a shape and no further than half a line width", () => {
 		const result = scribbleOf(closedRectSegments(0, 0, 100, 50), {
 			strokeWidth: 2,
@@ -67,12 +68,12 @@ describe("ScribbleFilterHandler", () => {
 	});
 
 	it("should hatch only the band a stroke covers and paint it with the stroke's color", () => {
-		const [result] = new ScribbleFilterHandler().preProcessAppearance(
+		const [result] = createFilterHandler(scribbleFilter).preProcessAppearance!(
 			{
 				appearance: whiteStroke(4),
 				path: { segments: closedRectSegments(0, 0, 100, 100) },
 			},
-			scribbleFilter({ strokeWidth: 1, spacing: 1 }),
+			createScribbleFilter({ strokeWidth: 1, spacing: 1 }),
 		);
 
 		const inside = anchorsOf(result.path.segments).filter(
@@ -95,14 +96,14 @@ function scribbleOf(
 	segments: CubicBezierSegment[],
 	params: Partial<ScribbleParams>,
 ): CubicBezierSegment[] {
-	const [result] = new ScribbleFilterHandler().preProcessAppearance(
+	const [result] = createFilterHandler(scribbleFilter).preProcessAppearance!(
 		{ path: { segments } },
-		scribbleFilter(params),
+		createScribbleFilter(params),
 	);
 	return result.path.segments;
 }
 
-function scribbleFilter(params: Partial<ScribbleParams>): Filter {
+function createScribbleFilter(params: Partial<ScribbleParams>): Filter {
 	return {
 		uid: "scribble",
 		processor: "scribble",

@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { getTestDevice } from "../../../testUtils/shaderTestHarness";
 import { captureTexturePixels } from "../../../testUtils/visualRegression";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
 	type FilterCoordinateSpace,
 	FilterRenderer,
 } from "../../canvas/02_primitives/FilterRenderer";
+import { createFilterHandler } from "../shared/defineFilter";
 import {
 	type FrostGlassFilter,
-	FrostGlassFilterHandler,
 	type FrostGlassParams,
+	frostGlassFilter,
 } from "./FrostGlassFilter";
 
 const SIZE = 96;
@@ -65,7 +69,7 @@ describe("FrostGlass rim", () => {
 	});
 
 	it("should keep pixels outside the shape around a backdrop pane with a rim", () => {
-		const frost = new FrostGlassFilterHandler();
+		const frost = createFilterHandler(frostGlassFilter);
 		const filter = {
 			uid: "frost-rim-margin-test",
 			processor: "frost-glass",
@@ -102,7 +106,7 @@ describe("FrostGlass rim", () => {
 	});
 
 	it("should capture the backdrop as far out as a distant pane reads", () => {
-		const frost = new FrostGlassFilterHandler();
+		const frost = createFilterHandler(frostGlassFilter);
 		const filter = {
 			uid: "frost-distance-margin-test",
 			processor: "frost-glass",
@@ -176,10 +180,9 @@ async function runRim(
 ): Promise<Uint8Array> {
 	const device = await getTestDevice();
 	const filterRenderer = new FilterRenderer(device);
-	const frost = new FrostGlassFilterHandler();
+	const frost = createFilterHandler(frostGlassFilter);
 	await frost.initialize(device, "rgba8unorm");
 	filterRenderer.registerHandler("frost-glass", frost);
-	frost.startFrame();
 
 	const filter = {
 		uid: "frost-rim-test",
@@ -196,12 +199,24 @@ async function runRim(
 			? createTexture(device, (x, y) => (insideShape(x, y) ? 1 : -1))
 			: undefined;
 
+	const texturePool = new TexturePool(device);
 	const encoder = device.createCommandEncoder();
-	filterRenderer.applyFilters(encoder, source, [filter], {
-		dpiScale: 1,
-		maskTexture: mask,
-		coordinateSpace,
-	});
+	const bufferArena = new BufferArena(
+		device,
+		new SharedBindLayouts(device).viewport,
+	);
+	filterRenderer.applyFilters(
+		encoder,
+		bufferArena,
+		texturePool,
+		source,
+		[filter],
+		{
+			dpiScale: 1,
+			maskTexture: mask,
+			coordinateSpace,
+		},
+	);
 	device.queue.submit([encoder.finish()]);
 	await device.queue.onSubmittedWorkDone();
 	return captureTexturePixels(device, source, SIZE, SIZE);
@@ -214,10 +229,9 @@ async function runRim(
 async function runRimOverCircle(params: FrostGlassParams): Promise<Uint8Array> {
 	const device = await getTestDevice();
 	const filterRenderer = new FilterRenderer(device);
-	const frost = new FrostGlassFilterHandler();
+	const frost = createFilterHandler(frostGlassFilter);
 	await frost.initialize(device, "rgba8unorm");
 	filterRenderer.registerHandler("frost-glass", frost);
-	frost.startFrame();
 
 	const filter = {
 		uid: "frost-rim-circle-test",
@@ -233,11 +247,23 @@ async function runRimOverCircle(params: FrostGlassParams): Promise<Uint8Array> {
 			: -1,
 	);
 
+	const texturePool = new TexturePool(device);
 	const encoder = device.createCommandEncoder();
-	filterRenderer.applyFilters(encoder, source, [filter], {
-		dpiScale: 1,
-		maskTexture: mask,
-	});
+	const bufferArena = new BufferArena(
+		device,
+		new SharedBindLayouts(device).viewport,
+	);
+	filterRenderer.applyFilters(
+		encoder,
+		bufferArena,
+		texturePool,
+		source,
+		[filter],
+		{
+			dpiScale: 1,
+			maskTexture: mask,
+		},
+	);
 	device.queue.submit([encoder.finish()]);
 	await device.queue.onSubmittedWorkDone();
 	return captureTexturePixels(device, source, SIZE, SIZE);

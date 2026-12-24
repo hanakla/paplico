@@ -2,7 +2,6 @@ import type {
 	Appearance,
 	BezierPoint,
 	CubicBezierSegment,
-	Filter,
 } from "../../../schema";
 import { circularArcByCubics } from "../../../utils/geometry/generate/circularArc";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
@@ -16,18 +15,8 @@ import {
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
 import { groupRingsByContainment } from "../../../utils/geometry/query/ringContainment";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
-
-export interface PathOffsetParams {
-	offset: number; // -50.0~50.0 (positive=outward, negative=inward)
-	joinType?: "miter" | "round" | "bevel"; // default: "miter"
-	miterLimit?: number; // miter only. default: 4
-	openPathCap?: "flat" | "round"; // endpoint connection for open paths. default: "flat"
-}
-
-export interface PathOffsetFilter extends Appearance<PathOffsetParams> {
-	processor: "path-offset";
-}
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
 
 /**
  * Path Offset Pre-Filter — modeled after Adobe Illustrator's "Offset Path".
@@ -79,100 +68,62 @@ export interface PathOffsetFilter extends Appearance<PathOffsetParams> {
  * points. The result is a piecewise cubic approximation of the true
  * offset curve.
  */
-export class PathOffsetFilterHandler implements Filter2DHandler {
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op */
-	}
+export const pathOffsetFilter = defineFilter({
+	abi: 1,
+	id: "path-offset",
+	params: {
+		offset: p.number({ default: 5, slider: [-50, 50], space: "world" }),
+		joinType: p.choice({
+			options: ["miter", "round", "bevel"],
+			default: "miter",
+			missing: "miter",
+		}),
+		miterLimit: p.number({ default: 4, missing: 4 }),
+		openPathCap: p.choice({
+			options: ["flat", "round"],
+			default: "flat",
+			missing: "flat",
+		}),
+	},
+	getExpansionWorldMargin: ({ offset }) => Math.abs(offset),
+	setup: () => ({
+		preProcess(segments, { offset, joinType, miterLimit, openPathCap }) {
+			if (Math.abs(offset) < EPSILON || segments.length === 0) return segments;
 
-	public preProcess(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): CubicBezierSegment[] {
-		const f = filter as PathOffsetFilter;
-		const {
-			offset,
-			joinType = "miter",
-			miterLimit = 4,
-			openPathCap = "flat",
-		} = f.paramData.params;
+			const subPaths = splitIntoSubPaths(segments);
+			const holes = holesAmong(subPaths);
+			const result: CubicBezierSegment[] = [];
 
-		if (Math.abs(offset) < EPSILON || segments.length === 0) return segments;
+			for (const sub of subPaths) {
+				const isClosed = sub.at(-1)?.isClosed === true;
+				const isHole = holes.has(sub);
+				// A hole grows as the shape around it shrinks, and the other way
+				// round. One the growing shape closes over is gone.
+				const processed = isClosed
+					? offsetClosedSubPath(
+							sub,
+							isHole ? -offset : offset,
+							joinType,
+							miterLimit,
+							isHole ? [] : sub,
+						)
+					: offsetOpenSubPath(sub, offset, joinType, miterLimit, openPathCap);
 
-		const subPaths = splitIntoSubPaths(segments);
-		const holes = holesAmong(subPaths);
-		const result: CubicBezierSegment[] = [];
-
-		for (const sub of subPaths) {
-			const isClosed = sub.at(-1)?.isClosed === true;
-			const isHole = holes.has(sub);
-			// A hole grows as the shape around it shrinks, and the other way
-			// round. One the growing shape closes over is gone.
-			const processed = isClosed
-				? offsetClosedSubPath(
-						sub,
-						isHole ? -offset : offset,
-						joinType,
-						miterLimit,
-						isHole ? [] : sub,
-					)
-				: offsetOpenSubPath(sub, offset, joinType, miterLimit, openPathCap);
-
-			if (processed.length === 0) continue;
-			result.push({ ...processed[0], isMoved: true });
-			for (let i = 1; i < processed.length; i++) {
-				result.push(processed[i]);
+				if (processed.length === 0) continue;
+				result.push({ ...processed[0], isMoved: true });
+				for (let i = 1; i < processed.length; i++) {
+					result.push(processed[i]);
+				}
 			}
-		}
 
-		return result;
-	}
+			return result;
+		},
+	}),
+});
 
-	public onScaleFilter(
-		params: Filter,
-		[scaleX, scaleY]: [number, number],
-	): Filter {
-		const f = params as PathOffsetFilter;
-		const uniformScale = Math.sqrt(scaleX * scaleY);
-		return {
-			...f,
-			paramData: {
-				...f.paramData,
-				params: {
-					...f.paramData.params,
-					offset: f.paramData.params.offset * uniformScale,
-				},
-			},
-		};
-	}
-
-	public getExpansionMargin(filter: Filter): number {
-		const f = filter as PathOffsetFilter;
-		return Math.abs(f.paramData.params.offset ?? 0);
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as PathOffsetFilter["paramData"]["params"];
-		const b = paramsB as PathOffsetFilter["paramData"]["params"];
-		return {
-			offset: a.offset + (b.offset - a.offset) * t,
-			joinType: t < 0.5 ? a.joinType : b.joinType,
-			miterLimit:
-				(a.miterLimit ?? 4) + ((b.miterLimit ?? 4) - (a.miterLimit ?? 4)) * t,
-			openPathCap: t < 0.5 ? a.openPathCap : b.openPathCap,
-		};
-	}
+export type PathOffsetParams = InferFilterParams<typeof pathOffsetFilter>;
+export interface PathOffsetFilter extends Appearance<PathOffsetParams> {
+	processor: "path-offset";
 }
 
 // ---------------------------------------------------------------------------

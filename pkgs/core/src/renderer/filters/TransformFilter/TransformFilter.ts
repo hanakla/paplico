@@ -11,15 +11,11 @@
  * paint or stroke width can follow the copy's placement.
  */
 
-import {
-	type AppearanceGeometry,
-	appearancePaintsPattern,
-} from "../../../document/elementGeometry/filterCapabilities";
+import { appearancePaintsPattern } from "../../../document/elementGeometry/filterCapabilities";
 import type {
 	Appearance,
 	BezierPoint,
 	CubicBezierSegment,
-	Filter,
 	StrokeAppearance,
 } from "../../../schema";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
@@ -37,181 +33,66 @@ import {
 	IDENTITY_AFFINE,
 	invertAffine,
 } from "../../../utils/geometry/space/affine";
-import { degToRad, lerp, mulberry32 } from "../../../utils/math";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { degToRad, mulberry32 } from "../../../utils/math";
+import { defineFilter } from "../shared/defineFilter";
+import {
+	type FilterParamSchema,
+	p,
+	type SavedFilterParams,
+} from "../shared/filterParams";
 
-export type TransformOrigin =
-	| "top-left"
-	| "top"
-	| "top-right"
-	| "left"
-	| "center"
-	| "right"
-	| "bottom-left"
-	| "bottom"
-	| "bottom-right";
-
-export interface TransformParams {
+const PARAMS = {
 	/** Horizontal scale ratio. 1 = 100%. */
-	scaleX: number;
+	scaleX: p.number({ default: 1 }),
 	/** Vertical scale ratio. 1 = 100%. */
-	scaleY: number;
-	/** Horizontal move in world units. */
-	moveX: number;
-	/** Vertical move in world units, positive downward as on screen. */
-	moveY: number;
-	/** Rotation in degrees, counter-clockwise. */
-	angle: number;
+	scaleY: p.number({ default: 1 }),
+	moveX: p.number({ default: 0, space: "world-x" }),
+	/** Positive downward, as on screen. */
+	moveY: p.number({ default: 0, space: "world-y" }),
+	/** In degrees, counter-clockwise. */
+	angle: p.number({ default: 0 }),
 	/** Mirror across the vertical axis through the origin. */
-	reflectX: boolean;
+	reflectX: p.boolean({ default: false }),
 	/** Mirror across the horizontal axis through the origin. */
-	reflectY: boolean;
-	/** Number of cumulative copies appended after the original. 0 = transform in place. */
-	copies: number;
-	/** Reference point on the input bounding box. */
-	origin: TransformOrigin;
+	reflectY: p.boolean({ default: false }),
+	/** Cumulative copies appended after the original. 0 = transform in
+	 *  place. */
+	copies: p.number({ default: 0, min: 0, max: 100, integer: true }),
+	/** Reference point on the bounding box of the input. */
+	origin: p.choice({
+		options: [
+			"top-left",
+			"top",
+			"top-right",
+			"left",
+			"center",
+			"right",
+			"bottom-left",
+			"bottom",
+			"bottom-right",
+		],
+		default: "center",
+	}),
 	/** Draw each step's scale / move / angle from [0, value] using `seed`. */
-	random: boolean;
-	seed: number;
+	random: p.boolean({ default: false }),
+	seed: p.number({ default: 42, integer: true, interpolate: "step" }),
 	/** Whether pattern paints follow each copy's placement. */
-	transformPatterns: boolean;
+	transformPatterns: p.boolean({ default: false }),
 	/** Whether stroke widths scale with each copy's placement. */
-	scaleStrokes: boolean;
-}
+	scaleStrokes: p.boolean({ default: false }),
+} satisfies FilterParamSchema;
 
+export type TransformParams = SavedFilterParams<typeof PARAMS>;
 export interface TransformFilter extends Appearance<TransformParams> {
 	processor: "transform";
 }
+export type TransformOrigin = TransformParams["origin"];
 
-export class TransformFilterHandler implements Filter2DHandler {
-	/**
-	 * Placement is appearance-independent, but the hook runs once per
-	 * appearance drawing the same input; remember the last placement per input
-	 * segment list so fill and stroke share one computation.
-	 */
-	private readonly placed = new WeakMap<
-		CubicBezierSegment[],
-		{ fingerprint: string; placement: Placement | null }
-	>();
-
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: Pre-filter does not use GPU pipelines */
-	}
-
-	public preProcessAppearance(
-		geometry: AppearanceGeometry,
-		filter: Filter,
-	): AppearanceGeometry[] {
-		const params = (filter as TransformFilter).paramData.params;
-		const placement = this.place(geometry.path.segments, filter);
-		if (!placement) return [geometry];
-		const patternsFollow =
-			params.transformPatterns && appearancePaintsPattern(geometry.appearance);
-		const strokesScale =
-			params.scaleStrokes && geometry.appearance?.processor === "stroke";
-		// Only a paint that follows the copies needs a draw per copy; the rest
-		// keeps one draw so overlapping copies still union under nonzero fill.
-		if (!patternsFollow && !strokesScale) {
-			return [
-				{
-					...geometry,
-					path: { ...geometry.path, segments: placement.joined },
-				},
-			];
-		}
-		return placement.copies.map((copy) => ({
-			appearance: strokesScale
-				? scaleStrokeAppearance(
-						geometry.appearance as StrokeAppearance,
-						uniformScale(copy.transform),
-					)
-				: geometry.appearance,
-			path: { ...geometry.path, segments: copy.segments },
-			patternTransform: patternsFollow
-				? composeAffine(
-						geometry.patternTransform ?? IDENTITY_AFFINE,
-						invertAffine(copy.transform),
-					)
-				: geometry.patternTransform,
-		}));
-	}
-
-	/** The placed copies of `segments`, or null for a no-op. */
-	private place(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): Placement | null {
-		const params = (filter as TransformFilter).paramData.params;
-		const fingerprint = JSON.stringify(params);
-		const cached = this.placed.get(segments);
-		if (cached?.fingerprint === fingerprint) return cached.placement;
-		const copies = this.computeCopies(segments, params);
-		// The joined list is shared too, so filters after this one see the same
-		// array from every appearance and can share their own work on it.
-		const placement = copies && {
-			copies,
-			joined: copies.flatMap((copy) => copy.segments),
-		};
-		this.placed.set(segments, { fingerprint, placement });
-		return placement;
-	}
-
-	private computeCopies(
-		segments: CubicBezierSegment[],
-		params: TransformParams,
-	): PlacedCopy[] | null {
-		if (segments.length === 0) return null;
-
-		const copies = Math.max(0, Math.floor(params.copies));
-		if (copies === 0 && !params.random && isIdentityStep(params)) {
-			return null;
-		}
-
-		const bounds = calculateSegmentListBounds(segments);
-		if (!bounds) return null;
-		const origin = resolveOrigin(params.origin, bounds);
-		const nextStep = createStepSource(params, origin);
-
-		// copies === 0 replaces the input; copies > 0 keeps the input in front.
-		const result: PlacedCopy[] =
-			copies === 0 ? [] : [{ segments, transform: IDENTITY_AFFINE }];
-		let current = segments;
-		let placement = IDENTITY_AFFINE;
-		for (let k = 0; k < Math.max(1, copies); k++) {
-			const step = nextStep();
-			current = transformSegments(current, step);
-			placement = composeAffine(step, placement);
-			result.push({ segments: current, transform: placement });
-		}
-		return result;
-	}
-
-	public onScaleFilter(
-		params: Filter,
-		[scaleX, scaleY]: [number, number],
-	): Filter {
-		const f = params as TransformFilter;
-		return {
-			...f,
-			paramData: {
-				...f.paramData,
-				params: {
-					...f.paramData.params,
-					moveX: f.paramData.params.moveX * scaleX,
-					moveY: f.paramData.params.moveY * scaleY,
-				},
-			},
-		};
-	}
-
-	public getExpansionMargin(
-		filter: Filter,
-		bounds?: { width: number; height: number },
-	): number {
-		const params = (filter as TransformFilter).paramData.params;
+export const transformFilter = defineFilter({
+	abi: 1,
+	id: "transform",
+	params: PARAMS,
+	getExpansionWorldMargin(params, { bounds }) {
 		const steps = Math.max(1, Math.floor(params.copies));
 		if (!bounds) {
 			return Math.hypot(params.moveX, params.moveY) * steps;
@@ -253,38 +134,49 @@ export class TransformFilterHandler implements Filter2DHandler {
 			}
 		}
 		return margin;
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as TransformParams;
-		const b = paramsB as TransformParams;
-		const pick = <T>(x: T, y: T) => (t < 0.5 ? x : y);
+	},
+	setup() {
 		return {
-			scaleX: lerp(a.scaleX, b.scaleX, t),
-			scaleY: lerp(a.scaleY, b.scaleY, t),
-			moveX: lerp(a.moveX, b.moveX, t),
-			moveY: lerp(a.moveY, b.moveY, t),
-			angle: lerp(a.angle, b.angle, t),
-			reflectX: pick(a.reflectX, b.reflectX),
-			reflectY: pick(a.reflectY, b.reflectY),
-			copies: Math.round(lerp(a.copies, b.copies, t)),
-			origin: pick(a.origin, b.origin),
-			random: pick(a.random, b.random),
-			seed: pick(a.seed, b.seed),
-			transformPatterns: pick(a.transformPatterns, b.transformPatterns),
-			scaleStrokes: pick(a.scaleStrokes, b.scaleStrokes),
-		} satisfies TransformParams;
-	}
-}
+			preProcessAppearance(geometry, params) {
+				const copies = computeCopies(geometry.path.segments, params);
+				if (!copies) return [geometry];
+				const patternsFollow =
+					params.transformPatterns &&
+					appearancePaintsPattern(geometry.appearance);
+				const strokesScale =
+					params.scaleStrokes && geometry.appearance?.processor === "stroke";
+				// Only a paint that follows the copies needs a draw per copy; the rest
+				// keeps one draw so overlapping copies still union under nonzero fill.
+				if (!patternsFollow && !strokesScale) {
+					return [
+						{
+							...geometry,
+							path: {
+								...geometry.path,
+								segments: copies.flatMap((copy) => copy.segments),
+							},
+						},
+					];
+				}
+				return copies.map((copy) => ({
+					appearance: strokesScale
+						? scaleStrokeAppearance(
+								geometry.appearance as StrokeAppearance,
+								uniformScale(copy.transform),
+							)
+						: geometry.appearance,
+					path: { ...geometry.path, segments: copy.segments },
+					patternTransform: patternsFollow
+						? composeAffine(
+								geometry.patternTransform ?? IDENTITY_AFFINE,
+								invertAffine(copy.transform),
+							)
+						: geometry.patternTransform,
+				}));
+			},
+		};
+	},
+});
 
 // ---------------------------------------------------------------------------
 // Algorithm
@@ -296,10 +188,33 @@ interface PlacedCopy {
 	transform: Affine2D;
 }
 
-/** Every copy of one input, plus all of them as one segment list. */
-interface Placement {
-	copies: PlacedCopy[];
-	joined: CubicBezierSegment[];
+function computeCopies(
+	segments: CubicBezierSegment[],
+	params: TransformParams,
+): PlacedCopy[] | null {
+	if (segments.length === 0) return null;
+
+	const copies = Math.max(0, Math.floor(params.copies));
+	if (copies === 0 && !params.random && isIdentityStep(params)) {
+		return null;
+	}
+
+	const bounds = calculateSegmentListBounds(segments);
+	if (!bounds) return null;
+	const origin = resolveOrigin(params.origin, bounds);
+	const nextStep = createStepSource(params, origin);
+
+	const result: PlacedCopy[] =
+		copies === 0 ? [] : [{ segments, transform: IDENTITY_AFFINE }];
+	let current = segments;
+	let placement = IDENTITY_AFFINE;
+	for (let k = 0; k < Math.max(1, copies); k++) {
+		const step = nextStep();
+		current = transformSegments(current, step);
+		placement = composeAffine(step, placement);
+		result.push({ segments: current, transform: placement });
+	}
+	return result;
 }
 
 function isIdentityStep(params: TransformParams): boolean {

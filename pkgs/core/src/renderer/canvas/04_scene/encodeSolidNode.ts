@@ -58,6 +58,7 @@ import {
 	type BakeTarget,
 	closePass,
 	type DrawTarget,
+	getFilterTextureScope,
 	type OngoingSceneRender,
 	reopenPass,
 	type ScenePlanning,
@@ -170,10 +171,12 @@ export function bakeOpaqueSolids(
 			? bakeFilteredSolid(
 					resources.filterRenderer,
 					encoder,
+					resources.bufferArena,
 					resources.texturePool,
 					last.surface,
 					chain,
 					getRasterScale(render),
+					getFilterTextureScope(render, filtered.element.id),
 				)
 			: null;
 	if (last && filteredSurface) {
@@ -248,6 +251,7 @@ export function encodeGlassSolids(
 		const underlays = bakeSolidUnderlays(
 			solidPasses,
 			encoder,
+			render.resources.texturePool,
 			docCaches.appearance,
 			plan,
 			solids,
@@ -273,6 +277,7 @@ export function encodeGlassSolids(
 			beneath,
 			nodeIndex,
 			opacity,
+			filtered.element.id,
 		);
 	}
 	return reopenPass(render, state, target);
@@ -298,6 +303,7 @@ function planNodeSolids(
 			elementsMap,
 			parentGroupMap: transforms.parentMap,
 			compoundPaths: docCaches.compoundPaths,
+			filterCapabilities: resources.filterCapabilities,
 			textOutlines,
 			patterns: collectPatterns(planning, element),
 			paintHashLookups: {
@@ -510,6 +516,7 @@ function composeThroughLayer(
 	beneath: PictureBeneath,
 	nodeIndex: number,
 	opacity: number,
+	elementId: string,
 ): void {
 	const { resources, encoder } = render;
 	const { solidPasses, backdropSnapshot, filterRenderer, texturePool } =
@@ -554,9 +561,14 @@ function composeThroughLayer(
 	const { surface, coverage } = glass;
 	filterRenderer.applyFilters(
 		encoder,
+		render.resources.bufferArena,
+		render.resources.texturePool,
 		surface.texture.texture,
 		[...underlays.fallbackFilters, ...plan.chainedFilters],
-		{ dpiScale: picture.viewport.zoom },
+		{
+			keptFor: getFilterTextureScope(render, elementId),
+			dpiScale: picture.viewport.zoom,
+		},
 	);
 	drawCoveringSurface(
 		render,

@@ -9,6 +9,7 @@ import {
 	computeQuadProjectiveWeights,
 	quadOfBounds,
 } from "../../../utils/geometry/space/quadProjection";
+import type { BufferArena } from "../../canvas/00_gpu/BufferArena";
 import {
 	type BlitUVRect,
 	type ColorRenderSurface,
@@ -222,6 +223,8 @@ export function computeDownstreamExpansion(
 export function buildGlassUnderlays(
 	device: GPUDevice,
 	encoder: GPUCommandEncoder,
+	bufferArena: BufferArena,
+	texturePool: TexturePool,
 	filterLookup: Solid3DFilterLookup,
 	underlayFilters: readonly Filter[],
 	solids: readonly ExtrudeFrameEntry[],
@@ -261,6 +264,8 @@ export function buildGlassUnderlays(
 					{
 						device,
 						commandEncoder: encoder,
+						bufferArena,
+						texturePool,
 						coverage,
 						rasterScale,
 						appearanceCache,

@@ -38,9 +38,11 @@ import {
 	type FilterRenderer,
 	resolveRenderConfigure,
 } from "../02_primitives/FilterRenderer";
+import { canKeepDocumentResolution } from "./bakeFilters";
 import {
 	beginOffscreenPass,
 	type DrawTarget,
+	getFilterTextureScope,
 	type OngoingSceneRender,
 	reopenPass,
 	type ScenePlanning,
@@ -131,16 +133,34 @@ export function planBackdropFilter(
 	}
 	if (backdropFilters.length === 0) return null;
 
+	const captureBounds = expandBounds(
+		bounds,
+		Math.max(
+			filterRenderer.calculateExpansion(backdropFilters, bounds),
+			filterRenderer.calculateExpansion(regularFilters, bounds),
+		),
+	);
+	const keepsDocumentResolution =
+		liveDensity !== null &&
+		canKeepDocumentResolution(
+			filterRenderer,
+			[...backdropFilters, ...regularFilters],
+			captureBounds,
+			rasterScale,
+		);
 	// A chain that maps each pixel to itself gives the same picture on any grid.
 	// It runs on the texels of the source, so its capture never outgrows it.
 	const isPointwise =
 		liveDensity !== null &&
+		!keepsDocumentResolution &&
 		croppedBakeReach(filterRenderer, backdropFilters, bounds) === 0;
 	// At a high rasterization density a capture of the whole view would outgrow
 	// the texture pool, so on screen the density follows the zoom.
 	const captureScale = isPointwise
 		? sourceZoom
-		: Math.min(rasterScale, liveDensity ?? rasterScale);
+		: keepsDocumentResolution
+			? rasterScale
+			: Math.min(rasterScale, liveDensity ?? rasterScale);
 	const hasRasterFollower = regularFilters.some(
 		({ processor }) =>
 			classifyFilterHandler(filterRenderer.getHandler(processor)) === "raster",
@@ -159,13 +179,7 @@ export function planBackdropFilter(
 		backdropFilters,
 		regularFilters,
 		request: {
-			bounds: expandBounds(
-				bounds,
-				Math.max(
-					filterRenderer.calculateExpansion(backdropFilters, bounds),
-					filterRenderer.calculateExpansion(regularFilters, bounds),
-				),
-			),
+			bounds: captureBounds,
 			blurSigma: Math.max(
 				...backdropFilters.map(
 					(filter) =>
@@ -176,7 +190,9 @@ export function planBackdropFilter(
 			),
 			rasterScale: captureScale,
 		},
-		sharesCapture: !isPointwise,
+		// Shared, it would span every element of that density, which has no bound
+		// when the view is zoomed out.
+		sharesCapture: !isPointwise && !keepsDocumentResolution,
 		needsCaptureShape:
 			hasRasterFollower ||
 			backdropFilters.some(
@@ -318,9 +334,12 @@ export function drawBackdropFilter(
 	const coordinateSpace = createCoordinateSpace(plan, region);
 	filterRenderer.applyFilters(
 		render.encoder,
+		render.resources.bufferArena,
+		render.resources.texturePool,
 		region.texture,
 		plan.backdropFilters,
 		{
+			keptFor: getFilterTextureScope(render, plan.element.id),
 			dpiScale: plan.request.rasterScale,
 			coordinateSpace,
 			maskTexture: captureShape?.texture,
@@ -353,6 +372,7 @@ export function drawBackdropFilter(
 		);
 	}
 
+	snapshot.releaseRegion(region);
 	const { texturePool } = render.resources;
 	if (targetShape) {
 		texturePool.release(targetShape.texture);
@@ -660,7 +680,7 @@ function drawFilteredPane(
 	state: SceneRenderState,
 	filterRenderer: FilterRenderer,
 	target: DrawTarget,
-	{ regularFilters, request }: BackdropFilterPlan,
+	{ element, regularFilters, request }: BackdropFilterPlan,
 	{ texture: backdrop, actualBounds }: BackdropRegion,
 	shape: BackdropTarget,
 	coordinateSpace: FilterCoordinateSpace,
@@ -690,10 +710,18 @@ function drawFilteredPane(
 		sharedLayouts.dummyMaskBindGroup,
 	);
 	cutPass.encoder.end();
-	filterRenderer.applyFilters(render.encoder, pane, regularFilters, {
-		dpiScale: request.rasterScale,
-		coordinateSpace,
-	});
+	filterRenderer.applyFilters(
+		render.encoder,
+		render.resources.bufferArena,
+		render.resources.texturePool,
+		pane,
+		regularFilters,
+		{
+			keptFor: getFilterTextureScope(render, element.id),
+			dpiScale: request.rasterScale,
+			coordinateSpace,
+		},
+	);
 
 	// The masks clip the filtered picture with everything it spreads. The shape
 	// takes the same masks, so it removes no more than the picture replaces.

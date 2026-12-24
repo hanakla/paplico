@@ -10,11 +10,13 @@ import {
 } from "../../../utils/geometry/space/mat4";
 import type { ExtrudeMeshData } from "../../geometry/extrudeMesh";
 import { buildRevolveMesh } from "../../geometry/revolveMesh";
+import { BufferArena } from "./BufferArena";
 import {
 	MeshLitPass,
 	type MeshPassGeometry,
 	type MeshPassParams,
 } from "./MeshLitPass";
+import { SharedBindLayouts } from "./SharedBindLayouts";
 import { quantizeSize, TexturePool } from "./TexturePool";
 
 // encodePass's internal MSAA scratch is quantized via TexturePool, matching
@@ -496,9 +498,11 @@ async function renderQuadMRT(
 	]);
 	const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
 
-	const renderer = new MeshLitPass(device);
+	const renderer = new MeshLitPass(
+		device,
+		new BufferArena(device, new SharedBindLayouts(device).viewport),
+	);
 	renderer.initialize();
-	renderer.beginFrame();
 
 	const geometry = createGeometry(vertices, indices);
 	const makeColorTarget = () =>
@@ -546,9 +550,11 @@ async function renderGeometry(
 	indices: Uint32Array,
 	params: MeshPassParams,
 ): Promise<Uint8Array> {
-	const renderer = new MeshLitPass(device);
+	const renderer = new MeshLitPass(
+		device,
+		new BufferArena(device, new SharedBindLayouts(device).viewport),
+	);
 	renderer.initialize();
-	renderer.beginFrame();
 
 	const geometry = createGeometry(vertices, indices);
 	const colorTexture = device.createTexture({
@@ -688,9 +694,11 @@ async function renderRevolveMeshMRT(
 	mesh: ExtrudeMeshData,
 	params: Omit<MeshPassParams, "mvp" | "model">,
 ): Promise<{ color: Uint8Array; normal: Uint8Array }> {
-	const renderer = new MeshLitPass(device);
+	const renderer = new MeshLitPass(
+		device,
+		new BufferArena(device, new SharedBindLayouts(device).viewport),
+	);
 	renderer.initialize();
-	renderer.beginFrame();
 
 	const geometry = createGeometry(
 		new Float32Array(mesh.vertices),

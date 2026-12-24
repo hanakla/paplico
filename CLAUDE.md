@@ -475,7 +475,7 @@ pkgs/core/
     │   │   ├── 04_scene/      # A document into one texture (planScene, SceneRenderer, encode*/bake*)
     │   │   └── 05_canvas/     # A live canvas (CanvasTargetPresenter, planStoreRedraw, drawStoreToCanvas, outline view)
     │   ├── ui/            # UI render layer (UILayer: selection overlay, cursor, guides) + types.ts (UI overlay data types) + constants.ts (UI colors)
-    │   ├── filters/       # One folder per filter: `<Name>Filter/<Name>Filter.ts` (class `<Name>FilterHandler`) with its WGSL and tests; `svg/` groups the svg:* filters; `shared/` holds files used by several filters and cross-filter visual tests; filterCatalog + `@paplico/core/filters` entry (index.ts)
+    │   ├── filters/       # One folder per filter: `<Name>Filter/<Name>Filter.ts` (a `defineFilter` value) with its WGSL and tests; `svg/` groups the svg:* filters; `shared/` holds files used by several filters and cross-filter visual tests; filterCatalog + `@paplico/core/filters` entry (index.ts)
     │   ├── generators/    # Texture generators (gradient, mesh gradient)
     │   ├── geometry/      # GPU mesh geometry (extrude and revolve meshes, stroke strips)
     │   └── shaders/       # Shared pipeline WGSL shaders (filter-specific WGSL lives in filters/)

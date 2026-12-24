@@ -1,78 +1,65 @@
-import type { Appearance, Filter } from "../../../../schema";
-import { lerp } from "../../../../utils/math";
-import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
-import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
-import { SvgFullscreenPass } from "../SvgFullscreenPass";
-import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
+import type { Appearance } from "../../../../schema";
+import {
+	defineFilter,
+	type InferFilterParams,
+} from "../../shared/defineFilter";
+import type { CompiledFilterPass } from "../../shared/FilterHost";
+import { p } from "../../shared/filterParams";
+import {
+	needsSourceGraphic,
+	resolveSvgInput,
+	svgInputParam,
+} from "../svgFilterInput";
 import { SVG_OFFSET_SHADER } from "./svg-offset.wgsl";
 
 /** feOffset. dx / dy in world px, Y up like every other Paplico offset. */
-export interface SvgOffsetParams extends SvgFilterInputParams {
-	dx: number;
-	dy: number;
-}
+export const svgOffsetFilter = defineFilter({
+	abi: 1,
+	id: "svg:offset",
+	params: {
+		in: svgInputParam,
+		dx: p.number({ default: 0, space: "world-x" }),
+		dy: p.number({ default: 0, space: "world-y" }),
+	},
+	attributes: {
+		usableAsSubFilter: false,
+		sourceRenderArea: "full-element",
+	},
+	getReads: (params) => ({ sourceGraphic: needsSourceGraphic(params) }),
+	getExpansionWorldMargin: ({ dx, dy }) => Math.max(Math.abs(dx), Math.abs(dy)),
+	getMaxSampleWorldDistance: ({ dx, dy }) =>
+		Math.max(Math.abs(dx), Math.abs(dy)),
+	setup() {
+		let pass: CompiledFilterPass | null = null;
+		return {
+			initialize(host) {
+				pass = host.compileFullscreenPass({
+					label: "SVG Offset",
+					wgsl: SVG_OFFSET_SHADER,
+				});
+			},
+			postProcess(io, params) {
+				const source = resolveSvgInput(io, params.in);
+				pass?.draw(io, {
+					input: source.texture,
+					output: io.target,
+					uniforms: {
+						offset: svgOffsetTexels(
+							params.dx,
+							params.dy,
+							io.frame.texelsPerWorld,
+						),
+						inputMode: source.mode,
+					},
+				});
+			},
+		};
+	},
+});
 
+export type SvgOffsetParams = InferFilterParams<typeof svgOffsetFilter>;
 export interface SvgOffsetFilter extends Appearance<SvgOffsetParams> {
 	processor: "svg:offset";
-}
-
-export class SvgOffsetFilterHandler extends SvgFilterHandlerBase<SvgOffsetParams> {
-	private readonly pass = new SvgFullscreenPass();
-	protected readonly passes = [this.pass];
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		this.pass.initialize(
-			device,
-			canvasFormat,
-			"SVG Offset",
-			SVG_OFFSET_SHADER,
-			{
-				textures: 1,
-			},
-		);
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const { dx, dy, in: input } = this.params(filter);
-		const { dpiScale } = context.sceneInfo;
-		const source = resolveSvgInput(context, input);
-		this.pass.run(
-			context,
-			{
-				offset: svgOffsetTexels(dx, dy, dpiScale),
-				inputMode: source.mode,
-			},
-			[source.texture],
-			context.targetTexture,
-		);
-	}
-
-	public getExpansionMargin(filter: Filter): number {
-		const { dx, dy } = this.params(filter);
-		return Math.max(Math.abs(dx), Math.abs(dy));
-	}
-
-	public getBackdropFootprint(filter: Filter): number {
-		return this.getExpansionMargin(filter);
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onScaleFilter(filter: Filter, [sx, sy]: [number, number]): Filter {
-		const { dx, dy } = this.params(filter);
-		return this.withParams(filter, { dx: dx * sx, dy: dy * sy });
-	}
-
-	public onInterpolate(a: unknown, b: unknown, t: number): unknown {
-		const pa = a as SvgOffsetParams;
-		const pb = b as SvgOffsetParams;
-		return { ...pa, dx: lerp(pa.dx, pb.dx, t), dy: lerp(pa.dy, pb.dy, t) };
-	}
 }
 
 /**

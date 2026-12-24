@@ -1,11 +1,5 @@
 export const NOISE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	// Fractional texel position of the content's top-left inside the texture.
-	contentOffset: vec2f,
-	// Captured source position within the unclipped effect region in world px.
-	sourceOffset: vec2f,
-	dpiScale: f32,
 	mixRate: f32,
 	seed: u32,
 	// Halvings of the 1 world px base cell that the rasterization DPI can resolve.
@@ -14,24 +8,7 @@ struct Uniforms {
 	colorMode: u32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn pcg(v: u32) -> u32 {
 	let state = v * 747796405u + 2891336453u;
@@ -65,11 +42,11 @@ fn noiseChannel(world: vec2f, channel: u32) -> f32 {
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let source = textureSample(inputTexture, inputSampler, input.texCoord);
+	let source = textureSample(papInput, papNearestSampler, input.texCoord);
 
 	// Anchored in world px like pixelate.wgsl.ts so the cells stay put across DPI.
-	let world = (input.texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.sourceOffset;
+	let world = (input.texCoord * papFrame.sourceSize - papFrame.contentOffset) / papFrame.texelsPerWorld
+		+ papFrame.contentOrigin;
 
 	let r = noiseChannel(world, 0u);
 	var noise = vec3f(r);

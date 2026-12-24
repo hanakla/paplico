@@ -29,6 +29,7 @@ import {
 	createSolidSurface,
 	createViewSurface,
 	getSolidWorldBounds,
+	type Solid3DFilterLookup,
 	splitFiltersAfterGlass,
 	unionSolidWorldBounds,
 } from "../../filters/shared/solidCompositing";
@@ -63,6 +64,7 @@ export interface SolidResources {
 	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
 	readonly parentGroupMap: ReadonlyMap<string, string>;
 	readonly compoundPaths: CompoundPathCache;
+	readonly filterCapabilities: Solid3DFilterLookup;
 	/** Cached glyph outlines by text id. Pass the cached objects themselves. */
 	readonly textOutlines: ReadonlyMap<string, SolidTextOutline>;
 	/** Tiles of the defs that `collectSolidPatternDefIds` returns. */
@@ -271,6 +273,7 @@ export function createSolidLayers(
 export function bakeSolidUnderlays(
 	passes: Solid3DPasses,
 	encoder: GPUCommandEncoder,
+	texturePool: TexturePool,
 	cache: AppearanceCache,
 	plan: SolidPlan,
 	solids: readonly ExtrudeFrameEntry[],
@@ -278,6 +281,7 @@ export function bakeSolidUnderlays(
 ): SolidUnderlays {
 	return passes.bakeUnderlays(
 		encoder,
+		texturePool,
 		cache,
 		plan.element.id,
 		plan.filter.processor,
@@ -503,7 +507,13 @@ function collectSolidShapes(
 	cache: AppearanceCache,
 	element: AnyArtObject,
 	filter: Filter,
-	{ elementsMap, parentGroupMap, textOutlines, compoundPaths }: SolidResources,
+	{
+		elementsMap,
+		parentGroupMap,
+		textOutlines,
+		compoundPaths,
+		filterCapabilities,
+	}: SolidResources,
 ): { shapes: SolidShape[]; pendingTextIds: ReadonlySet<string> } {
 	if (element.type === "blend") {
 		const shapes = collectBlendInstanceShapes(
@@ -512,6 +522,7 @@ function collectSolidShapes(
 			element,
 			filter,
 			elementsMap,
+			filterCapabilities,
 		);
 		// Glass without any instance falls back to one solid of the whole blend.
 		if (shapes.length > 0 || !isGlassFilter(filter)) {
@@ -526,6 +537,7 @@ function collectSolidShapes(
 		parentGroupMap,
 		compoundPaths,
 		textOutlines,
+		filterCapabilities,
 	);
 	if (!outline) return { shapes: [], pendingTextIds };
 	const apps = isGlassFilter(filter)
@@ -549,11 +561,12 @@ function collectBlendInstanceShapes(
 	blend: BlendObject,
 	filter: Filter,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	filterCapabilities: Solid3DFilterLookup,
 ): SolidShape[] {
 	const instances = collectBlendExtrudeInstances(
 		blend,
 		elementsMap,
-		passes.filterLookup,
+		filterCapabilities,
 		filter.processor,
 	);
 	if (instances.length === 0) return [];

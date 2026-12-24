@@ -2,8 +2,6 @@ import { includeOklabMix } from "../shared/hk-wgsl-includes";
 
 export const HK_DIRECTIONAL_BLUR_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	strength: f32,
 	angle: f32,
 	opacity: f32,
@@ -13,24 +11,7 @@ struct Uniforms {
 	fadeDirection: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn getOffset(angle: f32) -> vec2f {
 	let radians = angle * 3.14159 / 180.0;
@@ -44,12 +25,12 @@ fn gaussianWeight(distance: f32, sigma: f32) -> f32 {
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let texCoord = input.texCoord;
 
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 	let normalizedOpacity = min(uniforms.opacity, 1.0);
 
 	if (uniforms.strength <= 0.0 || uniforms.opacity <= 0.0) {
@@ -106,7 +87,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		}
 
 		sampleCoord = clamp(sampleCoord, vec2f(0.0), vec2f(1.0));
-		let sampleColor = textureSample(inputTexture, inputSampler, sampleCoord);
+		let sampleColor = textureSample(papInput, papLinearSampler, sampleCoord);
 
 		let sigma = 0.5;
 		let weight = gaussianWeight(normalizedDistance, sigma);

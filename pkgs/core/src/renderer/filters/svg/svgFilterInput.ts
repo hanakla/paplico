@@ -1,4 +1,5 @@
-import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
+import type { FilterFrame, FilterIO } from "../shared/FilterHost";
+import { p } from "../shared/filterParams";
 
 /** Prefix of an input that names another node of the same `svg:filter` graph. */
 export const SVG_NODE_REF_PREFIX = "ref:";
@@ -22,6 +23,12 @@ export interface SvgFilterInputParams {
 export interface SvgFilterInput2Params extends SvgFilterInputParams {
 	in2: SvgFilterInput;
 }
+
+/** Schema field of an input. Two blend keys read what the first one reads. */
+export const svgInputParam = p.custom<SvgFilterInput>({
+	createDefault: () => "previous",
+	interpolate: "keep",
+});
 
 /** The node id an input refers to, or null for the keyword inputs. */
 export function svgInputNodeRef(input: SvgFilterInput): string | null {
@@ -51,34 +58,27 @@ export function needsSourceGraphic(
 export const SVG_INPUT_MODE_COLOR = 0;
 export const SVG_INPUT_MODE_ALPHA = 1;
 
-/**
- * The context an `svg:filter` graph hands each node: the graph's earlier
- * node results are reachable by id for `ref:` inputs.
- */
-export interface SvgNodeProcessorContext extends Filter2DPassBindings {
-	nodeOutputs?: ReadonlyMap<string, GPUTexture>;
-}
-
+/** The texture and the sample mode of a declared input. An `svg:filter` graph
+ *  hands the results of its earlier nodes over as named inputs. */
 export function resolveSvgInput(
-	context: SvgNodeProcessorContext,
+	io: FilterIO,
 	input: SvgFilterInput,
 ): { texture: GPUTexture; mode: number } {
 	const ref = svgInputNodeRef(input);
 	if (ref !== null) {
 		// A dangling reference (node removed) degrades to the previous result.
 		return {
-			texture: context.nodeOutputs?.get(ref) ?? context.sourceTexture,
+			texture: io.getNamedInput(ref) ?? io.source,
 			mode: SVG_INPUT_MODE_COLOR,
 		};
 	}
 	if (input === "previous") {
-		return { texture: context.sourceTexture, mode: SVG_INPUT_MODE_COLOR };
+		return { texture: io.source, mode: SVG_INPUT_MODE_COLOR };
 	}
-	// A chain input is only kept when a handler asked for it; falling back to
+	// A chain input is only kept when a filter asked for it; falling back to
 	// the previous result keeps a misconfigured chain rendering something.
-	const texture = context.sourceGraphicTexture ?? context.sourceTexture;
 	return {
-		texture,
+		texture: io.sourceGraphic ?? io.source,
 		mode: input === "SourceAlpha" ? SVG_INPUT_MODE_ALPHA : SVG_INPUT_MODE_COLOR,
 	};
 }
@@ -88,15 +88,13 @@ export function resolveSvgInput(
  * falls. A viewport-clamped bake covers a sub-rect of the region; anything
  * anchored to the region (noise coordinates, block grids) starts here.
  */
-export function svgRegionOriginTexel(context: Filter2DPassBindings): {
-	x: number;
-	y: number;
-} {
-	const { dpiScale } = context.sceneInfo;
-	const content = context.sourceContentOffset ?? { x: 0, y: 0 };
-	const region = context.coordinateSpace?.sourceOffset ?? { x: 0, y: 0 };
+export function svgRegionOriginTexel({
+	contentOffset,
+	contentOrigin,
+	texelsPerWorld,
+}: FilterFrame): { x: number; y: number } {
 	return {
-		x: content.x - region.x * dpiScale,
-		y: content.y - region.y * dpiScale,
+		x: contentOffset.x - contentOrigin.x * texelsPerWorld,
+		y: contentOffset.y - contentOrigin.y * texelsPerWorld,
 	};
 }

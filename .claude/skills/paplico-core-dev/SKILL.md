@@ -56,18 +56,21 @@ renderer/canvas/ (six layers; a module imports only from its own or a lower one)
                         BlurPyramid, MeshLitPass
 
 renderer/filters/ (one folder per filter: <Name>Filter/<Name>Filter.ts
-  │                 holds class <Name>FilterHandler, its WGSL and its tests;
+  │                 holds the filter's `defineFilter` value, its WGSL and its tests;
   │                 counts as layer 2)
   ├── BlurFilter/, DropShadowFilter/, HKBloomFilter/, ...
-  ├── svg/                       (svg:* group: SvgFilterHandlerBase and other
+  ├── svg/                       (svg:* group: svgFilterInput and other
   │     svg-shared files, plus Svg<Name>Filter/ folders)
   └── shared/                    (files used by several filters and
         cross-filter visual tests)
-        ├── Solid3DFilterHandlerBase   (what Extrude3D/Revolve3D tell the
-        │     renderer about their solid; draws nothing itself)
+        ├── defineFilter, filterParams, FilterHost, filterPrelude.wgsl (the
+        │     contract between a filter and the engine)
+        ├── DeferredTaskRunner         (CPU tasks whose result arrives later)
+        ├── solid3DParams              (what Extrude3D/Revolve3D declare about
+        │     their solid; draws nothing itself)
         ├── Solid3DPasses, ExtrudeMeshBaker, RefractionCompositor (the GPU
         │     passes of the solids, driven by canvas/04_scene)
-        └── JumpFloodDistanceField     (shared JFA distance field — outline,
+        └── distanceField              (shared JFA distance field — outline,
               drop-shadow spread, inner glow)
 ```
 
@@ -201,23 +204,25 @@ Test with `testUtils/pointerEvent.ts` — `ev()`, `testViewport`, `testCanvasWid
 
 ### What kind of filter it is
 
-A `Filter2DHandler` either deforms geometry or processes a texture, never both.
-`RegisterableFilterHandler` states the allowed shapes. Split a filter that needs
-both into two handlers.
+A filter is a `defineFilter` value. It either deforms geometry or processes a
+texture, never both: the type of what `setup()` returns allows one hook. Split a
+filter that needs both into two filters.
 
 | Kind | Type signature | Hook | Examples |
 |------|----------------|------|----------|
 | **Geometry modifier** | segments → segments | `preProcess`, `preProcessAppearance` | zigzag, corner radius |
 | **Image effect** | raster → raster (same size) | `postProcess` | blur, drop shadow, frost glass, pixelate, halftone |
+| **CPU image effect** | pixels → pixels, later than the render | `postProcess` with `io.dispatchDeferredTask` | none built in |
 | **Underlay** | silhouette → raster beneath the element | `postProcessUnderlay`, next to `postProcess` | drop shadow |
-| **3D solid** | none; it replaces the flat look | `replacesElementRender` returns true | **extrude3d / revolve3d** (shared `Solid3DFilterHandlerBase`) |
+| **3D solid** | none; it replaces the flat look | `id` in `SOLID_3D_PROCESSORS` | **extrude3d / revolve3d** (shared `solid3DParams.ts`) |
 
-A handler does not know the canvas renderer. It gets textures and an encoder
-(`Filter2DPassBindings`) and draws into `targetTexture`.
+A filter does not know the canvas renderer. `postProcess(io, params)` reads
+`io.source` and draws into `io.target`. `createFilterHandler` turns the
+definition into the `Filter2DHandler` that the renderer calls.
 
 fill/stroke are not handled by a filter. `drawPathAppearances` draws them.
 
-A 3D solid is not a filter pass either. Its handler only describes the solid:
+A 3D solid is not a filter pass either. Its definition only describes the solid:
 margin, params, colors, and the def ids that it references. `bakeSolid3D.ts` and
 `encodeSolidNode.ts` in `renderer/canvas/04_scene/` drive `Solid3DPasses`, which
 builds the mesh and draws it at its own bounds. An enabled solid suppresses the
@@ -226,24 +231,26 @@ element's own fill/stroke through the processor-agnostic
 
 ### Adding an image-effect filter (postProcess) or geometry modifier (preProcess)
 
-**Impact:** schema → Filter2DHandler → WGSL shader → FilterRenderer registration
+**Impact:** definition → WGSL shader → `FILTER_DEFINITIONS` → catalog and UI
 
-1. `schema.ts` — Define params and filter type extending `Appearance<T>`, add to `Filter` union
-2. Implement `Filter2DHandler` (`canvas/02_primitives/FilterRenderer.ts`) — `initialize`, `onScaleFilter`, `getExpansionMargin`, `getDetailDensity`, `getBackdropFootprint`, and either `preProcess` (geometry) or `postProcess` (pixels). `postProcess` gets `sourceTexture`/`targetTexture` of the **same** size
-3. WGSL shader as `<filterName>.wgsl.ts` in the filter's own folder `core/renderer/filters/<Name>Filter/`, next to `<Name>Filter.ts`
-4. `RenderOrchestrator.createSharedResources` — Register with `FilterRenderer.registerHandler` under the processor name
+1. `renderer/filters/<Name>Filter/<Name>Filter.ts` — `export const <name>Filter = defineFilter({ abi: 1, id, params, setup })`. The parameter type comes from `params` (`InferFilterParams`); `schema.ts` does not change
+2. WGSL shader as `<filterName>.wgsl.ts` in the same folder. The prelude (`shared/filterPrelude.wgsl.ts`) supplies `@group(0)` and the vertex stage. The pass's own bindings start at `@group(1)`
+3. `renderer/filters/filterDefinitions.ts` — add it to `FILTER_DEFINITIONS`
+4. `filterCatalog.ts`, `filters/index.ts`, and `pkgs/web/src/organisms/FilterPanel/` — see `devdocs/renderer/filter-authoring`
 
 **Easy to miss:**
-- `onScaleFilter` — Without this, spatial filter params don't scale during export and the filter looks wrong at non-1x resolution
-- `getExpansionMargin(filter, bounds?)` — Without this, blur/shadow effects get clipped to element bounds. It is a **symmetric scalar** margin; the optional `bounds` (planned content size in world px) lets zoom/rotate-style filters derive it from the content diagonal. A filter whose output is off-center (like a 3D projection) still cannot express its bounds through it
-- `getBackdropFootprint(filter, bounds)` and `getDetailDensity(filter)` are required. The footprint is how far (world px) one output pixel reads its input, counting every sampling offset in the shader; any filter with a postProcess reads the backdrop once `applyToBackdrop` is set, and a partial redraw widens what it redraws by this. `bounds` is the captured region, so a read that follows the element's size returns `Math.hypot(bounds.width, bounds.height)`. `getDetailDensity` is the texels per world px past which the output shows no more detail (4 per sigma for a pure Gaussian blur), `Number.POSITIVE_INFINITY` when the output keeps its input's detail
-- `cropSafe: true` makes two promises at once. Kept bakes of the chain are cut to the view plus the summed `getBackdropFootprint`, so the footprint must count every sampling offset even for a filter that never reads the backdrop. And the chain runs on the padded pool texture: `sceneInfo.textureSize` and `sourceWorldSize` include the padding, UV [0,1] is not the content, and every position comes from `(texel - sourceContentOffset) / dpiScale + coordinateSpace.sourceOffset`. One undeclared filter turns both off for the whole chain. Add a case to `filters/shared/CroppedBake.visual.test.ts` when declaring it
-- Per-frame GPU resource hooks — `startFrame()` (reset per-frame pools), `releaseFrame(release)` (hand frame-scoped textures back), `flushPendingDestroy()` (drain the handler's own deferred destroys, right after the submit), `trimUnusedTextures()` (free intermediates kept for reuse, after an export). One handler serves every canvas and the exports, so it must not keep state of one element between passes
-- Distance-to-silhouette effects should build on the shared `JumpFloodDistanceField` (outline, drop-shadow spread and inner glow do) instead of per-pixel neighbourhood scans — an O(weight²) scan saturates the GPU at high DPI
-- `getRenderConfigure(filter)` → a partial `FilterRenderRequirements` merged over the defaults (`resolveRenderConfigure`): only `needsSourceTexture` is true by default. Omit it entirely for a plain filter. With `needsBackdrop:true` (frost glass) `sourceTexture` holds what lies behind the element, and the node becomes a `BackdropBreak`. Declare `needsMask` to get the shape of the element as `maskTexture`, and `needsSourceGraphic` to get the chain's input as it was before the first pass
-- `Appearance.applyToBackdrop` sends any image effect to the backdrop. The filter must not assume that `sourceTexture` holds the element
-- `onAdjustColor(params, adjustColor)` — implement it if the filter has `Color` fields (light/shadow/tint/etc.), or those colors are invisible to the document-wide color collect/adjust feature (`utils/color.ts`). Mirror `DropShadowFilterHandler.onAdjustColor`
-- Spatial params must scale by `sceneInfo.dpiScale`, which is **texels per world px of the source texture**, NOT the canvas zoom — see "Rasterization resolution" below
+- `space: "world"` on every length in `params`. Without it the filter looks wrong after the element is resized
+- `slider` is only the thumb's range. Never clamp a value to it. `min` / `max` are for values that the filter forbids
+- A field added later needs `missing` when `default` would change how old documents look
+- `getExpansionWorldMargin` — Without it, blur and shadow effects get clipped to the element bounds. It is a **symmetric scalar** margin
+- `getMaxSampleWorldDistance` is how far one output pixel reads its input, counting every sampling offset in the shader. Any filter with a `postProcess` reads the backdrop once `applyToBackdrop` is set, and a partial redraw widens what it redraws by this. A read that follows the element's size returns `Math.hypot(bounds.width, bounds.height)`
+- `attributes.sourceRenderArea: "visible-part"` lets the renderer bake only what the view needs. Every position must then come from the prelude (`papFragToWorld`, `papSampleInputWorldLinear`), never from the UVs, centre, size, or edges of the texture, or the pattern moves during a pan. Add a case to `filters/shared/CroppedBake.visual.test.ts`
+- `attributes.sourceResolution: "document"` makes the filter run at the raster scale of the document at every zoom. Set it when the picture depends on the number of texels, as in `hk:pixel-sort`.
+- A geometry filter keeps no results of its own. `DocumentCaches.geometryFilterMemo` does, for every caller that passes a lookup with `geometryResults`.
+- Intermediates come from `io.acquireScratchTexture`; the engine takes them back when the filter ends. One instance serves every canvas and the exports, so it must not keep state of one element between passes
+- Distance-to-silhouette effects build on `computeDistanceField` (outline, drop-shadow spread and inner glow do) instead of per-pixel neighbourhood scans — an O(weight²) scan saturates the GPU at high DPI
+- Colors inside a `p.custom` field need `onAdjustColors`, or the document-wide color collect/adjust feature does not see them
+- Lengths scale by `papFrame.texelsPerWorld`, which is the density of the input texture, NOT the canvas zoom — see "Rasterization resolution" below
 
 ### Adding a per-element rendering property (mask, clip, tint, …)
 
@@ -645,10 +652,10 @@ Paplico has two independent 3D features — **do not conflate them**:
 | `Filter2DHandler`, `Filter2DPassBindings` | canvas/02_primitives/FilterRenderer.ts | Filter processing contract and what one pass reads and writes |
 | `FilterRenderRequirements` | canvas/02_primitives/FilterRenderer.ts | What a filter needs from the renderer (backdrop, mask, source, `cropSafe`) |
 | `FilterCapabilities`, `isElementRenderReplaced` | document/elementGeometry/filterCapabilities.ts | What `document/` may ask of a filter; the processor-agnostic "an appearance renders the element in place of its flat look" (suppresses fill/stroke) |
-| `Solid3DFilterHandlerBase` | filters/shared/Solid3DFilterHandlerBase.ts | Shared 3D-solid handler core (extrude3d / revolve3d subclasses) |
+| `solid3DParams` | filters/shared/solid3DParams.ts | Parameters and declarations that extrude3d and revolve3d share |
 | `Solid3DPasses`, `ExtrudeMeshBaker`, `ExtrudeFrameEntry` | filters/shared/ | GPU passes of the solids, mesh build/bake core, and a baked solid |
 | `MeshLitPass` | canvas/00_gpu/MeshLitPass.ts | Lit-mesh GPU pass |
-| `JumpFloodDistanceField` | filters/shared/JumpFloodDistanceField.ts | Shared JFA distance field over an alpha silhouette |
+| `computeDistanceField` | filters/shared/distanceField.ts | Shared JFA distance field over an alpha silhouette |
 | `ScenePlan`, `DocumentPlanStructure`, `TransientPlan`, `DrawNodeMode` | canvas/04_scene/planScene.ts | What a render draws and how |
 | `OngoingSceneRender`, `SceneRenderState`, `DrawTarget`, `SceneRenderOptions` | canvas/04_scene/ongoingSceneRender.ts | What one render works with, what its draws change, the texture being drawn into, options of a render |
 | `RenderPass` | canvas/00_gpu/RenderPass.ts | An open pass with its viewport, transforms, and cull bounds |

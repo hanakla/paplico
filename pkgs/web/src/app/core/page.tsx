@@ -209,6 +209,16 @@ export default function CoreLandingPage() {
 							align="left"
 						/>
 						<Code code={FILTER_SNIPPET} title="Add filters to an element" />
+						<p className="text-sm text-sky-950/70">
+							You can also write your own. See the{" "}
+							<Link
+								href="/core/docs/filters"
+								className="font-semibold text-sky-700 underline"
+							>
+								filter guide
+							</Link>
+							.
+						</p>
 					</div>
 					<FilterDemo />
 				</div>

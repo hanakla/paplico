@@ -55,7 +55,8 @@ export interface BackdropBlurLevels {
 
 /** A backdrop region on the world grid of its request's `rasterScale`. */
 export interface BackdropRegion {
-	/** Belongs to this request alone, so a filter chain may write into it. */
+	/** Belongs to this request alone. The blur levels of the request can read it,
+	 *  so it keeps its content. */
 	readonly texture: GPUTexture;
 	/** World region that the texture covers exactly. */
 	readonly actualBounds: BoundingBox;
@@ -146,18 +147,7 @@ export class BackdropSnapshot {
 		this.device = device;
 		this.texturePool = texturePool;
 		this.bufferArena = bufferArena;
-		this.pyramid = new BlurPyramidBuilder(device, (width, height, format) => {
-			const texture = texturePool.acquire(
-				width,
-				height,
-				format,
-				1,
-				GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-				"Backdrop Blur Level",
-			);
-			this.frameTextures.push(texture);
-			return texture;
-		});
+		this.pyramid = new BlurPyramidBuilder(device);
 		this.resampleLayout = device.createBindGroupLayout({
 			label: "Backdrop Resample BindGroupLayout",
 			entries: [
@@ -359,6 +349,15 @@ export class BackdropSnapshot {
 		return batch && createRegion(batch.sharp, batch.capturedBounds, batch);
 	}
 
+	/** Return the texture of `region` before the frame ends. Call it once nothing
+	 *  reads the region any more. */
+	public releaseRegion({ texture }: BackdropRegion): void {
+		const index = this.frameTextures.indexOf(texture);
+		if (index < 0) return;
+		this.frameTextures.splice(index, 1);
+		this.texturePool.release(texture);
+	}
+
 	/** Forget this frame's requests and return its textures to the pool. */
 	public endFrame(): void {
 		for (const texture of this.frameTextures) this.texturePool.release(texture);
@@ -366,11 +365,6 @@ export class BackdropSnapshot {
 		this.pending = [];
 		this.batches.clear();
 		this.unsharedScales.clear();
-	}
-
-	/** Reuse the uniform buffers. Call after `queue.submit()`. */
-	public resetAfterSubmit(): void {
-		this.pyramid.beginFrame();
 	}
 
 	public destroy(): void {
@@ -449,6 +443,9 @@ export class BackdropSnapshot {
 			sharpCtl: blurTextureCtl(width, height, sharp),
 			levels: this.pyramid.build(
 				encoder,
+				this.bufferArena,
+				(levelWidth, levelHeight, format) =>
+					this.acquireLevelTexture(levelWidth, levelHeight, format),
 				sharp,
 				width,
 				height,
@@ -460,6 +457,23 @@ export class BackdropSnapshot {
 			),
 			dirtyBounds: [],
 		};
+	}
+
+	private acquireLevelTexture(
+		width: number,
+		height: number,
+		format: GPUTextureFormat,
+	): GPUTexture {
+		const texture = this.texturePool.acquire(
+			width,
+			height,
+			format,
+			1,
+			GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+			"Backdrop Blur Level",
+		);
+		this.frameTextures.push(texture);
+		return texture;
 	}
 
 	/** Copy the texels drawn since the capture, and blur again around them. */
@@ -518,6 +532,7 @@ export class BackdropSnapshot {
 				// Tile updates skip the intermediate, so both passes run in full.
 				this.pyramid.encodeLevelPass(
 					encoder,
+					this.bufferArena,
 					source,
 					sourceWidth,
 					sourceHeight,
@@ -532,6 +547,7 @@ export class BackdropSnapshot {
 				);
 				this.pyramid.encodeLevelPass(
 					encoder,
+					this.bufferArena,
 					intermediate,
 					usedWidth,
 					sourceHeight,
@@ -547,6 +563,7 @@ export class BackdropSnapshot {
 			} else {
 				this.pyramid.encodeFusedLevelPass(
 					encoder,
+					this.bufferArena,
 					source,
 					sourceWidth,
 					sourceHeight,

@@ -1,93 +1,80 @@
-import type { Appearance, Filter } from "../../../../schema";
-import { lerp } from "../../../../utils/math";
-import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
-import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
-import { SvgFullscreenPass } from "../SvgFullscreenPass";
-import { resolveSvgInput, type SvgFilterInput2Params } from "../svgFilterInput";
+import type { Appearance } from "../../../../schema";
+import {
+	defineFilter,
+	type InferFilterParams,
+} from "../../shared/defineFilter";
+import type { CompiledFilterPass } from "../../shared/FilterHost";
+import { choiceIndex, p } from "../../shared/filterParams";
+import {
+	needsSourceGraphic,
+	resolveSvgInput,
+	svgInputParam,
+} from "../svgFilterInput";
 import { SVG_COMPOSITE_SHADER } from "./svg-composite.wgsl";
 
-export type SvgCompositeOperator =
-	| "over"
-	| "in"
-	| "out"
-	| "atop"
-	| "xor"
-	| "arithmetic";
-
-export const SVG_COMPOSITE_OPERATORS: readonly SvgCompositeOperator[] = [
+/** The shader knows an operator by its index. */
+export const SVG_COMPOSITE_OPERATORS = [
 	"over",
 	"in",
 	"out",
 	"atop",
 	"xor",
 	"arithmetic",
-];
+] as const;
+export type SvgCompositeOperator = (typeof SVG_COMPOSITE_OPERATORS)[number];
 
 /** feComposite. `in` is composited on top of `in2`; k1..k4 apply to arithmetic only. */
-export interface SvgCompositeParams extends SvgFilterInput2Params {
-	operator: SvgCompositeOperator;
-	k1: number;
-	k2: number;
-	k3: number;
-	k4: number;
-}
+export const svgCompositeFilter = defineFilter({
+	abi: 1,
+	id: "svg:composite",
+	params: {
+		in: svgInputParam,
+		in2: svgInputParam,
+		operator: p.choice({
+			options: SVG_COMPOSITE_OPERATORS,
+			default: "over",
+			interpolate: "keep",
+		}),
+		k1: p.number({ default: 0 }),
+		k2: p.number({ default: 0 }),
+		k3: p.number({ default: 0 }),
+		k4: p.number({ default: 0 }),
+	},
+	attributes: {
+		usableAsSubFilter: false,
+		sourceRenderArea: "full-element",
+	},
+	getReads: (params) => ({ sourceGraphic: needsSourceGraphic(params) }),
+	setup() {
+		let pass: CompiledFilterPass | null = null;
+		return {
+			initialize(host) {
+				pass = host.compileFullscreenPass({
+					label: "SVG Composite",
+					wgsl: SVG_COMPOSITE_SHADER,
+					textures: ["float"],
+				});
+			},
+			postProcess(io, params) {
+				const source = resolveSvgInput(io, params.in);
+				const source2 = resolveSvgInput(io, params.in2);
+				pass?.draw(io, {
+					input: source.texture,
+					output: io.target,
+					uniforms: {
+						op: choiceIndex(SVG_COMPOSITE_OPERATORS, params.operator),
+						inputMode: source.mode,
+						input2Mode: source2.mode,
+						k: [params.k1, params.k2, params.k3, params.k4],
+					},
+					textures: [source2.texture],
+				});
+			},
+		};
+	},
+});
 
+export type SvgCompositeParams = InferFilterParams<typeof svgCompositeFilter>;
 export interface SvgCompositeFilter extends Appearance<SvgCompositeParams> {
 	processor: "svg:composite";
-}
-
-export class SvgCompositeFilterHandler extends SvgFilterHandlerBase<SvgCompositeParams> {
-	private readonly pass = new SvgFullscreenPass();
-	protected readonly passes = [this.pass];
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		this.pass.initialize(
-			device,
-			canvasFormat,
-			"SVG Composite",
-			SVG_COMPOSITE_SHADER,
-			{ textures: 2 },
-		);
-	}
-
-	/** Reads only the input pixel under each output pixel. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const { operator, k1, k2, k3, k4, in: input, in2 } = this.params(filter);
-		const source = resolveSvgInput(context, input);
-		const source2 = resolveSvgInput(context, in2);
-		this.pass.run(
-			context,
-			{
-				op: Math.max(0, SVG_COMPOSITE_OPERATORS.indexOf(operator)),
-				inputMode: source.mode,
-				input2Mode: source2.mode,
-				k: [k1, k2, k3, k4],
-			},
-			[source.texture, source2.texture],
-			context.targetTexture,
-		);
-	}
-
-	public onInterpolate(a: unknown, b: unknown, t: number): unknown {
-		const pa = a as SvgCompositeParams;
-		const pb = b as SvgCompositeParams;
-		return {
-			...pa,
-			k1: lerp(pa.k1, pb.k1, t),
-			k2: lerp(pa.k2, pb.k2, t),
-			k3: lerp(pa.k3, pb.k3, t),
-			k4: lerp(pa.k4, pb.k4, t),
-		};
-	}
 }

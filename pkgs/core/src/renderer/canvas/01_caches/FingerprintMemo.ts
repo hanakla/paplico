@@ -12,10 +12,13 @@ interface FingerprintMemoEntry<V> {
 
 /**
  * Self-validating memo of values derived on the CPU. An entry is used only
- * while its fingerprint matches.
+ * while its fingerprint matches. Past `maxEntries` it drops the entry that was
+ * used longest ago.
  */
 export class FingerprintMemo<V> {
 	private readonly entries = new Map<string, FingerprintMemoEntry<V>>();
+
+	public constructor(private readonly maxEntries = Number.POSITIVE_INFINITY) {}
 
 	public get size(): number {
 		return this.entries.size;
@@ -29,15 +32,24 @@ export class FingerprintMemo<V> {
 	public getOrCompute(key: string, fingerprint: string, compute: () => V): V {
 		const cached = this.entries.get(key);
 		if (cached?.fingerprint === fingerprint) {
+			if (Number.isFinite(this.maxEntries))
+				this.set(key, fingerprint, cached.value);
 			return cached.value;
 		}
 		const value = compute();
-		this.entries.set(key, { fingerprint, value });
+		this.set(key, fingerprint, value);
 		return value;
 	}
 
 	public set(key: string, fingerprint: string, value: V): void {
+		// Inserted again, so that the order runs from least to most recently used.
+		this.entries.delete(key);
 		this.entries.set(key, { fingerprint, value });
+		if (this.entries.size <= this.maxEntries) return;
+		for (const oldest of this.entries.keys()) {
+			this.entries.delete(oldest);
+			break;
+		}
 	}
 
 	public delete(key: string): boolean {

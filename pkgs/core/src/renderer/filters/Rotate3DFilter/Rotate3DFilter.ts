@@ -12,26 +12,19 @@ import type {
 	Appearance,
 	BoundingBox,
 	CubicBezierSegment,
-	Filter,
 } from "../../../schema";
 import { degToRad } from "../../../utils/math";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { defineFilter } from "../shared/defineFilter";
+import {
+	type FilterParamSchema,
+	p,
+	type SavedFilterParams,
+} from "../shared/filterParams";
 import {
 	type Point,
 	transformSegmentsWithProjection,
 	visitSegmentPoints,
 } from "../shared/projectiveBezier";
-
-export interface Rotate3DParams {
-	rotateX: number;
-	rotateY: number;
-	rotateZ: number;
-	perspective: number;
-}
-
-export interface Rotate3DFilter extends Appearance<Rotate3DParams> {
-	processor: "3d-rotate";
-}
 
 interface Rotate3DProjectionContext {
 	R: Mat3;
@@ -59,54 +52,28 @@ const PROJECTION_ERROR_THRESHOLD_RATIO = 0.0005; // 0.05% of source bounds diago
 const MIN_PROJECTION_ERROR_THRESHOLD = 0.01;
 const MIN_NEAR_PLANE_MARGIN = 1e-3;
 
-export class Rotate3DFilterHandler implements Filter2DHandler {
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: vector deformation does not use GPU pipelines */
-	}
+const PARAMS = {
+	rotateX: p.number({ default: 0 }),
+	rotateY: p.number({ default: 0 }),
+	rotateZ: p.number({ default: 0 }),
+	perspective: p.number({ default: 60, min: 0, max: 179 }),
+} satisfies FilterParamSchema;
 
-	public preProcess(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): CubicBezierSegment[] {
-		return applyRotate3DToSegments(
-			segments,
-			(filter as Rotate3DFilter).paramData.params,
-		);
-	}
-
-	public onScaleFilter(filter: Filter, _scale: [number, number]): Filter {
-		return filter;
-	}
-
-	public getExpansionMargin(_filter: Filter): number {
-		// preProcess deforms geometry itself; downstream bounds are recalculated
-		// from the transformed segments so no extra texture padding is required.
-		return 0;
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as Rotate3DParams;
-		const b = paramsB as Rotate3DParams;
-		return {
-			rotateX: a.rotateX + (b.rotateX - a.rotateX) * t,
-			rotateY: a.rotateY + (b.rotateY - a.rotateY) * t,
-			rotateZ: a.rotateZ + (b.rotateZ - a.rotateZ) * t,
-			perspective: a.perspective + (b.perspective - a.perspective) * t,
-		};
-	}
+export type Rotate3DParams = SavedFilterParams<typeof PARAMS>;
+export interface Rotate3DFilter extends Appearance<Rotate3DParams> {
+	processor: "3d-rotate";
 }
+
+/** The deformation moves the geometry itself, and the bounds are measured from
+ *  the result, so it needs no margin. */
+export const rotate3DFilter = defineFilter({
+	abi: 1,
+	id: "3d-rotate",
+	params: PARAMS,
+	setup: () => ({
+		preProcess: (segments, params) => applyRotate3DToSegments(segments, params),
+	}),
+});
 
 export function applyRotate3DToSegments(
 	segments: CubicBezierSegment[],

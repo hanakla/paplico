@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Filter } from "../../../schema";
-import { AppearanceCache } from "../01_caches/AppearanceCache";
+import type { BufferArena } from "../00_gpu/BufferArena";
+import type { TexturePool } from "../00_gpu/TexturePool";
+import { createFilterTextures } from "../01_caches/filterTextures";
 import {
 	croppedBakeReach,
 	type Filter2DHandler,
@@ -22,6 +24,8 @@ describe("FilterRenderer", () => {
 	let renderer: FilterRenderer;
 	let copies: TextureCopy[];
 	let encoder: GPUCommandEncoder;
+	const bufferArena = {} as BufferArena;
+	const texturePool = {} as TexturePool;
 	let source: GPUTexture;
 
 	beforeEach(() => {
@@ -35,14 +39,21 @@ describe("FilterRenderer", () => {
 		it("should strip the padding at the texel where the content starts", () => {
 			const passes = registerFilter(renderer, "blur");
 
-			renderer.applyFilters(encoder, source, [createFilter("blur")], {
-				dpiScale: 2,
-				contentBounds: {
-					width: 10,
-					height: 5,
-					texelOffset: { x: 3.25, y: 7.5 },
+			renderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				source,
+				[createFilter("blur")],
+				{
+					dpiScale: 2,
+					contentBounds: {
+						width: 10,
+						height: 5,
+						texelOffset: { x: 3.25, y: 7.5 },
+					},
 				},
-			});
+			);
 
 			const [{ sourceTexture, targetTexture, ...bindings }] = passes;
 			expect(copies).toEqual([
@@ -71,10 +82,17 @@ describe("FilterRenderer", () => {
 		it("should centre content without an offset", () => {
 			const passes = registerFilter(renderer, "blur");
 
-			renderer.applyFilters(encoder, source, [createFilter("blur")], {
-				dpiScale: 1,
-				contentBounds: { width: 21, height: 10 },
-			});
+			renderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				source,
+				[createFilter("blur")],
+				{
+					dpiScale: 1,
+					contentBounds: { width: 21, height: 10 },
+				},
+			);
 
 			expect(copies[0].fromOrigin).toEqual({ x: 21, y: 27 });
 			expect(passes[0].sourceContentOffset).toEqual({ x: 0.5, y: 0 });
@@ -83,18 +101,25 @@ describe("FilterRenderer", () => {
 		it("should keep the padding when every filter is crop-safe and the space is known", () => {
 			const passes = registerFilter(renderer, "blur", { cropSafe: true });
 
-			renderer.applyFilters(encoder, source, [createFilter("blur")], {
-				dpiScale: 2,
-				contentBounds: {
-					width: 10,
-					height: 5,
-					texelOffset: { x: 3, y: 7 },
+			renderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				source,
+				[createFilter("blur")],
+				{
+					dpiScale: 2,
+					contentBounds: {
+						width: 10,
+						height: 5,
+						texelOffset: { x: 3, y: 7 },
+					},
+					coordinateSpace: {
+						worldSize: { width: 40, height: 40 },
+						sourceOffset: { x: 0, y: 0 },
+					},
 				},
-				coordinateSpace: {
-					worldSize: { width: 40, height: 40 },
-					sourceOffset: { x: 0, y: 0 },
-				},
-			});
+			);
 
 			expect(passes[0]).toMatchObject({
 				sourceTexture: source,
@@ -108,7 +133,16 @@ describe("FilterRenderer", () => {
 			const passes = registerFilter(renderer, "blur");
 			const filters = [1, 2, 3].map(() => createFilter("blur"));
 
-			renderer.applyFilters(encoder, source, filters, { dpiScale: 1 });
+			renderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				source,
+				filters,
+				{
+					dpiScale: 1,
+				},
+			);
 
 			expect(passes[0].sourceTexture).toBe(source);
 			expect(passes[1].sourceTexture).toBe(passes[0].targetTexture);
@@ -124,6 +158,8 @@ describe("FilterRenderer", () => {
 
 			renderer.applyFilters(
 				encoder,
+				bufferArena,
+				texturePool,
 				source,
 				[createFilter("blur"), createFilter("blur")],
 				{ dpiScale: 1, backdropBlur: () => null },
@@ -143,6 +179,8 @@ describe("FilterRenderer", () => {
 
 			renderer.applyFilters(
 				encoder,
+				bufferArena,
+				texturePool,
 				source,
 				[{ ...createFilter("blur"), enabled: false }, createFilter("extrude")],
 				{ dpiScale: 1 },
@@ -173,6 +211,8 @@ describe("FilterRenderer", () => {
 
 			renderer.applyFilters(
 				encoder,
+				bufferArena,
+				texturePool,
 				source,
 				[createFilter("blur"), createFilter("merge")],
 				{ dpiScale: 1 },
@@ -189,6 +229,8 @@ describe("FilterRenderer", () => {
 
 			renderer.applyFilters(
 				encoder,
+				bufferArena,
+				texturePool,
 				source,
 				[createFilter("blur"), createFilter("glass")],
 				{ dpiScale: 1, maskTexture },
@@ -204,50 +246,51 @@ describe("FilterRenderer", () => {
 		const filters = [createFilter("blur")];
 		renderer.beginFrame();
 		for (let size = 1; size <= 48; size++) {
-			renderer.applyFilters(encoder, createMockTexture(size, 1), filters, {
-				dpiScale: 1,
-			});
+			renderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				createMockTexture(size, 1),
+				filters,
+				{
+					dpiScale: 1,
+				},
+			);
 		}
 		renderer.beginFrame();
-		renderer.applyFilters(encoder, createMockTexture(49, 1), filters, {
-			dpiScale: 1,
-		});
+		renderer.applyFilters(
+			encoder,
+			bufferArena,
+			texturePool,
+			createMockTexture(49, 1),
+			filters,
+			{
+				dpiScale: 1,
+			},
+		);
 
 		const evicted = passes[0].targetTexture;
 		expect(evicted.destroy).not.toHaveBeenCalled();
-		renderer.flushPendingDestroy();
+		renderer.afterSubmit();
 		expect(evicted.destroy).toHaveBeenCalledTimes(1);
 	});
 
-	describe("appearance cache of a pass", () => {
-		it("should reach only the entries of the element being filtered", () => {
-			const cache = new AppearanceCache();
-			const otherEntry = { hash: "other", bytes: 0, destroy: vi.fn() };
-			const ownEntry = { hash: "own", bytes: 0, destroy: vi.fn() };
-			cache.set("el-b", "extrude", otherEntry);
-			const passes = registerFilter(renderer, "blur");
+	it("should give each filter of an element textures of its own to keep", () => {
+		const passes = registerFilter(renderer, "blur");
+		const textures = createFilterTextures();
 
-			renderer.applyFilters(encoder, source, [createFilter("blur")], {
-				dpiScale: 1,
-				appearanceScope: { elementId: "el-a", cache },
-			});
-			const [{ appearanceCache }] = passes;
+		renderer.applyFilters(
+			encoder,
+			bufferArena,
+			texturePool,
+			source,
+			[createFilter("blur"), { ...createFilter("blur"), uid: "second" }],
+			{ dpiScale: 1, keptFor: { elementId: "el-a", textures } },
+		);
 
-			expect(appearanceCache?.get("extrude")).toBeUndefined();
-			appearanceCache?.set("extrude", ownEntry);
-			expect(cache.get("el-a", "extrude")).toBe(ownEntry);
-			expect(cache.get("el-b", "extrude")).toBe(otherEntry);
-		});
-
-		it("should be absent without an appearance scope", () => {
-			const passes = registerFilter(renderer, "blur");
-
-			renderer.applyFilters(encoder, source, [createFilter("blur")], {
-				dpiScale: 1,
-			});
-
-			expect(passes[0].appearanceCache).toBeUndefined();
-		});
+		const owners = passes.map(({ keptTextures }) => keptTextures?.owner ?? "");
+		expect(new Set(owners).size).toBe(2);
+		for (const owner of owners) expect(owner).toMatch(/^el-a::/);
 	});
 });
 

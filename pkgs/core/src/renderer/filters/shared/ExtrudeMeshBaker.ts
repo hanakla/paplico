@@ -278,6 +278,7 @@ interface OutlineSource {
 	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
 	readonly parentGroupMap: ReadonlyMap<string, string>;
 	readonly compoundPathCache: CompoundPathCache;
+	readonly filterLookup: Solid3DFilterLookup;
 	readonly resolveTextOutline: (text: TextElement) => SolidTextOutline | null;
 	readonly requestTextOutline: (text: TextElement) => void;
 }
@@ -321,6 +322,7 @@ export class ExtrudeMeshBaker {
 		parentGroupMap: ReadonlyMap<string, string>,
 		compoundPathCache: CompoundPathCache,
 		textOutlines: ReadonlyMap<string, SolidTextOutline>,
+		filterLookup: Solid3DFilterLookup,
 	): {
 		outline: ExtrudeOutline | null;
 		pendingTextIds: ReadonlySet<string>;
@@ -331,6 +333,7 @@ export class ExtrudeMeshBaker {
 			elementsMap,
 			compoundPathCache,
 			parentGroupMap,
+			filterLookup,
 			resolveTextOutline: (text) => textOutlines.get(text.id) ?? null,
 			requestTextOutline: (text) => {
 				pendingTextIds.add(text.id);
@@ -483,7 +486,7 @@ export class ExtrudeMeshBaker {
 				const flatSegments = resolveElementGeometry(
 					element.segments,
 					localAppearances(element.filters),
-					this.filterRenderer,
+					geom.filterLookup,
 				);
 				// Fold the stroke's swept outline into the extruded shape so stroked
 				// paths — including open ones, which have no fill area at all —
@@ -505,7 +508,7 @@ export class ExtrudeMeshBaker {
 					geom.elementsMap,
 					geom.compoundPathCache,
 					childrenMatrix,
-					this.filterRenderer,
+					geom.filterLookup,
 					geom.resolveTextOutline,
 					geom.requestTextOutline,
 				);
@@ -524,7 +527,7 @@ export class ExtrudeMeshBaker {
 				const { segments, flatSegments } = buildTextGlyphOutline(
 					cached,
 					element,
-					this.filterRenderer,
+					geom.filterLookup,
 				);
 				if (segments.length === 0) return null;
 				return { segments, flatSegments, worldSpace: false };
@@ -536,7 +539,7 @@ export class ExtrudeMeshBaker {
 					element,
 					geom.elementsMap,
 					null,
-					this.filterRenderer,
+					geom.filterLookup,
 				);
 				if (segments.length === 0) return null;
 				return { segments, flatSegments: segments, worldSpace: true };
@@ -561,7 +564,7 @@ export class ExtrudeMeshBaker {
 					element,
 					geom.elementsMap,
 					geom.compoundPathCache,
-					this.filterRenderer,
+					geom.filterLookup,
 				);
 				if (flatSegments.length === 0) return null;
 				const segments = buildExtrudeOutline(

@@ -9,14 +9,15 @@ import type {
 } from "../../../schema";
 import { lineSeg } from "../../../testUtils/segmentFactory";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
-import { StrokeOutlineFilterHandler } from "./StrokeOutlineFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { strokeOutlineFilter } from "./StrokeOutlineFilter";
 
-describe("StrokeOutlineFilterHandler", () => {
+describe("strokeOutlineFilter", () => {
 	describe("preProcessAppearance", () => {
 		it("should turn a geometric stroke into a fill of its band", () => {
-			const handler = new StrokeOutlineFilterHandler();
+			const handler = createFilterHandler(strokeOutlineFilter);
 
-			const [result] = handler.preProcessAppearance(
+			const [result] = handler.preProcessAppearance!(
 				{ appearance: stroke(), path: { segments: horizontalLine() } },
 				filter(),
 			);
@@ -35,7 +36,7 @@ describe("StrokeOutlineFilterHandler", () => {
 		});
 
 		it("should leave a fill and a non-geometric stroke untouched", () => {
-			const handler = new StrokeOutlineFilterHandler();
+			const handler = createFilterHandler(strokeOutlineFilter);
 			const fill: AppearanceGeometry = {
 				appearance: {
 					...stroke(),
@@ -52,22 +53,22 @@ describe("StrokeOutlineFilterHandler", () => {
 				path: { segments: horizontalLine() },
 			};
 
-			expect(handler.preProcessAppearance(fill, filter())).toEqual([fill]);
-			expect(handler.preProcessAppearance(dab, filter())).toEqual([dab]);
-			expect(handler.preProcessAppearance(shapeOnly, filter())).toEqual([
+			expect(handler.preProcessAppearance!(fill, filter())).toEqual([fill]);
+			expect(handler.preProcessAppearance!(dab, filter())).toEqual([dab]);
+			expect(handler.preProcessAppearance!(shapeOnly, filter())).toEqual([
 				shapeOnly,
 			]);
 		});
 
 		it("should follow the width profile and drop it from the outline", () => {
-			const handler = new StrokeOutlineFilterHandler();
+			const handler = createFilterHandler(strokeOutlineFilter);
 			const segments = horizontalLine();
 
-			const [full] = handler.preProcessAppearance(
+			const [full] = handler.preProcessAppearance!(
 				{ appearance: stroke(), path: { segments } },
 				filter(),
 			);
-			const [tapered] = handler.preProcessAppearance(
+			const [tapered] = handler.preProcessAppearance!(
 				{
 					appearance: stroke(),
 					path: {
@@ -94,20 +95,16 @@ describe("StrokeOutlineFilterHandler", () => {
 			).toBeLessThan(1);
 		});
 
-		it("should reuse the outline while the stroke and its band stay the same", () => {
-			const handler = new StrokeOutlineFilterHandler();
-			const segments = horizontalLine();
-			const geometry = { appearance: stroke(), path: { segments } };
-
-			const [first] = handler.preProcessAppearance(geometry, filter());
-			const [again] = handler.preProcessAppearance(geometry, filter());
-			const [wider] = handler.preProcessAppearance(
-				{ appearance: stroke({ width: 20 }), path: { segments } },
+		it("should follow the width of the stroke", () => {
+			const handler = createFilterHandler(strokeOutlineFilter);
+			const [wider] = handler.preProcessAppearance!(
+				{
+					appearance: stroke({ width: 20 }),
+					path: { segments: horizontalLine() },
+				},
 				filter(),
 			);
 
-			expect(again.path.segments).toBe(first.path.segments);
-			expect(wider.path.segments).not.toBe(first.path.segments);
 			expect(calculateSegmentListBounds(wider.path.segments)?.maxY).toBe(10);
 		});
 	});

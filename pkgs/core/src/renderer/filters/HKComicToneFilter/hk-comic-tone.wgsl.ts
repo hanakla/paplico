@@ -1,9 +1,5 @@
 export const HK_COMIC_TONE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	dpiScale: f32,
 	toneType: f32,
 	colorMode: f32,
 	size: f32,
@@ -21,24 +17,7 @@ struct Uniforms {
 	toneColorA: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 // Constants for tone type
 const TONE_DOT = 0;
@@ -53,21 +32,11 @@ fn mod_f32(x: f32, y: f32) -> f32 {
 	return x - y * floor(x / y);
 }
 
-// World-anchored position: the editor clamps the bake to the viewport, so
-// texCoord 0 is not the element corner and the texture scale follows the live
-// zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the line/dot patterns to the FULL element rect, keeping
-// their phase fixed while zooming or panning.
-fn comicToneWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
-// Inverse of comicToneWorldPos * dpiScale: world-anchored texel back to a
+// Inverse of papUvToWorld * dpiScale: world-anchored texel back to a
 // sampleable texCoord of the (possibly clamped) bake.
 fn comicToneTexCoord(worldTexel: vec2f) -> vec2f {
-	return (worldTexel - uniforms.worldOrigin * uniforms.dpiScale + uniforms.contentOffset)
-		/ uniforms.resolution;
+	return (worldTexel - papFrame.contentOrigin * papFrame.texelsPerWorld + papFrame.contentOffset)
+		/ papFrame.sourceSize;
 }
 
 fn createLinePattern(pos: vec2f, size: f32, spacing: f32, angleRad: f32) -> f32 {
@@ -89,9 +58,9 @@ fn createCrosshatchPattern(pos: vec2f, size: f32, spacing: f32, angleRad: f32) -
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	// Handle straight alpha
 	var straightRgb = originalColor.rgb;
@@ -119,7 +88,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	}
 
 	let angleRad = uniforms.angle * 3.14159265359 / 180.0;
-	let pixelPos = comicToneWorldPos(texCoord) * dpiScale;
+	let pixelPos = papUvToWorld(texCoord) * dpiScale;
 
 	let toneTypeInt = i32(uniforms.toneType + 0.5);
 	let colorModeInt = i32(uniforms.colorMode + 0.5);
@@ -160,7 +129,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		// Sample at dot center
 		let dotCenterTexCoord = comicToneTexCoord(cellCenter);
 		let clampedDotCenter = clamp(dotCenterTexCoord, vec2f(0.0), vec2f(1.0));
-		let sampledDotCenter = textureSample(inputTexture, inputSampler, clampedDotCenter);
+		let sampledDotCenter = textureSample(papInput, papLinearSampler, clampedDotCenter);
 		let dotInBounds = dotCenterTexCoord.x >= 0.0 && dotCenterTexCoord.x <= 1.0 && dotCenterTexCoord.y >= 0.0 && dotCenterTexCoord.y <= 1.0;
 
 		var finalDotRadius = baseRadius;

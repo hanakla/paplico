@@ -1,4 +1,4 @@
-import { ref, snapshot, subscribe } from "valtio";
+import { proxy, ref, snapshot, subscribe } from "valtio";
 import { subscribeKey } from "valtio/utils";
 import * as Y from "yjs";
 import { readStoredBrushSize } from "./brush/access";
@@ -67,6 +67,7 @@ import { PaplicoTools } from "./PaplicoTools";
 import { CanvasTarget, type RenderCanvas } from "./renderer/CanvasTarget";
 import { DocumentChangeSubscriber } from "./renderer/DocumentChangeSubscriber";
 import type { ExternalSourceProvider } from "./renderer/ExternalSourceProvider";
+import type { AnyFilterDefinition } from "./renderer/filters/shared/defineFilter";
 import {
 	RenderOrchestrator,
 	RenderStrategy,
@@ -271,6 +272,9 @@ interface PaplicoOptions {
 	 * removed via {@link Paplico.unregisterExternalSourceProvider}.
 	 */
 	externalSourceProviders?: ExternalSourceProvider[];
+	/** Filters that the engine does not come with. More can be added later with
+	 *  {@link Paplico.registerFilter}. */
+	filters?: AnyFilterDefinition[];
 	/**
 	 * GPU memory the renderer's caches may keep across frames, shared equally
 	 * by the open canvases. Textures a frame is drawing with are not counted.
@@ -373,6 +377,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public readonly shortcuts!: PaplicoShortcuts;
 
 	private renderer: RenderOrchestrator;
+	private readonly externalFilters = proxy<AnyFilterDefinition[]>([]);
 	private readonly externalSourceProviders = new Map<
 		string,
 		{ provider: ExternalSourceProvider; unsubscribe: (() => void) | null }
@@ -564,6 +569,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.renderer.setExternalSourceProviderLookup(
 			(id) => this.externalSourceProviders.get(id)?.provider,
 		);
+		for (const definition of options.filters ?? []) {
+			this.registerFilter(definition).catch(reportFilterFailure);
+		}
 		if (options.externalSourceProviders) {
 			for (const provider of options.externalSourceProviders) {
 				this.registerExternalSourceProvider(provider);
@@ -1028,9 +1036,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		);
 		// Before start(): its first index build already needs the handlers to
 		// size candidate boxes around filter-deformed shapes.
-		this.spatialIndex.setFilterHandlerLookup((processor) =>
-			this.renderer.getFilterHandler(processor),
-		);
+		const getGeometryResults = () =>
+			this.renderer.getGeometryResults(this.rendererStore.document.id);
+		this.spatialIndex.setFilterLookup({
+			getHandler: (processor) => this.renderer.getFilterHandler(processor),
+			get geometryResults() {
+				return getGeometryResults();
+			},
+		});
 		this.spatialIndex.start();
 		this.wireTextHitTester();
 		(this as { selection: PaplicoSelection }).selection = new PaplicoSelection(
@@ -1062,6 +1075,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.emit("clipboardWriteFailed", { error }),
 			filterHandlerLookup: (processor) =>
 				this.renderer.getFilterHandler(processor),
+			getGeometryResults,
 			toolSettings: this.toolSettings,
 			getTextRenderer: () => this.renderer.getTextRenderer(),
 			selection: this.selection,
@@ -1181,6 +1195,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.renderer.setExternalSourceProviderLookup(
 				(id) => this.externalSourceProviders.get(id)?.provider,
 			);
+			for (const definition of this.externalFilters) {
+				this.renderer.registerFilter(definition).catch(reportFilterFailure);
+			}
 			this.wireTextDocumentResolver();
 
 			// 4. Re-init all subsystems (with primary canvas)
@@ -2833,6 +2850,24 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		evaluator: DocumentEvaluator,
 	): DocumentEvaluatorHandle {
 		return this.evaluatorStack.addEvaluator(evaluator);
+	}
+
+	/** Add a filter that the engine does not come with. See
+	 *  `RenderOrchestrator.registerFilter`. */
+	public async registerFilter(definition: AnyFilterDefinition): Promise<void> {
+		await this.renderer.registerFilter(definition);
+		// One that failed to start on another device can be registered again.
+		const index = this.externalFilters.findIndex(
+			({ id }) => id === definition.id,
+		);
+		if (index >= 0) this.externalFilters[index] = ref(definition);
+		else this.externalFilters.push(ref(definition));
+	}
+
+	/** The filters added through {@link Paplico.registerFilter}. It is a Valtio
+	 *  proxy, which tells when one is added. */
+	public getExternalFilters(): readonly AnyFilterDefinition[] {
+		return this.externalFilters;
 	}
 
 	/**
@@ -5215,6 +5250,10 @@ function cloneDocumentForRendererStore(doc: Document): Document {
 			}),
 		),
 	};
+}
+
+function reportFilterFailure(error: unknown): void {
+	console.error("Failed to add a filter", error);
 }
 
 function safeCloneExternalData<T>(data: T): T | null {

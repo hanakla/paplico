@@ -301,6 +301,7 @@ interface CommandContext {
 	/** Report a copy or cut that could not write to the system clipboard. */
 	onClipboardWriteFailed?: (error: unknown) => void;
 	filterHandlerLookup?: FilterRenderer["getHandler"];
+	getGeometryResults?: () => FilterCapabilityLookup["geometryResults"];
 	toolSettings?: ToolSettings;
 	getTextRenderer?: () => TextRenderer | null;
 	selection?: PaplicoSelection;
@@ -343,14 +344,19 @@ interface CommandContext {
 const ARTBOARD_DUPLICATE_GAP = 20;
 
 export class PaplicoCommands {
-	private readonly filterLookup: FilterCapabilityLookup = {
-		getHandler: (processor) => this.ctx.filterHandlerLookup?.(processor),
-	};
+	private readonly filterLookup: FilterCapabilityLookup;
 	/** The history the open undo group is in, so endUndoGroup closes it there
 	 *  even after an editing session began or ended. */
 	private undoGroupHistory: { endUndoGroup: () => void } | null = null;
 
-	public constructor(private ctx: CommandContext) {}
+	public constructor(private ctx: CommandContext) {
+		this.filterLookup = {
+			getHandler: (processor) => ctx.filterHandlerLookup?.(processor),
+			get geometryResults() {
+				return ctx.getGeometryResults?.();
+			},
+		};
+	}
 
 	// --- Helper: get selected element ---
 

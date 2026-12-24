@@ -18,20 +18,24 @@ import {
 	captureTexturePixels,
 	createTestRenderer,
 } from "../../../testUtils/visualRegression";
+import { BufferArena } from "../../canvas/00_gpu/BufferArena";
+import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
+import { TexturePool } from "../../canvas/00_gpu/TexturePool";
 import {
 	FilterRenderer,
 	type RegisterableFilterHandler,
 	resolveRenderConfigure,
 } from "../../canvas/02_primitives/FilterRenderer";
-import { BlurFilterHandler } from "../BlurFilter/BlurFilter";
-import { DropShadowFilterHandler } from "../DropShadowFilter/DropShadowFilter";
-import { HKChromaticAberrationFilterHandler } from "../HKChromaticAberrationFilter/HKChromaticAberrationFilter";
-import { HKFluidFilterHandler } from "../HKFluidFilter/HKFluidFilter";
-import { HKGradientMapFilterHandler } from "../HKGradientMapFilter/HKGradientMapFilter";
-import { HKHuskyFilterHandler } from "../HKHuskyFilter/HKHuskyFilter";
-import { HKKirakiraFilterHandler } from "../HKKirakiraFilter/HKKirakiraFilter";
-import { HKSelectiveCorrectionFilterHandler } from "../HKSelectiveCorrectionFilter/HKSelectiveCorrectionFilter";
-import { HKTurbulenceFilterHandler } from "../HKTurbulenceFilter/HKTurbulenceFilter";
+import { blurFilter } from "../BlurFilter/BlurFilter";
+import { dropShadowFilter } from "../DropShadowFilter/DropShadowFilter";
+import { hkChromaticAberrationFilter } from "../HKChromaticAberrationFilter/HKChromaticAberrationFilter";
+import { hkFluidFilter } from "../HKFluidFilter/HKFluidFilter";
+import { hkGradientMapFilter } from "../HKGradientMapFilter/HKGradientMapFilter";
+import { hkHuskyFilter } from "../HKHuskyFilter/HKHuskyFilter";
+import { hkKirakiraFilter } from "../HKKirakiraFilter/HKKirakiraFilter";
+import { hkSelectiveCorrectionFilter } from "../HKSelectiveCorrectionFilter/HKSelectiveCorrectionFilter";
+import { hkTurbulenceFilter } from "../HKTurbulenceFilter/HKTurbulenceFilter";
+import { createFilterHandler } from "./defineFilter";
 
 const FORMAT: GPUTextureFormat = "rgba8unorm";
 const CANVAS_WIDTH = 800;
@@ -70,19 +74,19 @@ const CASES: {
 }[] = [
 	{
 		name: "blur (direct kernel)",
-		handler: () => new BlurFilterHandler(),
+		handler: () => createFilterHandler(blurFilter),
 		filter: filter("blur", { radius: 5 }),
 		drift: EXACT_DRIFT,
 	},
 	{
 		name: "blur (pyramid)",
-		handler: () => new BlurFilterHandler(),
+		handler: () => createFilterHandler(blurFilter),
 		filter: filter("blur", { radius: 60 }),
 		drift: PYRAMID_DRIFT,
 	},
 	{
 		name: "drop-shadow",
-		handler: () => new DropShadowFilterHandler(),
+		handler: () => createFilterHandler(dropShadowFilter),
 		filter: filter("drop-shadow", {
 			offsetX: 12,
 			offsetY: -9,
@@ -94,7 +98,7 @@ const CASES: {
 	},
 	{
 		name: "hk:kirakira",
-		handler: () => new HKKirakiraFilterHandler(),
+		handler: () => createFilterHandler(hkKirakiraFilter),
 		filter: filter("hk:kirakira", {
 			radius: 100,
 			strength: 1,
@@ -109,7 +113,7 @@ const CASES: {
 	},
 	{
 		name: "hk:husky",
-		handler: () => new HKHuskyFilterHandler(),
+		handler: () => createFilterHandler(hkHuskyFilter),
 		filter: filter("hk:husky", {
 			angle: 0,
 			horizontalEnabled: true,
@@ -125,7 +129,7 @@ const CASES: {
 	},
 	{
 		name: "hk:gradient-map",
-		handler: () => new HKGradientMapFilterHandler(),
+		handler: () => createFilterHandler(hkGradientMapFilter),
 		filter: filter("hk:gradient-map", {
 			preset: "blackAndWhite",
 			colorStops: "[]",
@@ -135,7 +139,7 @@ const CASES: {
 	},
 	{
 		name: "hk:selective-correction",
-		handler: () => new HKSelectiveCorrectionFilterHandler(),
+		handler: () => createFilterHandler(hkSelectiveCorrectionFilter),
 		filter: filter("hk:selective-correction", {
 			blendMode: "normal",
 			mix: 1,
@@ -158,7 +162,7 @@ const CASES: {
 	},
 	{
 		name: "hk:chromatic-aberration (zoom around a focus point)",
-		handler: () => new HKChromaticAberrationFilterHandler(),
+		handler: () => createFilterHandler(hkChromaticAberrationFilter),
 		filter: filter("hk:chromatic-aberration", {
 			colorMode: "rgb",
 			shiftType: "zoom",
@@ -175,7 +179,7 @@ const CASES: {
 	},
 	{
 		name: "hk:fluid",
-		handler: () => new HKFluidFilterHandler(),
+		handler: () => createFilterHandler(hkFluidFilter),
 		filter: filter("hk:fluid", {
 			intensity: 20,
 			speed: 1,
@@ -189,7 +193,7 @@ const CASES: {
 	},
 	{
 		name: "hk:turbulence (clamped)",
-		handler: () => new HKTurbulenceFilterHandler(),
+		handler: () => createFilterHandler(hkTurbulenceFilter),
 		filter: filter("hk:turbulence", {
 			scale: 100,
 			octaves: 4,
@@ -520,24 +524,36 @@ async function runChain(
 			GPUTextureUsage.RENDER_ATTACHMENT,
 	});
 	filterRenderer.beginFrame();
+	const texturePool = new TexturePool(device);
 	const encoder = device.createCommandEncoder();
+	const bufferArena = new BufferArena(
+		device,
+		new SharedBindLayouts(device).viewport,
+	);
 	encoder.copyTextureToTexture(
 		{ texture: source, origin: { x: rect.x, y: rect.y } },
 		{ texture: input },
 		{ width: rect.width, height: rect.height },
 	);
-	filterRenderer.applyFilters(encoder, input, [filter], {
-		dpiScale: 1,
-		contentBounds: {
-			width: rect.width,
-			height: rect.height,
-			texelOffset: { x: 0, y: 0 },
+	filterRenderer.applyFilters(
+		encoder,
+		bufferArena,
+		texturePool,
+		input,
+		[filter],
+		{
+			dpiScale: 1,
+			contentBounds: {
+				width: rect.width,
+				height: rect.height,
+				texelOffset: { x: 0, y: 0 },
+			},
+			coordinateSpace: {
+				worldSize: WHOLE,
+				sourceOffset: { x: rect.x, y: rect.y },
+			},
 		},
-		coordinateSpace: {
-			worldSize: WHOLE,
-			sourceOffset: { x: rect.x, y: rect.y },
-		},
-	});
+	);
 	device.queue.submit([encoder.finish()]);
 	const pixels = await captureTexturePixels(
 		device,

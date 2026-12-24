@@ -1,19 +1,31 @@
-import type { Appearance, Filter } from "../../../schema";
-import type {
-	Filter2DHandler,
-	Filter2DPassBindings,
-	FilterRenderRequirements,
-} from "../../canvas/02_primitives/FilterRenderer";
-import {
-	SvgCompositeFilterHandler,
-	type SvgCompositeParams,
-} from "../svg/SvgCompositeFilter/SvgCompositeFilter";
+import type { Appearance } from "../../../schema";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
+import type { SvgCompositeParams } from "../svg/SvgCompositeFilter/SvgCompositeFilter";
 
-export interface ClipToShapeParams {
-	/** Keep what falls outside the shape instead of what falls inside. */
-	invert: boolean;
-}
+export const clipToShapeFilter = defineFilter({
+	abi: 1,
+	id: "clip-to-shape",
+	params: {
+		/** Keep what falls outside the shape instead of what falls inside. */
+		invert: p.boolean({ default: false, interpolate: "keep" }),
+	},
+	attributes: {
+		sourceRenderArea: "full-element",
+	},
+	getReads: () => ({ sourceGraphic: true }),
+	setup: () => ({
+		initialize: () => {},
+		postProcess(io, params) {
+			io.runSubFilter("svg:composite", clipToShapeComposite(params), {
+				input: io.source,
+				output: io.target,
+			});
+		},
+	}),
+});
 
+export type ClipToShapeParams = InferFilterParams<typeof clipToShapeFilter>;
 export interface ClipToShapeFilter extends Appearance<ClipToShapeParams> {
 	processor: "clip-to-shape";
 }
@@ -36,52 +48,4 @@ export function clipToShapeComposite(
 		k3: 0,
 		k4: 0,
 	};
-}
-
-export class ClipToShapeFilterHandler implements Filter2DHandler {
-	private readonly composite = new SvgCompositeFilterHandler();
-
-	public initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		return this.composite.initialize(device, canvasFormat);
-	}
-
-	public destroy(): void {
-		this.composite.destroy();
-	}
-
-	public onScaleFilter(filter: Filter): Filter {
-		return filter;
-	}
-
-	public getExpansionMargin(): number {
-		return 0;
-	}
-
-	/** Reads only the input pixel under each output pixel. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public getRenderConfigure(): Partial<FilterRenderRequirements> {
-		return { needsSourceGraphic: true };
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		this.composite.postProcess(context, {
-			...filter,
-			paramData: {
-				version: "1",
-				params: clipToShapeComposite(
-					filter.paramData.params as ClipToShapeParams,
-				),
-			},
-		});
-	}
 }

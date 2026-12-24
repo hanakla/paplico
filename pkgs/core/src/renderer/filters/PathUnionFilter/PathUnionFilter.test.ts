@@ -3,17 +3,18 @@ import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment, Filter } from "../../../schema";
 import { renderSegmentsToPixels } from "../../../testUtils/canvasVRT";
 import { resolveSegment } from "../../../utils/geometry/primitives/segment";
+import { createFilterHandler } from "../shared/defineFilter";
 import {
 	type PathUnionFilter,
-	PathUnionFilterHandler,
 	type PathUnionMode,
+	pathUnionFilter,
 } from "./PathUnionFilter";
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("PathUnionFilterHandler", () => {
+describe("pathUnionFilter", () => {
 	describe("preProcess", () => {
 		// --- 1. Basic behavior ---
 
@@ -228,7 +229,7 @@ describe("PathUnionFilterHandler", () => {
 			const b = makeCCWRect(50, 50, 100, 100);
 			const input = [...a, ...b];
 
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const filter = {
 				uid: "test-union",
 				processor: "path-union",
@@ -236,7 +237,7 @@ describe("PathUnionFilterHandler", () => {
 				blendMode: "normal",
 				paramData: { version: "1", params: { mode: "union" } },
 			} satisfies PathUnionFilter;
-			const result = handler.preProcess(input, filter);
+			const result = handler.preProcess!(input, filter);
 
 			// Should behave identically to explicit "union"
 			const explicitResult = applyBool(input, "union");
@@ -290,39 +291,39 @@ describe("PathUnionFilterHandler", () => {
 
 	describe("result memoization", () => {
 		it("should return an equal result for a repeated input", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const input = [
 				...makeCCWRect(0, 0, 100, 100),
 				...makeCCWRect(50, 50, 100, 100),
 			];
-			const first = handler.preProcess(input, makeFilter("union"));
-			const second = handler.preProcess(input, makeFilter("union"));
+			const first = handler.preProcess!(input, makeFilter("union"));
+			const second = handler.preProcess!(input, makeFilter("union"));
 			expect(second).toEqual(first);
 			// Fresh array per call — callers may mutate their copy freely.
 			expect(second).not.toBe(first);
 		});
 
 		it("should not let a caller's mutation poison the cached result", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const input = [
 				...makeCCWRect(0, 0, 100, 100),
 				...makeCCWRect(50, 50, 100, 100),
 			];
-			const first = handler.preProcess(input, makeFilter("union"));
+			const first = handler.preProcess!(input, makeFilter("union"));
 			const pristine = [...first];
 			first.length = 0;
-			const second = handler.preProcess(input, makeFilter("union"));
+			const second = handler.preProcess!(input, makeFilter("union"));
 			expect(second).toEqual(pristine);
 		});
 
 		it("should key results by mode, not just geometry", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const input = [
 				...makeCCWRect(0, 0, 100, 100),
 				...makeCCWRect(50, 50, 100, 100),
 			];
-			const union = handler.preProcess(input, makeFilter("union"));
-			const intersection = handler.preProcess(
+			const union = handler.preProcess!(input, makeFilter("union"));
+			const intersection = handler.preProcess!(
 				input,
 				makeFilter("intersection"),
 			);
@@ -330,13 +331,13 @@ describe("PathUnionFilterHandler", () => {
 		});
 
 		it("should round intrinsic cornerRadius across multi-subpath inputs before boolean union", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const roundedLeft = makeCCWRect(0, 0, 100, 100).map((seg) => ({
 				...seg,
 				cornerRadius: 20,
 			}));
 			const right = makeCCWRect(60, 0, 100, 60);
-			const united = handler.preProcess(
+			const united = handler.preProcess!(
 				[...roundedLeft, ...right],
 				makeFilter("union"),
 			);
@@ -352,39 +353,39 @@ describe("PathUnionFilterHandler", () => {
 
 	describe("onScaleFilter", () => {
 		it("returns the filter unchanged", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const filter = makeFilter("union");
 			const result = handler.onScaleFilter(filter, [2, 3]);
-			expect(result).toBe(filter);
+			expect(result).toEqual(filter);
 		});
 	});
 
 	describe("getExpansionMargin", () => {
 		it("always returns 0", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			expect(handler.getExpansionMargin(makeFilter("union"))).toBe(0);
 		});
 	});
 
 	describe("onInterpolate", () => {
 		it("returns paramsA mode when t < 0.5", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const result = handler.onInterpolate(
-				{ mode: "union" },
-				{ mode: "xor" },
+				makeFilter("union"),
+				makeFilter("xor"),
 				0.3,
 			);
-			expect(result).toEqual({ mode: "union" });
+			expect(result.paramData.params).toEqual({ mode: "union" });
 		});
 
 		it("returns paramsB mode when t >= 0.5", () => {
-			const handler = new PathUnionFilterHandler();
+			const handler = createFilterHandler(pathUnionFilter);
 			const result = handler.onInterpolate(
-				{ mode: "union" },
-				{ mode: "xor" },
+				makeFilter("union"),
+				makeFilter("xor"),
 				0.5,
 			);
-			expect(result).toEqual({ mode: "xor" });
+			expect(result.paramData.params).toEqual({ mode: "xor" });
 		});
 	});
 });
@@ -680,8 +681,8 @@ function applyBool(
 	segments: CubicBezierSegment[],
 	mode: UnionMode,
 ): CubicBezierSegment[] {
-	const handler = new PathUnionFilterHandler();
-	return handler.preProcess(segments, makeFilter(mode));
+	const handler = createFilterHandler(pathUnionFilter);
+	return handler.preProcess!(segments, makeFilter(mode));
 }
 
 /** Compute axis-aligned bounding box from resolved segment control points. */

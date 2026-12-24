@@ -1,6 +1,5 @@
 import { BLEND_MODE_FUNCTIONS_WGSL } from "../../../shaders/blendModes.wgsl";
 import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
 	SVG_PREMULTIPLY_WGSL,
 	SVG_TEXEL_FETCH_WGSL,
 } from "../svg-wgsl-includes";
@@ -17,11 +16,9 @@ export const SVG_BLEND_SHADER = /* wgsl */ `
 		input2Mode: u32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-	@group(0) @binding(2) var input2Texture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(1) @binding(1) var input2Texture: texture_2d<f32>;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_PREMULTIPLY_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 	${BLEND_MODE_FUNCTIONS_WGSL}
@@ -29,7 +26,7 @@ export const SVG_BLEND_SHADER = /* wgsl */ `
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let p = vec2i(floor(input.position.xy));
-		let source = unpremultiply(fetchInput(inputTexture, p, uniforms.inputMode));
+		let source = unpremultiply(fetchInput(papInput, p, uniforms.inputMode));
 		let backdrop = unpremultiply(fetchInput(input2Texture, p, uniforms.input2Mode));
 		let alphaS = source.a;
 		let alphaB = backdrop.a;

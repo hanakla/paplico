@@ -1,7 +1,4 @@
-import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
-	SVG_TEXEL_FETCH_WGSL,
-} from "./svg-wgsl-includes";
+import { SVG_TEXEL_FETCH_WGSL } from "./svg-wgsl-includes";
 
 /**
  * One separable Gaussian pass over premultiplied texels. Taps run to 3σ on
@@ -14,17 +11,15 @@ export const SVG_GAUSSIAN_BLUR_SHADER = /* wgsl */ `
 		inputMode: u32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let p = vec2i(floor(input.position.xy));
 		if (uniforms.sigma <= 0.0) {
-			return fetchInput(inputTexture, p, uniforms.inputMode);
+			return fetchInput(papInput, p, uniforms.inputMode);
 		}
 		let radius = i32(ceil(uniforms.sigma * 3.0));
 		let denom = 2.0 * uniforms.sigma * uniforms.sigma;
@@ -32,7 +27,7 @@ export const SVG_GAUSSIAN_BLUR_SHADER = /* wgsl */ `
 		var weightSum = 0.0;
 		for (var i = -radius; i <= radius; i = i + 1) {
 			let w = exp(-f32(i * i) / denom);
-			sum += fetchInput(inputTexture, p + uniforms.direction * i, uniforms.inputMode) * w;
+			sum += fetchInput(papInput, p + uniforms.direction * i, uniforms.inputMode) * w;
 			weightSum += w;
 		}
 		return sum / weightSum;
@@ -53,10 +48,8 @@ export const SVG_BLUR_DOWNSAMPLE_SHADER = /* wgsl */ `
 		inputMode: u32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
@@ -65,7 +58,7 @@ export const SVG_BLUR_DOWNSAMPLE_SHADER = /* wgsl */ `
 		var sum = vec4f(0.0);
 		for (var y = 0; y < uniforms.stride.y; y = y + 1) {
 			for (var x = 0; x < uniforms.stride.x; x = x + 1) {
-				sum += fetchInput(inputTexture, origin + vec2i(x, y), uniforms.inputMode);
+				sum += fetchInput(papInput, origin + vec2i(x, y), uniforms.inputMode);
 			}
 		}
 		return sum / f32(uniforms.stride.x * uniforms.stride.y);
@@ -79,10 +72,8 @@ export const SVG_BLUR_UPSAMPLE_SHADER = /* wgsl */ `
 		phase: vec2i,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
@@ -91,10 +82,10 @@ export const SVG_BLUR_UPSAMPLE_SHADER = /* wgsl */ `
 		let q = (input.position.xy - vec2f(uniforms.phase)) / vec2f(uniforms.stride) - 0.5;
 		let base = vec2i(floor(q));
 		let t = q - vec2f(base);
-		let c00 = fetchOrZero(inputTexture, base);
-		let c10 = fetchOrZero(inputTexture, base + vec2i(1, 0));
-		let c01 = fetchOrZero(inputTexture, base + vec2i(0, 1));
-		let c11 = fetchOrZero(inputTexture, base + vec2i(1, 1));
+		let c00 = fetchOrZero(papInput, base);
+		let c10 = fetchOrZero(papInput, base + vec2i(1, 0));
+		let c01 = fetchOrZero(papInput, base + vec2i(0, 1));
+		let c11 = fetchOrZero(papInput, base + vec2i(1, 1));
 		return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 	}
 `;

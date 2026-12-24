@@ -6,6 +6,7 @@ import BundlerSetup from "../_content/bundler-setup.mdx";
 import Collaboration from "../_content/collaboration.mdx";
 import EntryPoints from "../_content/entry-points.mdx";
 import Export from "../_content/export.mdx";
+import Filters from "../_content/filters.mdx";
 import Fonts from "../_content/fonts.mdx";
 import GettingStarted from "../_content/getting-started.mdx";
 import { GUIDES, type GuideSlug } from "../guides";
@@ -14,6 +15,7 @@ const CONTENT: Record<GuideSlug, MDXContent> = {
 	"getting-started": GettingStarted,
 	"bundler-setup": BundlerSetup,
 	fonts: Fonts,
+	filters: Filters,
 	export: Export,
 	collaboration: Collaboration,
 	"entry-points": EntryPoints,

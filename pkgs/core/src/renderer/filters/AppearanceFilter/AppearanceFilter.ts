@@ -1,32 +1,19 @@
-import type { Filter } from "../../../schema";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { defineFilter } from "../shared/defineFilter";
 
 /**
- * Handler for the appearance processors (fill, stroke, content). The element
- * renderer draws them itself; registering a handler lets these processors
- * declare what they support, like every other filter.
+ * An appearance that the element renderer draws itself: a fill, a stroke, or
+ * the content of an element. The definition lets it declare what it supports,
+ * like every filter. Its parameters are those of the document schema.
  */
-export class AppearanceFilterHandler implements Filter2DHandler {
-	public readonly usableAsSubFilter = false;
-
-	public async initialize(): Promise<void> {
-		/* no-op: the element renderer draws appearances */
-	}
-
-	public onScaleFilter(filter: Filter): Filter {
-		return filter;
-	}
-
-	public getExpansionMargin(): number {
-		return 0;
-	}
-
-	/** Drawn by the element renderer, never on a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
+export function defineAppearance(id: "fill" | "stroke" | "content") {
+	return defineFilter({
+		abi: 1,
+		id,
+		params: {},
+		attributes: {
+			usableAsSubFilter: false,
+		},
+		// Blends and recolors of paints happen where the elements are blended.
+		onInterpolateParams: (from) => from,
+	});
 }

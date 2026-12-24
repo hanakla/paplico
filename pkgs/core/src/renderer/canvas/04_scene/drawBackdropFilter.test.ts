@@ -127,6 +127,48 @@ describe("planBackdropFilter", () => {
 		expect(exported?.request.rasterScale).toBe(4);
 		expect(exported?.sharesCapture).toBe(true);
 	});
+
+	describe("with a filter that runs at the resolution of the document", () => {
+		it("should capture the element alone at that resolution on screen", () => {
+			for (const processors of [
+				["sort"],
+				["glass", "sort"],
+				["invert", "sort"],
+			]) {
+				const element = createElement(processors);
+				element.filters = processors.map((processor) =>
+					createFilter(processor, { applyToBackdrop: processors.length === 1 }),
+				);
+
+				const live = planBackdropFilter(
+					createFilterRenderer(),
+					element,
+					BOUNDS,
+					4,
+					0.25,
+					0.1,
+				);
+
+				expect(live?.request.rasterScale).toBe(4);
+				expect(live?.sharesCapture).toBe(false);
+			}
+		});
+
+		it("should follow the zoom when the element would need too many texels", () => {
+			const size = 20_000;
+			const live = planBackdropFilter(
+				createFilterRenderer(),
+				createElement(["glass", "sort"]),
+				{ minX: 0, minY: 0, maxX: size, maxY: size, width: size, height: size },
+				1,
+				0.125,
+				0.1,
+			);
+
+			expect(live?.request.rasterScale).toBe(0.125);
+			expect(live?.sharesCapture).toBe(true);
+		});
+	});
 });
 
 function createFilterRenderer(): FilterRenderer {
@@ -145,6 +187,10 @@ function createFilterRenderer(): FilterRenderer {
 		"invert",
 		createHandler({ margin: 0, needsBackdrop: true, cropSafe: true }),
 	);
+	filterRenderer.registerHandler(
+		"sort",
+		createHandler({ margin: 0, usesDocumentResolution: true }),
+	);
 	return filterRenderer;
 }
 
@@ -158,6 +204,7 @@ function createHandler({
 	needsBackdrop?: boolean;
 	needsMask?: boolean;
 	cropSafe?: boolean;
+	usesDocumentResolution?: boolean;
 }): Filter2DHandler {
 	return {
 		initialize: async () => {},

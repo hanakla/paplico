@@ -1,8 +1,15 @@
-import type { Appearance, Filter } from "../../../../schema";
-import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
-import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
-import { SvgFullscreenPass } from "../SvgFullscreenPass";
-import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
+import type { Appearance } from "../../../../schema";
+import {
+	defineFilter,
+	type InferFilterParams,
+} from "../../shared/defineFilter";
+import type { CompiledFilterPass } from "../../shared/FilterHost";
+import { p } from "../../shared/filterParams";
+import {
+	needsSourceGraphic,
+	resolveSvgInput,
+	svgInputParam,
+} from "../svgFilterInput";
 import { SVG_COMPONENT_TRANSFER_SHADER } from "./svg-component-transfer.wgsl";
 
 /** One feFuncX element. Empty table / discrete values act as identity. */
@@ -11,19 +18,6 @@ export type SvgTransferFunction =
 	| { type: "table" | "discrete"; tableValues: number[] }
 	| { type: "linear"; slope: number; intercept: number }
 	| { type: "gamma"; amplitude: number; exponent: number; offset: number };
-
-/** feComponentTransfer. */
-export interface SvgComponentTransferParams extends SvgFilterInputParams {
-	r: SvgTransferFunction;
-	g: SvgTransferFunction;
-	b: SvgTransferFunction;
-	a: SvgTransferFunction;
-}
-
-export interface SvgComponentTransferFilter
-	extends Appearance<SvgComponentTransferParams> {
-	processor: "svg:component-transfer";
-}
 
 /** Must match the TYPE_* constants in the shader. */
 const TRANSFER_TYPE_INDEX: Record<SvgTransferFunction["type"], number> = {
@@ -34,45 +28,58 @@ const TRANSFER_TYPE_INDEX: Record<SvgTransferFunction["type"], number> = {
 	gamma: 4,
 };
 
-export class SvgComponentTransferFilterHandler extends SvgFilterHandlerBase<SvgComponentTransferParams> {
-	private readonly pass = new SvgFullscreenPass();
-	protected readonly passes = [this.pass];
+const transferParam = p.custom<SvgTransferFunction>({
+	createDefault: () => ({ type: "identity" }),
+	interpolate: "keep",
+});
 
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		this.pass.initialize(
-			device,
-			canvasFormat,
-			"SVG Component Transfer",
-			SVG_COMPONENT_TRANSFER_SHADER,
-			{ textures: 1, storage: true },
-		);
-	}
+export const svgComponentTransferFilter = defineFilter({
+	abi: 1,
+	id: "svg:component-transfer",
+	params: {
+		in: svgInputParam,
+		r: transferParam,
+		g: transferParam,
+		b: transferParam,
+		a: transferParam,
+	},
+	attributes: {
+		usableAsSubFilter: false,
+		sourceRenderArea: "full-element",
+	},
+	getReads: (params) => ({ sourceGraphic: needsSourceGraphic(params) }),
+	setup() {
+		let pass: CompiledFilterPass | null = null;
+		return {
+			initialize(host) {
+				pass = host.compileFullscreenPass({
+					label: "SVG Component Transfer",
+					wgsl: SVG_COMPONENT_TRANSFER_SHADER,
+					storage: true,
+				});
+			},
+			postProcess(io, { r, g, b, a, in: input }) {
+				const source = resolveSvgInput(io, input);
+				const tables: number[] = [];
+				const channels = [r, g, b, a].map((fn) => channelUniform(fn, tables));
+				pass?.draw(io, {
+					input: source.texture,
+					output: io.target,
+					uniforms: { channels, inputMode: source.mode },
+					// A storage buffer never binds empty
+					storage: new Float32Array(tables.length === 0 ? [0] : tables),
+				});
+			},
+		};
+	},
+});
 
-	/** Reads only the input pixel under each output pixel. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const { r, g, b, a, in: input } = this.params(filter);
-		const source = resolveSvgInput(context, input);
-		const tables: number[] = [];
-		const channels = [r, g, b, a].map((fn) => channelUniform(fn, tables));
-		this.pass.run(
-			context,
-			{ channels, inputMode: source.mode },
-			[source.texture],
-			context.targetTexture,
-			tableBuffer(context.device, tables),
-		);
-	}
+export type SvgComponentTransferParams = InferFilterParams<
+	typeof svgComponentTransferFilter
+>;
+export interface SvgComponentTransferFilter
+	extends Appearance<SvgComponentTransferParams> {
+	processor: "svg:component-transfer";
 }
 
 /** Uniform block of one channel; table values are appended to `tables`. */
@@ -100,16 +107,4 @@ function channelUniform(
 			break;
 	}
 	return uniform;
-}
-
-/** A storage buffer never binds empty, so an unused table still holds one value. */
-function tableBuffer(device: GPUDevice, tables: number[]): GPUBuffer {
-	const data = new Float32Array(tables.length === 0 ? [0] : tables);
-	const buffer = device.createBuffer({
-		label: "SVG Component Transfer Tables",
-		size: data.byteLength,
-		usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-	});
-	device.queue.writeBuffer(buffer, 0, data);
-	return buffer;
 }

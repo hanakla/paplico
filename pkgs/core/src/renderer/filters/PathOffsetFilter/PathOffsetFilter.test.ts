@@ -12,18 +12,16 @@ import {
 	splitIntoSubPaths,
 } from "../../../utils/geometry/primitives/segment";
 import { FilterRenderer } from "../../canvas/02_primitives/FilterRenderer";
-import { PathUnionFilterHandler } from "../PathUnionFilter/PathUnionFilter";
-import {
-	PathOffsetFilterHandler,
-	type PathOffsetParams,
-} from "./PathOffsetFilter";
+import { pathUnionFilter } from "../PathUnionFilter/PathUnionFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type PathOffsetParams, pathOffsetFilter } from "./PathOffsetFilter";
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("PathOffsetFilterHandler", () => {
-	describe("PathOffsetFilterHandler.preProcess", () => {
+describe("pathOffsetFilter", () => {
+	describe("pathOffsetFilter.preProcess", () => {
 		// --- 1. Basic behavior ---
 
 		it("returns segments unchanged when offset is 0", () => {
@@ -391,7 +389,10 @@ describe("PathOffsetFilterHandler", () => {
 		function createFilterRenderer(): FilterRenderer {
 			const device = { createSampler: () => ({}) } as unknown as GPUDevice;
 			const renderer = new FilterRenderer(device);
-			renderer.registerHandler("path-offset", new PathOffsetFilterHandler());
+			renderer.registerHandler(
+				"path-offset",
+				createFilterHandler(pathOffsetFilter),
+			);
 			return renderer;
 		}
 
@@ -486,8 +487,14 @@ describe("PathOffsetFilterHandler", () => {
 		function createFullFilterRenderer(): FilterRenderer {
 			const device = { createSampler: () => ({}) } as unknown as GPUDevice;
 			const renderer = new FilterRenderer(device);
-			renderer.registerHandler("path-offset", new PathOffsetFilterHandler());
-			renderer.registerHandler("path-union", new PathUnionFilterHandler());
+			renderer.registerHandler(
+				"path-offset",
+				createFilterHandler(pathOffsetFilter),
+			);
+			renderer.registerHandler(
+				"path-union",
+				createFilterHandler(pathUnionFilter),
+			);
 			return renderer;
 		}
 
@@ -640,8 +647,14 @@ describe("PathOffsetFilterHandler", () => {
 		function createFullRenderer(): FilterRenderer {
 			const device = { createSampler: () => ({}) } as unknown as GPUDevice;
 			const renderer = new FilterRenderer(device);
-			renderer.registerHandler("path-offset", new PathOffsetFilterHandler());
-			renderer.registerHandler("path-union", new PathUnionFilterHandler());
+			renderer.registerHandler(
+				"path-offset",
+				createFilterHandler(pathOffsetFilter),
+			);
+			renderer.registerHandler(
+				"path-union",
+				createFilterHandler(pathUnionFilter),
+			);
 			return renderer;
 		}
 
@@ -979,8 +992,8 @@ function applyOffset(
 	miterLimit = 4,
 	openPathCap: PathOffsetParams["openPathCap"] = "flat",
 ): CubicBezierSegment[] {
-	const handler = new PathOffsetFilterHandler();
-	return handler.preProcess(
+	const handler = createFilterHandler(pathOffsetFilter);
+	return handler.preProcess!(
 		segments,
 		makeFilter(offset, joinType, miterLimit, openPathCap),
 	);

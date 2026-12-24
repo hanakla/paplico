@@ -10,6 +10,7 @@ import {
 } from "../../../schema";
 import type { QuadCorners } from "../../../utils/geometry/space/quadProjection";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
+import type { BufferArena } from "../00_gpu/BufferArena";
 import { MAX_IDLE_TEMP_PAIR_BYTES } from "../00_gpu/gpuCacheBudget";
 import {
 	evictIdleOverBudget,
@@ -17,11 +18,10 @@ import {
 	type UseStamp,
 } from "../00_gpu/IdleClock";
 import type { BlitUVRect, TextureRef } from "../00_gpu/RenderSurface";
-import { getBytesPerTexel } from "../00_gpu/TexturePool";
-import type {
-	AppearanceCache,
-	AppearanceCacheEntry,
-} from "../01_caches/AppearanceCache";
+import { getBytesPerTexel, type TexturePool } from "../00_gpu/TexturePool";
+import type { AppearanceCacheEntry } from "../01_caches/AppearanceCache";
+import { scopedKey } from "../01_caches/cacheKeys";
+import type { FilterTextures } from "../01_caches/filterTextures";
 import type { BackdropBlurLevels } from "./BackdropSnapshot";
 
 export interface FilterSceneInfo {
@@ -80,6 +80,28 @@ export interface FilterRenderRequirements {
 	 * padding.
 	 */
 	cropSafe: boolean;
+	/** The picture depends on the number of texels, so the filter runs at the
+	 *  raster scale of the document whatever the view shows, as long as the
+	 *  element is not too large for that. */
+	usesDocumentResolution: boolean;
+}
+
+export interface FilterRegistry {
+	getHandler(processor: string): Filter2DHandler | undefined;
+}
+
+/** The textures that one run of a filter keeps. */
+export interface KeptTextureScope {
+	readonly textures: FilterTextures;
+	/** Start of the keys of the run. */
+	readonly owner: string;
+}
+
+/** Where a filter puts the work that it does after a render. */
+export interface DeferredTaskQueue {
+	/** `run` starts once the commands were submitted, and resolves to whether the
+	 *  image changed. `discard` is called instead when they never were. */
+	readonly enqueue: (run: () => Promise<boolean>, discard: () => void) => void;
 }
 
 /** Everything one filter pass reads and writes. */
@@ -88,17 +110,16 @@ export interface Filter2DPassBindings {
 	sourceTexture: GPUTexture;
 	targetTexture: GPUTexture;
 	commandEncoder: GPUCommandEncoder;
+	/** Holds the uniforms of the passes until the commands were submitted. */
+	bufferArena: BufferArena;
+	/** Lends the textures that a pass needs only while it is recorded. */
+	texturePool: TexturePool;
 	profiler?: GPUTimingProfiler | null;
 	timingLabel?: string;
 	sceneInfo: FilterSceneInfo;
-	/** The document's appearance cache, bound to the element being filtered. A
-	 *  handler reaches only the entries of that element. */
-	appearanceCache?: {
-		get(appearanceUid: string): AppearanceCacheEntry | undefined;
-		set(appearanceUid: string, entry: AppearanceCacheEntry): void;
-		/** Drop the entries of per-instance appearances beyond `liveCount`. */
-		pruneInstances(baseUid: string, liveCount: number): void;
-	};
+	/** Where the filter keeps textures for later renders. Without it, it makes
+	 *  them in every render. */
+	keptTextures?: KeptTextureScope;
 	/**
 	 * Exact world size that UV [0,1] maps to. Unlike
 	 * `textureSize / dpiScale` it does not inherit the rounding of the texture
@@ -112,7 +133,15 @@ export interface Filter2DPassBindings {
 	 * padding is stripped at whole texels.
 	 */
 	sourceContentOffset?: { x: number; y: number };
+	/** Texels of the content without the padding of `sourceTexture`. */
+	sourceContentSize?: { width: number; height: number };
 	coordinateSpace?: FilterCoordinateSpace;
+	/** Takes what the filter runs after this render. */
+	deferredTasks?: DeferredTaskQueue;
+	/** Finds the filters that a filter runs as a part of itself. */
+	filterRegistry?: FilterRegistry;
+	/** Textures that such a filter reads by name. */
+	namedInputs?: ReadonlyMap<string, GPUTexture>;
 	/** Blur levels of the backdrop that bracket `sigma` texels, or null when
 	 *  there are none and the filter has to blur on its own. Present on backdrop
 	 *  passes only. */
@@ -144,11 +173,15 @@ export interface FilterCoverage {
 export interface FilterUnderlayPassBindings {
 	device: GPUDevice;
 	commandEncoder: GPUCommandEncoder;
+	/** Holds the uniforms of the passes until the commands were submitted. */
+	bufferArena: BufferArena;
+	/** Lends the textures that a pass needs only while it is recorded. */
+	texturePool: TexturePool;
 	coverage: FilterCoverage;
 	/** Texels per world unit to draw the underlay at. */
 	rasterScale: number;
 	/** Appearance cache bound to the element. An entry owns its texture. Without
-	 *  the cache the returned texture belongs to the caller. */
+	 *  the cache the texture comes from the pool, and its owner releases it. */
 	appearanceCache?: {
 		get(appearanceUid: string): AppearanceCacheEntry | undefined;
 		set(appearanceUid: string, entry: AppearanceCacheEntry): void;
@@ -172,6 +205,9 @@ export interface FilterUnderlay {
  * appearances that the renderer draws itself.
  */
 export interface Filter2DHandler extends FilterCapabilities {
+	/** Version of the parameters that the filter works with. Default 1. */
+	readonly paramsVersion?: number;
+
 	initialize(device: GPUDevice, canvasFormat: GPUTextureFormat): Promise<void>;
 
 	/** Scale the filter's spatial fields when its element is resized. */
@@ -184,19 +220,6 @@ export interface Filter2DHandler extends FilterCapabilities {
 	): number;
 
 	destroy?(): void;
-
-	/** Called before the first pass of a render. */
-	startFrame?(): void;
-
-	/** Called after the last pass of a render. Hand every texture of that render
-	 *  to `release`. */
-	releaseFrame?(release: (texture: GPUTexture) => void): void;
-
-	/** Destroy the textures that earlier renders retired. Called after submit. */
-	flushPendingDestroy?(): void;
-
-	/** Destroy the intermediates kept for reuse. Called after submit. */
-	trimUnusedTextures?(): void;
 
 	getRenderConfigure?(filter: Filter): Partial<FilterRenderRequirements>;
 
@@ -226,14 +249,11 @@ export interface Filter2DHandler extends FilterCapabilities {
 		filter: Filter,
 	): FilterUnderlay | null;
 
-	/** Interpolate the parameters of two blend keys. */
-	onInterpolate?(paramsA: unknown, paramsB: unknown, t: number): unknown;
+	/** `from` with the parameters mixed with those of the same filter `to`. */
+	onInterpolate?(from: Filter, to: Filter, t: number): Filter;
 
-	/** Return the parameters with every color passed through `adjustColor`. */
-	onAdjustColor?(
-		params: unknown,
-		adjustColor: (color: Color) => Color,
-	): unknown;
+	/** The filter with every color passed through `adjustColor`. */
+	onAdjustColor?(filter: Filter, adjustColor: (color: Color) => Color): Filter;
 }
 
 /** Deforms the path before rasterization (zigzag, path-offset, …). */
@@ -287,13 +307,14 @@ export interface FilterChainOptions {
 		readonly texelOffset?: { readonly x: number; readonly y: number };
 	};
 	readonly coordinateSpace?: FilterCoordinateSpace;
+	/** Where the filters keep textures for the element. */
+	readonly keptFor?: {
+		readonly elementId: string;
+		readonly textures: FilterTextures;
+	};
 	/** Shape of the element, for a chain that runs on a backdrop. */
 	readonly maskTexture?: GPUTexture;
 	readonly backdropBlur?: Filter2DPassBindings["backdropBlur"];
-	readonly appearanceScope?: {
-		readonly elementId: string;
-		readonly cache: AppearanceCache;
-	};
 	readonly profiler?: GPUTimingProfiler | null;
 	readonly timingLabel?: string;
 }
@@ -314,6 +335,7 @@ const DEFAULT_RENDER_REQUIREMENTS: FilterRenderRequirements = {
 	needsSourceTexture: true,
 	needsSourceGraphic: false,
 	cropSafe: false,
+	usesDocumentResolution: false,
 };
 
 /** Number of sizes past which the oldest one that the frame does not use is
@@ -346,7 +368,22 @@ export class FilterRenderer {
 	private readonly retiredPairs: TempPair[] = [];
 	private readonly clock = new IdleClock();
 
-	public constructor(private readonly device: GPUDevice) {}
+	/** Tasks that start once the commands of this render are submitted. */
+	private readonly deferredRuns: {
+		filterUid: string;
+		run: () => Promise<boolean>;
+		discard: () => void;
+	}[] = [];
+	private readonly pendingResults = new Set<Promise<boolean>>();
+	/** How often the image of a filter changed without an edit. */
+	private readonly resultRevisions = new Map<string, number>();
+
+	public constructor(
+		private readonly device: GPUDevice,
+		/** Called when a deferred result changed an image, so that canvases draw
+		 *  again. */
+		private readonly onResultArrived: () => void = () => {},
+	) {}
 
 	/** Register the handler of a processor. The handler stays with its creator,
 	 *  which also destroys it. */
@@ -360,6 +397,23 @@ export class FilterRenderer {
 
 	public getHandlers(): ReadonlyMap<string, Filter2DHandler> {
 		return this.handlers;
+	}
+
+	/** Number that grows when a deferred result changes the image of a filter. A
+	 *  cached picture of the filter is outdated when it does. */
+	public getResultRevision(filterUid: string): number {
+		return this.resultRevisions.get(filterUid) ?? 0;
+	}
+
+	public get hasPendingResults(): boolean {
+		return this.pendingResults.size > 0;
+	}
+
+	/** Wait for the deferred results of the renders so far. Returns whether one
+	 *  changed an image, which another render then has to draw. */
+	public async settleDeferredResults(): Promise<boolean> {
+		const results = await Promise.all(this.pendingResults);
+		return results.includes(true);
 	}
 
 	/** Whether `Appearance.applyToBackdrop` changes anything for this filter. */
@@ -389,8 +443,8 @@ export class FilterRenderer {
 		return sumExpansionMargins(filters, "raster", this, bounds);
 	}
 
-	/** Start a render: free the pairs that went unused for long, and reset the
-	 *  handlers. Call before the first pass is recorded. */
+	/** Start a render: free the pairs that went unused for long, and idle ones past
+	 *  `MAX_IDLE_TEMP_PAIR_BYTES`. Call before the first pass is recorded. */
 	public beginFrame(): void {
 		this.clock.tick();
 		const now = performance.now();
@@ -405,22 +459,25 @@ export class FilterRenderer {
 				destroy: destroyTempPair,
 			},
 		);
-		for (const handler of this.handlers.values()) handler.startFrame?.();
+		this.discardDeferredRuns();
 	}
 
-	/** End a render: hand the textures that the handlers leased to `release`. */
-	public endFrame(release: (texture: GPUTexture) => void): void {
-		for (const handler of this.handlers.values()) {
-			handler.releaseFrame?.(release);
-		}
-	}
-
-	/** Destroy what the last render retired. Call right after submit. */
-	public flushPendingDestroy(): void {
-		for (const pair of this.retiredPairs) destroyTempPair(pair);
-		this.retiredPairs.length = 0;
-		for (const handler of this.handlers.values()) {
-			handler.flushPendingDestroy?.();
+	/** Destroy what the last render retired, and start the runs that read its
+	 *  results. Call right after submit. */
+	public afterSubmit(): void {
+		this.destroyRetiredPairs();
+		for (const { filterUid, run } of this.deferredRuns.splice(0)) {
+			const result = run().then((hasChanged) => {
+				this.pendingResults.delete(result);
+				if (!hasChanged) return false;
+				this.resultRevisions.set(
+					filterUid,
+					this.getResultRevision(filterUid) + 1,
+				);
+				this.onResultArrived();
+				return true;
+			});
+			this.pendingResults.add(result);
 		}
 	}
 
@@ -438,15 +495,12 @@ export class FilterRenderer {
 	}
 
 	/**
-	 * Destroy what an export left behind: the pairs that are not in `keep`, and
-	 * the idle intermediates of every handler. An export's pairs run to hundreds
-	 * of megabytes, and nothing asks for their sizes again. Call after submit.
+	 * Destroy the pairs that an export left behind, which are not in `keep`. They
+	 * run to hundreds of megabytes, and nothing asks for their sizes again. Call
+	 * after submit.
 	 */
 	public releaseIsolatedRenderTextures(keep: ReadonlySet<string>): void {
 		this.destroyPairs(([key]) => !keep.has(key));
-		for (const handler of this.handlers.values()) {
-			handler.trimUnusedTextures?.();
-		}
 	}
 
 	/**
@@ -460,6 +514,8 @@ export class FilterRenderer {
 	 */
 	public applyFilters(
 		encoder: GPUCommandEncoder,
+		bufferArena: BufferArena,
+		texturePool: TexturePool,
 		texture: GPUTexture,
 		filters: readonly Filter[],
 		options: FilterChainOptions,
@@ -540,10 +596,11 @@ export class FilterRenderer {
 		const bindings = {
 			device: this.device,
 			commandEncoder: encoder,
+			bufferArena,
+			texturePool,
 			profiler: options.profiler,
 			timingLabel: options.timingLabel,
 			sceneInfo: { textureSize: { width, height }, dpiScale },
-			appearanceCache: createScopedAppearanceCache(options.appearanceScope),
 			sourceWorldSize:
 				contentBounds &&
 				(keepsPadding
@@ -553,14 +610,20 @@ export class FilterRenderer {
 				x: contentOffset.x - stripOrigin.x,
 				y: contentOffset.y - stripOrigin.y,
 			},
+			sourceContentSize: contentBounds && {
+				width: contentBounds.width * dpiScale,
+				height: contentBounds.height * dpiScale,
+			},
 			coordinateSpace: options.coordinateSpace,
 			backdropBlur,
+			filterRegistry: this,
 			sourceGraphicTexture,
 		};
 		// The first pass has consumed an unpadded texture, so later passes write
 		// back into it. A backdrop chain cannot: `texture` is also the sharp level
 		// that `backdropBlur` hands out.
 		const canReuseInput = !isPadded && !maskTexture && !backdropBlur;
+		const { keptFor } = options;
 
 		passes.forEach(({ filter, handler }, index) => {
 			if (index > 0) {
@@ -577,6 +640,20 @@ export class FilterRenderer {
 					...bindings,
 					sourceTexture: source,
 					targetTexture: target,
+					keptTextures: keptFor && {
+						textures: keptFor.textures,
+						owner: scopedKey(
+							keptFor.elementId,
+							"filter",
+							filter.processor,
+							filter.uid,
+						),
+					},
+					deferredTasks: {
+						enqueue: (run, discard) => {
+							this.deferredRuns.push({ filterUid: filter.uid, run, discard });
+						},
+					},
 					...(maskTexture &&
 					resolveRenderConfigure(handler, filter).needsBackdrop
 						? { maskTexture }
@@ -596,9 +673,20 @@ export class FilterRenderer {
 
 	/** Destroy the intermediate textures and forget the handlers. */
 	public destroy(): void {
-		this.flushPendingDestroy();
+		this.discardDeferredRuns();
+		this.destroyRetiredPairs();
 		this.destroyPairs(() => true);
 		this.handlers.clear();
+	}
+
+	private destroyRetiredPairs(): void {
+		for (const pair of this.retiredPairs) destroyTempPair(pair);
+		this.retiredPairs.length = 0;
+	}
+
+	/** Give up the runs of a render that never submitted the copies they read. */
+	private discardDeferredRuns(): void {
+		for (const { discard } of this.deferredRuns.splice(0)) discard();
 	}
 
 	private collectPasses(
@@ -742,21 +830,6 @@ export function croppedBakeReach(
 		reach += handler.getBackdropFootprint(filter, bounds);
 	}
 	return reach;
-}
-
-/** Bind the cache to one element, so a handler can address only its own
- *  appearances. */
-function createScopedAppearanceCache(
-	scope: FilterChainOptions["appearanceScope"],
-): Filter2DPassBindings["appearanceCache"] {
-	if (!scope) return undefined;
-	const { elementId, cache } = scope;
-	return {
-		get: (appearanceUid) => cache.get(elementId, appearanceUid),
-		set: (appearanceUid, entry) => cache.set(elementId, appearanceUid, entry),
-		pruneInstances: (baseUid, liveCount) =>
-			cache.pruneInstances(elementId, baseUid, liveCount),
-	};
 }
 
 function computeTempPairBytes(pair: TempPair): number {

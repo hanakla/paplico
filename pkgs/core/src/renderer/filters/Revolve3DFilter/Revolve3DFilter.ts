@@ -1,11 +1,17 @@
-import type { Filter, Revolve3DParams } from "../../../schema";
+import type { Revolve3DParams } from "../../../schema";
 import { lerp } from "../../../utils/math";
 import { buildRevolveMesh } from "../../geometry/revolveMesh";
+import { defineFilter } from "../shared/defineFilter";
 import type { Solid3DMeshStrategy } from "../shared/ExtrudeMeshBaker";
+import { p } from "../shared/filterParams";
 import {
-	interpolateMaterial3D,
-	Solid3DFilterHandlerBase,
-} from "../shared/Solid3DFilterHandlerBase";
+	adjustMaterialColors,
+	computeTurnMargin,
+	createSolid3DParams,
+	interpolateSolid3DParams,
+	perspectiveMarginFactor,
+	SOLID_3D_DECLARATIONS,
+} from "../shared/solid3DParams";
 
 /** The revolve3d mesh strategy: sweep the profile outline around a vertical
  *  axis at its left/right edge (± offset) into a solid of revolution. */
@@ -36,67 +42,43 @@ export const REVOLVE_SOLID_STRATEGY: Solid3DMeshStrategy = {
 /**
  * A revolved solid escapes the flat outline sideways by up to the profile
  * width plus twice the offset (the axis-side mirror of the profile), but
- * getExpansionMargin only sees the params — the profile size is unknown here.
- * Cover it with a fixed allowance: an undershoot only clips offscreen
+ * the profile is not known where the margin is worked out: the bounds that come
+ * with it, if any, are those of the whole element. Cover it with a fixed allowance: an undershoot only clips offscreen
  * accumulators, while the actual bake always self-sizes from exact projected
  * bounds (the same accepted trade-off extrude's depth heuristic documents).
  */
 const REVOLVE_PROFILE_ALLOWANCE = 256;
 
-/**
- * Handler for the "revolve3d" appearance ("3D and Materials" Revolve): the
- * shared 3D-solid metadata (Solid3DFilterHandlerBase) plus what depends on the
- * revolve params (offset scaling, expansion margin, blend interpolation).
- */
-export class Revolve3DFilterHandler extends Solid3DFilterHandlerBase {
-	/** Offset is the only spatial world-unit field — scale by √(sx·sy);
-	 *  angleDeg is angular and never scales. */
-	public onScaleFilter(filter: Filter, scale: [number, number]): Filter {
-		const params = filter.paramData.params as Revolve3DParams;
-		const factor = Math.sqrt(Math.abs(scale[0] * scale[1]));
-		if (!Number.isFinite(factor) || factor === 1) return filter;
-		return {
-			...filter,
-			paramData: {
-				...filter.paramData,
-				params: { ...params, offset: params.offset * factor },
-			},
-		};
-	}
-
-	/** Fixed profile allowance + offset mirror, amplified for perspective the
-	 *  same way extrude's heuristic is (capped at 4×). */
-	public getExpansionMargin(filter: Filter): number {
-		const params = filter.paramData.params as Revolve3DParams;
-		let margin = 2 * Math.max(params.offset, 0) + REVOLVE_PROFILE_ALLOWANCE;
-		if (params.perspective > 0) {
-			const fovRad =
-				(Math.min(Math.max(params.perspective, 1), 179) * Math.PI) / 180;
-			margin *= Math.min(4, 1 / Math.max(Math.cos(fovRad / 2), 0.25));
-		}
-		return margin + 16;
-	}
-
-	/** Lerp every continuous field between a blend's adjacent revolve keys:
-	 *  angle/offset/rotation/perspective plus the shared Material3D
-	 *  interpolation. Discrete fields (axis side, cap flag, shading mode,
-	 *  surface-pattern def) keep the source key's value via the `...a` spread. */
-	public onInterpolate(
-		a: Revolve3DParams,
-		b: Revolve3DParams,
-		t: number,
-	): unknown {
-		return {
-			...a,
-			angleDeg: lerp(a.angleDeg, b.angleDeg, t),
-			offset: lerp(a.offset, b.offset, t),
-			rotationDeg: [
-				lerp(a.rotationDeg[0], b.rotationDeg[0], t),
-				lerp(a.rotationDeg[1], b.rotationDeg[1], t),
-				lerp(a.rotationDeg[2], b.rotationDeg[2], t),
-			],
-			perspective: lerp(a.perspective, b.perspective, t),
-			material: interpolateMaterial3D(a.material, b.material, t),
-		} satisfies Revolve3DParams;
-	}
-}
+/** The "revolve3d" appearance: the outline of the element swept around an
+ *  axis. */
+export const revolve3DFilter = defineFilter({
+	...SOLID_3D_DECLARATIONS,
+	abi: 1,
+	id: "revolve3d",
+	params: {
+		angleDeg: p.number({ default: 360, min: 0, max: 360 }),
+		offset: p.number({ default: 0, space: "world" }),
+		axis: p.choice({
+			options: ["left", "right"],
+			default: "left",
+			interpolate: "keep",
+		}),
+		cap: p.boolean({ default: true, interpolate: "keep" }),
+		// Lit, because a full turn reads as a flat silhouette without shading.
+		...createSolid3DParams({ shading: "lambert" }),
+	},
+	/** Leaves room for the profile where it comes out on the other side of the
+	 *  axis. */
+	getExpansionWorldMargin: (params, { bounds }) =>
+		(2 * Math.max(params.offset, 0) + REVOLVE_PROFILE_ALLOWANCE) *
+			perspectiveMarginFactor(params.perspective) +
+		computeTurnMargin(params, bounds) +
+		16,
+	onInterpolateParams: (from, to, t) => ({
+		...from,
+		...interpolateSolid3DParams(from, to, t),
+		angleDeg: lerp(from.angleDeg, to.angleDeg, t),
+		offset: lerp(from.offset, to.offset, t),
+	}),
+	onAdjustColors: adjustMaterialColors,
+});

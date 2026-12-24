@@ -1,7 +1,4 @@
-import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
-	SVG_TEXEL_FETCH_WGSL,
-} from "../svg-wgsl-includes";
+import { SVG_TEXEL_FETCH_WGSL } from "../svg-wgsl-includes";
 
 /**
  * feComposite: Porter-Duff on premultiplied texels, `in` (i1) on top of
@@ -17,17 +14,15 @@ export const SVG_COMPOSITE_SHADER = /* wgsl */ `
 		k: vec4f,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-	@group(0) @binding(2) var input2Texture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(1) @binding(1) var input2Texture: texture_2d<f32>;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let p = vec2i(floor(input.position.xy));
-		let i1 = fetchInput(inputTexture, p, uniforms.inputMode);
+		let i1 = fetchInput(papInput, p, uniforms.inputMode);
 		let i2 = fetchInput(input2Texture, p, uniforms.input2Mode);
 		switch uniforms.op {
 			case 1u: {

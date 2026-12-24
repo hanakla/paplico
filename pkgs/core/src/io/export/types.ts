@@ -32,6 +32,7 @@ export type ExportRenderer = Pick<
 	| "ensureTextDocumentResolver"
 	| "getTextRenderer"
 	| "getFilterHandler"
+	| "getGeometryResults"
 	| "calculateFilterExpansion"
 	| "dropDocumentCaches"
 >;

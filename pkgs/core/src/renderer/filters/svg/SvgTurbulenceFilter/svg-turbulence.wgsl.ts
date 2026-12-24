@@ -1,7 +1,4 @@
-import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
-	SVG_PREMULTIPLY_WGSL,
-} from "../svg-wgsl-includes";
+import { SVG_PREMULTIPLY_WGSL } from "../svg-wgsl-includes";
 import {
 	TURBULENCE_GRADIENT_COUNT,
 	TURBULENCE_LATTICE_SIZE,
@@ -115,10 +112,9 @@ export const SVG_TURBULENCE_SHADER = /* wgsl */ `
 		stitchTiles: u32,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var<storage, read> lattice: Lattice;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(1) @binding(1) var<storage, read> lattice: Lattice;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_PREMULTIPLY_WGSL}
 	${SVG_TURBULENCE_NOISE_WGSL}
 

@@ -1,326 +1,182 @@
 import type { StructuredView } from "webgpu-utils";
-import type { Appearance, Filter } from "../../../schema";
-import { compileShaderModule } from "../../../utils/wgpu-utils";
-import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
-import type {
-	Filter2DHandler,
-	Filter2DPassBindings,
-} from "../../canvas/02_primitives/FilterRenderer";
+import type { Appearance } from "../../../schema";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import type { CompiledFilterPass } from "../shared/FilterHost";
+import { p } from "../shared/filterParams";
 import {
+	HK_PIXEL_SORT_BLIT_SHADER,
 	HK_PIXEL_SORT_SHADER,
 	PIXEL_SORT_CHUNK_SIZE,
 } from "./hk-pixel-sort.wgsl";
 
-export interface HKPixelSortParams {
-	/** Sort line angle in degrees (0 = horizontal, 90 = vertical) */
-	angle: number;
-	/** Fraction of the bitonic stage schedule to run (0-1, 1 = full sort) */
-	strength: number;
-	ascending: boolean;
-	thresholdMin: number;
-	thresholdMax: number;
-}
-export interface HKPixelSortFilter extends Appearance<HKPixelSortParams> {
-	processor: "hk:pixel-sort";
-}
+/** Format of the sorted picture. The target may have one that a compute shader
+ *  cannot write. */
+const SORTED_FORMAT: GPUTextureFormat = "rgba8unorm";
 
 /**
  * Bitonic pixel sort based on ruccho/BitonicPixelSorter (MIT):
  * https://github.com/ruccho/BitonicPixelSorter
  *
- * A compute pass sorts in-threshold spans per line in workgroup memory into
- * an intermediate rgba8unorm storage texture (the target may be a
- * non-storage format like bgra8unorm), then a blit pass copies it into the
- * target texture. Lines run at an arbitrary angle as shear-decomposed
- * digital lines, and a strength param truncates the sort schedule for
- * partial sorting. In backdrop mode the source is the captured backdrop
- * region and the pipeline masks the result to the element shape afterwards.
+ * A compute pass sorts in-threshold spans per line in workgroup memory, and a
+ * render pass copies the result into the target. Lines run at an arbitrary
+ * angle as shear-decomposed digital lines, and `strength` truncates the sort
+ * schedule for partial sorting. On a backdrop the source is the captured
+ * region, and the renderer cuts the result to the element's shape afterwards.
  */
-export class HKPixelSortFilterHandler implements Filter2DHandler {
-	private computePipeline: GPUComputePipeline | null = null;
-	private blitPipeline: GPURenderPipeline | null = null;
-	private computeBindGroupLayout: GPUBindGroupLayout | null = null;
-	private blitBindGroupLayout: GPUBindGroupLayout | null = null;
-	private uniformView: StructuredView | null = null;
-	// Per-frame pools indexed per postProcess call, reset by startFrame.
-	// Entries persist across frames to avoid per-frame GPU allocations; the
-	// handler instance is shared across elements/canvases, so replaced and
-	// unused textures go through releaseFrame for deferred destruction.
-	private sortTexturePool: { texture: GPUTexture; view: GPUTextureView }[] = [];
-	private sortTexturePoolIndex = 0;
-	private uniformPool: FrameUniformPool | null = null;
-	private pendingRelease: GPUTexture[] = [];
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		const { module, uniformViews } = compileShaderModule(device, {
-			label: "HK PixelSort Filter Shader",
-			code: HK_PIXEL_SORT_SHADER,
-		});
-
-		this.uniformView = uniformViews.uniforms;
-		this.uniformPool = new FrameUniformPool(
-			device,
-			"HK PixelSort Uniform Buffer",
-		);
-
-		this.computeBindGroupLayout = device.createBindGroupLayout({
-			label: "HK PixelSort Compute Bind Group Layout",
-			entries: [
-				{
-					binding: 0,
-					visibility: GPUShaderStage.COMPUTE,
-					buffer: { type: "uniform" },
-				},
-				{
-					binding: 1,
-					visibility: GPUShaderStage.COMPUTE,
-					texture: { sampleType: "float" },
-				},
-				{
-					binding: 2,
-					visibility: GPUShaderStage.COMPUTE,
-					storageTexture: { access: "write-only", format: "rgba8unorm" },
-				},
-			],
-		});
-
-		this.computePipeline = device.createComputePipeline({
-			label: "HK PixelSort Compute Pipeline",
-			layout: device.createPipelineLayout({
-				bindGroupLayouts: [this.computeBindGroupLayout],
-			}),
-			compute: { module, entryPoint: "sortPass" },
-		});
-
-		this.blitBindGroupLayout = device.createBindGroupLayout({
-			label: "HK PixelSort Blit Bind Group Layout",
-			entries: [
-				{
-					binding: 3,
-					visibility: GPUShaderStage.FRAGMENT,
-					texture: { sampleType: "float" },
-				},
-			],
-		});
-
-		this.blitPipeline = device.createRenderPipeline({
-			label: "HK PixelSort Blit Pipeline",
-			layout: device.createPipelineLayout({
-				bindGroupLayouts: [this.blitBindGroupLayout],
-			}),
-			vertex: { module, entryPoint: "vertexMain" },
-			fragment: {
-				module,
-				entryPoint: "blitMain",
-				targets: [{ format: canvasFormat }],
-			},
-			primitive: { topology: "triangle-list" },
-		});
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const f = filter as HKPixelSortFilter;
-		const { device, sourceTexture, targetTexture, commandEncoder } = context;
-
-		if (
-			!this.computePipeline ||
-			!this.blitPipeline ||
-			!this.computeBindGroupLayout ||
-			!this.blitBindGroupLayout ||
-			!this.uniformView ||
-			!this.uniformPool
-		) {
-			console.warn("HKPixelSortFilterHandler not initialized");
-			return;
-		}
-
-		const params = f.paramData.params;
-		// Documents from the old horizontal/vertical model carry direction
-		// instead of angle
-		const legacyVertical =
-			(params as { direction?: string }).direction === "vertical";
-		const angle = params.angle ?? (legacyVertical ? 90 : 0);
-		// Full-circle angle: theta picks the line direction (mod 180deg), and
-		// the order flips whenever the +major-axis traversal points opposite
-		// to the requested angle, so dark->bright follows the angle over the
-		// whole -180..180 range (angle and angle+180 flow in opposite ways)
-		const phi = (((angle % 360) + 360) % 360) * (Math.PI / 180);
-		const theta = phi % Math.PI;
-		const xMajor = theta <= Math.PI / 4 || theta >= Math.PI * 0.75;
-		const slope = xMajor ? Math.tan(theta) : 1 / Math.tan(theta);
-		const flip = phi >= Math.PI !== (xMajor && theta > Math.PI / 2);
-		const ascending = (params.ascending ?? true) !== flip;
-
-		const majorSize = xMajor ? sourceTexture.width : sourceTexture.height;
-		const minorSize = xMajor ? sourceTexture.height : sourceTexture.width;
-		const shearEnd = Math.floor((majorSize - 1) * slope + 0.5);
-		// One slack line on both ends absorbs f32-vs-f64 disagreement with the
-		// shader's per-texel shear; slack lines have no in-rect texel and
-		// early-out in the shader
-		const cMin = -Math.max(shearEnd, 0) - 1;
-		const lines = minorSize + Math.abs(shearEnd) + 3;
-		const chunks = Math.ceil(majorSize / PIXEL_SORT_CHUNK_SIZE);
-
-		this.uniformView.set({
-			thresholdMin: params.thresholdMin ?? 0,
-			thresholdMax: params.thresholdMax ?? 1,
-			ordering: ascending ? 1 : 0,
-			xMajor: xMajor ? 1 : 0,
-			slope,
-			cMin,
-			strength: params.strength ?? 1,
-		});
-
-		const uniformBuffer = this.uniformPool.write(this.uniformView.arrayBuffer);
-
-		const sortTarget = this.acquireSortTexture(
-			device,
-			sourceTexture.width,
-			sourceTexture.height,
-		);
-
-		const computeBindGroup = device.createBindGroup({
-			label: "HK PixelSort Compute Bind Group",
-			layout: this.computeBindGroupLayout,
-			entries: [
-				{ binding: 0, resource: { buffer: uniformBuffer } },
-				{ binding: 1, resource: sourceTexture.createView() },
-				{ binding: 2, resource: sortTarget.view },
-			],
-		});
-
-		const computePass = commandEncoder.beginComputePass({
-			label: "HK PixelSort Sort Pass",
-		});
-		computePass.setPipeline(this.computePipeline);
-		computePass.setBindGroup(0, computeBindGroup);
-		computePass.dispatchWorkgroups(lines, chunks);
-		computePass.end();
-
-		const blitBindGroup = device.createBindGroup({
-			label: "HK PixelSort Blit Bind Group",
-			layout: this.blitBindGroupLayout,
-			entries: [{ binding: 3, resource: sortTarget.view }],
-		});
-
-		const pass = commandEncoder.beginRenderPass({
-			label: "HK PixelSort Blit Pass",
-			colorAttachments: [
-				{
-					view: targetTexture.createView(),
-					loadOp: "clear",
-					storeOp: "store",
-					clearValue: { r: 0, g: 0, b: 0, a: 0 },
-				},
-			],
-		});
-		pass.setPipeline(this.blitPipeline);
-		pass.setBindGroup(0, blitBindGroup);
-		pass.draw(3, 1, 0, 0);
-		pass.end();
-	}
-
-	public startFrame(): void {
-		this.sortTexturePoolIndex = 0;
-		this.uniformPool?.beginFrame();
-	}
-
-	public releaseFrame(release: (texture: GPUTexture) => void): void {
-		for (const texture of this.pendingRelease) {
-			release(texture);
-		}
-		this.pendingRelease = [];
-		// Pool entries this frame didn't reach: the working set shrank
-		for (const entry of this.sortTexturePool.splice(
-			this.sortTexturePoolIndex,
-		)) {
-			release(entry.texture);
-		}
-	}
-
-	public getExpansionMargin(_filter: Filter): number {
-		return 0;
-	}
-
+export const hkPixelSortFilter = defineFilter({
+	abi: 1,
+	id: "hk:pixel-sort",
+	params: {
+		/** Sort line angle in degrees (0 = horizontal, 90 = vertical) */
+		angle: p.number({ default: 0 }),
+		/** Fraction of the bitonic stage schedule to run (0-1, 1 = full sort) */
+		strength: p.number({ default: 1 }),
+		ascending: p.boolean({ default: true }),
+		thresholdMin: p.number({ default: 0 }),
+		thresholdMax: p.number({ default: 1 }),
+	},
+	paramsVersion: 2,
+	/** Older documents name one of two directions instead of an angle. */
+	upgradeParams: (saved) =>
+		saved.angle == null && saved.direction === "vertical"
+			? { ...saved, angle: 90 }
+			: saved,
+	attributes: {
+		sourceRenderArea: "full-element",
+		/** The steps of the sort and the length of a line it handles at once are
+		 *  counted in texels. */
+		sourceResolution: "document",
+	},
 	/** A sorted span may move a pixel along a whole line of the captured
 	 *  region. */
-	public getBackdropFootprint(
-		filter: Filter,
-		bounds: { width: number; height: number },
-	): number {
-		const strength =
-			(filter as HKPixelSortFilter).paramData.params.strength ?? 1;
-		return strength > 0 ? Math.hypot(bounds.width, bounds.height) : 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onScaleFilter(params: Filter, _scale: [number, number]): Filter {
-		return params;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as HKPixelSortFilter["paramData"]["params"];
-		const b = paramsB as HKPixelSortFilter["paramData"]["params"];
+	getMaxSampleWorldDistance: ({ strength }, bounds) =>
+		strength > 0 ? Math.hypot(bounds.width, bounds.height) : 0,
+	setup() {
+		let sorter: {
+			pipeline: GPUComputePipeline;
+			layout: GPUBindGroupLayout;
+			uniforms: StructuredView;
+		} | null = null;
+		let blitPass: CompiledFilterPass | null = null;
 		return {
-			angle: a.angle + (b.angle - a.angle) * t,
-			strength: a.strength + (b.strength - a.strength) * t,
-			ascending: t < 0.5 ? a.ascending : b.ascending,
-			thresholdMin: a.thresholdMin + (b.thresholdMin - a.thresholdMin) * t,
-			thresholdMax: a.thresholdMax + (b.thresholdMax - a.thresholdMax) * t,
+			initialize(host) {
+				const { module, uniformViews } = host.compileShader(
+					"HK PixelSort Sort",
+					HK_PIXEL_SORT_SHADER,
+				);
+				const layout = host.device.createBindGroupLayout({
+					label: "HK PixelSort Sort Bind Group Layout",
+					entries: [
+						{
+							binding: 0,
+							visibility: GPUShaderStage.COMPUTE,
+							buffer: { type: "uniform" },
+						},
+						{
+							binding: 1,
+							visibility: GPUShaderStage.COMPUTE,
+							storageTexture: { access: "write-only", format: SORTED_FORMAT },
+						},
+					],
+				});
+				sorter = {
+					layout,
+					uniforms: uniformViews.uniforms,
+					pipeline: host.device.createComputePipeline({
+						label: "HK PixelSort Sort Pipeline",
+						layout: host.device.createPipelineLayout({
+							bindGroupLayouts: [host.frameBindGroupLayout, layout],
+						}),
+						compute: { module, entryPoint: "sortPass" },
+					}),
+				};
+				blitPass = host.compileFullscreenPass({
+					label: "HK PixelSort Blit",
+					wgsl: HK_PIXEL_SORT_BLIT_SHADER,
+				});
+			},
+			postProcess(io, params) {
+				if (!sorter) return;
+				const { source } = io;
+				const { xMajor, slope, reversed } = resolveSortLines(params.angle);
+				const majorSize = xMajor ? source.width : source.height;
+				const minorSize = xMajor ? source.height : source.width;
+				const shearEnd = Math.floor((majorSize - 1) * slope + 0.5);
+				sorter.uniforms.set({
+					thresholdMin: params.thresholdMin,
+					thresholdMax: params.thresholdMax,
+					ordering: params.ascending !== reversed ? 1 : 0,
+					xMajor: xMajor ? 1 : 0,
+					slope,
+					// One slack line on both ends absorbs f32-vs-f64 disagreement with
+					// the shader's per-texel shear; slack lines have no in-rect texel
+					// and early-out in the shader
+					cMin: -Math.max(shearEnd, 0) - 1,
+					strength: params.strength,
+				});
+
+				const sorted = io.acquireScratchTexture("HK PixelSort Sort Texture", {
+					width: source.width,
+					height: source.height,
+					format: SORTED_FORMAT,
+					usage:
+						GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+				});
+				const pass = io.commandEncoder.beginComputePass({
+					label: "HK PixelSort Sort Pass",
+				});
+				pass.setPipeline(sorter.pipeline);
+				pass.setBindGroup(0, io.createFrameBindGroup(source, sorted));
+				pass.setBindGroup(
+					1,
+					io.device.createBindGroup({
+						label: "HK PixelSort Sort Bind Group",
+						layout: sorter.layout,
+						entries: [
+							{
+								binding: 0,
+								resource: {
+									buffer: io.writeUniform(sorter.uniforms.arrayBuffer),
+								},
+							},
+							{ binding: 1, resource: sorted.createView() },
+						],
+					}),
+				);
+				pass.dispatchWorkgroups(
+					minorSize + Math.abs(shearEnd) + 3,
+					Math.ceil(majorSize / PIXEL_SORT_CHUNK_SIZE),
+				);
+				pass.end();
+
+				blitPass?.draw(io, { input: sorted, output: io.target });
+			},
 		};
-	}
+	},
+});
 
-	public destroy(): void {
-		for (const entry of this.sortTexturePool) {
-			entry.texture.destroy();
-		}
-		this.sortTexturePool = [];
-		this.sortTexturePoolIndex = 0;
-		for (const texture of this.pendingRelease) {
-			texture.destroy();
-		}
-		this.pendingRelease = [];
-		this.uniformPool?.destroy();
-		this.uniformPool = null;
-		this.computePipeline = null;
-		this.blitPipeline = null;
-		this.computeBindGroupLayout = null;
-		this.blitBindGroupLayout = null;
-		this.uniformView = null;
-	}
+export type HKPixelSortParams = InferFilterParams<typeof hkPixelSortFilter>;
+export interface HKPixelSortFilter extends Appearance<HKPixelSortParams> {
+	processor: "hk:pixel-sort";
+}
 
-	private acquireSortTexture(
-		device: GPUDevice,
-		width: number,
-		height: number,
-	): { texture: GPUTexture; view: GPUTextureView } {
-		const slot = this.sortTexturePool[this.sortTexturePoolIndex];
-		if (
-			slot &&
-			slot.texture.width === width &&
-			slot.texture.height === height
-		) {
-			this.sortTexturePoolIndex++;
-			return slot;
-		}
-		if (slot) {
-			this.pendingRelease.push(slot.texture);
-		}
-		const texture = device.createTexture({
-			label: "HK PixelSort Sort Texture",
-			size: { width, height },
-			format: "rgba8unorm",
-			usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-		});
-		const entry = { texture, view: texture.createView() };
-		this.sortTexturePool[this.sortTexturePoolIndex] = entry;
-		this.sortTexturePoolIndex++;
-		return entry;
-	}
+/**
+ * Full-circle angle: theta picks the line direction (mod 180deg), and the
+ * order is reversed whenever the +major-axis traversal points opposite to the
+ * requested angle, so dark->bright follows the angle over the whole -180..180
+ * range (angle and angle+180 flow in opposite ways).
+ */
+function resolveSortLines(angle: number): {
+	xMajor: boolean;
+	slope: number;
+	reversed: boolean;
+} {
+	const phi = (((angle % 360) + 360) % 360) * (Math.PI / 180);
+	const theta = phi % Math.PI;
+	const xMajor = theta <= Math.PI / 4 || theta >= Math.PI * 0.75;
+	return {
+		xMajor,
+		slope: xMajor ? Math.tan(theta) : 1 / Math.tan(theta),
+		reversed: phi >= Math.PI !== (xMajor && theta > Math.PI / 2),
+	};
 }

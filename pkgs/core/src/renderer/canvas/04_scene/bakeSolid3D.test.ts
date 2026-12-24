@@ -14,9 +14,11 @@ import type {
 	TextElement,
 } from "../../../schema";
 import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
-import { Extrude3DFilterHandler } from "../../filters/Extrude3DFilter/Extrude3DFilter";
+import { extrude3DFilter } from "../../filters/Extrude3DFilter/Extrude3DFilter";
+import { createFilterHandler } from "../../filters/shared/defineFilter";
 import { Solid3DPasses } from "../../filters/shared/Solid3DPasses";
 import type { Solid3DFilterLookup } from "../../filters/shared/solidCompositing";
+import type { BufferArena } from "../00_gpu/BufferArena";
 import type { TexturePool } from "../00_gpu/TexturePool";
 import { AppearanceCache } from "../01_caches/AppearanceCache";
 import type { BackdropSample } from "../02_primitives/BackdropSnapshot";
@@ -54,6 +56,9 @@ describe("bakeSolid3D", () => {
 		encoder = createFakeEncoder();
 		passes = new Solid3DPasses(
 			device as unknown as GPUDevice,
+			{
+				writeUniform: () => ({ slotIndex: 0, buffer: {} }),
+			} as unknown as BufferArena,
 			"rgba16float",
 			createFilterLookup(),
 		);
@@ -549,6 +554,7 @@ function createResources(elements: readonly AnyArtObject[]): SolidResources {
 		elementsMap: new Map(elements.map((element) => [element.id, element])),
 		parentGroupMap: new Map(),
 		compoundPaths: new CompoundPathCache(),
+		filterCapabilities: createFilterLookup(),
 		textOutlines: new Map(),
 		patterns: new Map(),
 		paintHashLookups: { filterCapabilities: createFilterLookup() },
@@ -559,7 +565,9 @@ function createResources(elements: readonly AnyArtObject[]): SolidResources {
 function createFilterLookup(): Solid3DFilterLookup {
 	return {
 		getHandler: (processor: string) =>
-			processor === "extrude3d" ? new Extrude3DFilterHandler() : undefined,
+			processor === "extrude3d"
+				? createFilterHandler(extrude3DFilter)
+				: undefined,
 	} as unknown as Solid3DFilterLookup;
 }
 

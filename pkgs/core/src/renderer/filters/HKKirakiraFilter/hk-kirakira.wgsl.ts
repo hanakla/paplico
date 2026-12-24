@@ -1,6 +1,8 @@
 export const HK_KIRAKIRA_VERTICAL_SHADER = /* wgsl */ `
 struct Uniforms {
+	// Texels of the blur level that the pass runs on.
 	resolution: vec2f,
+	// Texels per world unit that give the sigma left for the pass.
 	dpiScale: f32,
 	radius: f32,
 	strength: f32,
@@ -12,24 +14,7 @@ struct Uniforms {
 	customColor: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn gaussianWeight(offset: f32, sigma: f32) -> f32 {
 	let gaussianExp = -0.5 * (offset * offset) / (sigma * sigma);
@@ -55,15 +40,15 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let radiusScaled = uniforms.radius * dpiScale;
 	let sigma = radiusScaled * 0.33 * uniforms.strength;
 
-	let intermediateColor = textureSample(inputTexture, inputSampler, texCoord);
+	let intermediateColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	if (sigma <= 0.0) {
 		return intermediateColor;
 	}
 
 	// Plain weighted mean of premultiplied samples is the correct
-	// premultiplied result; the previous alpha-weighted rgb normalization
-	// emitted straight-alpha rgb that whitened translucent glow edges.
+	// premultiplied result. Weighting the rgb by alpha would give straight-alpha
+	// rgb, which whitens translucent glow edges.
 	let centerWeight = gaussianWeight(0.0, sigma);
 	var result = blurSample(intermediateColor) * centerWeight;
 	var totalWeight = centerWeight;
@@ -81,8 +66,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let w = w1 + w2;
 		let t = (f32(i) * w1 + f32(i + 1) * w2) / w;
 
-		let samplePos = textureSample(inputTexture, inputSampler, texCoord + pixelStep * t);
-		let sampleNeg = textureSample(inputTexture, inputSampler, texCoord - pixelStep * t);
+		let samplePos = textureSample(papInput, papLinearSampler, texCoord + pixelStep * t);
+		let sampleNeg = textureSample(papInput, papLinearSampler, texCoord - pixelStep * t);
 
 		result += (blurSample(samplePos) + blurSample(sampleNeg)) * w;
 		totalWeight += w * 2.0;
@@ -94,7 +79,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 export const HK_KIRAKIRA_HORIZONTAL_SHADER = /* wgsl */ `
 struct Uniforms {
+	// Texels of the blur level that the pass runs on.
 	resolution: vec2f,
+	// Texels per world unit that give the sigma left for the pass.
 	dpiScale: f32,
 	radius: f32,
 	strength: f32,
@@ -106,25 +93,8 @@ struct Uniforms {
 	customColor: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var originalTexture: texture_2d<f32>;
-@group(0) @binding(3) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var originalTexture: texture_2d<f32>;
 
 fn gaussianWeight(offset: f32, sigma: f32) -> f32 {
 	let gaussianExp = -0.5 * (offset * offset) / (sigma * sigma);
@@ -147,20 +117,20 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 	let dpiScale = uniforms.dpiScale;
 
-	let originalColor = textureSample(originalTexture, inputSampler, texCoord);
+	let originalColor = textureSample(originalTexture, papLinearSampler, texCoord);
 
 	let radiusScaled = uniforms.radius * dpiScale;
 	let sigma = radiusScaled * 0.33 * uniforms.strength;
 
-	let intermediateColor = textureSample(inputTexture, inputSampler, texCoord);
+	let intermediateColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	if (sigma <= 0.0) {
 		return originalColor;
 	}
 
 	// Plain weighted mean of premultiplied samples is the correct
-	// premultiplied result; the previous alpha-weighted rgb normalization
-	// emitted straight-alpha rgb that whitened translucent glow edges.
+	// premultiplied result. Weighting the rgb by alpha would give straight-alpha
+	// rgb, which whitens translucent glow edges.
 	let centerWeight = gaussianWeight(0.0, sigma);
 	var result = blurSample(intermediateColor) * centerWeight;
 	var totalWeight = centerWeight;
@@ -178,8 +148,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let w = w1 + w2;
 		let t = (f32(i) * w1 + f32(i + 1) * w2) / w;
 
-		let samplePos = textureSample(inputTexture, inputSampler, texCoord + pixelStep * t);
-		let sampleNeg = textureSample(inputTexture, inputSampler, texCoord - pixelStep * t);
+		let samplePos = textureSample(papInput, papLinearSampler, texCoord + pixelStep * t);
+		let sampleNeg = textureSample(papInput, papLinearSampler, texCoord - pixelStep * t);
 
 		result += (blurSample(samplePos) + blurSample(sampleNeg)) * w;
 		totalWeight += w * 2.0;

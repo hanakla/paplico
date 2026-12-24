@@ -5,24 +5,6 @@
  * hold exactly instead of a sampler's clamp-to-edge.
  */
 
-/** Fullscreen triangle; `texCoord` is UV in [0, 1], `position` gives texel coords. */
-export const SVG_FULLSCREEN_VERTEX_WGSL = /* wgsl */ `
-	struct VertexOutput {
-		@builtin(position) position: vec4f,
-		@location(0) texCoord: vec2f,
-	}
-
-	@vertex
-	fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-		var output: VertexOutput;
-		let x = f32((vertexIndex & 1u) << 1u);
-		let y = f32(vertexIndex & 2u);
-		output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-		output.texCoord = vec2f(x, y);
-		return output;
-	}
-	`;
-
 /** Premultiplied <-> straight alpha conversion (transparent stays transparent black). */
 export const SVG_PREMULTIPLY_WGSL = /* wgsl */ `
 	fn unpremultiply(c: vec4f) -> vec4f {

@@ -1,10 +1,5 @@
 export const HK_KALEIDOSCOPE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	elementSize: vec2f,
-	dpiScale: f32,
 	patternType: f32,
 	segments: f32,
 	rotation: f32,
@@ -19,34 +14,7 @@ struct Uniforms {
 	blendMode: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
-
-// World-anchored position: the editor clamps the bake to the viewport, so
-// texCoord 0 is not the element corner and the texture scale follows the live
-// zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the mirror/cell pattern to the full element rect,
-// keeping it fixed while zooming or panning.
-fn kaleidoscopeWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn degToRad(degrees: f32) -> f32 {
 	return degrees * 3.14159265359 / 180.0;
@@ -339,7 +307,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	// The whole transform chain runs in element-rect UV so the mirror axes,
 	// cells, and loop period stay anchored to the element instead of the
 	// viewport-clamped bake rect
-	let stableUV = kaleidoscopeWorldPos(texCoord) / uniforms.elementSize;
+	let stableUV = papUvToWorld(texCoord) / papFrame.regionSize;
 
 	let kaleidoscopeCenter = vec2f(0.5, 0.5);
 	let samplePosition = vec2f(uniforms.centerX, uniforms.centerY);
@@ -394,11 +362,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let finalCellCoord = applyCellEffect(loopedCoord, kaleidoscopeCenter, uniforms.cellEffect * 0.5, uniforms.cellSize * 0.5);
 
 	// finalCellCoord lives in element-rect UV; convert back to bake UV for
-	// the actual texture read (inverse of kaleidoscopeWorldPos)
-	let sampleUV = (finalCellCoord * uniforms.elementSize * uniforms.dpiScale + uniforms.contentOffset)
-		/ uniforms.resolution;
+	// the actual texture read (inverse of papUvToWorld)
+	let sampleUV = (finalCellCoord * papFrame.regionSize * papFrame.texelsPerWorld + papFrame.contentOffset)
+		/ papFrame.sourceSize;
 
-	let sampledColor = textureSample(inputTexture, inputSampler, clamp(sampleUV, vec2f(0.0), vec2f(1.0)));
+	let sampledColor = textureSample(papInput, papLinearSampler, clamp(sampleUV, vec2f(0.0), vec2f(1.0)));
 
 	let finalColor = shiftColor(sampledColor, uniforms.colorShift);
 

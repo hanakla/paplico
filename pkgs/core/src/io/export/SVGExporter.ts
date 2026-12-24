@@ -194,6 +194,7 @@ export class SVGExporter implements IExporter {
 			cullBounds: artboardBounds,
 			filterResolver: {
 				getHandler: (processor) => renderer.getFilterHandler(processor),
+				geometryResults: renderer.getGeometryResults(doc.id),
 				calculateExpansion: (filters, bounds) =>
 					renderer.calculateFilterExpansion(filters, bounds),
 			},
@@ -322,6 +323,7 @@ async function outlineStrokes(
 		objects,
 		filterRenderer: {
 			getHandler: (processor: string) => renderer.getFilterHandler(processor),
+			geometryResults: renderer.getGeometryResults(doc.id),
 		},
 	};
 	const textAxisPathIds = collectTextAxisPathIds(doc);

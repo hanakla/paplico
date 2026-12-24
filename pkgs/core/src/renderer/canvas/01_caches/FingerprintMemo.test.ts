@@ -28,6 +28,16 @@ describe("FingerprintMemo", () => {
 		expect(compute).toHaveBeenCalledTimes(2);
 	});
 
+	it("should drop the entry used longest ago past its limit", () => {
+		const memo = new FingerprintMemo<string>(2);
+		memo.set("a", "1", "a");
+		memo.set("b", "1", "b");
+		memo.getOrCompute("a", "1", () => "computed again");
+		memo.set("c", "1", "c");
+
+		expect([...memo.keys()]).toEqual(["a", "c"]);
+	});
+
 	it("should delete single and multiple entries and clear all entries", () => {
 		const memo = new FingerprintMemo<number>();
 		memo.set("a::memo", "1", 10);

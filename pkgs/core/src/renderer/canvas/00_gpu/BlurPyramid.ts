@@ -4,11 +4,11 @@ import {
 } from "../../../utils/wgpu-utils";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../PipelineFactory";
+import type { BufferArena } from "./BufferArena";
 import {
 	BLUR_PYRAMID_FUSED_SHADER,
 	BLUR_PYRAMID_SHADER,
 } from "./blurPyramid.wgsl";
-import { FrameUniformPool } from "./FrameUniformPool";
 
 /** Per-texture sampling control: xy = used-area uv scale (used / quantized
  *  texture size), zw = half texel of the used region in region uv — the
@@ -48,7 +48,8 @@ export const PYRAMID_KERNEL_RADIUS = Math.ceil(PYRAMID_PASS_SIGMA * 3);
  * taps per axis, so at the document rasterization scales real blurs and drop
  * shadows run at it reaches triple digits; the pyramid's cost is flat in the
  * radius. Below this the direct kernel is both cheaper (no extra render
- * targets) and exact.
+ * targets) and exact. Give both the same sigma, or the picture jumps where a
+ * radius crosses this.
  */
 export const PYRAMID_BLUR_MIN_RADIUS = 8;
 
@@ -117,8 +118,8 @@ export function blurTextureCtl(
 /**
  * Builds calibrated Gaussian blur pyramids over an arbitrary texture.
  *
- * Owns only the WGSL pipelines, the sampler, and a per-frame uniform-buffer
- * pool. It knows nothing about backdrops: capture, dirty-region bookkeeping
+ * Owns only the WGSL pipelines and the sampler. The uniforms of a pass go into
+ * the caller's `BufferArena`. It knows nothing about backdrops: capture, dirty-region bookkeeping
  * and z-order stay with the caller (BackdropSnapshot), while a
  * filter that just needs a wide blur of its own texture (drop shadow) reuses
  * the same passes and the same variance calibration instead of a
@@ -135,32 +136,22 @@ export class BlurPyramidBuilder {
 	private bindGroupLayout: GPUBindGroupLayout | null = null;
 	private sampler: GPUSampler | null = null;
 	private uniforms: StructuredView | null = null;
-	private readonly uniformPool: FrameUniformPool;
 
-	public constructor(
-		private readonly device: GPUDevice,
-		/** Allocate a level texture (RENDER_ATTACHMENT | TEXTURE_BINDING). The
-		 *  caller owns its lifetime — the builder never releases it. */
-		private readonly acquireTexture: (
+	public constructor(private readonly device: GPUDevice) {}
+
+	/**
+	 * Encode the separable downsample-blur chain (2 passes per level) over
+	 * `source`'s used region. `acquireTexture` allocates the texture of a level
+	 * (RENDER_ATTACHMENT | TEXTURE_BINDING). The caller owns its lifetime.
+	 */
+	public build(
+		encoder: GPUCommandEncoder,
+		bufferArena: BufferArena,
+		acquireTexture: (
 			width: number,
 			height: number,
 			format: GPUTextureFormat,
 		) => GPUTexture,
-	) {
-		this.uniformPool = new FrameUniformPool(device, "Blur Pyramid Uniforms");
-	}
-
-	/** Reset the per-frame uniform-buffer pool. */
-	public beginFrame(): void {
-		this.uniformPool.beginFrame();
-	}
-
-	/**
-	 * Encode the separable downsample-blur chain (2 passes per level) over
-	 * `source`'s used region.
-	 */
-	public build(
-		encoder: GPUCommandEncoder,
 		source: GPUTexture,
 		sourceUsedWidth: number,
 		sourceUsedHeight: number,
@@ -180,9 +171,10 @@ export class BlurPyramidBuilder {
 			const dstHeight = Math.max(1, Math.ceil(srcHeight / 2));
 
 			// Horizontal: halve X while blurring along X.
-			const temp = this.acquireTexture(dstWidth, srcHeight, source.format);
+			const temp = acquireTexture(dstWidth, srcHeight, source.format);
 			this.encodeLevelPass(
 				encoder,
+				bufferArena,
 				srcTexture,
 				srcWidth,
 				srcHeight,
@@ -196,9 +188,10 @@ export class BlurPyramidBuilder {
 				timingLabel,
 			);
 			// Vertical: halve Y while blurring along Y.
-			const dst = this.acquireTexture(dstWidth, dstHeight, source.format);
+			const dst = acquireTexture(dstWidth, dstHeight, source.format);
 			this.encodeLevelPass(
 				encoder,
+				bufferArena,
 				temp,
 				dstWidth,
 				srcHeight,
@@ -229,6 +222,7 @@ export class BlurPyramidBuilder {
 	/** One separable pyramid pass (full level, or scissored dirty rects). */
 	public encodeLevelPass(
 		encoder: GPUCommandEncoder,
+		bufferArena: BufferArena,
 		src: GPUTexture,
 		srcUsedWidth: number,
 		srcUsedHeight: number,
@@ -259,7 +253,7 @@ export class BlurPyramidBuilder {
 			],
 			params: [PYRAMID_PASS_SIGMA, 0, 0, 0],
 		});
-		const buffer = this.uniformPool.write(this.uniforms!.arrayBuffer);
+		const { buffer } = bufferArena.writeUniform(this.uniforms!.arrayBuffer);
 
 		const pass = encoder.beginRenderPass({
 			label: "Blur Pyramid Pass",
@@ -302,6 +296,7 @@ export class BlurPyramidBuilder {
 	 * Gaussian directly from the previous level. */
 	public encodeFusedLevelPass(
 		encoder: GPUCommandEncoder,
+		bufferArena: BufferArena,
 		src: GPUTexture,
 		srcUsedWidth: number,
 		srcUsedHeight: number,
@@ -328,7 +323,7 @@ export class BlurPyramidBuilder {
 			],
 			params: [PYRAMID_PASS_SIGMA, 0, 0, 0],
 		});
-		const buffer = this.uniformPool.write(uniforms.arrayBuffer);
+		const { buffer } = bufferArena.writeUniform(uniforms.arrayBuffer);
 
 		const pass = encoder.beginRenderPass({
 			label: "Blur Pyramid Fused Pass",
@@ -363,7 +358,6 @@ export class BlurPyramidBuilder {
 	}
 
 	public destroy(): void {
-		this.uniformPool.destroy();
 		this.pipeline = null;
 		this.fusedPipeline = null;
 		this.pipelineFormat = null;

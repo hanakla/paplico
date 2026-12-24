@@ -1,3 +1,4 @@
+import type { Paplico } from "@paplico/core";
 import type {
 	BlurFilter,
 	ClipToShapeFilter,
@@ -40,12 +41,15 @@ import type {
 	TransformFilter,
 	ZigzagFilter,
 } from "@paplico/core/filters";
+import { readFilterParams } from "@paplico/core/filters";
 import type {
 	Extrude3DAppearance,
 	Filter as FilterType,
 	Revolve3DAppearance,
 } from "@paplico/core/schema";
 import { memo } from "react";
+import { useSnapshot } from "valtio";
+import { usePaplicoMaybe } from "@/contexts/PaplicoContext";
 import { useTranslation } from "@/locales";
 import { BloomFilterControls } from "./ControlsBloom";
 import { BlurFilterControls } from "./ControlsBlur";
@@ -89,6 +93,7 @@ import { TurbulenceFilterControls } from "./ControlsTurbulence";
 import { VhsInterlaceFilterControls } from "./ControlsVhsInterlace";
 import { WaveFilterControls } from "./ControlsWave";
 import { ZigzagFilterControls } from "./ControlsZigzag";
+import { SchemaFilterControls } from "./SchemaFilterControls";
 
 export const FilterEffectControls = memo(function FilterEffectControls({
 	filter,
@@ -97,6 +102,7 @@ export const FilterEffectControls = memo(function FilterEffectControls({
 	filter: FilterType;
 	onUpdate: (params: Record<string, unknown>) => void;
 }) {
+	const paplico = usePaplicoMaybe();
 	if (filter.processor === "blur") {
 		return (
 			<BlurFilterControls filter={filter as BlurFilter} onUpdate={onUpdate} />
@@ -424,8 +430,36 @@ export const FilterEffectControls = memo(function FilterEffectControls({
 			/>
 		);
 	}
-	return null;
+	return paplico ? (
+		<ExternalFilterControls
+			externalFilters={paplico.getExternalFilters()}
+			filter={filter}
+			onUpdate={onUpdate}
+		/>
+	) : null;
 });
+
+/** Appears as soon as the filter is registered. */
+function ExternalFilterControls({
+	externalFilters,
+	filter,
+	onUpdate,
+}: {
+	externalFilters: ReturnType<Paplico["getExternalFilters"]>;
+	filter: FilterType;
+	onUpdate: (params: Record<string, unknown>) => void;
+}) {
+	const definition = useSnapshot(externalFilters).find(
+		({ id }) => id === filter.processor,
+	);
+	return definition ? (
+		<SchemaFilterControls
+			definition={definition}
+			params={readFilterParams(definition, filter.paramData)}
+			onUpdate={onUpdate}
+		/>
+	) : null;
+}
 
 /** Shown for a filter that has nothing to set, so the panel does not look broken. */
 function NoSettingsNote() {

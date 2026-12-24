@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment } from "../../../schema";
 import { resolveSegment } from "../../../utils/geometry/primitives/segment";
+import { createFilterHandler } from "../shared/defineFilter";
 import {
 	applyRotate3DToSegments,
 	createRotate3DProjectionContext,
 	type Rotate3DFilter,
-	Rotate3DFilterHandler,
+	rotate3DFilter,
 } from "./Rotate3DFilter";
 
-describe("Rotate3DFilterHandler", () => {
+describe("rotate3DFilter", () => {
 	describe("preProcess", () => {
 		it("should keep projected points finite when perspective would cross the near plane", () => {
-			const handler = new Rotate3DFilterHandler();
+			const handler = createFilterHandler(rotate3DFilter);
 			const input = makeRect(0, 0, 100, 100);
 
-			const result = handler.preProcess(
+			const result = handler.preProcess!(
 				input,
 				makeFilter({
 					rotateX: 0,

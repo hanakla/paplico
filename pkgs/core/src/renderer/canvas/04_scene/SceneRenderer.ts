@@ -1,4 +1,3 @@
-import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
 import {
 	type Artboard,
 	type BoundingBox,
@@ -215,6 +214,7 @@ export class SceneRenderer {
 
 		this.solidPasses = new Solid3DPasses(
 			options.device,
+			this.bufferArena,
 			options.canvasFormat,
 			options.filterRenderer,
 		);
@@ -288,8 +288,11 @@ export class SceneRenderer {
 		measureLoadedTexts(textRenderer, docCaches, document.objects);
 	}
 
-	public getFilterCapabilities(): FilterCapabilityLookup {
-		return this.filterRenderer;
+	/** The filters, with their geometry kept in `docCaches`. */
+	public getFilterCapabilities(
+		docCaches: DocumentCaches,
+	): SceneResources["filterCapabilities"] {
+		return docCaches.getFilterCapabilities(this.filterRenderer);
 	}
 
 	/**
@@ -322,15 +325,18 @@ export class SceneRenderer {
 			canvasTargetCaches,
 			isRecorded: false,
 		};
+		const filterCapabilities = this.getFilterCapabilities(docCaches);
 		return {
 			resources: {
 				...this.resources,
+				filterCapabilities,
 				elementPipelines: {
 					...this.resources.elementPipelines,
 					imageTextures: this.imageTextures.forCanvas(
 						this.imageHolderId,
 						options?.isExport ? undefined : () => plan.viewport.zoom,
 					),
+					filterCapabilities,
 				},
 			},
 			plan,
@@ -533,11 +539,9 @@ export class SceneRenderer {
 		}
 		this.unfinishedMaskSourceIds.clear();
 		this.scratchMasks.clear();
-		this.wetEdge.resetAfterSubmit();
 		this.mixStrokes.resetAfterSubmit();
 		this.solidPasses.afterSubmit();
-		this.backdropSnapshot.resetAfterSubmit();
-		this.filterRenderer.flushPendingDestroy();
+		this.filterRenderer.afterSubmit();
 		this.colorAtlas.resetAfterSubmit({ releasePages: options?.releasePools });
 
 		// Safari (WebKit) workaround:
@@ -588,7 +592,6 @@ export class SceneRenderer {
 		this.colorAtlas.abort();
 		this.mixStrokes.resetAfterSubmit();
 		this.solidPasses.abort();
-		this.backdropSnapshot.resetAfterSubmit();
 		if (!pending) {
 			this.bufferArena.rewind();
 			return;
@@ -790,9 +793,6 @@ export class SceneRenderer {
 				// Ignore secondary encoder state errors when unwinding an exception.
 			}
 		}
-		this.filterRenderer.endFrame((texture) =>
-			this.texturePool.release(texture),
-		);
 		this.mixStrokes.endFrame(
 			this.uncommittedCaches?.canvasTargetCaches?.mixStrokes ?? null,
 		);

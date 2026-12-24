@@ -4,7 +4,7 @@ import {
 	type StructuredView,
 } from "../../../utils/wgpu-utils";
 import type { BlurTextureCtl } from "../../canvas/00_gpu/BlurPyramid";
-import { FrameUniformPool } from "../../canvas/00_gpu/FrameUniformPool";
+import type { BufferArena } from "../../canvas/00_gpu/BufferArena";
 import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
@@ -72,13 +72,11 @@ export class RefractionCompositor {
 	private refractionLayout: GPUBindGroupLayout | null = null;
 	private refractionUniforms: StructuredView | null = null;
 	private sampler: GPUSampler | null = null;
-	private readonly refractionPool: FrameUniformPool;
-	private readonly underlayPool: FrameUniformPool;
 
-	public constructor(private readonly device: GPUDevice) {
-		this.refractionPool = new FrameUniformPool(device, "Refraction Uniforms");
-		this.underlayPool = new FrameUniformPool(device, "Glass Underlay Uniforms");
-	}
+	public constructor(
+		private readonly device: GPUDevice,
+		private readonly bufferArena: BufferArena,
+	) {}
 
 	public initialize(format: GPUTextureFormat): void {
 		if (this.refractionPipeline) return;
@@ -367,12 +365,6 @@ export class RefractionCompositor {
 		pass.end();
 	}
 
-	/** Reset the per-draw uniform-buffer pools. */
-	public beginFrame(): void {
-		this.refractionPool.beginFrame();
-		this.underlayPool.beginFrame();
-	}
-
 	/**
 	 * Composite the refracted glass into `targetView`, restricted to the
 	 * sample's rect (device pixels). `load` keeps existing target content
@@ -411,7 +403,7 @@ export class RefractionCompositor {
 			quadQ: params.quadQ,
 			rect: [rect.x, rect.y, rect.width, rect.height],
 		});
-		const uniformBuffer = this.refractionPool.write(
+		const { buffer: uniformBuffer } = this.bufferArena.writeUniform(
 			this.refractionUniforms.arrayBuffer,
 		);
 
@@ -519,7 +511,7 @@ export class RefractionCompositor {
 				uvRect.minV + ((clampedBottom - y) / h) * vSpan,
 			],
 		});
-		const uniformBuffer = this.underlayPool.write(
+		const { buffer: uniformBuffer } = this.bufferArena.writeUniform(
 			this.underlayUniforms.arrayBuffer,
 		);
 
@@ -549,8 +541,6 @@ export class RefractionCompositor {
 	}
 
 	public destroy(): void {
-		this.refractionPool.destroy();
-		this.underlayPool.destroy();
 		this.sampler = null;
 		this.refractionPipeline = null;
 		this.punchPipeline = null;

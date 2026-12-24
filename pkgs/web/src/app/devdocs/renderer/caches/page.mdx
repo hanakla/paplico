@@ -88,6 +88,7 @@ graph TD
 | `masks` | `MaskAtlas` | クリップパスとオブジェクトマスクのテクスチャ |
 | `mixStrokes` | `MixStrokeResults` | 混色ストロークの絵と、描いている途中のストロークの状態 |
 | `scene3d` | `Scene3DTextureCache` | 3Dシーンの絵 |
+| `filterTextures` | `Map` | フィルターが `io.memoTexture` と `io.dispatchDeferredTask` で残すテクスチャ。`MAX_KEPT_FILTER_TEXTURE_BYTES` を超えると、直前の描画で使わなかった古いものから捨てる |
 
 キャンバスが別のドキュメントを表示すると、`bindDocument()` が全キャッシュを空にする。
 

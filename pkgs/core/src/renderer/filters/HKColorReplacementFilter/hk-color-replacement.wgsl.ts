@@ -3,8 +3,6 @@ import { SVG_PREMULTIPLY_WGSL } from "../svg/svg-wgsl-includes";
 
 export const HK_COLOR_REPLACEMENT_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	preserveLuminance: i32,
 	sourceR: f32,
 	sourceG: f32,
@@ -20,24 +18,7 @@ struct Uniforms {
 	tolerance: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 // NOTE: The matrix constants below are written in row-major (reference)
 // order, but WGSL matrix constructors are column-major. Multiplying with
@@ -134,7 +115,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 	// The input is premultiplied. Processing it as is would skew the color of
 	// semi-transparent edges toward black.
-	let originalColor = unpremultiply(textureSample(inputTexture, inputSampler, texCoord));
+	let originalColor = unpremultiply(textureSample(papInput, papLinearSampler, texCoord));
 
 	let originalOklch = rgbToOklch(originalColor.rgb);
 	let matchFactor = calculateMatchFactor(originalOklch, uniforms.featherEdges);

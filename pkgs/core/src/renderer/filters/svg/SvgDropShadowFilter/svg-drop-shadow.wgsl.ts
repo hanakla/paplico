@@ -1,7 +1,4 @@
-import {
-	SVG_FULLSCREEN_VERTEX_WGSL,
-	SVG_TEXEL_FETCH_WGSL,
-} from "../svg-wgsl-includes";
+import { SVG_TEXEL_FETCH_WGSL } from "../svg-wgsl-includes";
 
 /**
  * feDropShadow compose: the blurred alpha read at the offset position,
@@ -17,17 +14,15 @@ export const SVG_DROP_SHADOW_COMPOSE_SHADER = /* wgsl */ `
 		color: vec4f,
 	}
 
-	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-	@group(0) @binding(1) var blurredAlphaTexture: texture_2d<f32>;
-	@group(0) @binding(2) var inputTexture: texture_2d<f32>;
+	@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(1) @binding(1) var inputTexture: texture_2d<f32>;
 
-	${SVG_FULLSCREEN_VERTEX_WGSL}
 	${SVG_TEXEL_FETCH_WGSL}
 
 	@fragment
 	fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let p = vec2i(floor(input.position.xy));
-		let shadow = uniforms.color * fetchOrZero(blurredAlphaTexture, p - uniforms.offset).a;
+		let shadow = uniforms.color * fetchOrZero(papInput, p - uniforms.offset).a;
 		let source = fetchInput(inputTexture, p, uniforms.inputMode);
 		return source + shadow * (1.0 - source.a);
 	}

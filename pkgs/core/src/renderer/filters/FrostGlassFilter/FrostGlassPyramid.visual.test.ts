@@ -8,10 +8,8 @@ import {
 	BackdropSnapshot,
 } from "../../canvas/02_primitives/BackdropSnapshot";
 import { FilterRenderer } from "../../canvas/02_primitives/FilterRenderer";
-import {
-	type FrostGlassFilter,
-	FrostGlassFilterHandler,
-} from "./FrostGlassFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { type FrostGlassFilter, frostGlassFilter } from "./FrostGlassFilter";
 
 const CANVAS_SIZE = 256;
 const VIEWPORT = { x: 0, y: 0, zoom: 1, rotation: 0 };
@@ -37,24 +35,29 @@ describe("FrostGlass shared-pyramid blur", () => {
 	it("should closely match the self-contained separable Gaussian on a checkerboard", async () => {
 		const device = await getTestDevice();
 		const filterRenderer = new FilterRenderer(device);
-		const frost = new FrostGlassFilterHandler();
+		const frost = createFilterHandler(frostGlassFilter);
 		await frost.initialize(device, "rgba8unorm");
 		filterRenderer.registerHandler("frost-glass", frost);
+		const bufferArena = new BufferArena(
+			device,
+			new SharedBindLayouts(device).viewport,
+		);
 		const backdrop = new BackdropSnapshot(
 			device,
 			new TexturePool(device),
-			new BufferArena(device, new SharedBindLayouts(device).viewport),
+			bufferArena,
 		);
 		const prebuf = createCheckerboard(device);
 
 		const run = async (usePyramid: boolean) => {
-			frost.startFrame();
+			bufferArena.rewind();
 			const request: BackdropRequest = {
 				bounds: REGION_BOUNDS,
 				blurSigma: usePyramid ? frost.getBackdropBlurSigma(FILTER, 1) : 0,
 				rasterScale: 1,
 			};
 			backdrop.planRequests([request]);
+			const texturePool = new TexturePool(device);
 			const encoder = device.createCommandEncoder();
 			const region = backdrop.acquireRegion(
 				encoder,
@@ -62,10 +65,17 @@ describe("FrostGlass shared-pyramid blur", () => {
 				request,
 			);
 			if (!region) throw new Error("acquireRegion returned null");
-			filterRenderer.applyFilters(encoder, region.texture, [FILTER], {
-				dpiScale: 1,
-				backdropBlur: usePyramid ? region.sampleBlur : undefined,
-			});
+			filterRenderer.applyFilters(
+				encoder,
+				bufferArena,
+				texturePool,
+				region.texture,
+				[FILTER],
+				{
+					dpiScale: 1,
+					backdropBlur: usePyramid ? region.sampleBlur : undefined,
+				},
+			);
 			device.queue.submit([encoder.finish()]);
 			await device.queue.onSubmittedWorkDone();
 			const pixels = await readRgba8(device, region.texture);

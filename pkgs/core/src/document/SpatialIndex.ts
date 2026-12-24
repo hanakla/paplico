@@ -256,10 +256,8 @@ export class SpatialIndex {
 		}
 	>();
 
-	public setFilterHandlerLookup(
-		getHandler: FilterCapabilityLookup["getHandler"],
-	): void {
-		this.filterHandlers = { getHandler };
+	public setFilterLookup(lookup: FilterCapabilityLookup): void {
+		this.filterHandlers = lookup;
 	}
 
 	/**

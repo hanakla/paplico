@@ -5,6 +5,7 @@ export const GUIDES = [
 	{ slug: "getting-started", title: "Getting Started" },
 	{ slug: "bundler-setup", title: "Bundler Setup" },
 	{ slug: "fonts", title: "Fonts" },
+	{ slug: "filters", title: "Filters" },
 	{ slug: "export", title: "Export" },
 	{ slug: "collaboration", title: "Collaboration" },
 	{ slug: "entry-points", title: "Entry Points" },

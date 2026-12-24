@@ -9,8 +9,7 @@
  * 4. Optionally round corners with circular arcs (roundCorners > 0)
  */
 
-import type { Appearance, CubicBezierSegment, Filter } from "../../../schema";
-import { lerpOptionalScalar } from "../../../utils/color";
+import type { Appearance, CubicBezierSegment } from "../../../schema";
 import {
 	buildRoundedPolyline,
 	buildStraightPolyline,
@@ -22,92 +21,42 @@ import {
 } from "../../../utils/geometry/measure/arcLength";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
 import { mulberry32 } from "../../../utils/math";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
 
-export interface RoughParams {
-	/** Maximum displacement perpendicular to the path (in logical units) */
-	size: number;
-	/** Number of displaced points across the entire path */
-	detail: number;
-	/** Corner rounding amount (0.0~1.0, 0=sharp corners, 1=fully rounded) */
-	roundCorners?: number;
-	/** Seed of the displacement sequence; the same seed yields the same shape */
-	seed?: number;
-}
+export const roughFilter = defineFilter({
+	abi: 1,
+	id: "rough",
+	params: {
+		/** Maximum displacement perpendicular to the path */
+		size: p.number({ default: 5, space: "world" }),
+		/** Displaced points on each sub-path */
+		detail: p.number({ default: 10, min: 1 }),
+		/** 0 = sharp corners, 1 = fully rounded */
+		roundCorners: p.number({ default: 0, missing: 0, max: 1, slider: [0, 1] }),
+		seed: p.seed({ default: 0, missing: 0 }),
+	},
+	getExpansionWorldMargin: ({ size }) => Math.abs(size),
+	setup: () => ({
+		preProcess(segments, params) {
+			const random = mulberry32(params.seed);
+			const result: CubicBezierSegment[] = [];
+			for (const sub of splitIntoSubPaths(segments)) {
+				const processed = applyRoughFilter(sub, params, random);
+				if (processed.length === 0) continue;
+				result.push({ ...processed[0], isMoved: true });
+				for (let i = 1; i < processed.length; i++) {
+					result.push(processed[i]);
+				}
+			}
+			return result;
+		},
+	}),
+});
 
+export type RoughParams = InferFilterParams<typeof roughFilter>;
 export interface RoughFilter extends Appearance<RoughParams> {
 	processor: "rough";
-}
-
-export class RoughFilterHandler implements Filter2DHandler {
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: Pre-filter does not use GPU pipelines */
-	}
-
-	public preProcess(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): CubicBezierSegment[] {
-		const { params } = (filter as RoughFilter).paramData;
-		const random = mulberry32(params.seed ?? 0);
-		const result: CubicBezierSegment[] = [];
-
-		for (const sub of splitIntoSubPaths(segments)) {
-			const processed = applyRoughFilter(sub, params, random);
-			if (processed.length === 0) continue;
-			result.push({ ...processed[0], isMoved: true });
-			for (let i = 1; i < processed.length; i++) {
-				result.push(processed[i]);
-			}
-		}
-
-		return result;
-	}
-
-	public onScaleFilter(
-		params: Filter,
-		[scaleX, scaleY]: [number, number],
-	): Filter {
-		const f = params as RoughFilter;
-		return {
-			...f,
-			paramData: {
-				...f.paramData,
-				params: {
-					...f.paramData.params,
-					size: f.paramData.params.size * Math.sqrt(scaleX * scaleY),
-				},
-			},
-		};
-	}
-
-	public getExpansionMargin(filter: Filter): number {
-		return (filter as RoughFilter).paramData.params.size ?? 0;
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as RoughParams;
-		const b = paramsB as RoughParams;
-		return {
-			size: a.size + (b.size - a.size) * t,
-			detail: a.detail + (b.detail - a.detail) * t,
-			roundCorners: lerpOptionalScalar(a.roundCorners, b.roundCorners, t, 0),
-			// A blended seed would reshuffle every intermediate shape
-			seed: a.seed,
-		} satisfies RoughParams;
-	}
 }
 
 function applyRoughFilter(

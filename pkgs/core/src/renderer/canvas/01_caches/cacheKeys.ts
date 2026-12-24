@@ -575,8 +575,9 @@ function computeElementPaintHashInner(
 			lookups,
 			visited,
 		);
+		const revisions = collectResultRevisions(element, lookups);
 		const mask = hashMaskPaint(element, elementsMap, lookups, visited);
-		return `${content}${mask}`;
+		return `${content}${revisions && `:results${revisions}`}${mask}`;
 	} finally {
 		visited.delete(element.id);
 	}
@@ -669,6 +670,19 @@ function hashMaskPaint(
 			: "missing";
 	});
 	return `:mask${mask.inverted === true}(${parts.join(";")})`;
+}
+
+/** Revisions of the filters whose results arrive after a render, or an empty
+ *  string when there are none. */
+function collectResultRevisions(
+	element: AnyArtObject,
+	{ filterCapabilities }: ElementPaintHashLookups,
+): string {
+	return localAppearances(element.filters)
+		.flatMap((filter) => [filter, ...(filter.subFilters ?? [])])
+		.map(({ uid }) => filterCapabilities?.getResultRevision?.(uid) ?? 0)
+		.filter((revision) => revision > 0)
+		.join(",");
 }
 
 function hashGroupPaintContent(

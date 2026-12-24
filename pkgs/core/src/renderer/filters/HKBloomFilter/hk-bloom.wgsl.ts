@@ -1,34 +1,15 @@
 export const HK_BLOOM_EXTRACT_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	threshold: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 	let brightness = dot(originalColor.rgb, vec3f(0.299, 0.587, 0.114));
 
 	var extractedColor = vec4f(0.0, 0.0, 0.0, 0.0);
@@ -43,31 +24,12 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 export const HK_BLOOM_BLUR_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	radius: f32,
 	blurStrength: f32,
 	direction: vec2f,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn gaussianWeight(offset: f32, sigma: f32) -> f32 {
 	let gaussianExp = -0.5 * (offset * offset) / (sigma * sigma);
@@ -76,14 +38,14 @@ fn gaussianWeight(offset: f32, sigma: f32) -> f32 {
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let texCoord = input.texCoord;
 
 	let sigma = uniforms.radius * uniforms.blurStrength / 3.0;
 	let kernelRadius = i32(uniforms.radius);
 
 	if (sigma <= 0.0) {
-		return textureSample(inputTexture, inputSampler, texCoord);
+		return textureSample(papInput, papLinearSampler, texCoord);
 	}
 
 	let pixelStep = uniforms.direction / dims;
@@ -92,7 +54,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	var weightSum = 0.0;
 
 	let centerWeight = gaussianWeight(0.0, sigma);
-	let centerColor = textureSample(inputTexture, inputSampler, texCoord);
+	let centerColor = textureSample(papInput, papLinearSampler, texCoord);
 	sum += centerColor * centerWeight;
 	weightSum += centerWeight;
 
@@ -106,8 +68,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let posCoord = texCoord + offsetPos;
 		let negCoord = texCoord + offsetNeg;
 
-		let samplePos = textureSample(inputTexture, inputSampler, posCoord);
-		let sampleNeg = textureSample(inputTexture, inputSampler, negCoord);
+		let samplePos = textureSample(papInput, papLinearSampler, posCoord);
+		let sampleNeg = textureSample(papInput, papLinearSampler, negCoord);
 
 		sum += (samplePos + sampleNeg) * weight;
 		weightSum += weight * 2.0;
@@ -119,31 +81,12 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 export const HK_BLOOM_COMPOSITE_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	dpiScale: f32,
 	intensity: f32,
 	blendMode: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var originalTexture: texture_2d<f32>;
-@group(0) @binding(2) var bloomTexture: texture_2d<f32>;
-@group(0) @binding(3) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var bloomTexture: texture_2d<f32>;
 
 fn overlayBlend(base: vec3f, overlay: vec3f) -> vec3f {
 	var result: vec3f;
@@ -161,8 +104,8 @@ fn overlayBlend(base: vec3f, overlay: vec3f) -> vec3f {
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
-	let originalColor = textureSample(originalTexture, inputSampler, texCoord);
-	let bloomColor = textureSample(bloomTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
+	let bloomColor = textureSample(bloomTexture, papLinearSampler, texCoord);
 
 	let scaledBloom = bloomColor.rgb * uniforms.intensity;
 

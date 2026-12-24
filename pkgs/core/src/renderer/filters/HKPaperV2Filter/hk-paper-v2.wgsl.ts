@@ -9,13 +9,7 @@
 
 export const HK_PAPER_V2_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	// Texture top-left relative to the element rect's top-left, in world px
-	// (Y-down) — see hk-paper-v2-gen.wgsl.ts.
-	worldOrigin: vec2f,
 	baseColor: vec3f,
-	dpiScale: f32,
 	lightingEnabled: f32,
 	lightIntensity: f32,
 	lightAngle: f32,
@@ -27,25 +21,8 @@ struct Uniforms {
 	paperOpacity: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var paperTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-@group(0) @binding(3) var sourceTexture: texture_2d<f32>;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var paperTexture: texture_2d<f32>;
 
 fn hash(n: f32) -> f32 {
 	return fract(sin(n) * 43758.5453);
@@ -95,14 +72,14 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
 
 	// Sample everything up front (uniform control flow for textureSample).
-	let srcA = textureSample(sourceTexture, inputSampler, texCoord).a;
-	let height = textureSample(paperTexture, inputSampler, texCoord).r;
+	let srcA = textureSample(papInput, papLinearSampler, texCoord).a;
+	let height = textureSample(paperTexture, papLinearSampler, texCoord).r;
 	// Normal-map step of exactly 1 world px, DPI-invariant.
-	let stepUv = vec2f(uniforms.dpiScale) / uniforms.resolution;
-	let hL = textureSample(paperTexture, inputSampler, texCoord - vec2f(stepUv.x, 0.0)).r;
-	let hR = textureSample(paperTexture, inputSampler, texCoord + vec2f(stepUv.x, 0.0)).r;
-	let hT = textureSample(paperTexture, inputSampler, texCoord - vec2f(0.0, stepUv.y)).r;
-	let hB = textureSample(paperTexture, inputSampler, texCoord + vec2f(0.0, stepUv.y)).r;
+	let stepUv = vec2f(papFrame.texelsPerWorld) / papFrame.sourceSize;
+	let hL = textureSample(paperTexture, papLinearSampler, texCoord - vec2f(stepUv.x, 0.0)).r;
+	let hR = textureSample(paperTexture, papLinearSampler, texCoord + vec2f(stepUv.x, 0.0)).r;
+	let hT = textureSample(paperTexture, papLinearSampler, texCoord - vec2f(0.0, stepUv.y)).r;
+	let hB = textureSample(paperTexture, papLinearSampler, texCoord + vec2f(0.0, stepUv.y)).r;
 
 	// The coat layer buries the fibers and flattens the relief.
 	let buried = mix(height, 1.0, uniforms.coating * 0.85);
@@ -117,8 +94,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let lighting = calculateLighting(normal, rough, f0);
 
 	// Fiber depth variation, world-anchored so it does not swim across DPI.
-	let world = (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
+	let world = papUvToWorld(texCoord);
 	let noise1 = vnoise(world * 0.7) * 0.05;
 	let noise2 = vnoise(world * 0.22) * 0.1;
 	let depthVariation = mix(1.0, noise1 + noise2, depthEff * 0.5);

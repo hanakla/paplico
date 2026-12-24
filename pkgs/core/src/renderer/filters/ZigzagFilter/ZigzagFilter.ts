@@ -10,8 +10,7 @@
  * 5. Optionally round corners with circular arcs (roundCorners > 0)
  */
 
-import type { Appearance, CubicBezierSegment, Filter } from "../../../schema";
-import { lerpOptionalScalar } from "../../../utils/color";
+import type { Appearance, CubicBezierSegment } from "../../../schema";
 import {
 	buildRoundedPolyline,
 	buildStraightPolyline,
@@ -22,102 +21,42 @@ import {
 	samplePathAtArcLength,
 } from "../../../utils/geometry/measure/arcLength";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
 
-export interface ZigzagParams {
-	/** Total number of ridges (direction reversals) across the entire path */
-	frequency: number; // 1~100 (default: 10)
-	/** Maximum displacement perpendicular to the path (in logical units) */
-	amplitude: number; // 0.0~100.0 (default: 5)
-	/** Phase offset (0.0~1.0, shifts the zigzag pattern along the path) */
-	phase?: number;
-	/** Corner rounding amount (0.0~1.0, 0=sharp corners, 1=fully rounded) */
-	roundCorners?: number;
-}
+export const zigzagFilter = defineFilter({
+	abi: 1,
+	id: "zigzag",
+	params: {
+		/** Ridges (direction reversals) on each sub-path */
+		frequency: p.number({ default: 10, min: 1, slider: [1, 100] }),
+		/** Maximum displacement perpendicular to the path */
+		amplitude: p.number({ default: 5, slider: [0, 100], space: "world" }),
+		/** Shift of the ridges along the path, 0~1 */
+		phase: p.number({ default: 0, missing: 0, slider: [0, 1] }),
+		/** 0 = sharp corners, 1 = fully rounded */
+		roundCorners: p.number({ default: 0, missing: 0, max: 1, slider: [0, 1] }),
+	},
+	getExpansionWorldMargin: ({ amplitude }) => Math.abs(amplitude),
+	setup: () => ({
+		preProcess(segments, params) {
+			const result: CubicBezierSegment[] = [];
+			for (const sub of splitIntoSubPaths(segments)) {
+				const processed = applyZigzagFilter(sub, params);
+				if (processed.length === 0) continue;
+				result.push({ ...processed[0], isMoved: true });
+				for (let i = 1; i < processed.length; i++) {
+					result.push(processed[i]);
+				}
+			}
+			return result;
+		},
+	}),
+});
 
+export type ZigzagParams = InferFilterParams<typeof zigzagFilter>;
 export interface ZigzagFilter extends Appearance<ZigzagParams> {
 	processor: "zigzag";
-}
-
-export class ZigzagFilterHandler implements Filter2DHandler {
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: Pre-filter does not use GPU pipelines */
-	}
-
-	public preProcess(
-		segments: CubicBezierSegment[],
-		filter: Filter,
-	): CubicBezierSegment[] {
-		const subPaths = splitIntoSubPaths(segments);
-		const result: CubicBezierSegment[] = [];
-
-		for (const sub of subPaths) {
-			const processed = applyZigzagFilter(sub, filter as ZigzagFilter);
-			if (processed.length === 0) continue;
-			result.push({ ...processed[0], isMoved: true });
-			for (let i = 1; i < processed.length; i++) {
-				result.push(processed[i]);
-			}
-		}
-
-		return result;
-	}
-
-	public onScaleFilter(
-		params: Filter,
-		[scaleX, scaleY]: [number, number],
-	): Filter {
-		const f = params as ZigzagFilter;
-		const uniformScale = Math.sqrt(scaleX * scaleY);
-		return {
-			...f,
-			paramData: {
-				...f.paramData,
-				params: {
-					...f.paramData.params,
-					amplitude: f.paramData.params.amplitude * uniformScale,
-				},
-			},
-		};
-	}
-
-	public getExpansionMargin(filter: Filter): number {
-		const zigzag = filter as ZigzagFilter;
-		return zigzag.paramData.params.amplitude ?? 0;
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		return interpolateZigzagParams(
-			paramsA as ZigzagFilter["paramData"]["params"],
-			paramsB as ZigzagFilter["paramData"]["params"],
-			t,
-		);
-	}
-}
-
-function interpolateZigzagParams(
-	a: ZigzagFilter["paramData"]["params"],
-	b: ZigzagFilter["paramData"]["params"],
-	t: number,
-): ZigzagFilter["paramData"]["params"] {
-	return {
-		frequency: a.frequency + (b.frequency - a.frequency) * t,
-		amplitude: a.amplitude + (b.amplitude - a.amplitude) * t,
-		phase: lerpOptionalScalar(a.phase, b.phase, t, 0),
-		roundCorners: lerpOptionalScalar(a.roundCorners, b.roundCorners, t, 0),
-	};
 }
 
 // ---------------------------------------------------------------------------
@@ -126,16 +65,9 @@ function interpolateZigzagParams(
 
 function applyZigzagFilter(
 	segments: CubicBezierSegment[],
-	filter: ZigzagFilter,
+	{ frequency, amplitude, phase = 0, roundCorners = 0 }: ZigzagParams,
 ): CubicBezierSegment[] {
 	if (segments.length === 0) return segments;
-
-	const {
-		frequency,
-		amplitude,
-		phase = 0,
-		roundCorners = 0,
-	} = filter.paramData.params;
 
 	const closed = segments.at(-1)?.isClosed === true;
 

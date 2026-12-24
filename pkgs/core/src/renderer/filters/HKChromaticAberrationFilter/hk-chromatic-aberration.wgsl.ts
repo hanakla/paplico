@@ -1,10 +1,5 @@
 export const HK_CHROMATIC_ABERRATION_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	elementSize: vec2f,
-	dpiScale: f32,
 	strength: f32,
 	angle: f32,
 	colorMode: f32,
@@ -17,24 +12,7 @@ struct Uniforms {
 	shiftType: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 // Screen-space angle (0° = right, CCW-positive) to a UV-space direction
 // (texture Y points down).
@@ -69,9 +47,9 @@ fn rotateOffset(offset: vec2f, dims: vec2f, radians: f32) -> vec2f {
 // Position on the element's whole bake in its UV, which a bake cut to the
 // view shares with the whole one.
 fn elementUv(texCoord: vec2f) -> vec2f {
-	let worldPos = (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-	return worldPos / uniforms.elementSize;
+	let worldPos = (texCoord * papFrame.sourceSize - papFrame.contentOffset) / papFrame.texelsPerWorld
+		+ papFrame.contentOrigin;
+	return worldPos / papFrame.regionSize;
 }
 
 fn calculateDistanceBasedOffset(elemCoord: vec2f, focusPoint: vec2f, baseOffset: vec2f, gradient: f32) -> vec2f {
@@ -90,11 +68,11 @@ fn calculateZoomOffset(elemCoord: vec2f, focusPoint: vec2f, strengthPixels: f32,
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let dims = uniforms.resolution;
+	let dims = papFrame.sourceSize;
 	let texCoord = input.texCoord;
 	let elemCoord = elementUv(texCoord);
 
-	let dpiScale = uniforms.dpiScale;
+	let dpiScale = papFrame.texelsPerWorld;
 
 	let basePixelOffset = getOffset(uniforms.angle) * uniforms.strength * dpiScale;
 	let baseTexOffset = basePixelOffset / dims;
@@ -145,7 +123,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let opacityFactor = uniforms.opacity;
 
 	var effectColor: vec4f;
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	let colorModeInt = i32(uniforms.colorMode + 0.5);
 
@@ -155,9 +133,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let greenOffset = texCoord - disp2;
 		let blueOffset = texCoord - disp3;
 
-		let rs = textureSample(inputTexture, inputSampler, redOffset);
-		let gs = textureSample(inputTexture, inputSampler, greenOffset);
-		let bs = textureSample(inputTexture, inputSampler, blueOffset);
+		let rs = textureSample(papInput, papLinearSampler, redOffset);
+		let gs = textureSample(papInput, papLinearSampler, greenOffset);
+		let bs = textureSample(papInput, papLinearSampler, blueOffset);
 
 		// Premultiplied channel split: each channel keeps its own sample's
 		// alpha weight. Average coverage keeps fringes translucent; channel
@@ -171,9 +149,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let magentaOffset = texCoord - disp2;
 		let yellowOffset = texCoord - disp3;
 
-		let cs = textureSample(inputTexture, inputSampler, cyanOffset);
-		let ms = textureSample(inputTexture, inputSampler, magentaOffset);
-		let ys = textureSample(inputTexture, inputSampler, yellowOffset);
+		let cs = textureSample(papInput, papLinearSampler, cyanOffset);
+		let ms = textureSample(papInput, papLinearSampler, magentaOffset);
+		let ys = textureSample(papInput, papLinearSampler, yellowOffset);
 
 		// Channel scaling and max-combination assume straight alpha.
 		let c = unpremultiply(cs);
@@ -203,9 +181,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let ch2Offset = texCoord - disp2;
 		let ch3Offset = texCoord - disp3;
 
-		let ch1s = textureSample(inputTexture, inputSampler, ch1Offset);
-		let ch2s = textureSample(inputTexture, inputSampler, ch2Offset);
-		let ch3s = textureSample(inputTexture, inputSampler, ch3Offset);
+		let ch1s = textureSample(papInput, papLinearSampler, ch1Offset);
+		let ch2s = textureSample(papInput, papLinearSampler, ch2Offset);
+		let ch3s = textureSample(papInput, papLinearSampler, ch3Offset);
 
 		// Coefficient mixing assumes straight alpha.
 		let s1 = unpremultiply(ch1s);
@@ -230,9 +208,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 		let redOffset = texCoord - texOffset;
 		let cyanOffset = texCoord + texOffset;
 
-		let rs = textureSample(inputTexture, inputSampler, redOffset);
-		let gs = textureSample(inputTexture, inputSampler, cyanOffset);
-		let bs = textureSample(inputTexture, inputSampler, cyanOffset);
+		let rs = textureSample(papInput, papLinearSampler, redOffset);
+		let gs = textureSample(papInput, papLinearSampler, cyanOffset);
+		let bs = textureSample(papInput, papLinearSampler, cyanOffset);
 
 		// Same premultiplied channel split as RGB mode.
 		let a = (rs.a + gs.a + bs.a) / 3.0;

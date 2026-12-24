@@ -33,7 +33,10 @@ import type { BrushRenderer } from "../02_primitives/brush/BrushRenderer";
 import type { BrushTextureStore } from "../02_primitives/brush/BrushTextureStore";
 import type { MixStrokeRenderer } from "../02_primitives/brush/MixStrokeRenderer";
 import type { ColorBakeAtlas } from "../02_primitives/ColorBakeAtlas";
-import type { FilterRenderer } from "../02_primitives/FilterRenderer";
+import type {
+	FilterChainOptions,
+	FilterRenderer,
+} from "../02_primitives/FilterRenderer";
 import type { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import type { WetEdgePass } from "../02_primitives/WetEdgePass";
 import type { DeviceElementPipelines } from "../03_elements/drawElement";
@@ -83,7 +86,8 @@ export interface SceneResources {
 	readonly sharedLayouts: SharedBindLayouts;
 	readonly blitPipelines: BlitPipelines;
 	readonly paintResources: PaintResources;
-	readonly filterCapabilities: FilterCapabilityLookup;
+	readonly filterCapabilities: FilterCapabilityLookup &
+		Pick<FilterRenderer, "getHandler">;
 	readonly elementPipelines: DeviceElementPipelines;
 	readonly bufferArena: BufferArena;
 	readonly bindGroupCache: BindGroupCache;
@@ -203,6 +207,17 @@ export function withoutTextAxis(
 		...render,
 		textAxisPainters: new Map(render.textAxisPainters).set(pathObjectId, null),
 	};
+}
+
+/** Where the filters of an element keep textures: with the canvas that shows it,
+ *  because the view decides which part of it they work on, or with the document
+ *  when there is no canvas. */
+export function getFilterTextureScope(
+	{ canvasTargetCaches, docCaches }: OngoingSceneRender,
+	elementId: string,
+): NonNullable<FilterChainOptions["keptFor"]> {
+	const { filterTextures } = canvasTargetCaches ?? docCaches;
+	return { elementId, textures: filterTextures };
 }
 
 /** Texture that nodes are being drawn into. */

@@ -2,21 +2,6 @@
 // need distance-to-contour (outline ring, drop-shadow spread, ...). Seeds are
 // texel coordinates; a sentinel x <= -1e5 marks "no seed within reach".
 
-const FULLSCREEN_VERTEX = /* wgsl */ `
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	return output;
-}
-`;
-
 /** Seed pass — pixels matching the wanted polarity (covered for distance-to-
  *  silhouette, uncovered for distance-to-background) store their own texel
  *  coordinate. */
@@ -25,15 +10,12 @@ struct Uniforms {
 	seedInside: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-
-${FULLSCREEN_VERTEX}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec2f {
 	let p = vec2i(input.position.xy);
-	let covered = textureLoad(inputTexture, p, 0).a >= 0.5;
+	let covered = textureLoad(papInput, p, 0).a >= 0.5;
 	if (covered == (uniforms.seedInside > 0.5)) {
 		return input.position.xy;
 	}
@@ -48,10 +30,8 @@ struct Uniforms {
 	step: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var coordTexture: texture_2d<f32>;
-
-${FULLSCREEN_VERTEX}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var coordTexture: texture_2d<f32>;
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec2f {

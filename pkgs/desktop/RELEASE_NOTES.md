@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Type effect values beyond the slider / 効果の数値をスライダーより大きく指定**
+
+  The number inputs of effects now accept values past the end of their slider.
+
+  効果の数値を直接入力するとき、スライダーの端を超える値も指定できるようになりました。
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix an image staying hidden when it finished loading while you were editing.
+  編集中に読み込みが終わった画像が、表示されないまま残ることがある問題を修正しました。
+- 🛠️ Fix linked text boxes with effects not updating when the text before them changes.
+  連結したテキストに効果をかけていると、前のテキストを変えても表示が更新されない問題を修正しました。
+- 🛠️ Fix Pixel Sort and Glitch looking different depending on the zoom. Pixel Sort now shows the same picture as the exported image.
+  「ピクセルソート」と「グリッチ」の見た目が、表示倍率によって変わる問題を修正しました。「ピクセルソート」は、書き出した画像と同じ見た目で表示されます。
+- 🛠️ Fix parts of a long 3D shape staying on screen when you edit it after turning it.
+  回転させた細長い立体を編集すると、前の絵の一部が画面に残る問題を修正しました。
+
 ## [26.12.6] - 2026-12-19
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

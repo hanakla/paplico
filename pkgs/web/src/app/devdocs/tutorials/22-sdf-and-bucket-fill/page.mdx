@@ -113,8 +113,8 @@ Paplico のバケツ塗りには、① 狭いすき間を自動でふさぐ **�
 | バケツ塗りの領域探索とすき間閉じ (CPU) | `pkgs/core/src/tools/bucketFill/fill.ts` | `floodFill` | 毎ピクセルのルート計算を省くため色の差を2乗のまま比較し、すき間マスク（`cutMask`）で狭い穴を止めます。 |
 | 3-4距離変換と塗り漏れ穴の特定 (CPU) | `pkgs/core/src/tools/bucketFill/leakDetection.ts` | `chamferDistanceTransform`, `LeakPoint` | 縦横 `3`・斜め `4` の2パス距離変換と最大ボトルネック探索で、外へ漏れた一番狭いすき間を見つけ出します。 |
 | マス目からベクター輪郭パスへの変換 (CPU) | `pkgs/core/src/tools/bucketFill/maskToPath.ts` | `maskToPath` | マーチングスクエア法で境界線を取り出し、さらに3次ベジェ曲線へなめらかにフィットさせて `Path` 要素を作ります。 |
-| 半分ずつ縮める高速距離マップ生成 (GPU) | `pkgs/core/src/renderer/filters/shared/JumpFloodDistanceField.ts`, `pkgs/core/src/renderer/filters/shared/jumpFlood.wgsl.ts` | `JumpFloodDistanceField`, `JUMP_FLOOD_JUMP_SHADER` | 2枚のテクスチャを交互に使い、歩幅を半分ずつ縮めながら最近接ピクセルの座標を全画面並列で伝播させます。 |
-| ステッカー風の外側ふちどりフィルタ (GPU) | `pkgs/core/src/renderer/filters/HKOutlineFilter/HKOutlineFilter.ts` | `HKOutlineFilterHandler` | JFA で求めた輪郭までの距離から、指定した太さ・色のなめらかなアウトラインを一発で合成します。 |
+| 半分ずつ縮める高速距離マップ生成 (GPU) | `pkgs/core/src/renderer/filters/shared/distanceField.ts`, `pkgs/core/src/renderer/filters/shared/jumpFlood.wgsl.ts` | `computeDistanceField`, `JUMP_FLOOD_JUMP_SHADER` | 2枚のテクスチャを交互に使い、歩幅を半分ずつ縮めながら最近接ピクセルの座標を全画面並列で伝播させます。 |
+| ステッカー風の外側ふちどりフィルタ (GPU) | `pkgs/core/src/renderer/filters/HKOutlineFilter/HKOutlineFilter.ts` | `hkOutlineFilter` | JFA で求めた輪郭までの距離から、指定した太さ・色のなめらかなアウトラインを一発で合成します。 |
 
 ---
 

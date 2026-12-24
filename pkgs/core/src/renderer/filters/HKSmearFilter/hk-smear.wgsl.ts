@@ -1,9 +1,5 @@
 export const HK_SMEAR_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	contentOffset: vec2f,
-	worldOrigin: vec2f,
-	dpiScale: f32,
 	angle: f32,
 	intensity: f32,
 	streakLength: f32,
@@ -12,24 +8,7 @@ struct Uniforms {
 	randomSeed: f32,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-	return output;
-}
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn random(co: vec2f) -> f32 {
 	return fract(sin(dot(co, vec2f(12.9898, 78.233))) * 43758.5453);
@@ -71,20 +50,10 @@ fn fractalNoise(p: vec2f, seed: f32) -> f32 {
 	return value;
 }
 
-// World-anchored noise position: the editor clamps the bake to the viewport,
-// so texCoord 0 is not the element corner and the texture scale follows the
-// live zoom. Mapping back through contentOffset/dpiScale and shifting by
-// worldOrigin anchors the streak noise to the FULL element rect, keeping the
-// pattern fixed while zooming or panning.
-fn smearWorldPos(texCoord: vec2f) -> vec2f {
-	return (texCoord * uniforms.resolution - uniforms.contentOffset) / uniforms.dpiScale
-		+ uniforms.worldOrigin;
-}
-
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let texCoord = input.texCoord;
-	let originalColor = textureSample(inputTexture, inputSampler, texCoord);
+	let originalColor = textureSample(papInput, papLinearSampler, texCoord);
 
 	if (uniforms.intensity <= 0.0) {
 		return originalColor;
@@ -97,7 +66,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 	// Streak-space noise coords in world px: long wavelength along the
 	// direction, short across it, producing fiber-like streaks.
-	let posPx = smearWorldPos(texCoord);
+	let posPx = papUvToWorld(texCoord);
 	let streakUV = vec2f(
 		dot(posPx, streakDir) / max(uniforms.streakLength, 1.0),
 		dot(posPx, streakPerp) / max(uniforms.streakWidth, 0.5)

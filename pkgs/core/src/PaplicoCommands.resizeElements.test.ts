@@ -7,9 +7,10 @@ import {
 import { createIdentityTransform } from "./document/factory";
 import { SpatialIndex } from "./document/SpatialIndex";
 import { PaplicoCommands } from "./PaplicoCommands";
+import { createFilterHandler } from "./renderer/filters/shared/defineFilter";
 import {
-	TransformFilterHandler,
 	type TransformParams,
+	transformFilter,
 } from "./renderer/filters/TransformFilter/TransformFilter";
 import { createRendererState } from "./renderer/rendererState";
 import type {
@@ -740,12 +741,13 @@ function createFixture() {
 			if (path.type !== "path") throw new Error(`${id} is not a path`);
 			const matrix = spatial.getElementWorldMatrix(id);
 			if (!matrix) throw new Error(`no matrix for ${id}`);
-			const handler = new TransformFilterHandler();
+			const handler = createFilterHandler(transformFilter);
 			const segments = (path.filters ?? []).reduce(
 				(segments, filter) =>
-					handler
-						.preProcessAppearance({ path: { segments } }, filter as Filter)
-						.flatMap((geometry) => geometry.path.segments),
+					handler.preProcessAppearance!(
+						{ path: { segments } },
+						filter as Filter,
+					).flatMap((geometry) => geometry.path.segments),
 				path.segments,
 			);
 			return segments.map((segment) =>

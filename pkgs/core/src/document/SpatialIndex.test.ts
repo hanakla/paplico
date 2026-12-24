@@ -343,7 +343,7 @@ function createFilteredIndex(
 				mapSegmentY(segments, (y) => y * 2),
 		} as unknown as Filter2DHandler,
 	};
-	idx.setFilterHandlerLookup((processor) => handlers[processor]);
+	idx.setFilterLookup({ getHandler: (processor) => handlers[processor] });
 	idx.rebuildAllIndices();
 	return idx;
 }

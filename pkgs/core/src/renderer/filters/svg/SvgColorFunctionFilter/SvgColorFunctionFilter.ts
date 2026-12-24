@@ -1,19 +1,20 @@
-import type { Appearance, Filter } from "../../../../schema";
-import { lerp } from "../../../../utils/math";
-import type { Filter2DPassBindings } from "../../../canvas/02_primitives/FilterRenderer";
-import type { ScratchTexturePool } from "../../shared/ScratchTexturePool";
+import type { Appearance } from "../../../../schema";
 import {
+	defineFilter,
+	type InferFilterParams,
+} from "../../shared/defineFilter";
+import type { CompiledFilterPass } from "../../shared/FilterHost";
+import { p } from "../../shared/filterParams";
+import {
+	drawColorMatrix,
 	resolveColorMatrix,
-	runColorMatrixPass,
 } from "../SvgColorMatrixFilter/SvgColorMatrixFilter";
-import { SvgFilterHandlerBase } from "../SvgFilterHandlerBase";
-import { SvgFullscreenPass } from "../SvgFullscreenPass";
 import { SVG_COLOR_MATRIX_SHADER } from "../svg-color-matrix.wgsl";
-import { resolveSvgInput, type SvgFilterInputParams } from "../svgFilterInput";
+import { needsSourceGraphic, svgInputParam } from "../svgFilterInput";
 
 /**
  * The CSS `filter` color functions. Each is a feColorMatrix in disguise, so
- * one handler class serves all of them and the exporter writes the matrix.
+ * one factory defines all of them and the exporter writes the matrix.
  */
 export type SvgColorFunction =
 	| "saturate"
@@ -34,64 +35,46 @@ export const SVG_COLOR_FUNCTIONS: readonly SvgColorFunction[] = [
 	"contrast",
 ];
 
-/** `amount` is the CSS function argument: degrees for hue-rotate, a factor otherwise. */
-export interface SvgColorFunctionParams extends SvgFilterInputParams {
-	amount: number;
+const PARAMS = {
+	in: svgInputParam,
+	/** The CSS function argument: degrees for hue-rotate, a factor otherwise. */
+	amount: p.number({ default: 1 }),
+};
+
+export function defineSvgColorFunction(fn: SvgColorFunction) {
+	return defineFilter({
+		abi: 1,
+		id: `svg:${fn}`,
+		params: PARAMS,
+		attributes: {
+			usableAsSubFilter: false,
+			sourceRenderArea: "full-element",
+		},
+		getReads: (params) => ({ sourceGraphic: needsSourceGraphic(params) }),
+		setup() {
+			let pass: CompiledFilterPass | null = null;
+			return {
+				initialize(host) {
+					pass = host.compileFullscreenPass({
+						label: `SVG ${fn}`,
+						wgsl: SVG_COLOR_MATRIX_SHADER,
+					});
+				},
+				postProcess(io, { amount, in: input }) {
+					if (!pass) return;
+					drawColorMatrix(io, pass, colorFunctionMatrix(fn, amount), input);
+				},
+			};
+		},
+	});
 }
 
+export type SvgColorFunctionParams = InferFilterParams<
+	ReturnType<typeof defineSvgColorFunction>
+>;
 export interface SvgColorFunctionFilter
 	extends Appearance<SvgColorFunctionParams> {
 	processor: `svg:${SvgColorFunction}`;
-}
-
-export class SvgColorFunctionFilterHandler extends SvgFilterHandlerBase<SvgColorFunctionParams> {
-	private readonly pass = new SvgFullscreenPass();
-	protected readonly passes = [this.pass];
-
-	public constructor(
-		private readonly fn: SvgColorFunction,
-		scratch?: ScratchTexturePool,
-	) {
-		super(scratch);
-	}
-
-	public async initialize(
-		device: GPUDevice,
-		canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		this.pass.initialize(
-			device,
-			canvasFormat,
-			`SVG ${this.fn}`,
-			SVG_COLOR_MATRIX_SHADER,
-			{ textures: 1 },
-		);
-	}
-
-	/** Reads only the input pixel under each output pixel. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public postProcess(context: Filter2DPassBindings, filter: Filter): void {
-		const { amount, in: input } = this.params(filter);
-		runColorMatrixPass(
-			this.pass,
-			context,
-			colorFunctionMatrix(this.fn, amount),
-			resolveSvgInput(context, input),
-		);
-	}
-
-	public onInterpolate(a: unknown, b: unknown, t: number): unknown {
-		const pa = a as SvgColorFunctionParams;
-		const pb = b as SvgColorFunctionParams;
-		return { ...pa, amount: lerp(pa.amount, pb.amount, t) };
-	}
 }
 
 /**
@@ -105,19 +88,16 @@ export function colorFunctionMatrix(
 	switch (fn) {
 		case "saturate":
 			return resolveColorMatrix({
-				in: "previous",
 				type: "saturate",
 				values: [amount],
 			});
 		case "hue-rotate":
 			return resolveColorMatrix({
-				in: "previous",
 				type: "hueRotate",
 				values: [amount],
 			});
 		case "grayscale":
 			return resolveColorMatrix({
-				in: "previous",
 				type: "saturate",
 				values: [1 - Math.min(1, amount)],
 			});

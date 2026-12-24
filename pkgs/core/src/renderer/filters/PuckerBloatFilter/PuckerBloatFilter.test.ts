@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment, Filter } from "../../../schema";
 import { evalCubicBezier } from "../../../utils/geometry/primitives/bezier";
 import { resolveSegment } from "../../../utils/geometry/primitives/segment";
-import { PuckerBloatFilterHandler } from "./PuckerBloatFilter";
+import { createFilterHandler } from "../shared/defineFilter";
+import { puckerBloatFilter } from "./PuckerBloatFilter";
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("PuckerBloatFilterHandler", () => {
-	describe("PuckerBloatFilterHandler.preProcess", () => {
+describe("puckerBloatFilter", () => {
+	describe("puckerBloatFilter.preProcess", () => {
 		// --- 1. Basic behavior / no-ops ---
 
 		it("returns segments unchanged when amount is 0", () => {
@@ -291,23 +292,17 @@ describe("PuckerBloatFilterHandler", () => {
 
 	describe("onInterpolate", () => {
 		it("linearly interpolates amount", () => {
-			const handler = new PuckerBloatFilterHandler();
-			const result = handler.onInterpolate(
-				{ amount: -1.0 },
-				{ amount: 1.0 },
-				0.5,
-			) as { amount: number };
+			const handler = createFilterHandler(puckerBloatFilter);
+			const result = handler.onInterpolate(makeFilter(-1), makeFilter(1), 0.5)
+				.paramData.params as { amount: number };
 
 			expect(result.amount).toBeCloseTo(0, 5);
 		});
 
 		it("handles t outside [0,1] range", () => {
-			const handler = new PuckerBloatFilterHandler();
-			const result = handler.onInterpolate(
-				{ amount: 0 },
-				{ amount: 1.0 },
-				1.5,
-			) as { amount: number };
+			const handler = createFilterHandler(puckerBloatFilter);
+			const result = handler.onInterpolate(makeFilter(0), makeFilter(1), 1.5)
+				.paramData.params as { amount: number };
 
 			expect(result.amount).toBeCloseTo(1.5, 5);
 		});
@@ -453,8 +448,8 @@ function applyPuckerBloat(
 	segments: CubicBezierSegment[],
 	amount: number,
 ): CubicBezierSegment[] {
-	const handler = new PuckerBloatFilterHandler();
-	return handler.preProcess(segments, makeFilter(amount));
+	const handler = createFilterHandler(puckerBloatFilter);
+	return handler.preProcess!(segments, makeFilter(amount));
 }
 
 // ---------------------------------------------------------------------------

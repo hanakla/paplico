@@ -16,26 +16,6 @@
  */
 
 const FROST_GLASS_COMMON = /* wgsl */ `
-struct VertexOutput {
-	@builtin(position) position: vec4f,
-	@location(0) texCoord: vec2f,
-}
-
-// Fullscreen quad vertex shader
-@vertex
-fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-	var output: VertexOutput;
-
-	// Generate fullscreen triangle
-	let x = f32((vertexIndex & 1u) << 1u);
-	let y = f32(vertexIndex & 2u);
-
-	output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-	output.texCoord = vec2f(x, y);
-
-	return output;
-}
-
 // Convert RGB to luminance
 fn luminance(color: vec3f) -> f32 {
 	return dot(color, vec3f(0.299, 0.587, 0.114));
@@ -114,10 +94,9 @@ struct Uniforms {
 	zoom: f32, // read scale about zoomCenter (1 = read in place)
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var blurLoTexture: texture_2d<f32>;
-@group(0) @binding(2) var blurHiTexture: texture_2d<f32>;
-@group(0) @binding(3) var inputSampler: sampler;
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var blurLoTexture: texture_2d<f32>;
+@group(1) @binding(2) var blurHiTexture: texture_2d<f32>;
 
 ${FROST_GLASS_COMMON}
 
@@ -135,8 +114,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let hiUv = clamp(regionUv, uniforms.hiCtl.zw, vec2f(1.0) - uniforms.hiCtl.zw)
 		* uniforms.hiCtl.xy;
 	let result = mix(
-		textureSample(blurLoTexture, inputSampler, loUv),
-		textureSample(blurHiTexture, inputSampler, hiUv),
+		textureSample(blurLoTexture, papLinearSampler, loUv),
+		textureSample(blurHiTexture, papLinearSampler, hiUv),
 		uniforms.blurMix,
 	);
 
@@ -156,8 +135,6 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
 export const FROST_GLASS_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
-	sourceOffset: vec2f, // captured subsection origin in the full region, in world px
 	direction: vec2f, // (1, 0) for horizontal, (0, 1) for vertical
 	radius: f32,
 	saturation: f32, // 0.0~2.0 (1.0 = normal)
@@ -171,14 +148,11 @@ struct Uniforms {
 	scatter: f32,
 	scatterGrain: f32, // block size of the scatter pattern, in world px
 	applyScatter: f32, // 1.0 = displace sample coords (horizontal pass only)
-	dpiScale: f32, // texels per world px of the input texture
 	zoomCenter: vec2f, // pane centre in uv
 	zoom: f32, // read scale about zoomCenter; 1 in the vertical pass
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
 ${FROST_GLASS_COMMON}
 
@@ -186,7 +160,7 @@ ${FROST_GLASS_COMMON}
 // Combines Gaussian blur with saturation and tint adjustments
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-	let texelSize = 1.0 / uniforms.resolution;
+	let texelSize = 1.0 / papFrame.sourceSize;
 	let offset = uniforms.direction * texelSize;
 
 	// A pane above the backdrop reads a wider patch of it. Scaling the read
@@ -195,9 +169,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	if (uniforms.applyScatter > 0.5 && uniforms.scatter > 0.0) {
 		baseCoord = scatterCoord(
 			baseCoord,
-			uniforms.resolution,
-			uniforms.sourceOffset,
-			uniforms.dpiScale,
+			papFrame.sourceSize,
+			papFrame.contentOrigin,
+			papFrame.texelsPerWorld,
 			uniforms.scatter,
 			uniforms.scatterGrain,
 		);
@@ -214,7 +188,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let sigma = max(radius / 2.0, 0.001);
 	let sigma2 = sigma * sigma;
 
-	var colorSum = textureSample(inputTexture, inputSampler, baseCoord);
+	var colorSum = textureSample(papInput, papLinearSampler, baseCoord);
 	var totalWeight = 1.0;
 
 	for (var i = 1; i <= halfKernel; i = i + 2) {
@@ -224,13 +198,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 			let w = w1 + w2;
 			let t = (f32(i) * w1 + f32(i + 1) * w2) / w;
 
-			colorSum += textureSample(inputTexture, inputSampler, baseCoord + t * offset) * w;
-			colorSum += textureSample(inputTexture, inputSampler, baseCoord - t * offset) * w;
+			colorSum += textureSample(papInput, papLinearSampler, baseCoord + t * offset) * w;
+			colorSum += textureSample(papInput, papLinearSampler, baseCoord - t * offset) * w;
 			totalWeight += 2.0 * w;
 		} else {
 			// Odd tail tap sampled alone to keep the discrete tap set.
-			colorSum += textureSample(inputTexture, inputSampler, baseCoord + f32(i) * offset) * w1;
-			colorSum += textureSample(inputTexture, inputSampler, baseCoord - f32(i) * offset) * w1;
+			colorSum += textureSample(papInput, papLinearSampler, baseCoord + f32(i) * offset) * w1;
+			colorSum += textureSample(papInput, papLinearSampler, baseCoord - f32(i) * offset) * w1;
 			totalWeight += 2.0 * w1;
 		}
 	}
@@ -267,17 +241,14 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
  */
 export const FROST_GLASS_RIM_SHADER = /* wgsl */ `
 struct Uniforms {
-	resolution: vec2f,
 	refraction: f32, // backdrop shift at the very edge, in texels
 	bevel: f32, // width of the rounded rim, in texels
 	aberration: f32, // per-channel spread of the shift (0 = none)
 	highlight: f32, // rim highlight strength (0~1)
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var inputTexture: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-@group(0) @binding(3) var coordTexture: texture_2d<f32>;
+@group(1) @binding(0) var<uniform> uniforms: Uniforms;
+@group(1) @binding(1) var coordTexture: texture_2d<f32>;
 
 ${FROST_GLASS_COMMON}
 
@@ -287,7 +258,7 @@ const LIGHT_DIR = vec2f(-0.70710678, -0.70710678);
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	let uv = input.texCoord;
-	let base = textureSampleLevel(inputTexture, inputSampler, uv, 0.0);
+	let base = textureSampleLevel(papInput, papLinearSampler, uv, 0.0);
 	let p = input.position.xy;
 	let seed = textureLoad(coordTexture, vec2i(p), 0).xy;
 	// Pixels outside the shape are their own seed (distance 0); pixels past
@@ -301,13 +272,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 	// 0 where the rim meets the flat face, 1 at the edge. Squared so the
 	// shift grows smoothly out of the flat face without a visible crease.
 	let t = 1.0 - clamp(edgeDistance(p) / uniforms.bevel, 0.0, 1.0);
-	let shift = outward * (uniforms.refraction * t * t) / uniforms.resolution;
-	let g = textureSampleLevel(inputTexture, inputSampler, uv - shift, 0.0);
+	let shift = outward * (uniforms.refraction * t * t) / papFrame.sourceSize;
+	let g = textureSampleLevel(papInput, papLinearSampler, uv - shift, 0.0);
 	let r = textureSampleLevel(
-		inputTexture, inputSampler, uv - shift * (1.0 + uniforms.aberration), 0.0,
+		papInput, papLinearSampler, uv - shift * (1.0 + uniforms.aberration), 0.0,
 	);
 	let b = textureSampleLevel(
-		inputTexture, inputSampler, uv - shift * (1.0 - uniforms.aberration), 0.0,
+		papInput, papLinearSampler, uv - shift * (1.0 - uniforms.aberration), 0.0,
 	);
 	let refracted = vec4f(r.r, g.g, b.b, g.a);
 

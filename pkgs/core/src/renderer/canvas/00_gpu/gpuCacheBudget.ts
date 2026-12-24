@@ -20,6 +20,10 @@ export const MAX_WAITING_BYTES = 64 * 1024 * 1024;
  *  leaves some of a new size at every step. */
 export const MAX_IDLE_TEMP_PAIR_BYTES = 256 * 1024 * 1024;
 
+/** Bytes of the textures that filters keep for one canvas, and for the renders of
+ *  one document without a canvas. What the last render asked for stays, however much it is. */
+export const MAX_KEPT_FILTER_TEXTURE_BYTES = 64 * 1024 * 1024;
+
 /**
  * Bytes of filter bakes that one frame may replace.
  *

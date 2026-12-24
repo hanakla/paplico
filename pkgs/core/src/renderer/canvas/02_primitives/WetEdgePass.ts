@@ -48,9 +48,7 @@ export class WetEdgePass {
 		this.texturePool = texturePool;
 		this.bufferArena = bufferArena;
 		this.canvasFormat = canvasFormat;
-		this.rimBlur = new BlurPyramidBuilder(device, (width, height, format) =>
-			this.acquireScratch(width, height, format, "Wet Edge Blur"),
-		);
+		this.rimBlur = new BlurPyramidBuilder(device);
 	}
 
 	/**
@@ -141,11 +139,6 @@ export class WetEdgePass {
 		this.scratchTextures = [];
 	}
 
-	/** Reuse the uniform buffers. Call after `queue.submit()`. */
-	public resetAfterSubmit(): void {
-		this.rimBlur.beginFrame();
-	}
-
 	public destroy(): void {
 		this.rimBlur.destroy();
 		this.pipelines = null;
@@ -165,6 +158,9 @@ export class WetEdgePass {
 		if (blurPx < 1) return rim;
 		const levels = this.rimBlur.build(
 			encoder,
+			this.bufferArena,
+			(width, height, format) =>
+				this.acquireScratch(width, height, format, "Wet Edge Blur"),
 			rim,
 			rim.width,
 			rim.height,

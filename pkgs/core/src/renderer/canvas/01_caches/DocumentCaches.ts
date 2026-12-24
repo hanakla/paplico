@@ -8,7 +8,10 @@ import type {
 	ResolvedAppearancePass,
 } from "../../../document/elementGeometry/appearancePasses";
 import { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
+import type {
+	AppearanceGeometry,
+	FilterCapabilityLookup,
+} from "../../../document/elementGeometry/filterCapabilities";
 import type { ResolvedGroupPathUnion } from "../../../document/elementGeometry/groupGeometry";
 import {
 	type AnyArtObject,
@@ -33,6 +36,14 @@ import { BoundedStampStore } from "./BoundedStampStore";
 import { parseKeyOwnerId } from "./cacheKeys";
 import { DefTextureCache } from "./DefTextureCache";
 import { FingerprintMemo } from "./FingerprintMemo";
+import {
+	abortFilterTextures,
+	closeFilterTextures,
+	countFilterTextureBytes,
+	createFilterTextures,
+	pruneFilterTextures,
+	settleFilterTextures,
+} from "./filterTextures";
 import { OutlineCache } from "./OutlineCache";
 import { StampCache } from "./StampCache";
 
@@ -78,6 +89,8 @@ export interface DocumentCacheRegistry {
 	/** Make the next draw of one text, or of all without an id, lay it out again.
 	 *  Until that is done it keeps its last outlines. */
 	invalidateText(elementId?: string): void;
+	/** Plan every document again with a filter that was just registered. */
+	noteRegisteredFilter(): void;
 	flushDeferredDestroys(): void;
 	residentGpuBytes(): number;
 	destroyAll(): void;
@@ -85,6 +98,8 @@ export interface DocumentCacheRegistry {
 
 const DAB_INSTANCE_FLOATS = 24;
 export const MAX_CACHED_DOCUMENTS = 4;
+/** A resize makes a new shape in every frame, and keeps none of the old. */
+const MAX_GEOMETRY_FILTER_RESULTS = 512;
 
 /**
  * What depends only on a document, for every canvas that shows it and for its
@@ -104,6 +119,11 @@ export class DocumentCaches {
 		new FingerprintMemo<ResolvedGroupPathUnion | null>();
 	public readonly meshWarpMemo = new FingerprintMemo<MeshWarpResolution>();
 	public readonly blendMemo = new FingerprintMemo<Path[][]>();
+	/** What geometry filters made of a shape. Drawing, bounds, hit tests and
+	 *  exports of the document share it. */
+	public readonly geometryFilterMemo = new FingerprintMemo<
+		AppearanceGeometry[]
+	>(MAX_GEOMETRY_FILTER_RESULTS);
 	public readonly outline: OutlineCache;
 	public readonly stamp: StampCache;
 
@@ -143,8 +163,10 @@ export class DocumentCaches {
 		Document["objects"],
 		ElementOwners
 	>();
+	private filterLookups = new WeakMap<object, FilterCapabilityLookup>();
 
-	/** Grows when the appearance presets of the document change. */
+	/** Grows when the same filters of an element may look different: with other
+	 *  appearance presets, or once another filter is registered. */
 	public appearancePresetsRevision = 0;
 	private readonly presets = {
 		source: undefined as Document["appearancePresets"],
@@ -157,6 +179,8 @@ export class DocumentCaches {
 	public readonly stampStore: BoundedStampStore;
 	public readonly defs: DefTextureCache;
 	public readonly appearance: AppearanceCache;
+	/** Textures that filters keep for renders without a canvas. */
+	public readonly filterTextures = createFilterTextures();
 
 	private readonly elementSlots = new Map<string, number>();
 	private readonly freeSlots: number[] = [];
@@ -195,7 +219,8 @@ export class DocumentCaches {
 		return (
 			this.stampStore.residentBytes +
 			this.defs.residentBytes +
-			this.appearance.residentBytes
+			this.appearance.residentBytes +
+			countFilterTextureBytes(this.filterTextures)
 		);
 	}
 
@@ -239,6 +264,32 @@ export class DocumentCaches {
 				this.failedTextLoads.delete(key);
 			}
 		}
+	}
+
+	/** `filters` with the geometry that they made of the shapes of this document.
+	 *  The same `filters` give the same result, which other caches are keyed by. */
+	public getFilterCapabilities<
+		Filters extends Pick<
+			FilterCapabilityLookup,
+			"getHandler" | "getResultRevision"
+		>,
+	>(filters: Filters): FilterCapabilityLookup & Pick<Filters, "getHandler"> {
+		const known = this.filterLookups.get(filters);
+		if (known) return known as FilterCapabilityLookup & Filters;
+		const lookup = {
+			getHandler: (processor: string) => filters.getHandler(processor),
+			getResultRevision: (filterUid: string) =>
+				filters.getResultRevision?.(filterUid) ?? 0,
+			geometryResults: this.geometryFilterMemo,
+		};
+		this.filterLookups.set(filters, lookup);
+		return lookup as FilterCapabilityLookup & Pick<Filters, "getHandler">;
+	}
+
+	/** Forget what was decided while a filter that is registered now was not. */
+	public noteRegisteredFilter(): void {
+		this.filterLookups = new WeakMap();
+		this.appearancePresetsRevision++;
 	}
 
 	/**
@@ -321,6 +372,7 @@ export class DocumentCaches {
 		pruneMapByOwner(this.measuredTextBounds, liveObjects);
 
 		this.defs.pruneDefs(document.defs ?? {}, true);
+		pruneFilterTextures(this.filterTextures, liveObjects);
 	}
 
 	public commitStaged(): void {
@@ -328,6 +380,7 @@ export class DocumentCaches {
 	}
 
 	public abortStaged(deferDestroy = false): void {
+		abortFilterTextures(this.filterTextures);
 		this.defs.abortStaged(deferDestroy);
 	}
 
@@ -335,13 +388,16 @@ export class DocumentCaches {
 		this.stampStore.flushPendingReleases();
 		this.defs.flushDeferredDestroys();
 		this.appearance.flushPendingDestroy();
+		settleFilterTextures(this.filterTextures);
 	}
 
 	public destroy(): void {
+		closeFilterTextures(this.filterTextures);
 		this.groupPathMemo.clear();
 		this.groupPathUnionMemo.clear();
 		this.meshWarpMemo.clear();
 		this.blendMemo.clear();
+		this.geometryFilterMemo.clear();
 		this.outline.clear();
 		this.stamp.clear();
 		this.stampStore.destroy();
@@ -425,6 +481,10 @@ export function createDocumentCacheRegistry(
 
 		invalidateText(elementId?: string): void {
 			for (const entry of map.values()) entry.invalidateText(elementId);
+		},
+
+		noteRegisteredFilter(): void {
+			for (const entry of map.values()) entry.noteRegisteredFilter();
 		},
 
 		flushDeferredDestroys(): void {

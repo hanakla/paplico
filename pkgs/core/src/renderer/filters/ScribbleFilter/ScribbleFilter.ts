@@ -39,7 +39,6 @@
  * SOFTWARE.
  */
 
-import type { AppearanceGeometry } from "../../../document/elementGeometry/filterCapabilities";
 import {
 	type GeometricStrokeShape,
 	isOutlinableStroke,
@@ -51,46 +50,13 @@ import {
 	createIdentityTransform,
 	createStrokeBrushSettings,
 } from "../../../document/factory";
-import type {
-	Appearance,
-	CubicBezierSegment,
-	Filter,
-	Point,
-} from "../../../schema";
+import type { Appearance, CubicBezierSegment, Point } from "../../../schema";
 import { flattenBezierPath } from "../../../utils/geometry/generate/bezierFlatten";
 import { DEVICE_CURVE_TOLERANCE_PX } from "../../../utils/geometry/measure/curveTolerance";
 import { calculateSegmentListBounds } from "../../../utils/geometry/measure/pathBounds";
-import { hashSegments } from "../../../utils/geometry/measure/segmentHash";
 import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import type { Filter2DHandler } from "../../canvas/02_primitives/FilterRenderer";
-
-export interface ScribbleParams {
-	/** Direction of the hatching, in degrees counterclockwise from horizontal */
-	angle: number;
-	/** How far each line runs past the shape's edge; negative stops short */
-	overlap: number;
-	/** How far each line's ends move along it at random */
-	overlapVariation: number;
-	/** Width of the hatching lines */
-	strokeWidth: number;
-	/** Roundness of each turn, 0~100 (percent) */
-	curviness: number;
-	/** How far each turn's roundness moves from `curviness` at random, 0~100 */
-	curvinessVariation: number;
-	/** Distance between the lines */
-	spacing: number;
-	/** How far each line's ends move across it at random */
-	spacingVariation: number;
-	/** Seed of the random variation; the same seed yields the same hatching */
-	seed?: number;
-}
-
-export interface ScribbleFilter extends Appearance<ScribbleParams> {
-	processor: "scribble";
-}
-
-/** Outline memo capacity: one entry per scribbled shape drawn recently. */
-const RESULT_CACHE_LIMIT = 64;
+import { defineFilter, type InferFilterParams } from "../shared/defineFilter";
+import { p } from "../shared/filterParams";
 
 /** Error the hatching's outline is fitted within, as a fraction of its line width. */
 const OUTLINE_PRECISION = 1 / 40;
@@ -98,122 +64,73 @@ const OUTLINE_PRECISION = 1 / 40;
 /** Most rows one shape is cut into, so a tiny spacing can't explode. */
 const MAX_ROWS = 2000;
 
-export class ScribbleFilterHandler implements Filter2DHandler {
-	/**
-	 * Outlining fits curves to a triangle soup and costs tens of ms, while the
-	 * pipeline hands the hook a fresh copy of the segments every frame. The
-	 * memo is keyed by the segments' content, the stroke band and the
-	 * parameters.
-	 */
-	private readonly scribbled = new Map<string, CubicBezierSegment[]>();
-
-	public async initialize(
-		_device: GPUDevice,
-		_canvasFormat: GPUTextureFormat,
-	): Promise<void> {
-		/* no-op: Pre-filter does not use GPU pipelines */
-	}
-
-	public preProcessAppearance(
-		geometry: AppearanceGeometry,
-		filter: Filter,
-	): AppearanceGeometry[] {
-		const params = (filter as ScribbleFilter).paramData.params;
-		const stroke =
-			geometry.appearance && isOutlinableStroke(geometry.appearance)
-				? geometry.appearance
-				: null;
-		const shape =
-			stroke &&
-			resolveGeometricStrokeShape(
-				geometry.path,
-				stroke.paramData.params.brushSettings ?? createStrokeBrushSettings(1),
-			);
-		const segments = geometry.path.segments;
-		const key = `${hashSegments(segments)}:${segments.length}:${JSON.stringify(shape)}:${JSON.stringify(params)}`;
-		const hatching =
-			this.scribbled.get(key) ?? scribbleArea(segments, shape, params);
-		// Re-inserted so the map's order runs from least to most recently used
-		this.scribbled.delete(key);
-		this.scribbled.set(key, hatching);
-		if (this.scribbled.size > RESULT_CACHE_LIMIT) {
-			const oldest = this.scribbled.keys().next().value;
-			if (oldest !== undefined) this.scribbled.delete(oldest);
-		}
-		if (!stroke) {
-			return [{ ...geometry, path: { ...geometry.path, segments: hatching } }];
-		}
-		// The hatching is a fill of its own outline, so the profile that shaped
-		// the band does not carry over.
-		return [
-			{
-				...geometry,
-				appearance: strokeToFill(stroke),
-				path: { segments: hatching },
-			},
-		];
-	}
-
-	public onScaleFilter(
-		params: Filter,
-		[scaleX, scaleY]: [number, number],
-	): Filter {
-		const f = params as ScribbleFilter;
-		const scale = Math.sqrt(Math.abs(scaleX * scaleY));
-		const p = f.paramData.params;
+export const scribbleFilter = defineFilter({
+	abi: 1,
+	id: "scribble",
+	params: {
+		/** Direction of the hatching, in degrees counterclockwise from horizontal */
+		angle: p.number({ default: 30 }),
+		/** How far each line runs past the shape's edge; negative stops short */
+		overlap: p.number({ default: 0, space: "world" }),
+		/** How far each line's ends move along it at random */
+		overlapVariation: p.number({ default: 0.5, space: "world" }),
+		strokeWidth: p.number({ default: 3, min: 0, space: "world" }),
+		/** Roundness of each turn, in percent */
+		curviness: p.number({ default: 5, slider: [0, 100] }),
+		/** How far each turn's roundness moves from `curviness` at random */
+		curvinessVariation: p.number({ default: 0, slider: [0, 100] }),
+		spacing: p.number({ default: 5, space: "world" }),
+		/** How far each line's ends move across it at random */
+		spacingVariation: p.number({ default: 0.5, space: "world" }),
+		seed: p.seed({ default: 0, missing: 0 }),
+	},
+	getExpansionWorldMargin: ({
+		overlap,
+		overlapVariation,
+		spacingVariation,
+		strokeWidth,
+	}) =>
+		Math.max(0, overlap) +
+		overlapVariation +
+		spacingVariation +
+		strokeWidth / 2,
+	setup() {
 		return {
-			...f,
-			paramData: {
-				...f.paramData,
-				params: {
-					...p,
-					overlap: p.overlap * scale,
-					overlapVariation: p.overlapVariation * scale,
-					strokeWidth: p.strokeWidth * scale,
-					spacing: p.spacing * scale,
-					spacingVariation: p.spacingVariation * scale,
-				},
+			preProcessAppearance(geometry, params) {
+				const stroke =
+					geometry.appearance && isOutlinableStroke(geometry.appearance)
+						? geometry.appearance
+						: null;
+				const shape =
+					stroke &&
+					resolveGeometricStrokeShape(
+						geometry.path,
+						stroke.paramData.params.brushSettings ??
+							createStrokeBrushSettings(1),
+					);
+				const hatching = scribbleArea(geometry.path.segments, shape, params);
+				if (!stroke) {
+					return [
+						{ ...geometry, path: { ...geometry.path, segments: hatching } },
+					];
+				}
+				// The hatching is a fill of its own outline, so the profile that
+				// shaped the band does not carry over.
+				return [
+					{
+						...geometry,
+						appearance: strokeToFill(stroke),
+						path: { segments: hatching },
+					},
+				];
 			},
 		};
-	}
+	},
+});
 
-	public getExpansionMargin(filter: Filter): number {
-		const p = (filter as ScribbleFilter).paramData.params;
-		return (
-			Math.max(0, p.overlap) +
-			p.overlapVariation +
-			p.spacingVariation +
-			p.strokeWidth / 2
-		);
-	}
-
-	/** Changes the geometry before rasterization, never reading a backdrop. */
-	public getBackdropFootprint(): number {
-		return 0;
-	}
-
-	public getDetailDensity(): number {
-		return Number.POSITIVE_INFINITY;
-	}
-
-	public onInterpolate(paramsA: unknown, paramsB: unknown, t: number): unknown {
-		const a = paramsA as ScribbleParams;
-		const b = paramsB as ScribbleParams;
-		const lerp = (key: keyof Omit<ScribbleParams, "seed">) =>
-			a[key] + (b[key] - a[key]) * t;
-		return {
-			angle: lerp("angle"),
-			overlap: lerp("overlap"),
-			overlapVariation: lerp("overlapVariation"),
-			strokeWidth: lerp("strokeWidth"),
-			curviness: lerp("curviness"),
-			curvinessVariation: lerp("curvinessVariation"),
-			spacing: lerp("spacing"),
-			spacingVariation: lerp("spacingVariation"),
-			// A blended seed would reshuffle every intermediate hatching
-			seed: a.seed,
-		} satisfies ScribbleParams;
-	}
+export type ScribbleParams = InferFilterParams<typeof scribbleFilter>;
+export interface ScribbleFilter extends Appearance<ScribbleParams> {
+	processor: "scribble";
 }
 
 /** The hatching of the shape's area, or of the band `stroke` draws along it. */

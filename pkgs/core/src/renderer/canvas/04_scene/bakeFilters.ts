@@ -32,6 +32,7 @@ import {
 	snapBoundsToRasterGrid,
 } from "../../../utils/geometry/primitives/box";
 import { quadOfBounds } from "../../../utils/geometry/space/quadProjection";
+import type { BufferArena } from "../00_gpu/BufferArena";
 import {
 	INTERACTIVE_BAKE_TEXEL_BUDGET,
 	KEPT_BAKE_TARGET_FACTOR,
@@ -62,6 +63,7 @@ import {
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import type { FilteredElementCacheEntry } from "../01_caches/FilteredElementCache";
 import { resolveTransientWashDomain } from "../02_primitives/brush/rasterizationDomain";
+import type { FilterChainOptions } from "../02_primitives/FilterRenderer";
 import {
 	croppedBakeReach,
 	type Filter2DHandler,
@@ -386,7 +388,8 @@ export function planElementFilters(
  * A live bake follows the zoom in steps, and never holds more texels than its
  * budget unless the raster scale asks for them. A render without a
  * draw region bakes at the raster scale. An export does as well, unless it is
- * drawn at a smaller scale than that.
+ * drawn at a smaller scale than that. So does a filter whose picture depends
+ * on the number of texels, which also gets the whole element.
  *
  * Pass `caching` only for a bake that later renders may read: not for an
  * element with a backdrop reader inside, and not for mask content.
@@ -418,10 +421,18 @@ export function planFilterBake(
 	const zoomBucket = interactiveBakeDensity(rasterScale, zoom, textureBounds, {
 		isExport,
 	});
-	const keptDensity = Math.min(
-		isExport ? Math.min(rasterScale, zoomBucket) : zoomBucket,
-		detailDensity,
+	const usesDocumentResolution = canKeepDocumentResolution(
+		filterRenderer,
+		filters,
+		textureBounds,
+		rasterScale,
 	);
+	const keptDensity = usesDocumentResolution
+		? rasterScale
+		: Math.min(
+				isExport ? Math.min(rasterScale, zoomBucket) : zoomBucket,
+				detailDensity,
+			);
 
 	if (caching && retention === "keep") {
 		const keptNeededBounds =
@@ -484,20 +495,23 @@ export function planFilterBake(
 
 	// The filters read the element that far past what the render draws.
 	const margin = (textureBounds.width - bounds.width) / 2;
-	const drawnBounds = drawRegion
-		? boundsIntersectionBox(textureBounds, expandBounds(drawRegion, margin))
+	const cutRegion = usesDocumentResolution ? null : drawRegion;
+	const drawnBounds = cutRegion
+		? boundsIntersectionBox(textureBounds, expandBounds(cutRegion, margin))
 		: textureBounds;
 	if (!drawnBounds) return null;
 	const area = createBakeArea(
 		drawnBounds,
-		resolveRenderOnlyDensity(drawnBounds, view, keptDensity, detailDensity),
+		usesDocumentResolution
+			? rasterScale
+			: resolveRenderOnlyDensity(drawnBounds, view, keptDensity, detailDensity),
 		view.maxTextureDimension,
-		drawRegion !== null,
+		usesDocumentResolution || drawRegion !== null,
 	);
 	return (
 		area && {
 			area,
-			contentRegion: drawRegion && area.bounds,
+			contentRegion: cutRegion && area.bounds,
 			isCropped: !boundsContain(area.bounds, textureBounds),
 			kept: null,
 		}
@@ -718,30 +732,44 @@ export function stageKeptBake(
 export function applyFiltersToSurface(
 	filterRenderer: FilterRenderer,
 	encoder: GPUCommandEncoder,
+	bufferArena: BufferArena,
+	texturePool: TexturePool,
 	surface: RasterizedRenderSurface,
 	filters: readonly Filter[],
 	patternBounds: BoundingBox,
+	keptFor: FilterChainOptions["keptFor"],
 ): RasterizedRenderSurface {
 	const { texture } = surface.texture;
 	const { bounds, uvRect } = surface.placement;
-	filterRenderer.applyFilters(encoder, texture, filters, {
-		dpiScale: surface.effectiveZoom,
-		contentBounds: {
-			width: bounds.width,
-			height: bounds.height,
-			texelOffset: {
-				x: uvRect.minU * texture.width,
-				y: uvRect.minV * texture.height,
+	filterRenderer.applyFilters(
+		encoder,
+		bufferArena,
+		texturePool,
+		texture,
+		filters,
+		{
+			keptFor,
+			dpiScale: surface.effectiveZoom,
+			contentBounds: {
+				width: bounds.width,
+				height: bounds.height,
+				texelOffset: {
+					x: uvRect.minU * texture.width,
+					y: uvRect.minV * texture.height,
+				},
+			},
+			coordinateSpace: {
+				worldSize: {
+					width: patternBounds.width,
+					height: patternBounds.height,
+				},
+				sourceOffset: {
+					x: bounds.minX - patternBounds.minX,
+					y: patternBounds.maxY - bounds.maxY,
+				},
 			},
 		},
-		coordinateSpace: {
-			worldSize: { width: patternBounds.width, height: patternBounds.height },
-			sourceOffset: {
-				x: bounds.minX - patternBounds.minX,
-				y: patternBounds.maxY - bounds.maxY,
-			},
-		},
-	});
+	);
 	return surface;
 }
 
@@ -753,10 +781,12 @@ export function applyFiltersToSurface(
 export function bakeFilteredSolid(
 	filterRenderer: FilterRenderer,
 	encoder: GPUCommandEncoder,
+	bufferArena: BufferArena,
 	texturePool: TexturePool,
 	solid: RenderSurface,
 	filters: readonly Filter[],
 	rasterScale: number,
+	keptFor: FilterChainOptions["keptFor"],
 ): ColorRenderSurface {
 	const source = solid.texture.texture;
 	const { width, height, format } = source;
@@ -785,16 +815,24 @@ export function bakeFilteredSolid(
 		{ texture: copy },
 		{ width, height },
 	);
-	filterRenderer.applyFilters(encoder, copy, filters, {
-		dpiScale: rasterScale,
-		coordinateSpace: {
-			worldSize: {
-				width: measurePatternSide((maxU - minU) * width),
-				height: measurePatternSide((maxV - minV) * height),
+	filterRenderer.applyFilters(
+		encoder,
+		bufferArena,
+		texturePool,
+		copy,
+		filters,
+		{
+			keptFor,
+			dpiScale: rasterScale,
+			coordinateSpace: {
+				worldSize: {
+					width: measurePatternSide((maxU - minU) * width),
+					height: measurePatternSide((maxV - minV) * height),
+				},
+				sourceOffset: { x: -marginPastPattern, y: -marginPastPattern },
 			},
-			sourceOffset: { x: -marginPastPattern, y: -marginPastPattern },
 		},
-	});
+	);
 	return createRenderSurface(
 		createFrameTextureRef(copy, (released) => texturePool.release(released)),
 		solid.placement,
@@ -807,17 +845,17 @@ export function bakeFilteredSolid(
  * return null when the filter cannot. Then run the filter over the silhouette
  * with `applyFiltersToSurface` instead, and do not keep the result.
  *
- * `coverageHash` is the content hash of the bake. The new texture goes into
- * `deferredTextures`, which the caller destroys after submit.
+ * `coverageHash` is the content hash of the bake.
  */
 export function buildFilterUnderlay(
 	device: GPUDevice,
 	encoder: GPUCommandEncoder,
+	bufferArena: BufferArena,
+	texturePool: TexturePool,
 	filterRenderer: FilterHandlerLookup,
 	filter: Filter,
 	silhouette: RasterizedRenderSurface,
 	coverageHash: string,
-	deferredTextures: GPUTexture[],
 ): ColorRenderSurface | null {
 	const { bounds, uvRect } = silhouette.placement;
 	const underlay = filterRenderer
@@ -826,6 +864,8 @@ export function buildFilterUnderlay(
 			{
 				device,
 				commandEncoder: encoder,
+				bufferArena,
+				texturePool,
 				coverage: {
 					texture: silhouette.texture.texture,
 					uvRect,
@@ -837,10 +877,8 @@ export function buildFilterUnderlay(
 			filter,
 		);
 	if (!underlay) return null;
-	const { texture } = underlay.texture;
-	deferredTextures.push(texture);
 	return createRenderSurface(
-		createBorrowedTextureRef(texture, "external"),
+		underlay.texture,
 		{ kind: "world-aabb", bounds: underlay.bounds, uvRect: underlay.uvRect },
 		SURFACE_CONTENT,
 	);
@@ -1363,6 +1401,27 @@ function computeWashKey(
 	});
 	washKeys.set(element, { rasterScale, textureBounds, key });
 	return key;
+}
+
+/** Whether one of `filters` has to run at the resolution of the document, and
+ *  the texels of `bounds` at that resolution are few enough for the screen. */
+export function canKeepDocumentResolution(
+	filterRenderer: FilterHandlerLookup,
+	filters: readonly Filter[],
+	bounds: { readonly width: number; readonly height: number },
+	rasterScale: number,
+): boolean {
+	return (
+		bounds.width * bounds.height * rasterScale ** 2 <=
+			INTERACTIVE_BAKE_TEXEL_BUDGET &&
+		filters.some(
+			(filter) =>
+				resolveRenderConfigure(
+					filterRenderer.getHandler(filter.processor),
+					filter,
+				).usesDocumentResolution,
+		)
+	);
 }
 
 /** Every element that a picture of `elementIds` draws or reads. */

@@ -104,9 +104,9 @@ export interface CollectedColor {
 export type FilterHandlerLookup = (processor: string) =>
 	| {
 			onAdjustColor?(
-				params: unknown,
+				filter: Filter,
 				adjustColor: (color: Color) => Color,
-			): unknown;
+			): Filter;
 	  }
 	| undefined;
 
@@ -257,7 +257,7 @@ function collectFilterColors(
 	if (!handler?.onAdjustColor) return;
 
 	let colorIdx = 0;
-	handler.onAdjustColor(filter.paramData.params, (color) => {
+	handler.onAdjustColor(filter, (color) => {
 		out.push({
 			index: 0,
 			color,
@@ -320,15 +320,7 @@ function adjustFilterColors(
 		}
 		default: {
 			const handler = getHandler?.(filter.processor);
-			if (!handler?.onAdjustColor) return filter;
-			const adjustedParams = handler.onAdjustColor(
-				filter.paramData.params,
-				adjuster,
-			);
-			return {
-				...filter,
-				paramData: { ...filter.paramData, params: adjustedParams },
-			} as Filter;
+			return handler?.onAdjustColor?.(filter, adjuster) ?? filter;
 		}
 	}
 }

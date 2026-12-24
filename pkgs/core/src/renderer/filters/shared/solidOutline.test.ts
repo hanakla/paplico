@@ -8,7 +8,8 @@ import type {
 	Path,
 } from "../../../schema";
 import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
-import { PathUnionFilterHandler } from "../PathUnionFilter/PathUnionFilter";
+import { pathUnionFilter } from "../PathUnionFilter/PathUnionFilter";
+import { createFilterHandler } from "./defineFilter";
 import type { Solid3DFilterLookup } from "./solidCompositing";
 import {
 	buildExtrudeOutline,
@@ -473,7 +474,7 @@ describe("buildTextGlyphOutline", () => {
 	});
 
 	it("should keep glyph counters as holes when path-union runs over the whole text", () => {
-		const handler = new PathUnionFilterHandler();
+		const handler = createFilterHandler(pathUnionFilter);
 		const filterRenderer = {
 			getHandler: (processor: string) =>
 				processor === "path-union" ? handler : undefined,
@@ -521,7 +522,7 @@ describe("buildTextGlyphOutline", () => {
 	});
 
 	it("should keep glyph counters as holes through the stroke sweep", () => {
-		const handler = new PathUnionFilterHandler();
+		const handler = createFilterHandler(pathUnionFilter);
 		const filterRenderer = {
 			getHandler: (processor: string) =>
 				processor === "path-union" ? handler : undefined,
