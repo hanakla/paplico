@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [26.12.7] - 2026-12-25
+
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
 ### ✨ Highlights / ハイライト
@@ -11,6 +13,15 @@
   The number inputs of effects now accept values past the end of their slider.
 
   効果の数値を直接入力するとき、スライダーの端を超える値も指定できるようになりました。
+
+#### 💡 Improvements / 使い心地
+
+- ⚡️ **Performance may be better / パフォーマンスが良くなったかもしれません**
+
+  Opening, panning, zooming and drawing may feel faster, especially in documents with a lot of elements.
+
+  ファイルを開くとき、表示の移動や拡大縮小、線を描くときの動作が軽くなったかもしれません。
+  描いたものが多いファイルほど違いを感じやすいかも(勘)
 
 ### 🛠️ Fixes / 不具合修正
 
