@@ -90,7 +90,7 @@ export interface FilterRegistry {
 	getHandler(processor: string): Filter2DHandler | undefined;
 }
 
-/** The textures that one run of a filter keeps. */
+/** What one run of a filter keeps. */
 export interface KeptTextureScope {
 	readonly textures: FilterTextures;
 	/** Start of the keys of the run. */
@@ -102,6 +102,8 @@ export interface DeferredTaskQueue {
 	/** `run` starts once the commands were submitted, and resolves to whether the
 	 *  image changed. `discard` is called instead when they never were. */
 	readonly enqueue: (run: () => Promise<boolean>, discard: () => void) => void;
+	/** Call when a filter shows a result that can arrive after the render. */
+	readonly noteDispatch: () => void;
 }
 
 /** Everything one filter pass reads and writes. */
@@ -117,9 +119,12 @@ export interface Filter2DPassBindings {
 	profiler?: GPUTimingProfiler | null;
 	timingLabel?: string;
 	sceneInfo: FilterSceneInfo;
-	/** Where the filter keeps textures for later renders. Without it, it makes
+	/** Where the filter keeps results for later renders. Without it, it makes
 	 *  them in every render. */
 	keptTextures?: KeptTextureScope;
+	/** Identifies the pixels of `sourceTexture`. Null while they cannot be told
+	 *  apart from others. */
+	getSourceKey?: () => string | null;
 	/**
 	 * Exact world size that UV [0,1] maps to. Unlike
 	 * `textureSize / dpiScale` it does not inherit the rounding of the texture
@@ -307,11 +312,14 @@ export interface FilterChainOptions {
 		readonly texelOffset?: { readonly x: number; readonly y: number };
 	};
 	readonly coordinateSpace?: FilterCoordinateSpace;
-	/** Where the filters keep textures for the element. */
+	/** Where the filters keep results for the element. */
 	readonly keptFor?: {
 		readonly elementId: string;
 		readonly textures: FilterTextures;
 	};
+	/** Identifies the input of the chain, for filters that keep what they make of
+	 *  it. Null while it cannot be told apart from another one. */
+	readonly getSourceKey?: () => string | null;
 	/** Shape of the element, for a chain that runs on a backdrop. */
 	readonly maskTexture?: GPUTexture;
 	readonly backdropBlur?: Filter2DPassBindings["backdropBlur"];
@@ -624,8 +632,11 @@ export class FilterRenderer {
 		// that `backdropBlur` hands out.
 		const canReuseInput = !isPadded && !maskTexture && !backdropBlur;
 		const { keptFor } = options;
+		let hasDeferredResult = false;
+		let chainSourceKey: string | null | undefined;
 
 		passes.forEach(({ filter, handler }, index) => {
+			const isInputDeferred = hasDeferredResult;
 			if (index > 0) {
 				source = target;
 				target =
@@ -640,6 +651,17 @@ export class FilterRenderer {
 					...bindings,
 					sourceTexture: source,
 					targetTexture: target,
+					getSourceKey: () => {
+						if (isInputDeferred) return null;
+						chainSourceKey ??= options.getSourceKey?.() ?? null;
+						return (
+							chainSourceKey &&
+							JSON.stringify([
+								chainSourceKey,
+								passes.slice(0, index).map((pass) => pass.filter),
+							])
+						);
+					},
 					keptTextures: keptFor && {
 						textures: keptFor.textures,
 						owner: scopedKey(
@@ -652,6 +674,9 @@ export class FilterRenderer {
 					deferredTasks: {
 						enqueue: (run, discard) => {
 							this.deferredRuns.push({ filterUid: filter.uid, run, discard });
+						},
+						noteDispatch: () => {
+							hasDeferredResult = true;
 						},
 					},
 					...(maskTexture &&

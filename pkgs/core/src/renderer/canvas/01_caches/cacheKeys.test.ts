@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FilterCapabilityLookup } from "../../../document/elementGeometry/filterCapabilities";
+import { createDefaultTransform } from "../../../document/factory";
 import type {
 	AnyArtObject,
 	BoundingBox,
@@ -21,6 +22,7 @@ import {
 	buildExtrudeBakeKey,
 	buildExtrudeMeshKey,
 	buildFilteredElementKey,
+	buildFilterSourceKey,
 	buildGroupContentKey,
 	buildGroupPathUnionKey,
 	buildIsolatedAppearancesKey,
@@ -327,6 +329,80 @@ describe("cacheKeys", () => {
 			expect(hashWithNodes([])).not.toBe(
 				hashWithNodes([{ id: "box" } as Scene3DDef["nodes"][number]]),
 			);
+		});
+	});
+
+	describe("buildFilterSourceKey", () => {
+		const filter = (uid: string, params: object): Filter => ({
+			uid,
+			processor: uid,
+			opacity: 1,
+			blendMode: "normal",
+			paramData: { version: "1", params },
+		});
+		const path = (changes: Partial<Path> = {}): Path => ({
+			id: "path",
+			type: "path",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			segments: [...TEST_SEGMENTS],
+			filters: [filter("fill", { gain: 1 }), filter("blur", { radius: 1 })],
+			...changes,
+		});
+		const keyOf = (
+			element: AnyArtObject,
+			others: AnyArtObject[] = [],
+			drawing: readonly unknown[] = [],
+		) => {
+			const elements = new Map(
+				[element, ...others].map((entry) => [entry.id, entry]),
+			);
+			return buildFilterSourceKey(
+				element,
+				(element.filters ?? []).flatMap((entry) =>
+					"processor" in entry && entry.processor === "blur" ? entry : [],
+				),
+				new Set(elements.keys()),
+				elements,
+				{ filterCapabilities: { getHandler: () => undefined } },
+				drawing,
+			);
+		};
+
+		it("should hold while a filter of the chain is edited", () => {
+			const edited = path({
+				filters: [filter("fill", { gain: 1 }), filter("blur", { radius: 9 })],
+			});
+			expect(keyOf(edited)).toBe(keyOf(path()));
+		});
+
+		it.each<[string, Partial<Path>]>([
+			[
+				"a point",
+				{ segments: [{ ...TEST_SEGMENTS[0], end: { x: 11, y: 20 } }] },
+			],
+			[
+				"the radius of a corner",
+				{ segments: [{ ...TEST_SEGMENTS[0], cornerRadius: 3 }] },
+			],
+			["the opacity", { opacity: 0.5 }],
+			[
+				"a filter outside the chain",
+				{ filters: [filter("fill", { gain: 2 }), filter("blur", {})] },
+			],
+		])("should change with %s", (_name, changes) => {
+			expect(keyOf(path(changes))).not.toBe(keyOf(path()));
+		});
+
+		it("should change when an element that is drawn with it is replaced", () => {
+			const child = path({ id: "child" });
+			expect(keyOf(path(), [child])).toBe(keyOf(path(), [child]));
+			expect(keyOf(path(), [{ ...child }])).not.toBe(keyOf(path(), [child]));
+		});
+
+		it("should change with what was drawn that no element holds", () => {
+			expect(keyOf(path(), [], [2])).not.toBe(keyOf(path(), [], [1]));
 		});
 	});
 

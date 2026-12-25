@@ -1,3 +1,4 @@
+import { measureGpuBytes } from "../../canvas/00_gpu/TexturePool";
 import {
 	type FilterTextures,
 	findLatestFilterTexture,
@@ -76,7 +77,8 @@ export class DeferredTaskRunner {
 			(runsOfOwner.length >= MAX_RUNS_PER_OWNER ? runsOfOwner[0][1] : null);
 		if (underWay) underWay.isOutdated = true;
 		else enqueue(...this.recordReadback(io, textures, key, params, task));
-		return shown?.texture ?? null;
+		// Only textures are kept under these keys.
+		return (shown?.result?.value as GPUTexture | undefined) ?? null;
 	}
 
 	/** Record a copy of the input. The first function returned runs the task on it,
@@ -134,11 +136,16 @@ export class DeferredTaskRunner {
 					frame,
 				});
 				if (textures.isClosed) return false;
+				const texture = createTexture(device, output);
 				keepFilterTexture(
 					textures,
 					key,
 					hash,
-					createTexture(device, output),
+					{
+						value: texture,
+						bytes: measureGpuBytes(texture),
+						destroy: () => texture.destroy(),
+					},
 					false,
 				);
 				return true;

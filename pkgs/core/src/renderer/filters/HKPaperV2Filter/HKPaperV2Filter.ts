@@ -206,25 +206,38 @@ export const hkPaperV2Filter = defineFilter({
 					textures: ["float"],
 				});
 			},
-			postProcess(io, params, { uid }) {
+			postProcess(io, params) {
 				const paper = resolvePaperType(params.paperType);
-				// Lighting stays out of the hash, so that it can change without a new
+				// Lighting stays out of the key, so that it can change without a new
 				// sheet.
-				const sheetTexture = io.memoTexture(
-					uid,
-					JSON.stringify([
-						params.paperType,
-						params.beatingDegree,
-						params.fiberAmount,
-						params.fiberDarkness,
-						params.seed,
-						params.maxFiberLength,
-						params.formationStrength,
-						params.laidLineStrength,
-						hashFrame(io),
-					]),
-					"HK Paper V2 Paper Texture",
-					(texture) => drawSheet(io, params, texture),
+				const sheetTexture = io.memo(
+					{
+						name: "HK Paper V2 Paper Texture",
+						key: [
+							params.paperType,
+							params.beatingDegree,
+							params.fiberAmount,
+							params.fiberDarkness,
+							params.seed,
+							params.maxFiberLength,
+							params.formationStrength,
+							params.laidLineStrength,
+							hashFrame(io),
+							io.target.format,
+						],
+					},
+					() => {
+						const texture = io.device.createTexture({
+							label: "HK Paper V2 Paper Texture",
+							size: io.frame.sourceSize,
+							format: io.target.format,
+							usage:
+								GPUTextureUsage.RENDER_ATTACHMENT |
+								GPUTextureUsage.TEXTURE_BINDING,
+						});
+						drawSheet(io, params, texture);
+						return { value: texture, destroy: () => texture.destroy() };
+					},
 				);
 				lightPass?.draw(io, {
 					input: io.source,

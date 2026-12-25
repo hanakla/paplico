@@ -179,7 +179,7 @@ export class DocumentCaches {
 	public readonly stampStore: BoundedStampStore;
 	public readonly defs: DefTextureCache;
 	public readonly appearance: AppearanceCache;
-	/** Textures that filters keep for renders without a canvas. */
+	/** What filters keep for renders without a canvas. */
 	public readonly filterTextures = createFilterTextures();
 
 	private readonly elementSlots = new Map<string, number>();

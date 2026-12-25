@@ -310,11 +310,12 @@ Sources: `typography/TextRenderer.ts`, `canvas/03_elements/drawText.ts`,
   the device. `RenderOrchestrator.releaseGPUResources` destroys the handlers.
 - Intermediates of a filter come from `TexturePool` through
   `io.acquireScratchTexture` and go back when the filter ends.
-- `io.memoTexture` keeps a texture across frames in `filterTextures`
+- `io.memo` keeps a result across frames in `filterTextures`
   (`canvas/01_caches/filterTextures.ts`): that of `CanvasTargetCaches`, or of
   `DocumentCaches` for a render without a canvas. Past
   `MAX_KEPT_FILTER_TEXTURE_BYTES` the oldest ones that the last render did not
-  ask for go.
+  ask for go. With `dependsOnSource`, `buildFilterSourceKey` tells whether the
+  input is the same. The result is made in every run while it cannot tell.
 - `DocumentCaches.geometryFilterMemo` holds the results of geometry filters,
   keyed by the content of the segments and the parameters.
 - The results of `io.dispatchDeferredTask` lie in `filterTextures` too, by

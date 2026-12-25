@@ -68,7 +68,10 @@ export class CanvasTargetCaches {
 	>();
 	private readonly committedFilteredBytes = new Map<string, number>();
 	private lastDefRevision: number | undefined;
-	/** Textures that filters keep for the elements shown here. */
+	/** Raised whenever every kept bake is dropped, because something changed that
+	 *  no element tells. */
+	public bakeEpoch = 0;
+	/** What filters keep for the elements shown here. */
 	public filterTextures = createFilterTextures();
 	private lastPresetsRevision: number | undefined;
 	private readonly deferredTextures: GPUTexture[] = [];
@@ -292,6 +295,7 @@ export class CanvasTargetCaches {
 	}
 
 	private clearFilteredElements(): void {
+		this.bakeEpoch++;
 		this.filteredElement.clear();
 		this.committedFilteredBytes.clear();
 		for (const { texture } of this.stagedFiltered.values()) {

@@ -128,6 +128,31 @@ const shearFilter = defineFilter({
 
 The control points `cp1` and `cp2` are offsets from their anchors. A shear is linear, so it applies to them unchanged.
 
+## Keeping a result across renders
+
+`io.memo` keeps what a function returns for the later renders of the element. It calls the function again when `key` changes.
+
+```ts
+const map = io.memo(
+	{ name: "Map", key: [params.seed], dependsOnSource: true },
+	() => {
+		const { width, height } = io.frame.sourceSize;
+		const texture = io.device.createTexture({
+			size: { width, height },
+			format: "rgba16float",
+			usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+		});
+		mapPass?.draw(io, { input: io.source, output: texture });
+		return { value: texture, destroy: () => texture.destroy() };
+	},
+);
+```
+
+- Put every parameter that changes the result into `key`.
+- Set `dependsOnSource` when the result is made from the pixels of `io.source`. The function then also runs again when the shape or the paint of the element changes.
+- `value` can hold several things, such as a buffer and its vertex count. Return their size in GPU memory as `bytes` then.
+- The engine calls `destroy`. Do not call it yourself.
+
 ## Using Canvas 2D or WASM
 
 `io.dispatchDeferredTask` runs a function on the pixels of the element, after the render. It returns the texture that the function made last, or `null` while there is none.

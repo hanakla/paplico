@@ -18,6 +18,7 @@ import {
 	hasGroupAppearances,
 	isFilterEnabled,
 	type Path,
+	type PathSegment,
 	type Scene3DDef,
 	type Scene3DElement,
 	type Solid3DBaseParams,
@@ -30,6 +31,7 @@ import {
 	hashSegmentsWithMetadata,
 } from "../../../utils/geometry/measure/segmentHash";
 import { hashSideProfile } from "../../helpers";
+import { resolveObjectRevision } from "./objectRevisions";
 
 const DEF_TEXTURE_PREFIX = "def:";
 
@@ -319,6 +321,61 @@ export function computeElementPaintHash(
 		lookups,
 		new Set<string>(),
 	);
+}
+
+/**
+ * Identifies the picture that the 2D filters `chain` of `element` read. The
+ * filters themselves stay out of it, so it holds while they are edited.
+ * `sourceIds` are the elements that the picture is drawn from.
+ */
+export function buildFilterSourceKey(
+	element: AnyArtObject,
+	chain: readonly Filter[],
+	sourceIds: ReadonlySet<string>,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	lookups: ElementPaintHashLookups,
+	/** Where the picture lies, how it is drawn, and what was drawn that no
+	 *  element holds, such as the outlines of a text, as JSON values. */
+	drawing: readonly unknown[],
+): string {
+	const chainIds = new Set(chain.map(({ uid }) => uid));
+	const keepOthers = (filters: readonly Filter[]): Filter[] =>
+		filters
+			.filter(({ uid }) => !chainIds.has(uid))
+			.map((filter) =>
+				filter.subFilters
+					? { ...filter, subFilters: keepOthers(filter.subFilters) }
+					: filter,
+			);
+	const own = {
+		...element,
+		filters: keepOthers(localAppearances(element.filters)),
+	};
+	const segments: readonly PathSegment[] =
+		element.type === "path" ? element.segments : [];
+	return [
+		// JSON of the segments takes most of the time for a long path.
+		hashSegmentsWithMetadata(segments as PathSegment[]).toString(36),
+		fnv1aUint32(
+			JSON.stringify([
+				own.type === "path" ? { ...own, segments: null } : own,
+				segments.flatMap(({ cornerRadius, cornerSuperellipseN }, index) =>
+					cornerRadius ? [index, cornerRadius, cornerSuperellipseN] : [],
+				),
+				drawing,
+			]),
+		).toString(36),
+		// An element is replaced when it changes.
+		...[...sourceIds]
+			.filter((id) => id !== element.id)
+			.map((id) => {
+				const source = elementsMap.get(id);
+				return source ? resolveObjectRevision(source) : "missing";
+			}),
+		fnv1aUint32(computeElementPaintHash(own, elementsMap, lookups)).toString(
+			36,
+		),
+	].join(":");
 }
 
 export function buildFilteredElementKey(

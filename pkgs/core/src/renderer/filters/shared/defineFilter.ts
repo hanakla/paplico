@@ -487,6 +487,7 @@ export function createFilterHandler<S extends FilterParamSchema>(
 				const params = readParams(filter);
 				const io = new FilterIO(bindings, (io, task) => {
 					const { deferredTasks: queue, keptTextures } = bindings;
+					queue?.noteDispatch();
 					if (!host || !queue || !keptTextures) return null;
 					deferredTasks ??= new DeferredTaskRunner(host);
 					return deferredTasks.dispatch(io, queue, keptTextures, params, task);

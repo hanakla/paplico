@@ -65,6 +65,19 @@ describe("BufferArena", () => {
 		arena.destroy();
 	});
 
+	it("should destroy a resource that waits for the submit once", () => {
+		const { device } = createMockDevice();
+		const arena = new BufferArena(device, {} as GPUBindGroupLayout);
+		const destroy = vi.fn();
+
+		arena.destroyAfterSubmit({ destroy });
+		expect(destroy).not.toHaveBeenCalled();
+		arena.rewind();
+		arena.rewind();
+
+		expect(destroy).toHaveBeenCalledTimes(1);
+	});
+
 	it("should reuse viewport uniform slots and update their viewport snapshot in place", () => {
 		const { device, createdBuffers } = createMockDevice();
 		const arena = new BufferArena(device, {} as GPUBindGroupLayout);

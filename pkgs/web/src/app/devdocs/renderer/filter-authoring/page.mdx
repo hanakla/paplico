@@ -204,7 +204,7 @@ defineFilter({
 | `frame` | `PapFilterFrame` と同じ値。CPU で位置を計算するときに使う |
 | `acquireScratchTexture` | 中間テクスチャ。フィルターが終わるとエンジンが回収する |
 | `releaseScratchTexture` | 中間テクスチャを早めに返す |
-| `memoTexture` | フレームをまたいで残すテクスチャ。ハッシュが変わると描き直す |
+| `memo` | フレームをまたいで残す値。`key` が変わると作り直す |
 | `buildBlurPyramid` | 広いぼかしに使う縮小画像 |
 | `runSubFilter` | 登録済みのほかのフィルターを、自分の一部として実行する |
 | `dispatchDeferredTask` | 画素を CPU で加工するタスクを、描画の後に実行する |
@@ -216,6 +216,49 @@ defineFilter({
 - `queue.submit` を呼ばない。エンコーダーは、フレームのほかのパスと一緒に送信される。
 - 中間テクスチャを次の描画まで持ち越さない。中身が変わるか、破棄される。
 - 色はプリマルチプライドアルファとして扱う。
+
+#### 結果を次の描画まで残す
+
+重い中間結果は `memo` で残す。
+
+```ts
+const damageMap = io.memo(
+  {
+    name: "Damage Map",
+    key: [params.damage, params.seed],
+    dependsOnSource: true,
+  },
+  () => {
+    const { width, height } = io.frame.sourceSize;
+    const texture = io.device.createTexture({
+      size: { width, height },
+      format: "rgba16float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    damagePass?.draw(io, { input: io.source, output: texture, uniforms });
+    return {
+      value: texture,
+      destroy: () => texture.destroy(),
+    };
+  },
+);
+```
+
+- `key` には、結果を決める値のうち、入力の画素のほかをすべて入れる。テクスチャの大きさや形式が変わるときは、それも入れる。上の例のように `dependsOnSource` を付けたときは、入力の大きさは入れなくてよい。
+- 結果に影響しない色などは `key` に入れない。入れなければ、その値を動かしている間も結果が残る。
+- `value` が、そのまま戻り値になる。バッファと頂点数のような組も返せる。
+- `value` がテクスチャかバッファ1つなら、GPU のメモリの量はエンジンが測る。組のときは、`bytes` に合計のバイト数を書く。
+- 残したものの合計が上限を超えると、エンジンが古いものから捨てる。
+- `destroy` は、コマンドを送った後にエンジンが呼ぶ。フィルターからは呼ばない。
+- 結果が `io.source` の画素で決まるときは、`dependsOnSource: true` を付ける。要素の形、塗り、大きさ、前のフィルターが変わると、エンジンが作り直させる。
+- エンジンが入力の変化を見分けられないときは、毎回作り直す。次のときがこれに当たる。
+  - 画像やフォントの読み込み中と、要素のプレビュー中
+  - 背景に掛けたときと、中の要素が背景を読むとき
+  - `dispatchDeferredTask` を使うフィルターの後
+  - 3D の立体に掛けたとき
+  - `runSubFilter` に `io.source` ではない画像を渡したとき
+  - ファイルへの書き出し
+- 残したものに、後から書き込まない。
 
 ### `postProcessUnderlay`
 

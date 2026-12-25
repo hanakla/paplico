@@ -48,7 +48,7 @@ const _f32Scratch = new Float32Array(_u32Scratch.buffer);
  *
  * Slot replacement & BindGroupCache contract:
  * - If a uniform/storage slot is later requested with a larger `minByteLength`,
- *   the old smaller `GPUBuffer` is queued onto `retiredBuffers` (never
+ *   the old smaller `GPUBuffer` is queued onto `retired` (never
  *   `destroy()`ed mid-encode before `queue.submit()`) and replaced by a larger
  *   `GPUBuffer` at the same `slotIndex`.
  * - Callers caching bind groups by `slotIndex` (`01_caches/BindGroupCache`)
@@ -73,7 +73,7 @@ export class BufferArena {
 	private vertexChunks: VertexChunk[] = [];
 	private vertexChunkIndex = 0;
 
-	private retiredBuffers: GPUBuffer[] = [];
+	private retired: { destroy(): void }[] = [];
 
 	private scratchVertices = new Float32Array(INITIAL_SCRATCH_FLOATS);
 	private scratchFloatCount = 0;
@@ -97,16 +97,20 @@ export class BufferArena {
 		return this.viewportCursor;
 	}
 
+	/** Destroy `resource` with the next `rewind`, for what the recorded commands
+	 *  still use. */
+	public destroyAfterSubmit(resource: { destroy(): void }): void {
+		this.retired.push(resource);
+	}
+
 	/**
-	 * Destroy any buffers retired by mid-frame slot growth and rewind all
+	 * Destroy everything that waits for the submit and rewind all
 	 * cursors to 0. Call it right after `queue.submit()`, or when the recorded
 	 * commands are thrown away.
 	 */
 	public rewind(): void {
-		for (const retired of this.retiredBuffers) {
-			retired.destroy();
-		}
-		this.retiredBuffers.length = 0;
+		for (const resource of this.retired) resource.destroy();
+		this.retired.length = 0;
 		this.uniformCursor = 0;
 		this.storageCursor = 0;
 		this.viewportCursor = 0;
@@ -126,7 +130,7 @@ export class BufferArena {
 		}
 
 		if (existing) {
-			this.retiredBuffers.push(existing.buffer);
+			this.retired.push(existing.buffer);
 		}
 		const buffer = this.device.createBuffer({
 			label: `Uniform Slot [${slotIndex}]`,
@@ -152,7 +156,7 @@ export class BufferArena {
 		}
 
 		if (existing) {
-			this.retiredBuffers.push(existing.buffer);
+			this.retired.push(existing.buffer);
 		}
 		const buffer = this.device.createBuffer({
 			label: `Storage Slot [${slotIndex}]`,

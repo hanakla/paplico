@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- Remove `io.memoTexture`. Use `io.memo` instead.
+
+### Features
+
+- **Filters**
+  - `io.memo` keeps any value of a filter across renders, such as a texture of any size and format, or the buffers of a mesh with its vertex count. With `dependsOnSource`, the value is made again when the input of the filter changes.
+
 ### Performance
 
 - **Renderer**

@@ -209,7 +209,7 @@ export function withoutTextAxis(
 	};
 }
 
-/** Where the filters of an element keep textures: with the canvas that shows it,
+/** Where the filters of an element keep results: with the canvas that shows it,
  *  because the view decides which part of it they work on, or with the document
  *  when there is no canvas. */
 export function getFilterTextureScope(

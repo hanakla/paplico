@@ -738,6 +738,7 @@ export function applyFiltersToSurface(
 	filters: readonly Filter[],
 	patternBounds: BoundingBox,
 	keptFor: FilterChainOptions["keptFor"],
+	getSourceKey: FilterChainOptions["getSourceKey"],
 ): RasterizedRenderSurface {
 	const { texture } = surface.texture;
 	const { bounds, uvRect } = surface.placement;
@@ -749,6 +750,7 @@ export function applyFiltersToSurface(
 		filters,
 		{
 			keptFor,
+			getSourceKey,
 			dpiScale: surface.effectiveZoom,
 			contentBounds: {
 				width: bounds.width,

@@ -43,21 +43,55 @@ export function quantizeSize(v: number): number {
 	return Math.ceil(v / SIZE_QUANTUM) * SIZE_QUANTUM;
 }
 
-/** Bytes of one texel in the formats that the renderer draws with. */
+/** Bytes of one texel in an uncompressed format. */
 export function getBytesPerTexel(format: GPUTextureFormat): number {
 	switch (format) {
 		case "r8unorm":
+		case "r8snorm":
+		case "r8uint":
+		case "r8sint":
+		case "stencil8":
 			return 1;
 		case "rg8unorm":
+		case "rg8snorm":
+		case "rg8uint":
+		case "rg8sint":
+		case "r16uint":
+		case "r16sint":
+		case "r16float":
+		case "depth16unorm":
 			return 2;
+		case "rgba16uint":
+		case "rgba16sint":
 		case "rgba16float":
+		case "rg32uint":
+		case "rg32sint":
 		case "rg32float":
+		case "depth32float-stencil8":
 			return 8;
+		case "rgba32uint":
+		case "rgba32sint":
 		case "rgba32float":
 			return 16;
 		default:
 			return 4;
 	}
+}
+
+/** GPU memory of `resource`, by what it was really made with. */
+export function measureGpuBytes(resource: GPUTexture | GPUBuffer): number {
+	if (resource instanceof GPUBuffer) return resource.size;
+	const { width, height, depthOrArrayLayers, dimension, format } = resource;
+	let texels = 0;
+	for (let level = 0; level < resource.mipLevelCount; level++) {
+		const depth =
+			dimension === "3d"
+				? Math.max(depthOrArrayLayers >> level, 1)
+				: depthOrArrayLayers;
+		texels +=
+			Math.max(width >> level, 1) * Math.max(height >> level, 1) * depth;
+	}
+	return texels * resource.sampleCount * getBytesPerTexel(format);
 }
 
 /** Estimate GPU memory for a texture based on format, dimensions, and sample count. */

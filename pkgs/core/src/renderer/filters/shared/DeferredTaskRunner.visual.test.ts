@@ -5,15 +5,29 @@ import {
 	createDefaultTransform,
 } from "../../../document/factory";
 import type { Document, Path } from "../../../schema";
-import { flatLayerList } from "../../../testUtils/mockElements";
+import {
+	flatLayerList,
+	mockTextElement,
+} from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
 } from "../../../testUtils/visualRegression";
+import { TextRenderer } from "../../../typography/TextRenderer";
 import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
 import { CanvasTarget } from "../../CanvasTarget";
+import {
+	closeFilterTextures,
+	countFilterTextureBytes,
+	createFilterTextures,
+} from "../../canvas/01_caches/filterTextures";
+import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
 import { defineFilter } from "./defineFilter";
-import type { CompiledFilterPass, FilterHost, FilterIO } from "./FilterHost";
+import {
+	type CompiledFilterPass,
+	type FilterHost,
+	FilterIO,
+} from "./FilterHost";
 import { p } from "./filterParams";
 
 const SIZE = 100;
@@ -213,28 +227,258 @@ describe("FilterIO.dispatchDeferredTask", () => {
 	});
 });
 
-describe("FilterIO.memoTexture", () => {
-	it("should make the texture once for the renders of an element", async () => {
+describe("FilterIO.memo", () => {
+	/** Keeps a mesh, whose key is `gain` unless `dependsOnSource`. */
+	async function createMeshRenderer(dependsOnSource = false) {
 		const { renderer } = await createTestRenderer();
-		const draw = vi.fn();
+		const destroy = vi.fn();
+		const create = vi.fn((io: FilterIO) => {
+			const buffer = io.device.createBuffer({
+				size: 64,
+				usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+			});
+			return {
+				value: { buffer, vertexCount: 3 },
+				bytes: buffer.size,
+				destroy: () => {
+					buffer.destroy();
+					destroy();
+				},
+			};
+		});
+		const returned: { buffer: GPUBuffer; vertexCount: number }[] = [];
 		await renderer.registerFilter(
-			defineFilter({
-				abi: 1,
-				id: "test:swap",
-				params: { gain: p.number({ default: 1 }) },
-				setup: () => ({
-					postProcess(io) {
-						io.memoTexture("sheet", "same", "Test Sheet", draw);
-						io.copySourceToTarget();
-					},
-				}),
+			createMemoFilter((io, gain) => {
+				const key = dependsOnSource ? "same" : Math.floor(gain);
+				returned.push(
+					io.memo({ name: "Test Mesh", key, dependsOnSource }, () =>
+						create(io),
+					),
+				);
 			}),
 		);
+		return { renderer, create, destroy, returned };
+	}
 
-		await drawLiveCenter(renderer, createDocument([{ gain: 1 }]));
-		await drawLiveCenter(renderer, createDocument([{ gain: 0 }]));
+	it("should return the same value for the renders of an element", async () => {
+		const { renderer, create, destroy, returned } = await createMeshRenderer();
 
-		expect(draw).toHaveBeenCalledTimes(1);
+		await drawLiveCenter(renderer, createMemoDocument({ gain: 0.2 }));
+		await drawLiveCenter(renderer, createMemoDocument({ gain: 0.4 }));
+
+		expect(create).toHaveBeenCalledTimes(1);
+		expect(returned).toHaveLength(2);
+		expect(returned[1]).toBe(returned[0]);
+		expect(returned[1].vertexCount).toBe(3);
+		expect(destroy).not.toHaveBeenCalled();
+	});
+
+	it("should destroy a value once when another one replaces it", async () => {
+		const { renderer, create, destroy } = await createMeshRenderer();
+
+		await drawLiveCenter(renderer, createMemoDocument({ gain: 0 }));
+		await drawLiveCenter(renderer, createMemoDocument({ gain: 1 }));
+
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(destroy).toHaveBeenCalledTimes(1);
+	});
+
+	it("should destroy what is left with the renderer", async () => {
+		const { renderer, destroy } = await createMeshRenderer();
+		await drawLiveCenter(renderer, createMemoDocument({ gain: 0 }));
+
+		renderer.destroy();
+
+		expect(destroy).toHaveBeenCalledTimes(1);
+	});
+
+	it("should destroy a value that is not kept after its render", async () => {
+		const { renderer, create, destroy } = await createMeshRenderer(true);
+
+		await exportCenter(renderer, createMemoDocument({ gain: 1 }));
+
+		expect(create).toHaveBeenCalled();
+		expect(destroy).toHaveBeenCalledTimes(create.mock.calls.length);
+	});
+
+	it("should measure a texture or a buffer instead of trusting its bytes", async () => {
+		const { renderer } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("Expected an initialized device");
+		const textures = createFilterTextures();
+		const io = new FilterIO({
+			keptTextures: { textures, owner: "path-1::filter" },
+		} as Filter2DPassBindings);
+		const texture = device.createTexture({
+			size: { width: 8, height: 4, depthOrArrayLayers: 2 },
+			format: "r16float",
+			mipLevelCount: 2,
+			usage: GPUTextureUsage.TEXTURE_BINDING,
+		});
+		const buffer = device.createBuffer({
+			size: 64,
+			usage: GPUBufferUsage.VERTEX,
+		});
+
+		io.memo({ name: "Texture", key: 1 }, () => ({
+			value: texture,
+			bytes: 1,
+			destroy: () => texture.destroy(),
+		}));
+		const textureBytes = (8 * 4 + 4 * 2) * 2 * 2;
+		expect(countFilterTextureBytes(textures)).toBe(textureBytes);
+		io.memo({ name: "Buffer", key: 1 }, () => ({
+			value: buffer,
+			destroy: () => buffer.destroy(),
+		}));
+		expect(countFilterTextureBytes(textures)).toBe(textureBytes + 64);
+		io.memo({ name: "Mesh", key: 1 }, () => ({
+			value: { vertexCount: 3 },
+			bytes: 100,
+			destroy: () => {},
+		}));
+		expect(countFilterTextureBytes(textures)).toBe(textureBytes + 164);
+		closeFilterTextures(textures);
+	});
+
+	describe("with a value that depends on the source", () => {
+		const createSourceMemoFilter = (draw: () => void) =>
+			createMemoFilter((io) => {
+				io.memo(
+					{ name: "Test Map", key: "same", dependsOnSource: true },
+					() => {
+						draw();
+						return { value: null, bytes: 0, destroy: () => {} };
+					},
+				);
+			});
+
+		it("should keep it while the filter itself is edited", async () => {
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 1 }));
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 0 }));
+
+			expect(draw).toHaveBeenCalledTimes(1);
+		});
+
+		it("should make it again when the shape of the element changes", async () => {
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+			const changed = createMemoDocument({ gain: 0 });
+			// The box stays the same, so only the shape tells the two apart.
+			const path = changed.objects["path-1"] as Path;
+			path.segments = generateRectangleSegments(
+				{ x: -40, y: -40 },
+				{ x: 40, y: 40 },
+			).slice(0, -1);
+
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 1 }));
+			await drawLiveCenter(renderer, changed);
+
+			expect(draw).toHaveBeenCalledTimes(2);
+		});
+
+		it("should make it again when a filter before it changes", async () => {
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+			await renderer.registerFilter(createMemoFilter(() => {}, "test:before"));
+			const createChain = (gain: number) =>
+				createDocument(
+					[{ gain, processor: "test:before" }, { gain: 1 }],
+					"test:memo",
+				);
+
+			await drawLiveCenter(renderer, createChain(1));
+			await drawLiveCenter(renderer, createChain(0));
+
+			expect(draw).toHaveBeenCalledTimes(2);
+		});
+
+		it("should make it again when the document resolution changes", async () => {
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+			const sharper = createMemoDocument({ gain: 0 });
+			sharper.rasterizationDpi = 300;
+
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 1 }));
+			await drawLiveCenter(renderer, sharper);
+
+			expect(draw).toHaveBeenCalledTimes(2);
+		});
+
+		it("should make it again when anything in the document can have changed", async () => {
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 1 }));
+			await drawLiveCenter(renderer, createMemoDocument({ gain: 0 }), null);
+
+			expect(draw).toHaveBeenCalledTimes(2);
+		});
+
+		it("should make it again when a text gets other outlines in the same box", async () => {
+			const box = {
+				minX: -40,
+				minY: -40,
+				maxX: 40,
+				maxY: 40,
+				width: 80,
+				height: 80,
+			};
+			const layOut = vi.spyOn(TextRenderer.prototype, "textElementToPaths");
+			const setOutline = () => {
+				const outline = createDocument([]).objects["path-1"] as Path;
+				layOut.mockResolvedValue({ paths: [outline], bounds: box } as never);
+			};
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+			const drawText = (gain: number) => {
+				const document = createMemoDocument({ gain });
+				const { filters } = document.objects["path-1"];
+				document.objects["path-1"] = { ...mockTextElement("path-1"), filters };
+				return drawLiveCenter(renderer, document);
+			};
+			setOutline();
+			await drawText(0);
+			await drawText(1);
+			draw.mockClear();
+			await drawText(2);
+			expect(draw).not.toHaveBeenCalled();
+
+			setOutline();
+			renderer.invalidateTextCache("path-1");
+			await drawText(3);
+
+			expect(draw).toHaveBeenCalledTimes(1);
+			layOut.mockRestore();
+		});
+
+		it("should make it in every run after a filter with a deferred task", async () => {
+			vi.stubGlobal("ImageData", ImageData);
+			const { renderer } = await createTestRenderer();
+			const draw = vi.fn();
+			await renderer.registerFilter(createSwapFilter());
+			await renderer.registerFilter(createSourceMemoFilter(draw));
+			const createChain = (gain: number) =>
+				createDocument(
+					[{ gain: 1, processor: "test:swap" }, { gain }],
+					"test:memo",
+				);
+
+			await drawLiveCenter(renderer, createChain(1));
+			await drawLiveCenter(renderer, createChain(0));
+
+			expect(draw).toHaveBeenCalledTimes(2);
+			vi.unstubAllGlobals();
+		});
 	});
 });
 
@@ -309,6 +553,28 @@ describe("RenderOrchestrator.registerFilter", () => {
 	});
 });
 
+/** Shows its input, and calls `run` in every run. */
+function createMemoFilter(
+	run: (io: FilterIO, gain: number) => void,
+	id = "test:memo",
+) {
+	return defineFilter({
+		abi: 1,
+		id,
+		params: { gain: p.number({ default: 1 }) },
+		setup: () => ({
+			postProcess(io, { gain }) {
+				run(io, gain);
+				io.copySourceToTarget();
+			},
+		}),
+	});
+}
+
+function createMemoDocument(params: { gain: number }): Document {
+	return createDocument([params], "test:memo");
+}
+
 /** Swaps the red and the blue channel. */
 function createSwapFilter(onRun: () => void = () => {}) {
 	return defineFilter({
@@ -352,8 +618,8 @@ function createCopyPass(host: FilterHost): CompiledFilterPass {
 }
 
 function createDocument(
-	filters: { gain: number }[],
-	processor = "test:swap",
+	filters: { gain: number; processor?: string }[],
+	defaultProcessor = "test:swap",
 ): Document {
 	const document = createDefaultDocument("deferred-task");
 	const layer = createDefaultLayer("layer-1", "Layer");
@@ -380,7 +646,7 @@ function createDocument(
 					},
 				},
 			},
-			...filters.map((params, index) => ({
+			...filters.map(({ processor = defaultProcessor, ...params }, index) => ({
 				uid: `swap-${index}`,
 				processor,
 				opacity: 1,
@@ -413,14 +679,22 @@ async function exportCenter(renderer: Renderer, document: Document) {
 	return readCenter(renderer, result.texture);
 }
 
-async function drawLiveCenter(renderer: Renderer, document: Document) {
+async function drawLiveCenter(
+	renderer: Renderer,
+	document: Document,
+	/** Null when nothing tells what changed. */
+	changedElements: {
+		upserted: Set<string>;
+		deleted: Set<string>;
+	} | null = { upserted: new Set(), deleted: new Set() },
+) {
 	const texture = await renderer.renderViewportToTexture(
 		{ x: 0, y: 0, zoom: 1, rotation: 0 },
 		document,
 		SIZE,
 		SIZE,
 		{ r: 1, g: 1, b: 1, a: 1 },
-		{ upserted: new Set(), deleted: new Set() },
+		changedElements ?? undefined,
 		undefined,
 		false,
 		false,

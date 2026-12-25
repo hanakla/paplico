@@ -6,8 +6,10 @@ import {
 	type BlurPyramidLevel,
 } from "../../canvas/00_gpu/BlurPyramid";
 import type { VertexSlice } from "../../canvas/00_gpu/BufferArena";
+import { measureGpuBytes } from "../../canvas/00_gpu/TexturePool";
 import {
 	getFilterTexture,
+	type KeptFilterResult,
 	keepFilterTexture,
 } from "../../canvas/01_caches/filterTextures";
 import type { BackdropBlurLevels } from "../../canvas/02_primitives/BackdropSnapshot";
@@ -206,6 +208,16 @@ export class CompiledFilterPass {
 	}
 }
 
+interface MemoOptions {
+	/** Tells apart what one filter keeps. */
+	readonly name: string;
+	/** Everything but the input that the result depends on, as JSON values. */
+	readonly key: unknown;
+	/** Whether the result depends on the pixels of `io.source`. It is made in every
+	 *  run while the engine cannot tell whether these changed. */
+	readonly dependsOnSource?: boolean;
+}
+
 /** What one run of a filter reads, writes, and borrows. */
 export class FilterIO {
 	private cachedFrame: FilterFrame | null = null;
@@ -285,6 +297,8 @@ export class FilterIO {
 				sourceTexture: input,
 				targetTexture: output,
 				namedInputs,
+				getSourceKey:
+					input === this.source ? this.bindings.getSourceKey : undefined,
 			},
 			createSubFilter(processor, params, handler.paramsVersion),
 		);
@@ -374,45 +388,47 @@ export class FilterIO {
 	}
 
 	/**
-	 * A texture kept across frames for one appearance of an element. `draw`
-	 * makes it when `hash`, the size of the input or the format differs from the last
-	 * run. Without an element to keep
-	 * it for, it is made in every run.
+	 * What `create` makes, kept for later renders of the element. It is made again
+	 * when `key` differs from the last run. The engine calls `destroy` once the
+	 * commands that use the value were submitted and nothing asks for it any more.
+	 * It measures a texture or a buffer itself, and needs `bytes` for the GPU
+	 * memory of any other value.
 	 */
-	public memoTexture(
-		uid: string,
-		hash: string,
-		label: string,
-		draw: (texture: GPUTexture) => void,
-	): GPUTexture {
-		const { keptTextures } = this.bindings;
-		if (!keptTextures) {
-			const texture = this.acquireScratchTexture(label);
-			draw(texture);
-			return texture;
+	public memo<T extends GPUTexture | GPUBuffer>(
+		options: MemoOptions,
+		create: () => Omit<KeptFilterResult<T>, "bytes">,
+	): T;
+	public memo<T>(options: MemoOptions, create: () => KeptFilterResult<T>): T;
+	public memo<T>(
+		{ name, key, dependsOnSource = false }: MemoOptions,
+		create: () => Omit<KeptFilterResult<T>, "bytes"> & { bytes?: number },
+	): T {
+		const { keptTextures, getSourceKey, bufferArena } = this.bindings;
+		const sourceKey = dependsOnSource ? (getSourceKey?.() ?? null) : "";
+		if (!keptTextures || sourceKey === null) {
+			const result = create();
+			bufferArena.destroyAfterSubmit(result);
+			return result.value;
 		}
 		const { textures, owner } = keptTextures;
-		const key = `${owner}/memo/${uid}`;
-		const { sourceSize } = this.frame;
-		const { format } = this.target;
-		const contentHash = JSON.stringify([hash, sourceSize, format]);
-		const kept = getFilterTexture(textures, key);
-		if (kept?.texture && kept.hash === contentHash) return kept.texture;
-		const texture = this.device.createTexture({
-			label,
-			size: sourceSize,
-			format,
-			usage:
-				GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-		});
-		try {
-			draw(texture);
-		} catch (error) {
-			texture.destroy();
-			throw error;
-		}
-		keepFilterTexture(textures, key, contentHash, texture, true);
-		return texture;
+		const entryKey = `${owner}/memo/${name}`;
+		const hash = JSON.stringify([key, sourceKey]);
+		const kept = getFilterTexture(textures, entryKey);
+		if (kept?.result && kept.hash === hash) return kept.result.value as T;
+		const result = create();
+		const { value } = result;
+		const bytes =
+			value instanceof GPUTexture || value instanceof GPUBuffer
+				? measureGpuBytes(value)
+				: (result.bytes ?? 0);
+		keepFilterTexture(
+			textures,
+			entryKey,
+			hash,
+			{ value, bytes, destroy: () => result.destroy() },
+			true,
+		);
+		return value;
 	}
 
 	/**

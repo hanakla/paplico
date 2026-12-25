@@ -313,6 +313,24 @@ export function resolveTextElementDrawPaths(
 	}));
 }
 
+/** The outlines that a text is drawn with now, or undefined when it has none.
+ *  Loads nothing. */
+export function findTextPaths(
+	textRenderer: TextRenderer,
+	{
+		textPaths,
+		staleTextPaths,
+	}: Pick<DocumentCaches, "textPaths" | "staleTextPaths">,
+	element: TextElement,
+): CachedTextPaths | undefined {
+	const cacheKey = textRenderer.computeTextCacheKey(element);
+	return (
+		textPaths.get(cacheKey) ??
+		staleTextPaths.get(cacheKey) ??
+		findLatestStaleTextPaths(staleTextPaths, element.id)
+	);
+}
+
 // Helpers
 
 /** The outlines of a text. Starts to load them when they are missing, and
@@ -323,17 +341,12 @@ function resolveTextPaths(
 	element: TextElement,
 ): CachedTextPaths | undefined {
 	const cacheKey = textRenderer.computeTextCacheKey(element);
-	const { textPaths, staleTextPaths } = docCaches;
-	const glyphs = textPaths.get(cacheKey);
-	if (glyphs) {
-		dropStaleTextPaths(staleTextPaths, element.id);
-		return glyphs;
+	if (docCaches.textPaths.has(cacheKey)) {
+		dropStaleTextPaths(docCaches.staleTextPaths, element.id);
+	} else {
+		startTextLoad(textRenderer, docCaches, cacheKey, element);
 	}
-	startTextLoad(textRenderer, docCaches, cacheKey, element);
-	return (
-		staleTextPaths.get(cacheKey) ??
-		findLatestStaleTextPaths(staleTextPaths, element.id)
-	);
+	return findTextPaths(textRenderer, docCaches, element);
 }
 
 function startTextLoad(

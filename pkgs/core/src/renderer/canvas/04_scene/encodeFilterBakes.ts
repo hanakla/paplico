@@ -25,15 +25,21 @@ import {
 	type RenderSurface,
 	releaseRenderSurface,
 } from "../00_gpu/RenderSurface";
-import type { ElementPaintHashLookups } from "../01_caches/cacheKeys";
+import {
+	buildFilterSourceKey,
+	type ElementPaintHashLookups,
+} from "../01_caches/cacheKeys";
+import { resolveObjectRevision } from "../01_caches/objectRevisions";
 import { blitQuad } from "../02_primitives/blit";
 import type { LeafArtObject } from "../03_elements/drawElement";
 import { requestBrushTextures } from "../03_elements/drawPath";
+import { findTextPaths } from "../03_elements/drawText";
 import {
 	applyFiltersToSurface,
 	type BakeArea,
 	type BakeCaching,
 	buildFilterUnderlay,
+	collectDrawnElementIds,
 	computeBakePlacement,
 	createBakeArea,
 	type ElementBakePlan,
@@ -316,7 +322,14 @@ export function bakeFilterPicture(
 					parent,
 				),
 			);
-			return applyChain(render, plan, accumulated);
+			return applyChain(
+				render,
+				state,
+				filtered,
+				plan,
+				accumulated,
+				bake.appearanceArea.density,
+			);
 		});
 	}
 	const drawInput = () =>
@@ -338,7 +351,14 @@ export function bakeFilterPicture(
 	return plan.isUnderlay
 		? bakeUnderlay(render, state, filtered, plan, kept, drawInput)
 		: bakeKept(render, state, filtered, kept, () =>
-				applyChain(render, plan, drawInput()),
+				applyChain(
+					render,
+					state,
+					filtered,
+					plan,
+					drawInput(),
+					bake.area.density,
+				),
 			);
 }
 
@@ -571,6 +591,8 @@ function bakeUnderlay(
 					chain.filters,
 					plan.patternBounds,
 					getFilterTextureScope(render, plan.element.id),
+					() =>
+						computeSourceKey(render, state, filtered, chain.filters, surface),
 				)
 			: surface;
 	}
@@ -594,8 +616,11 @@ function bakeTrackingPending(
 
 function applyChain(
 	render: OngoingSceneRender,
+	state: SceneRenderState,
+	filtered: FilteredNode,
 	{ element, runs, patternBounds }: ElementBakePlan,
 	{ surface, target }: DrawnPicture,
+	contentDensity: number,
 ): BakedPicture {
 	const chain = runs.find((run) => run.kind === "filter-chain");
 	return {
@@ -609,10 +634,86 @@ function applyChain(
 					chain.filters,
 					patternBounds,
 					getFilterTextureScope(render, element.id),
+					() =>
+						computeSourceKey(
+							render,
+							state,
+							filtered,
+							chain.filters,
+							surface,
+							contentDensity,
+						),
 				)
 			: surface),
 		backdropCoverage: getBackdropCoverage(target),
 	};
+}
+
+/**
+ * Identifies what was drawn into `surface` for the filters `chain`. Null while
+ * something in it still loads or is previewed, or when it shows what lies
+ * beneath the node.
+ */
+function computeSourceKey(
+	render: OngoingSceneRender,
+	state: SceneRenderState,
+	{ node, element }: FilteredNode,
+	chain: readonly Filter[],
+	{ placement, effectiveZoom, texture: { texture } }: RasterizedRenderSurface,
+	/** Density that the content was drawn at before it came into `surface`. */
+	contentDensity = effectiveZoom,
+): string | null {
+	const { plan, transforms, options, document } = render;
+	const caching = createBakeCaching(render, node.nodeIndex);
+	if (
+		!caching ||
+		state.hasPendingAsyncResources ||
+		state.hasUnfinishedDefs ||
+		containsBackdropRead(plan, node.nodeIndex)
+	) {
+		return null;
+	}
+	const { elementsMap } = plan.transient;
+	const drawnIds = collectDrawnElementIds([element.id], elementsMap);
+	if (!drawnIds.isDisjointFrom(caching.overriddenIds)) return null;
+	return buildFilterSourceKey(
+		element,
+		chain,
+		drawnIds,
+		elementsMap,
+		caching.paintHashLookups,
+		[
+			placement.bounds,
+			effectiveZoom,
+			contentDensity,
+			document.rasterizationDpi,
+			texture.width,
+			texture.height,
+			transforms.getAncestorTransform(element.id),
+			options?.excludeDrafts,
+			options?.editing?.editingScopeStack,
+			render.canvasTargetCaches?.bakeEpoch,
+			listLoadedPictureRevisions(render, drawnIds),
+		],
+	);
+}
+
+/** Revisions of the text outlines and the 3D pictures that `ids` are drawn with
+ *  now. A load that failed leaves an old one, or none, and is tried again. */
+function listLoadedPictureRevisions(
+	{ plan, docCaches, sceneTextures, resources }: OngoingSceneRender,
+	ids: ReadonlySet<string>,
+): number[] {
+	const { textRenderer } = resources.elementPipelines;
+	return [...ids].flatMap((id) => {
+		const element = plan.transient.elementsMap.get(id);
+		if (element?.type !== "text" && element?.type !== "scene3d") return [];
+		const picture =
+			element.type === "scene3d"
+				? sceneTextures?.get(id)
+				: textRenderer && findTextPaths(textRenderer, docCaches, element);
+		return picture ? resolveObjectRevision(picture) : 0;
+	});
 }
 
 function encodeNodeContent(
@@ -880,6 +981,14 @@ function drawIsolatedAppearances(
 			appearance.postFilters,
 			patternBounds,
 			getFilterTextureScope(render, filtered.element.id),
+			() =>
+				computeSourceKey(
+					appearanceRender,
+					state,
+					{ node: filtered.node, element: appearance.element },
+					appearance.postFilters,
+					surface,
+				),
 		);
 		if (appearance.wetEdge) {
 			resources.wetEdge.applyWetEdge(

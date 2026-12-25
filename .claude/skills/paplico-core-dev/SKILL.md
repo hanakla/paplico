@@ -247,7 +247,7 @@ element's own fill/stroke through the processor-agnostic
 - `attributes.sourceRenderArea: "visible-part"` lets the renderer bake only what the view needs. Every position must then come from the prelude (`papFragToWorld`, `papSampleInputWorldLinear`), never from the UVs, centre, size, or edges of the texture, or the pattern moves during a pan. Add a case to `filters/shared/CroppedBake.visual.test.ts`
 - `attributes.sourceResolution: "document"` makes the filter run at the raster scale of the document at every zoom. Set it when the picture depends on the number of texels, as in `hk:pixel-sort`.
 - A geometry filter keeps no results of its own. `DocumentCaches.geometryFilterMemo` does, for every caller that passes a lookup with `geometryResults`.
-- Intermediates come from `io.acquireScratchTexture`; the engine takes them back when the filter ends. One instance serves every canvas and the exports, so it must not keep state of one element between passes
+- Intermediates come from `io.acquireScratchTexture`; the engine takes them back when the filter ends. One instance serves every canvas and the exports, so it must not keep state of one element between passes. `io.memo` keeps a result for the later renders of an element
 - Distance-to-silhouette effects build on `computeDistanceField` (outline, drop-shadow spread and inner glow do) instead of per-pixel neighbourhood scans — an O(weight²) scan saturates the GPU at high DPI
 - Colors inside a `p.custom` field need `onAdjustColors`, or the document-wide color collect/adjust feature does not see them
 - Lengths scale by `papFrame.texelsPerWorld`, which is the density of the input texture, NOT the canvas zoom — see "Rasterization resolution" below
