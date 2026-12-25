@@ -26,9 +26,6 @@ interface FilterResultEntry {
 export interface FilterTextures {
 	/** Oldest first, by a key that starts with the id of the element. */
 	readonly entries: Map<string, FilterResultEntry>;
-	/** Work that is still making a texture, by the key of the texture, and whether
-	 *  a render asked for that texture meanwhile. */
-	readonly running: Map<string, { isOutdated: boolean }>;
 	/** Keys whose result is used by commands that were not submitted yet. */
 	readonly recordedKeys: Set<string>;
 	/** What to destroy after the submit. */
@@ -41,7 +38,6 @@ export interface FilterTextures {
 export function createFilterTextures(): FilterTextures {
 	return {
 		entries: new Map(),
-		running: new Map(),
 		recordedKeys: new Set(),
 		retired: [],
 		render: 0,

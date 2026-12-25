@@ -14,7 +14,6 @@ import {
 } from "../../canvas/01_caches/filterTextures";
 import type { BackdropBlurLevels } from "../../canvas/02_primitives/BackdropSnapshot";
 import type { Filter2DPassBindings } from "../../canvas/02_primitives/FilterRenderer";
-import type { DeferredTask } from "./DeferredTaskRunner";
 import { FILTER_FRAME_BYTES, FILTER_PRELUDE_WGSL } from "./filterPrelude.wgsl";
 
 export interface FullscreenPassDescriptor {
@@ -207,6 +206,17 @@ export class CompiledFilterPass {
 		pass.end();
 	}
 }
+
+/** What a deferred task works on. */
+export interface SourcePixels {
+	/** `io.source`, with 8 bits per channel, so values above white are cut off. */
+	readonly pixels: ImageData;
+	/** Where the content lies in `pixels`. */
+	readonly frame: FilterFrame;
+}
+
+/** Makes an image from the source of a filter, on the CPU. */
+export type DeferredTask = (source: SourcePixels) => Promise<ImageData>;
 
 interface MemoOptions {
 	/** Tells apart what one filter keeps. */

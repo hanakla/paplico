@@ -19,8 +19,13 @@ import {
 } from "../00_gpu/IdleClock";
 import type { BlitUVRect, TextureRef } from "../00_gpu/RenderSurface";
 import { getBytesPerTexel, type TexturePool } from "../00_gpu/TexturePool";
+import { TextureReadback } from "../00_gpu/TextureReadback";
 import type { AppearanceCacheEntry } from "../01_caches/AppearanceCache";
 import { scopedKey } from "../01_caches/cacheKeys";
+import {
+	type DeferredFilterTask,
+	DeferredFilterTasks,
+} from "../01_caches/DeferredFilterTasks";
 import type { FilterTextures } from "../01_caches/filterTextures";
 import type { BackdropBlurLevels } from "./BackdropSnapshot";
 
@@ -97,13 +102,14 @@ export interface KeptTextureScope {
 	readonly owner: string;
 }
 
-/** Where a filter puts the work that it does after a render. */
-export interface DeferredTaskQueue {
-	/** `run` starts once the commands were submitted, and resolves to whether the
-	 *  image changed. `discard` is called instead when they never were. */
-	readonly enqueue: (run: () => Promise<boolean>, discard: () => void) => void;
-	/** Call when a filter shows a result that can arrive after the render. */
-	readonly noteDispatch: () => void;
+/** Work on the pixels of `source` that a filter does after a render. */
+export interface DeferredTaskRequest
+	extends Pick<DeferredFilterTask, "frameKey" | "paramsKey" | "makeImage"> {
+	readonly source: GPUTexture;
+	/** Size that the task gets the pixels in. */
+	readonly size: { readonly width: number; readonly height: number };
+	/** Without it, the task never runs. */
+	readonly keptTextures: KeptTextureScope | undefined;
 }
 
 /** Everything one filter pass reads and writes. */
@@ -141,8 +147,8 @@ export interface Filter2DPassBindings {
 	/** Texels of the content without the padding of `sourceTexture`. */
 	sourceContentSize?: { width: number; height: number };
 	coordinateSpace?: FilterCoordinateSpace;
-	/** Takes what the filter runs after this render. */
-	deferredTasks?: DeferredTaskQueue;
+	/** Run a task after this render, and return its last result. */
+	dispatchDeferredTask?: (request: DeferredTaskRequest) => GPUTexture | null;
 	/** Finds the filters that a filter runs as a part of itself. */
 	filterRegistry?: FilterRegistry;
 	/** Textures that such a filter reads by name. */
@@ -376,22 +382,18 @@ export class FilterRenderer {
 	private readonly retiredPairs: TempPair[] = [];
 	private readonly clock = new IdleClock();
 
-	/** Tasks that start once the commands of this render are submitted. */
-	private readonly deferredRuns: {
-		filterUid: string;
-		run: () => Promise<boolean>;
-		discard: () => void;
-	}[] = [];
-	private readonly pendingResults = new Set<Promise<boolean>>();
-	/** How often the image of a filter changed without an edit. */
-	private readonly resultRevisions = new Map<string, number>();
+	private readonly deferredTasks: DeferredFilterTasks;
+	/** Made for the first deferred task. */
+	private textureReadback: TextureReadback | null = null;
 
 	public constructor(
 		private readonly device: GPUDevice,
 		/** Called when a deferred result changed an image, so that canvases draw
 		 *  again. */
-		private readonly onResultArrived: () => void = () => {},
-	) {}
+		onResultArrived: () => void = () => {},
+	) {
+		this.deferredTasks = new DeferredFilterTasks(device, onResultArrived);
+	}
 
 	/** Register the handler of a processor. The handler stays with its creator,
 	 *  which also destroys it. */
@@ -410,18 +412,17 @@ export class FilterRenderer {
 	/** Number that grows when a deferred result changes the image of a filter. A
 	 *  cached picture of the filter is outdated when it does. */
 	public getResultRevision(filterUid: string): number {
-		return this.resultRevisions.get(filterUid) ?? 0;
+		return this.deferredTasks.getResultRevision(filterUid);
 	}
 
 	public get hasPendingResults(): boolean {
-		return this.pendingResults.size > 0;
+		return this.deferredTasks.hasPending;
 	}
 
 	/** Wait for the deferred results of the renders so far. Returns whether one
 	 *  changed an image, which another render then has to draw. */
-	public async settleDeferredResults(): Promise<boolean> {
-		const results = await Promise.all(this.pendingResults);
-		return results.includes(true);
+	public settleDeferredResults(): Promise<boolean> {
+		return this.deferredTasks.settle();
 	}
 
 	/** Whether `Appearance.applyToBackdrop` changes anything for this filter. */
@@ -467,26 +468,14 @@ export class FilterRenderer {
 				destroy: destroyTempPair,
 			},
 		);
-		this.discardDeferredRuns();
+		this.deferredTasks.discardWaiting();
 	}
 
-	/** Destroy what the last render retired, and start the runs that read its
+	/** Destroy what the last render retired, and start the tasks that read its
 	 *  results. Call right after submit. */
 	public afterSubmit(): void {
 		this.destroyRetiredPairs();
-		for (const { filterUid, run } of this.deferredRuns.splice(0)) {
-			const result = run().then((hasChanged) => {
-				this.pendingResults.delete(result);
-				if (!hasChanged) return false;
-				this.resultRevisions.set(
-					filterUid,
-					this.getResultRevision(filterUid) + 1,
-				);
-				this.onResultArrived();
-				return true;
-			});
-			this.pendingResults.add(result);
-		}
+		this.deferredTasks.startAfterSubmit();
 	}
 
 	/** Destroy the pairs that sat out the last `minIdleFrames` renders. 0 destroys
@@ -671,13 +660,25 @@ export class FilterRenderer {
 							filter.uid,
 						),
 					},
-					deferredTasks: {
-						enqueue: (run, discard) => {
-							this.deferredRuns.push({ filterUid: filter.uid, run, discard });
-						},
-						noteDispatch: () => {
-							hasDeferredResult = true;
-						},
+					dispatchDeferredTask: ({ source, size, keptTextures, ...task }) => {
+						hasDeferredResult = true;
+						if (!keptTextures) return null;
+						return this.deferredTasks.request(
+							{ ...task, ...keptTextures, filterUid: filter.uid },
+							() => {
+								this.textureReadback ??= new TextureReadback(
+									this.device,
+									"Deferred Task Readback",
+								);
+								return this.textureReadback.record(
+									encoder,
+									texturePool,
+									source,
+									size,
+									options.profiler,
+								);
+							},
+						);
 					},
 					...(maskTexture &&
 					resolveRenderConfigure(handler, filter).needsBackdrop
@@ -698,7 +699,7 @@ export class FilterRenderer {
 
 	/** Destroy the intermediate textures and forget the handlers. */
 	public destroy(): void {
-		this.discardDeferredRuns();
+		this.deferredTasks.discardWaiting();
 		this.destroyRetiredPairs();
 		this.destroyPairs(() => true);
 		this.handlers.clear();
@@ -707,11 +708,6 @@ export class FilterRenderer {
 	private destroyRetiredPairs(): void {
 		for (const pair of this.retiredPairs) destroyTempPair(pair);
 		this.retiredPairs.length = 0;
-	}
-
-	/** Give up the runs of a render that never submitted the copies they read. */
-	private discardDeferredRuns(): void {
-		for (const { discard } of this.deferredRuns.splice(0)) discard();
 	}
 
 	private collectPasses(

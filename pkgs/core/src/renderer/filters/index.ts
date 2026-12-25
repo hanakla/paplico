@@ -162,7 +162,6 @@ export type {
 	ScribbleFilter,
 	ScribbleParams,
 } from "./ScribbleFilter/ScribbleFilter";
-export type { DeferredTask, SourcePixels } from "./shared/DeferredTaskRunner";
 // --- Defining a filter ---
 export {
 	type AnyFilterDefinition,
@@ -174,8 +173,10 @@ export {
 } from "./shared/defineFilter";
 export type {
 	CompiledFilterPass,
+	DeferredTask,
 	FilterHost,
 	FilterIO,
+	SourcePixels,
 } from "./shared/FilterHost";
 export { createDefaultParams, p } from "./shared/filterParams";
 // --- SVG filter primitives ---

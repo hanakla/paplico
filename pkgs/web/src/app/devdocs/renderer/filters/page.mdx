@@ -177,11 +177,11 @@ flowchart TB
 
 ### 後から届く結果
 
-`io.dispatchDeferredTask` に渡したタスクの結果は、頼んだ描画より後に届く。`DeferredTaskRunner` は、最後に届いた結果をその場で返し、入力の読み戻しを記録する。`FilterRenderer` は submit の後にタスクを始める。
+`io.dispatchDeferredTask` に渡したタスクの結果は、頼んだ描画より後に届く。`FilterRenderer` は、`TextureReadback` で入力のコピーを記録する。`DeferredFilterTasks` は、最後に届いた結果をその場で返し、submit の後にタスクを始める。待っているタスク、実行中のタスク、改訂番号は、すべて `DeferredFilterTasks` が持つ。
 
 結果は、キャンバスごとの `CanvasTargetCaches.filterTextures` に入る。キャンバスを持たない書き出しでは、`DocumentCaches.filterTextures` に入る。鍵には、要素とフィルターに加えて、入力の切り取り方が入る。キャンバスごとに見える範囲が違っても、結果を取り合わない。
 
-結果が届くと、フィルターの改訂番号が1つ上がり、キャンバスが描き直される。改訂番号は要素のペイントハッシュに入るので、古い結果を写したキャッシュは使われない。同じ入力から作った結果が残っていれば、タスクを実行せず、番号も上げない。書き出しは `settleDeferredResults` で結果を待ち、変化が無くなるまで描き直す。変化が止まらないタスクに備えて、描き直しの回数には上限がある。
+結果が届くと、フィルターの改訂番号が1つ上がる。`DeferredFilterTasks` は届いたことを知らせるだけで、描き直しは `RenderOrchestrator` が頼む。改訂番号は要素のペイントハッシュに入るので、古い結果を写したキャッシュは使われない。同じ入力から作った結果が残っていれば、タスクを実行せず、番号も上げない。書き出しは `settleDeferredResults` で結果を待ち、変化が無くなるまで描き直す。変化が止まらないタスクに備えて、描き直しの回数には上限がある。
 
 ## `applyPreFilters`
 

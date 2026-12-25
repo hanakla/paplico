@@ -321,7 +321,9 @@ Sources: `typography/TextRenderer.ts`, `canvas/03_elements/drawText.ts`,
 - The results of `io.dispatchDeferredTask` lie in `filterTextures` too, by
   element, filter and frame, so two views never replace each other's. When one
   changes, `FilterRenderer.getResultRevision` does too. The paint hash contains
-  it, so every cached picture of the element misses.
+  it, so every cached picture of the element misses. `DeferredFilterTasks`
+  (`canvas/01_caches/`) holds the tasks from the request to the result, and
+  only tells that a result arrived. `RenderOrchestrator` asks for the render.
 - `Filter2DPassBindings.bufferArena` gives each pass of a filter a uniform
   buffer of its own.
 
@@ -345,9 +347,10 @@ A blend bakes one solid per interpolated instance. `AppearanceCache.pruneInstanc
 takes the live count. Without that call, the entries of removed steps stay until
 the element is deleted.
 
-Sources: `canvas/02_primitives/FilterRenderer.ts`, `canvas/04_scene/bakeSolid3D.ts`,
+Sources: `canvas/00_gpu/TextureReadback.ts`, `canvas/01_caches/DeferredFilterTasks.ts`,
+`canvas/02_primitives/FilterRenderer.ts`, `canvas/04_scene/bakeSolid3D.ts`,
 `renderer/filters/{DropShadowFilter,PathUnionFilter}/*Filter.ts`,
-`renderer/filters/shared/{DeferredTaskRunner,ExtrudeMeshBaker,Solid3DPasses,RefractionCompositor}.ts`.
+`renderer/filters/shared/{ExtrudeMeshBaker,Solid3DPasses,RefractionCompositor}.ts`.
 
 ## Scene3D caches
 

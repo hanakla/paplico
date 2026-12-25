@@ -16,6 +16,11 @@
 - **Renderer**
   - A redraw that shows many elements no longer stalls in a document with a `frost-glass` filter or another one that reads the backdrop.
 
+### Refactoring
+
+- **Filters**
+  - The renderer holds the tasks of `io.dispatchDeferredTask` in one place. Imports of `@paplico/core/filters` are unchanged.
+
 ## [0.24.0] - 2026-12-25
 
 ### Features

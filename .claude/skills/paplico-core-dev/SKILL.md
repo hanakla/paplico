@@ -65,7 +65,6 @@ renderer/filters/ (one folder per filter: <Name>Filter/<Name>Filter.ts
         cross-filter visual tests)
         ├── defineFilter, filterParams, FilterHost, filterPrelude.wgsl (the
         │     contract between a filter and the engine)
-        ├── DeferredTaskRunner         (CPU tasks whose result arrives later)
         ├── solid3DParams              (what Extrude3D/Revolve3D declare about
         │     their solid; draws nothing itself)
         ├── Solid3DPasses, ExtrudeMeshBaker, RefractionCompositor (the GPU

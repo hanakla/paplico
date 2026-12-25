@@ -6,7 +6,6 @@ import type {
 	FilterUnderlayPassBindings,
 	RegisterableFilterHandler,
 } from "../../canvas/02_primitives/FilterRenderer";
-import { DeferredTaskRunner } from "./DeferredTaskRunner";
 import {
 	createSubFilter,
 	FilterHost,
@@ -342,7 +341,6 @@ export function createFilterHandler<S extends FilterParamSchema>(
 	const isSolid = SOLID_3D_PROCESSORS.some((id) => id === definition.id);
 	const instance = definition.setup?.();
 	let host: FilterHost | null = null;
-	let deferredTasks: DeferredTaskRunner | null = null;
 	let bakeUnderlay: ReturnType<typeof createUnderlayBaker> | null = null;
 	const readParams = (filter: Filter): FilterParamValues<S> =>
 		readFilterParams(definition, filter.paramData);
@@ -366,13 +364,11 @@ export function createFilterHandler<S extends FilterParamSchema>(
 		usableAsSubFilter,
 		initialize: async (device: GPUDevice, format: GPUTextureFormat) => {
 			host = new FilterHost(device, format);
-			deferredTasks = null;
 			bakeUnderlay = null;
 			await instance?.initialize?.(host);
 		},
 		destroy: () => {
 			instance?.destroy?.();
-			deferredTasks = null;
 		},
 		...(isSolid && { replacesElementRender: () => true }),
 		...(collectReferencedDefIds && {
@@ -485,13 +481,18 @@ export function createFilterHandler<S extends FilterParamSchema>(
 			...common,
 			postProcess: (bindings, filter) => {
 				const params = readParams(filter);
-				const io = new FilterIO(bindings, (io, task) => {
-					const { deferredTasks: queue, keptTextures } = bindings;
-					queue?.noteDispatch();
-					if (!host || !queue || !keptTextures) return null;
-					deferredTasks ??= new DeferredTaskRunner(host);
-					return deferredTasks.dispatch(io, queue, keptTextures, params, task);
-				});
+				const io = new FilterIO(
+					bindings,
+					({ source, frame }, task) =>
+						bindings.dispatchDeferredTask?.({
+							source,
+							size: frame.sourceSize,
+							keptTextures: bindings.keptTextures,
+							frameKey: JSON.stringify(frame),
+							paramsKey: JSON.stringify(params),
+							makeImage: (pixels) => task({ pixels, frame }),
+						}) ?? null,
+				);
 				try {
 					instance.postProcess(io, params, {
 						uid: filter.uid,
