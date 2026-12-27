@@ -1,43 +1,18 @@
 import { localAppearances } from "../../../document/appearancePresets";
-import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import { sumExpansionMargins } from "../../../document/elementGeometry/filterCapabilities";
-import { createIdentityTransform } from "../../../document/factory";
-import {
-	type AnyArtObject,
-	type BlendObject,
-	type BoundingBox,
-	type Filter,
-	isFilterEnabled,
-	type Path,
-	type Solid3DBaseParams,
+import type {
+	AnyArtObject,
+	BoundingBox,
+	Filter,
+	Solid3DBaseParams,
+	Viewport,
 } from "../../../schema";
 import { expandBounds } from "../../../utils/geometry/primitives/box";
-import type {
-	ExtrudeFrameEntry,
-	PlannedSolid,
-	SolidAlbedoSource,
-	SolidPattern,
-} from "../../filters/shared/ExtrudeMeshBaker";
-import type { Solid3DPasses } from "../../filters/shared/Solid3DPasses";
+import { quadOfBounds } from "../../../utils/geometry/space/quadProjection";
 import {
-	acquireGlassTextures,
-	composeSolidRefraction,
-	computeDownstreamExpansion,
-	createSolidSurface,
-	createViewSurface,
-	getSolidWorldBounds,
-	type Solid3DFilterLookup,
-	splitFiltersAfterGlass,
-	unionSolidWorldBounds,
-} from "../../filters/shared/solidCompositing";
-import {
-	buildSolidOutline,
-	collectBlendExtrudeInstances,
-	type SolidOutline,
-	type SolidTextOutline,
-} from "../../geometry/solidOutline";
-import {
+	type ColorRenderSurface,
 	createFrameTextureRef,
+	createRenderSurface,
 	type RenderSurface,
 } from "../00_gpu/RenderSurface";
 import type { TexturePool } from "../00_gpu/TexturePool";
@@ -45,66 +20,53 @@ import {
 	type AppearanceCache,
 	instanceAppearanceUid,
 } from "../01_caches/AppearanceCache";
-import {
-	buildExtrudeBakeKey,
-	buildExtrudeMeshKey,
-	computeElementPaintHash,
-	type ElementPaintHashLookups,
-	scopedKey,
-} from "../01_caches/cacheKeys";
 import type {
 	BackdropEffectLayer,
 	BackdropRequest,
 	BackdropSample,
 	BackdropTarget,
 } from "../02_primitives/BackdropSnapshot";
-import { resolveRenderConfigure } from "../02_primitives/FilterRenderer";
+import {
+	type BakedSolid,
+	bakeSolidMesh,
+	hasCurrentBake,
+} from "../02_primitives/bakeSolidMesh";
+import type {
+	FilterCoverage,
+	FilterUnderlay,
+} from "../02_primitives/FilterRenderer";
+import {
+	cutOutGlass,
+	drawGlassUnderlay,
+	encodeGlassSolid,
+} from "../02_primitives/glass";
+import type { SceneResources } from "./ongoingSceneRender";
+import {
+	getSolidWorldBounds,
+	type PlannedSolid,
+	type SolidFilterLookup,
+	type SolidPlan,
+	splitFiltersAfterGlass,
+} from "./planSolid3D";
 
-/** Resolved values that the solids of a scene are built from. */
-export interface SolidResources {
-	/** Elements of the plan, whose blends carry the solid filters of their keys. */
-	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
-	readonly parentGroupMap: ReadonlyMap<string, string>;
-	readonly compoundPaths: CompoundPathCache;
-	readonly filterCapabilities: Solid3DFilterLookup;
-	/** Cached glyph outlines by text id. Pass the cached objects themselves. */
-	readonly textOutlines: ReadonlyMap<string, SolidTextOutline>;
-	/** Tiles of the defs that `collectSolidPatternDefIds` returns. */
-	readonly patterns: ReadonlyMap<string, SolidPattern>;
-	readonly paintHashLookups: ElementPaintHashLookups;
-	/** Texels per world unit of the bakes. */
-	readonly rasterScale: number;
-}
-
-/** The flat look of one solid's surface, to be drawn before `bakeSolids`. */
-export interface SolidAlbedoBake extends SolidAlbedoSource {
-	/** Key under which `bakeSolids` looks up the finished surface. */
-	readonly surfaceKey: string;
-	readonly rasterScale: number;
-}
-
-/** The solids of one element and one 3D filter, in paint order. */
-export interface SolidPlan {
-	readonly element: AnyArtObject;
-	readonly filter: Filter;
-	/** Glass is composed over the picture beneath it, with the functions below
-	 *  that take a backdrop. Other solids become layers of `createSolidLayers`. */
-	readonly isGlass: boolean;
-	readonly solids: readonly PlannedSolid[];
-	readonly albedoBakes: readonly SolidAlbedoBake[];
-	/** Texts that add nothing yet, because their outline is not resolved. */
-	readonly pendingTextIds: ReadonlySet<string>;
-	/** World bounds of the projected solids, or null without any solid. */
-	readonly bounds: BoundingBox | null;
-	/** Filters after the glass that build a layer beneath it from its shape. */
-	readonly underlayFilters: readonly Filter[];
-	/** Filters after the glass that process its composed picture. */
-	readonly chainedFilters: readonly Filter[];
-	readonly rasterScale: number;
-}
+/** What the functions of this module draw with. */
+export type SolidBakeResources = Pick<
+	SceneResources,
+	| "device"
+	| "bufferArena"
+	| "texturePool"
+	| "filterRenderer"
+	| "meshLitPass"
+	| "glassPipelines"
+	| "deferredTextures"
+>;
 
 /** Layers beneath glass, such as its drop shadow. */
-export type SolidUnderlays = ReturnType<Solid3DPasses["bakeUnderlays"]>;
+export interface SolidUnderlays {
+	readonly layers: readonly FilterUnderlay[];
+	/** Filters that declined, to run over the composed picture instead. */
+	readonly fallbackFilters: readonly Filter[];
+}
 
 /** Glass that is composed apart from its target. */
 export interface OpenGlassLayer {
@@ -117,177 +79,145 @@ export interface OpenGlassLayer {
 	hasSolids: boolean;
 }
 
-/**
- * The 3D filters of an element to plan, in stack order. All glass filters of one
- * processor and opacity share the plan of the first one, because their solids
- * refract together.
- */
-export function listSolidFilters(
-	passes: Solid3DPasses,
-	element: AnyArtObject,
-): Filter[] {
-	const plannedGlass: Filter[] = [];
-	return localAppearances(element.filters).filter((filter) => {
-		if (!passes.drawsFilter(filter)) return false;
-		if (!isGlassFilter(passes, filter)) return true;
-		if (plannedGlass.some((other) => sharesGlassPlan(filter, other)))
-			return false;
-		plannedGlass.push(filter);
-		return true;
-	});
-}
-
-/** Pattern defs that the materials of an element's solids sample. */
-export function collectSolidPatternDefIds(
-	passes: Solid3DPasses,
-	element: AnyArtObject,
-	elementsMap: ReadonlyMap<string, AnyArtObject>,
-): Set<string> {
-	const painted = [
-		element,
-		...(element.type === "blend"
-			? element.objectIds.map((id) => elementsMap.get(id))
-			: []),
-	];
-	const defIds = new Set<string>();
-	for (const filter of painted.flatMap((item) =>
-		localAppearances(item?.filters),
-	)) {
-		if (!passes.drawsFilter(filter)) continue;
-		const defId = (filter.paramData.params as Solid3DBaseParams).material
-			.pattern?.defId;
-		if (defId) defIds.add(defId);
-	}
-	return defIds;
-}
+/** Stands before the processor of the glass in the group of its underlays. */
+const UNDERLAY_GROUP_PREFIX = "underlays::";
+const NO_UIDS: ReadonlySet<string> = new Set();
 
 /**
- * Plan the solids of `filter`, one of `listSolidFilters`. Meshes are built or
- * reused, and no commands are recorded. Bake the plan in the same recording.
+ * Render a solid of `plan`, or reuse its cached bake. `albedo` is the drawn
+ * `solid.albedo`. The textures of the result belong to the cache and must not be
+ * written.
  */
-export function planSolids(
-	passes: Solid3DPasses,
-	cache: AppearanceCache,
-	element: AnyArtObject,
-	filter: Filter,
-	resources: SolidResources,
-): SolidPlan {
-	const { rasterScale } = resources;
-	const filters = localAppearances(element.filters);
-	const isGlass = isGlassFilter(passes, filter);
-	const downstream = isGlass
-		? splitFiltersAfterGlass(filters, filter.processor, passes.filterLookup)
-		: null;
-	const outputMargin = isGlass
-		? 0
-		: computeDownstreamExpansion(filters, filter.uid, passes.filterLookup);
-
-	const { shapes, pendingTextIds } = collectSolidShapes(
-		passes,
-		cache,
-		element,
-		filter,
-		resources,
-	);
-	const solids: PlannedSolid[] = [];
-	for (const shape of shapes) {
-		const solid = planSolidShape(
-			passes,
-			cache,
-			element.id,
-			shape,
-			isGlass,
-			outputMargin,
-			resources,
-		);
-		if (solid) solids.push(solid);
-	}
-
-	return {
-		element,
-		filter,
-		isGlass,
-		solids,
-		albedoBakes: solids.flatMap(({ app, albedo }) =>
-			albedo
-				? [
-						{
-							...albedo,
-							surfaceKey: buildAlbedoKey(element.id, app.uid, rasterScale),
-							rasterScale,
-						},
-					]
-				: [],
-		),
-		pendingTextIds,
-		bounds: solids.length > 0 ? unionSolidWorldBounds(solids) : null,
-		underlayFilters: downstream?.underlay ?? [],
-		chainedFilters: downstream?.chained ?? [],
-		rasterScale,
-	};
-}
-
-/**
- * Render the planned solids, or reuse their cached bakes. `albedoSurfaces` holds
- * the drawn `albedoBakes`. The textures of the result belong to the cache and
- * must not be written. Replaced ones are pushed to `replacedTextures`, which
- * the caller destroys after the submit.
- */
-export function bakeSolids(
-	passes: Solid3DPasses,
+export function bakeSolid(
+	{ device, meshLitPass, texturePool, deferredTextures }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
-	texturePool: TexturePool,
 	cache: AppearanceCache,
-	plan: SolidPlan,
-	albedoSurfaces: ReadonlyMap<string, RenderSurface>,
-	replacedTextures: GPUTexture[],
-): ExtrudeFrameEntry[] {
-	return plan.solids.map((solid) =>
-		passes.bakeSolid(
-			encoder,
-			texturePool,
-			cache,
-			plan.element.id,
-			solid,
-			albedoSurfaces.get(
-				buildAlbedoKey(plan.element.id, solid.app.uid, plan.rasterScale),
-			) ?? null,
-			replacedTextures,
-		),
+	{ element }: Pick<SolidPlan, "element">,
+	solid: PlannedSolid,
+	albedo: RenderSurface | null,
+): BakedSolid {
+	if (!hasCurrentBake(solid.mesh, solid.bakeKey, solid.needsNormal)) {
+		cache.markRecorded(element.id, solid.app.uid);
+	}
+	return bakeSolidMesh(
+		meshLitPass,
+		device,
+		encoder,
+		texturePool,
+		solid,
+		albedo,
+		deferredTextures,
 	);
 }
 
 /** Baked solids as layers to blit in order. Glass is drawn without refraction
  *  this way, for a mask, which has no picture beneath it. */
 export function createSolidLayers(
-	plan: SolidPlan,
-	solids: readonly ExtrudeFrameEntry[],
+	{ filter }: Pick<SolidPlan, "filter">,
+	solids: readonly BakedSolid[],
 ): BackdropEffectLayer[] {
-	return createLayers(solids, plan.filter.opacity);
+	return solids.map(({ texture, uvRect, bounds, quad }) => ({
+		surface: createRenderSurface(
+			texture,
+			quad
+				? { kind: "world-quad", bounds: { ...bounds }, uvRect, quad }
+				: { kind: "world-aabb", bounds: { ...bounds }, uvRect },
+			{ role: "color", alphaMode: "premultiplied", opacityState: "intrinsic" },
+		),
+		opacity: filter.opacity,
+		coverage: null,
+	}));
 }
 
 /**
  * Build the layers that go beneath glass, and drop the ones the element no
- * longer has. Glass that is drawn without a backdrop needs none.
+ * longer has. Their textures belong to the cache. Glass that is drawn without a
+ * backdrop needs none.
  */
 export function bakeSolidUnderlays(
-	passes: Solid3DPasses,
+	{ device, bufferArena, texturePool, filterRenderer }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
-	texturePool: TexturePool,
 	cache: AppearanceCache,
-	plan: SolidPlan,
-	solids: readonly ExtrudeFrameEntry[],
+	{ element, filter: glass, underlayFilters, rasterScale }: SolidPlan,
+	solids: readonly BakedSolid[],
 ): SolidUnderlays {
-	return passes.bakeUnderlays(
-		encoder,
-		texturePool,
-		cache,
-		plan.element.id,
-		plan.filter.processor,
-		plan.underlayFilters,
-		solids,
-		plan.rasterScale,
+	const layers: FilterUnderlay[] = [];
+	const writtenUids = new Set<string>();
+	const declined = new Set<Filter>();
+	for (const [index, solid] of solids.entries()) {
+		if (!solid.refraction) continue;
+		const coverage: FilterCoverage = {
+			// The alpha of the normals is the coverage of the solid, and does not
+			// depend on what is behind the glass.
+			texture: solid.refraction.normalTexture.texture,
+			uvRect: solid.uvRect,
+			quad: solid.quad ?? quadOfBounds(solid.bounds),
+		};
+		for (const filter of underlayFilters) {
+			// The solids of a blend need an entry each, or they would replace one
+			// another in every frame.
+			const instanceFilter =
+				index === 0
+					? filter
+					: { ...filter, uid: instanceAppearanceUid(filter.uid, index) };
+			const layer = filterRenderer
+				.getHandler(filter.processor)
+				?.postProcessUnderlay?.(
+					{
+						device,
+						commandEncoder: encoder,
+						bufferArena,
+						texturePool,
+						coverage,
+						rasterScale,
+						appearanceCache: {
+							get: (uid) => cache.get(element.id, uid),
+							set: (uid, entry) => {
+								cache.set(element.id, uid, entry);
+								cache.markRecorded(element.id, uid);
+							},
+						},
+						coverageHash: solid.contentHash,
+					},
+					instanceFilter,
+				);
+			if (layer) {
+				layers.push(layer);
+				writtenUids.add(instanceFilter.uid);
+			} else {
+				declined.add(filter);
+			}
+		}
+	}
+	cache.keepOnly(
+		element.id,
+		`${UNDERLAY_GROUP_PREFIX}${glass.processor}`,
+		writtenUids,
 	);
+	return {
+		layers,
+		fallbackFilters: underlayFilters.filter((filter) => declined.has(filter)),
+	};
+}
+
+/**
+ * Drop the underlays of elements that are gone, or whose filters no longer put
+ * one beneath a glass solid. An element that is only out of view keeps them.
+ */
+export function releaseStaleUnderlays(
+	cache: AppearanceCache,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	filterLookup: SolidFilterLookup,
+): void {
+	for (const { elementId, group } of cache.listKeptGroups()) {
+		if (!group.startsWith(UNDERLAY_GROUP_PREFIX)) continue;
+		const { underlay } = splitFiltersAfterGlass(
+			localAppearances(elementsMap.get(elementId)?.filters),
+			group.slice(UNDERLAY_GROUP_PREFIX.length),
+			filterLookup,
+		);
+		if (underlay.length === 0) cache.keepOnly(elementId, group, NO_UIDS);
+	}
 }
 
 /**
@@ -295,7 +225,7 @@ export function bakeSolidUnderlays(
  * solids of the plan share it. Null when the plan has no solid.
  */
 export function computeGlassBackdropRequest(
-	passes: Solid3DPasses,
+	filterLookup: SolidFilterLookup,
 	plan: SolidPlan,
 	targetZoom: number,
 ): BackdropRequest | null {
@@ -304,7 +234,7 @@ export function computeGlassBackdropRequest(
 	const expansion = sumExpansionMargins(
 		chainedFilters,
 		"raster",
-		passes.filterLookup,
+		filterLookup,
 		bounds,
 	);
 	const blurs = solids.map(
@@ -333,21 +263,21 @@ export function needsGlassLayer(
  * render pass. Returns the world region that was drawn.
  */
 export function composeGlassOntoTarget(
-	passes: Solid3DPasses,
+	{ glassPipelines, bufferArena }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
 	target: BackdropTarget,
-	solid: ExtrudeFrameEntry,
+	solid: BakedSolid,
 	backdrop: BackdropSample,
 ): BoundingBox {
-	encodeGlass(
-		passes,
+	encodeGlassSolid(
+		glassPipelines,
 		encoder,
-		target.texture,
+		bufferArena,
+		target.texture.createView(),
 		true,
 		target,
 		solid,
 		backdrop,
-		undefined,
 	);
 	return getSolidWorldBounds(solid);
 }
@@ -357,9 +287,8 @@ export function composeGlassOntoTarget(
  * works on a copy of the target, so that a later one refracts the earlier ones.
  */
 export function openGlassLayer(
-	passes: Solid3DPasses,
+	{ texturePool }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
-	texturePool: TexturePool,
 	target: BackdropTarget,
 	solidCount: number,
 ): OpenGlassLayer {
@@ -381,18 +310,13 @@ export function openGlassLayer(
 		height,
 		format,
 		1,
-		GPUTextureUsage.RENDER_ATTACHMENT |
-			GPUTextureUsage.TEXTURE_BINDING |
-			GPUTextureUsage.COPY_SRC |
-			GPUTextureUsage.COPY_DST,
+		getGlassTextureUsage(),
 		"Glass Virtual Backdrop",
 	);
-	passes.refraction.copyRegion(
-		encoder,
-		target.texture,
-		virtualBackdrop.createView(),
-		width,
-		height,
+	encoder.copyTextureToTexture(
+		{ texture: target.texture },
+		{ texture: virtualBackdrop },
+		{ width, height },
 	);
 	return {
 		...textures,
@@ -407,16 +331,17 @@ export function openGlassLayer(
  * `layer.backdropTarget`. Returns the world region of it that was drawn.
  */
 export function composeGlassIntoLayer(
-	passes: Solid3DPasses,
+	{ glassPipelines, bufferArena }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
 	layer: OpenGlassLayer,
-	solid: ExtrudeFrameEntry,
+	solid: BakedSolid,
 	backdrop: BackdropSample,
 ): BoundingBox {
-	encodeGlass(
-		passes,
+	encodeGlassSolid(
+		glassPipelines,
 		encoder,
-		layer.virtualBackdrop ?? layer.color,
+		bufferArena,
+		(layer.virtualBackdrop ?? layer.color).createView(),
 		layer.virtualBackdrop !== null || layer.hasSolids,
 		layer.backdropTarget,
 		solid,
@@ -433,9 +358,8 @@ export function composeGlassIntoLayer(
  * surface returns the coverage too. Null when no solid was composed.
  */
 export function closeGlassLayer(
-	passes: Solid3DPasses,
+	{ glassPipelines, bufferArena, texturePool }: SolidBakeResources,
 	encoder: GPUCommandEncoder,
-	texturePool: TexturePool,
 	layer: OpenGlassLayer,
 	underlays: SolidUnderlays,
 	opacity: number,
@@ -454,7 +378,8 @@ export function closeGlassLayer(
 
 	const colorView = color.createView();
 	if (virtualBackdrop) {
-		passes.refraction.cutOutCoverage(
+		cutOutGlass(
+			glassPipelines,
 			encoder,
 			virtualBackdrop,
 			coverage,
@@ -465,8 +390,10 @@ export function closeGlassLayer(
 		texturePool.release(virtualBackdrop);
 	}
 	for (const underlay of underlays.layers) {
-		passes.refraction.blitUnderlay(
+		drawGlassUnderlay(
+			glassPipelines,
 			encoder,
+			bufferArena,
 			colorView,
 			width,
 			height,
@@ -489,202 +416,75 @@ export function closeGlassLayer(
 	};
 }
 
-/** One solid before its mesh is built. */
-interface SolidShape {
-	readonly app: Filter;
-	readonly element: AnyArtObject;
-	readonly outline: SolidOutline;
-}
-
-function collectSolidShapes(
-	passes: Solid3DPasses,
-	cache: AppearanceCache,
-	element: AnyArtObject,
-	filter: Filter,
-	{
-		elementsMap,
-		parentGroupMap,
-		textOutlines,
-		compoundPaths,
-		filterCapabilities,
-	}: SolidResources,
-): { shapes: SolidShape[]; pendingTextIds: ReadonlySet<string> } {
-	if (element.type === "blend") {
-		const shapes = collectBlendInstanceShapes(
-			passes,
-			cache,
-			element,
-			filter,
-			elementsMap,
-			filterCapabilities,
-		);
-		// Glass without any instance falls back to one solid of the whole blend.
-		if (shapes.length > 0 || !isGlassFilter(passes, filter)) {
-			return { shapes, pendingTextIds: new Set() };
-		}
-	}
-
-	const { outline, pendingTextIds } = buildSolidOutline(
-		element,
-		elementsMap,
-		parentGroupMap,
-		compoundPaths,
-		textOutlines,
-		filterCapabilities,
-	);
-	if (!outline) return { shapes: [], pendingTextIds };
-	const apps = isGlassFilter(passes, filter)
-		? localAppearances(element.filters).filter(
-				(candidate) =>
-					sharesGlassPlan(candidate, filter) &&
-					isFilterEnabled(candidate) &&
-					isGlassFilter(passes, candidate),
-			)
-		: [filter];
+/**
+ * Textures for glass that is composed apart from its target. `coverage` holds
+ * where the glass replaced the backdrop. Downstream filters redistribute the
+ * glass light but not that region, so it stays untouched by them, and the final
+ * composite punches the target by it instead of keying on the filtered alpha.
+ */
+function acquireGlassTextures(
+	texturePool: TexturePool,
+	width: number,
+	height: number,
+	format: GPUTextureFormat,
+): { color: GPUTexture; coverage: GPUTexture } {
 	return {
-		shapes: apps.map((app) => ({ app, element, outline })),
-		pendingTextIds,
+		color: texturePool.acquire(
+			width,
+			height,
+			format,
+			1,
+			getGlassTextureUsage(),
+			"Filtered Glass Composite",
+		),
+		coverage: texturePool.acquire(
+			width,
+			height,
+			format,
+			1,
+			getGlassTextureUsage(),
+			"Glass Coverage",
+		),
 	};
 }
 
-/** One solid per key and per interpolated step, each with its own params. */
-function collectBlendInstanceShapes(
-	passes: Solid3DPasses,
-	cache: AppearanceCache,
-	blend: BlendObject,
-	filter: Filter,
-	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	filterCapabilities: Solid3DFilterLookup,
-): SolidShape[] {
-	const instances = collectBlendExtrudeInstances(
-		blend,
-		elementsMap,
-		filterCapabilities,
-		filter.processor,
-	);
-	if (instances.length === 0) return [];
-	// Nothing asks again for the bakes of the steps that a blend lost.
-	cache.pruneInstances(blend.id, filter.uid, instances.length);
-
-	return instances.map((instance, index) => {
-		const path: Path = {
-			type: "path",
-			id: `${blend.id}:instance-${index}`,
-			opacity: 1,
-			blendMode: "normal",
-			transform: createIdentityTransform(),
-			segments: instance.flatSegments,
-			filters: instance.filters,
-		};
-		return {
-			app: {
-				...filter,
-				uid: instanceAppearanceUid(filter.uid, index),
-				paramData: { ...filter.paramData, params: instance.params },
+/** The surface of a texture whose top-left `width` x `height` is the view. */
+function createViewSurface(
+	texture: ReturnType<typeof createFrameTextureRef>,
+	viewport: Viewport,
+	width: number,
+	height: number,
+): ColorRenderSurface {
+	const worldWidth = width / viewport.zoom;
+	const worldHeight = height / viewport.zoom;
+	return createRenderSurface(
+		texture,
+		{
+			kind: "world-aabb",
+			bounds: {
+				minX: viewport.x - worldWidth / 2,
+				minY: viewport.y - worldHeight / 2,
+				maxX: viewport.x + worldWidth / 2,
+				maxY: viewport.y + worldHeight / 2,
+				width: worldWidth,
+				height: worldHeight,
 			},
-			element: path,
-			outline: {
-				segments: instance.segments,
-				flatSegments: instance.flatSegments,
-				worldSpace: true,
+			uvRect: {
+				minU: 0,
+				minV: 0,
+				maxU: width / texture.texture.width,
+				maxV: height / texture.texture.height,
 			},
-		};
-	});
-}
-
-function planSolidShape(
-	passes: Solid3DPasses,
-	cache: AppearanceCache,
-	ownerId: string,
-	{ app, element, outline }: SolidShape,
-	needsNormal: boolean,
-	outputMargin: number,
-	resources: SolidResources,
-): PlannedSolid | null {
-	const { elementsMap, parentGroupMap, patterns, rasterScale } = resources;
-	const params = app.paramData.params as Solid3DBaseParams;
-	const patternDefId = params.material.pattern?.defId;
-	const pattern = (patternDefId && patterns.get(patternDefId)) || null;
-	return passes.planSolid(cache, ownerId, {
-		app,
-		element,
-		outline,
-		elementsMap,
-		parentGroupMap,
-		pattern,
-		meshKey: buildExtrudeMeshKey(ownerId, app.uid, {
-			segments: outline.segments,
-			...passes.getMeshSettings(app, rasterScale),
-		}),
-		bakeKey: buildExtrudeBakeKey(ownerId, app.uid, {
-			solidParams: params,
-			dpiScale: rasterScale,
-			patternRevision: pattern?.revision,
-			outputMargin,
-			paintHash: computeElementPaintHash(
-				element,
-				elementsMap,
-				resources.paintHashLookups,
-			),
-		}),
-		rasterScale,
-		outputMargin,
-		needsNormal,
-	});
-}
-
-function encodeGlass(
-	passes: Solid3DPasses,
-	encoder: GPUCommandEncoder,
-	destination: GPUTexture,
-	load: boolean,
-	/** Its size and view place the solid in the top left of `destination`,
-	 *  which the texture pool may have made larger. */
-	view: BackdropTarget,
-	solid: ExtrudeFrameEntry,
-	backdrop: BackdropSample,
-	coverage: { view: GPUTextureView; load: boolean } | undefined,
-): void {
-	composeSolidRefraction(
-		passes.refraction,
-		encoder,
-		destination.createView(),
-		load,
-		view.viewport,
-		view.texture.width,
-		view.texture.height,
-		solid,
-		backdrop,
-		coverage,
+		},
+		{ role: "color", alphaMode: "premultiplied", opacityState: "intrinsic" },
 	);
 }
 
-function createLayers(
-	solids: readonly ExtrudeFrameEntry[],
-	opacity: number,
-): BackdropEffectLayer[] {
-	return solids.map((solid) => ({
-		surface: createSolidSurface(solid, solid.texture, solid.uvRect),
-		opacity,
-		coverage: null,
-	}));
-}
-
-function isGlassFilter(passes: Solid3DPasses, filter: Filter): boolean {
-	return resolveRenderConfigure(
-		passes.filterLookup.getHandler(filter.processor),
-		filter,
-	).needsBackdrop;
-}
-
-function sharesGlassPlan(a: Filter, b: Filter): boolean {
-	return a.processor === b.processor && a.opacity === b.opacity;
-}
-
-function buildAlbedoKey(
-	elementId: string,
-	appearanceUid: string,
-	rasterScale: number,
-): string {
-	return scopedKey(elementId, "solid-albedo", appearanceUid, rasterScale);
+function getGlassTextureUsage(): GPUTextureUsageFlags {
+	return (
+		GPUTextureUsage.RENDER_ATTACHMENT |
+		GPUTextureUsage.TEXTURE_BINDING |
+		GPUTextureUsage.COPY_SRC |
+		GPUTextureUsage.COPY_DST
+	);
 }

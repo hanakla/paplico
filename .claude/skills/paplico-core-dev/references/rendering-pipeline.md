@@ -156,7 +156,7 @@ Inside a surface the picture beneath is spread over the scene target and the unf
 
 ### 3D solids
 
-`bakeSolid3D.ts` plans the solids and `encodeSolidNode.ts` draws them. Opaque solids are layers in place of the flat look. Glass goes through the backdrop route. The GPU passes are in `renderer/filters/shared/Solid3DPasses.ts`. See `references/extrude-3d-appearance.md`.
+`planSolid3D.ts` plans the solids, `bakeSolid3D.ts` bakes them and `encodeSolidNode.ts` draws them. Opaque solids are layers in place of the flat look. Glass goes through the backdrop route. The GPU passes are in `02_primitives/bakeSolidMesh.ts` and `02_primitives/glass.ts`. See `references/extrude-3d-appearance.md`.
 
 ## Exports, thumbnails, and the bucket fill
 
@@ -179,7 +179,7 @@ WebGPU reads a buffer when the queue runs the commands, not when a draw is recor
 
 - `RenderOrchestrator` owns the device, `SharedBindLayouts`, the pipelines, `FilterRenderer` and its handlers, `BrushTextureStore`, `ImageTextureStore`, the gradient generators, the document cache registry, and the offscreen `SceneRenderer`
 - Per canvas target it owns one `CanvasTargetPresenter`, one `CanvasTargetCaches`, one `SceneRenderer`, and one `UILayer`
-- `SceneRenderer` owns the workspace of a render: `BufferArena`, `BindGroupCache`, `TexturePool`, `StripRenderer`, `BrushRenderer`, `BackdropSnapshot`, `MixStrokeRenderer`, `ColorBakeAtlas`, `Solid3DPasses`
+- `SceneRenderer` owns the workspace of a render: `BufferArena`, `BindGroupCache`, `TexturePool`, `StripRenderer`, `BrushRenderer`, `BackdropSnapshot`, `MixStrokeRenderer`, `ColorBakeAtlas`, `MeshLitPass`
 - `CanvasTargetPresenter` owns the store texture, which it borrows from the `TexturePool` of its `SceneRenderer`
 
 `destroy()` must call the `destroy()` of everything the class owns. A missing call leaks GPU memory silently until the device runs out.

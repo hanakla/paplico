@@ -25,7 +25,9 @@
 | `planElementFilters` ほか | `renderer/canvas/04_scene/bakeFilters.ts` | 要素のフィルターをどの手順で描くか、ベイクの範囲と密度をどうするかを決める |
 | `encodeFilterBake` | `renderer/canvas/04_scene/encodeFilterBakes.ts` | 要素をテクスチャに描き、フィルターチェーンを通して合成する。結果を `FilteredElementCache` に残す |
 | `BackdropSnapshot` | `renderer/canvas/02_primitives/BackdropSnapshot.ts` | 要素背後の内容をキャプチャする。背後を読む効果どうしで、1回のキャプチャとブラーピラミッドを共有する |
-| `Solid3DPasses` ほか | `renderer/filters/shared/` | 3Dソリッドのメッシュ、陰影、ガラスの屈折を描く。`renderer/canvas/04_scene/bakeSolid3D.ts` と `encodeSolidNode.ts` が呼ぶ |
+| `planSolids` ほか | `renderer/canvas/04_scene/planSolid3D.ts` | 要素がどの3Dソリッドになるかを決める。`bakeSolid3D.ts` と `encodeSolidNode.ts` が、その結果を描く |
+| `bakeSolidMesh` | `renderer/canvas/02_primitives/bakeSolidMesh.ts` | 3Dソリッドのメッシュを作り、陰影を付けてテクスチャに描く |
+| `createGlassPipelines` ほか | `renderer/canvas/02_primitives/glass.ts` | ガラスの屈折を描く |
 | `FILTER_CATALOG` | `renderer/filters/filterCatalog.ts` | フィルターのカテゴリと、サブフィルターにできるかどうかの定義 |
 
 ## `Filter2DHandler` インターフェース

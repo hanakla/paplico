@@ -96,78 +96,77 @@ describe("AppearanceCache", () => {
 		expect([...cache.keys()]).toEqual(["el-1::fx-a", "el-2::fx-b"]);
 	});
 
-	describe("pruneInstances", () => {
-		it("should destroy the entries of instances beyond the live count", () => {
-			// A blend that dropped from 3 interpolated instances to 1: nothing ever
-			// asks for the high indices again, and element-liveness pruning cannot
-			// see them because the blend itself is still there.
+	describe("keepOnly", () => {
+		const uid = (index: number) => instanceAppearanceUid("extrude", index);
+		const createBlendCache = () => {
 			const cache = new AppearanceCache();
-			const kept = makeEntry("instance-0");
-			const dropped1 = makeEntry("instance-1");
-			const dropped2 = makeEntry("instance-2");
-			cache.set("blend-1", instanceAppearanceUid("extrude", 0), kept);
-			cache.set("blend-1", instanceAppearanceUid("extrude", 1), dropped1);
-			cache.set("blend-1", instanceAppearanceUid("extrude", 2), dropped2);
+			const entries = [0, 1, 2].map((index) => makeEntry(`instance-${index}`));
+			entries.forEach((entry, index) => {
+				cache.set("blend-1", uid(index), entry);
+			});
+			cache.keepOnly("blend-1", "steps", new Set([uid(0), uid(1), uid(2)]));
+			return { cache, entries };
+		};
 
-			cache.pruneInstances("blend-1", "extrude", 1);
+		it("should drop the entries that the element no longer has", () => {
+			const { cache, entries } = createBlendCache();
 
-			expect(cache.get("blend-1", instanceAppearanceUid("extrude", 0))).toBe(
-				kept,
-			);
-			expect(
-				cache.get("blend-1", instanceAppearanceUid("extrude", 1)),
-			).toBeUndefined();
-			expect(
-				cache.get("blend-1", instanceAppearanceUid("extrude", 2)),
-			).toBeUndefined();
-
+			cache.keepOnly("blend-1", "steps", new Set([uid(0)]));
 			cache.flushPendingDestroy();
 
-			expect(dropped1.destroy).toHaveBeenCalledTimes(1);
-			expect(dropped2.destroy).toHaveBeenCalledTimes(1);
-			expect(kept.destroy).not.toHaveBeenCalled();
-		});
-
-		it("should walk only the vanished indices, and nothing while the count holds", () => {
-			// Producers call this every frame, so a steady blend must cost a
-			// lookup — not a scan of the whole cache and not a delete.
-			const cache = new AppearanceCache();
-			for (let i = 0; i < 3; i++) {
-				cache.set("blend-1", instanceAppearanceUid("extrude", i), makeEntry());
-			}
-			cache.pruneInstances("blend-1", "extrude", 3);
-
-			const deleteSpy = vi.spyOn(cache, "delete");
-			cache.pruneInstances("blend-1", "extrude", 3);
-			expect(deleteSpy).not.toHaveBeenCalled();
-
-			cache.pruneInstances("blend-1", "extrude", 1);
-
-			expect(deleteSpy.mock.calls.map(([key]) => key)).toEqual([
-				`blend-1::${instanceAppearanceUid("extrude", 1)}`,
-				`blend-1::${instanceAppearanceUid("extrude", 2)}`,
+			expect(cache.get("blend-1", uid(0))).toBe(entries[0]);
+			expect(cache.get("blend-1", uid(1))).toBeUndefined();
+			expect(entries.map(({ destroy }) => destroy.mock.calls.length)).toEqual([
+				0, 1, 1,
 			]);
 		});
 
-		it("should leave the un-suffixed appearance and other elements alone", () => {
-			const cache = new AppearanceCache();
-			const plain = makeEntry("plain");
-			const otherElement = makeEntry("other-element");
-			const otherAppearance = makeEntry("other-appearance");
-			cache.set("blend-1", "extrude", plain);
-			cache.set("blend-2", instanceAppearanceUid("extrude", 4), otherElement);
-			cache.set("blend-1", instanceAppearanceUid("shadow", 4), otherAppearance);
+		it("should drop nothing while the entries stay the same", () => {
+			const { cache } = createBlendCache();
+			const deleteSpy = vi.spyOn(cache, "delete");
 
-			cache.pruneInstances("blend-1", "extrude", 0);
+			cache.keepOnly("blend-1", "steps", new Set([uid(2), uid(1), uid(0)]));
+
+			expect(deleteSpy).not.toHaveBeenCalled();
+		});
+
+		it("should leave other groups and other elements alone", () => {
+			const { cache } = createBlendCache();
+			const shadow = makeEntry("shadow");
+			const other = makeEntry("other");
+			cache.set("blend-1", "shadow", shadow);
+			cache.keepOnly("blend-1", "shadows", new Set(["shadow"]));
+			cache.set("blend-2", uid(1), other);
+			cache.keepOnly("blend-2", "steps", new Set([uid(1)]));
+
+			cache.keepOnly("blend-1", "steps", new Set());
+
+			expect(cache.get("blend-1", "shadow")).toBe(shadow);
+			expect(cache.get("blend-2", uid(1))).toBe(other);
+			expect(cache.listKeptGroups()).toMatchObject([
+				{ elementId: "blend-1", group: "shadows" },
+				{ elementId: "blend-2", group: "steps" },
+			]);
+		});
+	});
+
+	describe("a recording", () => {
+		it("should lose what it made when it is not submitted", () => {
+			const cache = new AppearanceCache();
+			const kept = makeEntry("kept");
+			const lost = makeEntry("lost");
+			cache.set("el-1", "kept", kept);
+			cache.markRecorded("el-1", "kept");
+			cache.commitRecorded();
+			cache.set("el-1", "lost", lost);
+			cache.markRecorded("el-1", "lost");
+
+			cache.abortRecorded();
 			cache.flushPendingDestroy();
 
-			expect(cache.get("blend-1", "extrude")).toBe(plain);
-			expect(cache.get("blend-2", instanceAppearanceUid("extrude", 4))).toBe(
-				otherElement,
-			);
-			expect(cache.get("blend-1", instanceAppearanceUid("shadow", 4))).toBe(
-				otherAppearance,
-			);
+			expect(cache.get("el-1", "kept")).toBe(kept);
+			expect(cache.get("el-1", "lost")).toBeUndefined();
+			expect(lost.destroy).toHaveBeenCalledTimes(1);
 		});
 	});
 });

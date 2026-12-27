@@ -27,7 +27,7 @@ export function createSolid3DParams({
 
 /**
  * What a 3D solid declares apart from its own shape. The renderer draws it from
- * the geometry with `Solid3DPasses`.
+ * the geometry with `planSolid3D.ts` and `bakeSolid3D.ts`.
  */
 export const SOLID_3D_DECLARATIONS = {
 	attributes: {

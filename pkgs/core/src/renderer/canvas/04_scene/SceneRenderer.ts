@@ -7,13 +7,13 @@ import {
 	type Viewport,
 } from "../../../schema";
 import type { TextRenderer } from "../../../typography/TextRenderer";
-import { Solid3DPasses } from "../../filters/shared/Solid3DPasses";
 import type { FrameRequest } from "../../types";
 import { BufferArena } from "../00_gpu/BufferArena";
 import {
 	splitGpuCacheBudget,
 	texturePoolBudgetBytes,
 } from "../00_gpu/gpuCacheBudget";
+import { MeshLitPass } from "../00_gpu/MeshLitPass";
 import { bindRenderPass, type RenderPass } from "../00_gpu/RenderPass";
 import { FULL_BLIT_UV_RECT } from "../00_gpu/RenderSurface";
 import type { SharedBindLayouts } from "../00_gpu/SharedBindLayouts";
@@ -34,6 +34,7 @@ import type { BrushTextureStore } from "../02_primitives/brush/BrushTextureStore
 import { MixStrokeRenderer } from "../02_primitives/brush/MixStrokeRenderer";
 import { ColorBakeAtlas } from "../02_primitives/ColorBakeAtlas";
 import type { FilterRenderer } from "../02_primitives/FilterRenderer";
+import { createGlassPipelines } from "../02_primitives/glass";
 import { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import { WetEdgePass } from "../02_primitives/WetEdgePass";
 import {
@@ -42,6 +43,7 @@ import {
 } from "../03_elements/drawPath";
 import { loadTextPaths, measureLoadedTexts } from "../03_elements/drawText";
 import type { PaintResources } from "../03_elements/paintBindGroup";
+import { releaseStaleUnderlays } from "./bakeSolid3D";
 import { prepareBackdropReads } from "./encodeBackdropNode";
 import { encodeDrawNodes, encodeLayerSurface } from "./encodeDrawNodes";
 import {
@@ -124,7 +126,7 @@ export class SceneRenderer {
 	private readonly backdropSnapshot: BackdropSnapshot;
 	private readonly mixStrokes: MixStrokeRenderer;
 	private readonly blurStrokes: BlurStrokeRenderer;
-	private readonly solidPasses: Solid3DPasses;
+	private readonly meshLitPass: MeshLitPass;
 	/** What the functions that record a plan draw with. */
 	public readonly resources: SceneResources;
 
@@ -212,12 +214,12 @@ export class SceneRenderer {
 		this.mixStrokes = new MixStrokeRenderer(strokeOptions);
 		this.blurStrokes = new BlurStrokeRenderer(strokeOptions);
 
-		this.solidPasses = new Solid3DPasses(
+		this.meshLitPass = new MeshLitPass(
 			options.device,
 			this.bufferArena,
 			options.canvasFormat,
-			options.filterRenderer,
 		);
+		this.meshLitPass.initialize();
 
 		this.resources = {
 			device: options.device,
@@ -247,7 +249,11 @@ export class SceneRenderer {
 			backdropSnapshot: this.backdropSnapshot,
 			mixStrokes: this.mixStrokes,
 			blurStrokes: this.blurStrokes,
-			solidPasses: this.solidPasses,
+			meshLitPass: this.meshLitPass,
+			glassPipelines: createGlassPipelines(
+				options.device,
+				options.canvasFormat,
+			),
 			deferredTextures: this.deferredTextures,
 		};
 
@@ -375,9 +381,10 @@ export class SceneRenderer {
 		let openPass: RenderPass | null = null;
 		let succeeded = false;
 		try {
-			this.solidPasses.releaseStaleUnderlays(
+			releaseStaleUnderlays(
 				docCaches.appearance,
 				plan.transient.elementsMap,
+				this.filterRenderer,
 			);
 			for (const ids of listPreviewedIds(render)) {
 				for (const id of ids) state.unfinishedMaskSourceIds.add(id);
@@ -540,7 +547,6 @@ export class SceneRenderer {
 		this.unfinishedMaskSourceIds.clear();
 		this.scratchMasks.clear();
 		this.mixStrokes.resetAfterSubmit();
-		this.solidPasses.afterSubmit();
 		this.filterRenderer.afterSubmit();
 		this.colorAtlas.resetAfterSubmit({ releasePages: options?.releasePools });
 
@@ -591,7 +597,6 @@ export class SceneRenderer {
 		this.scratchMasks.abortStaged();
 		this.colorAtlas.abort();
 		this.mixStrokes.resetAfterSubmit();
-		this.solidPasses.abort();
 		if (!pending) {
 			this.bufferArena.rewind();
 			return;
@@ -635,7 +640,7 @@ export class SceneRenderer {
 
 	public destroy(): void {
 		this.abortUncommittedStaged();
-		this.solidPasses.destroy();
+		this.meshLitPass.destroy();
 		this.mixStrokes.destroy();
 		this.backdropSnapshot.destroy();
 		this.brushRenderer.destroy();

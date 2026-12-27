@@ -17,17 +17,18 @@ what extrude and revolve share:
   flat outline. Viewport culling uses it, so a bound that is too small makes a
   solid vanish at the edge of the view.
 
-The drawing lives next to it in `renderer/filters/shared/`:
+The drawing lives in `renderer/canvas/`, which never imports from `filters/`:
 
-- `Solid3DPasses` — one instance per `SceneRenderer`. It owns the lit mesh pass,
-  the glass refraction, and one `ExtrudeMeshBaker` per processor.
-- `ExtrudeMeshBaker` — `planSolid` (mesh and projection, records no commands),
-  `bakePlannedSolid`. `SOLID_MESH_BUILDERS` (`renderer/geometry/solidMesh.ts`)
-  supplies the mesh of each processor.
-- `RefractionCompositor` — warps the backdrop under glass.
-
-`renderer/canvas/04_scene/bakeSolid3D.ts` plans and bakes the solids of an element,
-and `encodeSolidNode.ts` records them into the scene.
+- `04_scene/planSolid3D.ts` — which solids an element becomes, their projection,
+  and the flat look of each surface. It builds or reuses the meshes and records no
+  commands. `SOLID_MESH_BUILDERS` (`renderer/geometry/solidMesh.ts`) supplies the
+  mesh of each processor.
+- `04_scene/bakeSolid3D.ts` — bakes the solids, and composes glass with what lies
+  beneath it. `encodeSolidNode.ts` records them into the scene.
+- `02_primitives/bakeSolidMesh.ts` — builds a mesh and renders it with
+  `MeshLitPass`.
+- `02_primitives/glass.ts` — warps the backdrop under glass, cuts the glass out of
+  a copy of the target, and draws the underlays.
 
 The element's own flat fill/stroke render is suppressed by the
 **processor-agnostic `isElementRenderReplaced(element, filterLookup)`**
@@ -39,8 +40,8 @@ in place of its flat look. Never gate this on a processor name.
 
 - `planElementFilters` (`04_scene/bakeFilters.ts`) puts the filter into a `solids`
   run. The raster filters of the element form a `filter-chain` run after it.
-- `planSolids` builds or reuses the meshes. `bakeSolids` renders them or reuses the
-  bakes. A **blend** yields one solid per blend instance, each with its own params.
+- `planSolids` builds or reuses the meshes. `bakeSolid` renders one or reuses its
+  bake, right after the flat look of its surface was drawn. A **blend** yields one solid per blend instance, each with its own params.
 - `createSolidLayers` returns one `BackdropEffectLayer` per solid. Its surface
   carries the projected bounds, the `uvRect`, and a `quad` when the element has a
   transform. The scene pass blits it there, not at the element's flat bounds.

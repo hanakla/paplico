@@ -1,20 +1,28 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import type { BoundingBox } from "../../../schema";
 import {
 	captureTexturePixels,
 	ensureWebGPUGlobals,
 } from "../../../testUtils/visualRegression";
-import { computeQuadProjectiveWeights } from "../../../utils/geometry/space/quadProjection";
-import { BufferArena } from "../../canvas/00_gpu/BufferArena";
-import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
-import { TexturePool } from "../../canvas/00_gpu/TexturePool";
+import { BufferArena } from "../00_gpu/BufferArena";
+import {
+	type BlitQuad,
+	createBorrowedTextureRef,
+	FULL_BLIT_UV_RECT,
+} from "../00_gpu/RenderSurface";
+import { SharedBindLayouts } from "../00_gpu/SharedBindLayouts";
+import { TexturePool } from "../00_gpu/TexturePool";
 import {
 	type BackdropRequest,
+	type BackdropSample,
 	BackdropSnapshot,
-} from "../../canvas/02_primitives/BackdropSnapshot";
+} from "./BackdropSnapshot";
+import type { BakedSolid } from "./bakeSolidMesh";
 import {
-	RefractionCompositor,
-	type RefractionParams,
-} from "./RefractionCompositor";
+	createGlassPipelines,
+	encodeGlassSolid,
+	type GlassPipelines,
+} from "./glass";
 
 const WIDTH = 8;
 const HEIGHT = 8;
@@ -28,16 +36,6 @@ const FULL_BOUNDS = {
 	height: HEIGHT,
 };
 const VIEWPORT = { x: 0, y: 0, zoom: 1, rotation: 0 };
-/** An axis-aligned solid filling the whole compose viewport: the quad corners
- *  in NDC (TL,TR / BR,BL) with no projective correction. */
-const FULL_VIEWPORT_QUAD = {
-	quadNdc: [
-		[-1, 1, 1, 1],
-		[1, -1, -1, -1],
-	],
-	quadQ: [1, 1, 1, 1],
-} satisfies Pick<RefractionParams, "quadNdc" | "quadQ">;
-
 // Backdrop: left half red, right half blue — a horizontal offset moves the
 // sampled color across the seam so we can read the refraction direction.
 const RED: [number, number, number, number] = [255, 0, 0, 255];
@@ -46,15 +44,17 @@ const BLUE: [number, number, number, number] = [0, 0, 255, 255];
 const NORMAL_RIGHT: [number, number, number, number] = [255, 128, 0, 255];
 
 let device: GPUDevice;
+let pipelines: GlassPipelines;
 
 beforeAll(async () => {
 	const gpu = await ensureWebGPUGlobals();
 	const adapter = await gpu.requestAdapter();
 	if (!adapter) throw new Error("Failed to get GPU adapter for test");
 	device = await adapter.requestDevice();
+	pipelines = createGlassPipelines(device, "rgba8unorm");
 });
 
-describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () => {
+describe("encodeGlassSolid", () => {
 	it("should reproduce the backdrop when the offset is zero", async () => {
 		const pixels = await compose({
 			mesh: () => [0, 0, 0, 0],
@@ -144,8 +144,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 			device,
 			new SharedBindLayouts(device).viewport,
 		);
-		const compositor = new RefractionCompositor(device, bufferArena);
-		compositor.initialize("rgba8unorm");
 		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0]);
@@ -187,20 +185,11 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		);
 
 		const composeEncoder = device.createCommandEncoder();
-		compositor.compose(
-			composeEncoder,
-			target.createView(),
-			true,
-			meshColor,
-			meshNormal,
-			sample,
-			{
-				refractScale: 0,
-				aberration: 0,
-				meshUvRect: [0, 0, 1, 1],
-				...FULL_VIEWPORT_QUAD,
-			},
-		);
+		drawSolid(composeEncoder, bufferArena, target, sample, {
+			color: meshColor,
+			normal: meshNormal,
+			bounds: FULL_BOUNDS,
+		});
 		device.queue.submit([composeEncoder.finish()]);
 
 		const pixels = await captureTexturePixels(device, target, WIDTH, HEIGHT);
@@ -210,7 +199,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		meshColor.destroy();
 		meshNormal.destroy();
 		target.destroy();
-		compositor.destroy();
 
 		expectPixelAt(pixels, 4, 4, BLUE, 2);
 	});
@@ -227,8 +215,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 			device,
 			new SharedBindLayouts(device).viewport,
 		);
-		const compositor = new RefractionCompositor(device, bufferArena);
-		compositor.initialize("rgba8unorm");
 		const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 		const meshColor = makeTexture(() => [0, 0, 0, 0], undefined, W, H);
@@ -262,20 +248,11 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 				request,
 			);
 			if (!sample) throw new Error("acquireSample returned null");
-			compositor.compose(
-				encoder,
-				target.createView(),
-				true,
-				meshColor,
-				meshNormal,
-				sample,
-				{
-					refractScale: 0,
-					aberration: 0,
-					meshUvRect: [0, 0, 1, 1],
-					...FULL_VIEWPORT_QUAD,
-				},
-			);
+			drawSolid(encoder, bufferArena, target, sample, {
+				color: meshColor,
+				normal: meshNormal,
+				bounds: request.bounds,
+			});
 		}
 		device.queue.submit([encoder.finish()]);
 
@@ -286,7 +263,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		meshColor.destroy();
 		meshNormal.destroy();
 		target.destroy();
-		compositor.destroy();
 
 		expectPixelAt(pixels, 0, 4, RED, 4, W);
 		expectPixelAt(pixels, 7, 4, RED, 4, W);
@@ -363,7 +339,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 					[-1, 1, 1, 1],
 					[1, -1, -1, -1],
 				],
-				q: [1, 1, 1, 1],
 			});
 
 			expectMeshUvAt(pixels, 0, 0, [0, 0]);
@@ -380,7 +355,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 					[0, 1, 1, 0],
 					[0, -1, -1, 0],
 				],
-				q: [1, 1, 1, 1],
 			});
 
 			const mid = QUAD_SIZE / 2;
@@ -403,12 +377,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 					[-0.5, 1, 0.5, 1],
 					[1, -1, -1, -1],
 				],
-				q: computeQuadProjectiveWeights([
-					{ x: -0.5, y: 1 },
-					{ x: 0.5, y: 1 },
-					{ x: 1, y: -1 },
-					{ x: -1, y: -1 },
-				]),
 			});
 
 			const x = QUAD_SIZE / 2;
@@ -422,20 +390,13 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 			// on the mesh's left half: the composed result must then keep the
 			// untouched backdrop exactly where the mesh's u > 0.5, whatever the
 			// quad's shape.
-			const quad: [number, number, number, number][] = [
+			const quad: NdcQuad = [
 				[-0.5, 1, 0.5, 1],
 				[1, -1, -1, -1],
 			];
-			const q = computeQuadProjectiveWeights([
-				{ x: -0.5, y: 1 },
-				{ x: 0.5, y: 1 },
-				{ x: 1, y: -1 },
-				{ x: -1, y: -1 },
-			]);
-			const covered = await composeQuad({ quad, q });
+			const covered = await composeQuad({ quad });
 			const halfCovered = await composeQuad({
 				quad,
-				q,
 				normal: (x) => [128, 128, 0, x < QUAD_SIZE / 2 ? 255 : 0],
 			});
 
@@ -469,7 +430,6 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 					[-0.5, 0.5, 0.5, 0.5],
 					[0.5, -0.5, -0.5, -0.5],
 				],
-				q: [1, 1, 1, 1],
 			});
 
 			for (const [x, y] of [
@@ -487,11 +447,9 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 		/** Compose one UV-encoding mesh over a plain blue backdrop. */
 		async function composeQuad({
 			quad,
-			q,
 			normal = () => FLAT_COVERED,
 		}: {
-			quad: [number, number, number, number][];
-			q: [number, number, number, number];
+			quad: NdcQuad;
 			normal?: (x: number, y: number) => [number, number, number, number];
 		}): Promise<Uint8Array> {
 			return composeWithQuad({
@@ -499,14 +457,79 @@ describe("RefractionCompositor (extrudeRefraction.wgsl + backdrop pyramid)", () 
 				normal,
 				backdrop: () => BLUE,
 				size: QUAD_SIZE,
-				quadNdc: [quad[0], quad[1]],
-				quadQ: q,
+				quadNdc: quad,
 			});
 		}
 	});
 });
 
 // Helpers
+
+/** Corners over the target, from -1 to 1 with y upwards: TL and TR, then BR and BL. */
+type NdcQuad = readonly [
+	readonly [number, number, number, number],
+	readonly [number, number, number, number],
+];
+
+/** The corners in the world that `VIEWPORT` shows on a target of `size`. */
+function placeQuad([top, bottom]: NdcQuad, size: number): BlitQuad {
+	const place = (x: number, y: number) => ({
+		x: (x * size) / 2,
+		y: (y * size) / 2,
+	});
+	return [
+		place(top[0], top[1]),
+		place(top[2], top[3]),
+		place(bottom[0], bottom[1]),
+		place(bottom[2], bottom[3]),
+	];
+}
+
+/** Draw one solid over what `target` holds. */
+function drawSolid(
+	encoder: GPUCommandEncoder,
+	bufferArena: BufferArena,
+	target: GPUTexture,
+	backdrop: BackdropSample,
+	{
+		color,
+		normal,
+		bounds,
+		quad,
+		refractScale = 0,
+		aberration = 0,
+	}: {
+		color: GPUTexture;
+		normal: GPUTexture;
+		bounds: BoundingBox;
+		quad?: BlitQuad;
+		refractScale?: number;
+		aberration?: number;
+	},
+): void {
+	const solid: BakedSolid = {
+		texture: createBorrowedTextureRef(color, "appearance-cache"),
+		uvRect: FULL_BLIT_UV_RECT,
+		bounds,
+		quad,
+		contentHash: "",
+		refraction: {
+			normalTexture: createBorrowedTextureRef(normal, "appearance-cache"),
+			refractScale,
+			aberration,
+		},
+	};
+	encodeGlassSolid(
+		pipelines,
+		encoder,
+		bufferArena,
+		target.createView(),
+		true,
+		{ texture: target, viewport: VIEWPORT },
+		solid,
+		backdrop,
+	);
+}
 
 /** Side of the square canvas the projective-quad cases compose over. */
 const QUAD_SIZE = 48;
@@ -545,7 +568,6 @@ async function compose({
 		refractScale: params.refractScale,
 		aberration: params.aberration,
 		blurSigma: params.blurSigma,
-		...FULL_VIEWPORT_QUAD,
 	});
 }
 
@@ -557,7 +579,6 @@ async function composeWithQuad({
 	backdrop,
 	size,
 	quadNdc,
-	quadQ,
 	refractScale = 0,
 	aberration = 0,
 	blurSigma = 0,
@@ -566,8 +587,7 @@ async function composeWithQuad({
 	normal: (x: number, y: number) => [number, number, number, number];
 	backdrop: (x: number, y: number) => [number, number, number, number];
 	size: number;
-	quadNdc: RefractionParams["quadNdc"];
-	quadQ: RefractionParams["quadQ"];
+	quadNdc?: NdcQuad;
 	refractScale?: number;
 	aberration?: number;
 	blurSigma?: number;
@@ -577,8 +597,6 @@ async function composeWithQuad({
 		device,
 		new SharedBindLayouts(device).viewport,
 	);
-	const compositor = new RefractionCompositor(device, bufferArena);
-	compositor.initialize("rgba8unorm");
 	const snapshot = new BackdropSnapshot(device, texturePool, bufferArena);
 
 	const meshColor = makeTexture(mesh, undefined, size, size);
@@ -616,21 +634,14 @@ async function composeWithQuad({
 	// load=true: the compose is coverage-masked (over-blend), so pixels
 	// outside the solid must come from the existing target content — exactly
 	// how the real prebuf path drives it.
-	compositor.compose(
-		encoder,
-		target.createView(),
-		true,
-		meshColor,
-		meshNormal,
-		sample,
-		{
-			refractScale,
-			aberration,
-			meshUvRect: [0, 0, 1, 1],
-			quadNdc,
-			quadQ,
-		},
-	);
+	drawSolid(encoder, bufferArena, target, sample, {
+		color: meshColor,
+		normal: meshNormal,
+		bounds: request.bounds,
+		quad: quadNdc && placeQuad(quadNdc, size),
+		refractScale,
+		aberration,
+	});
 	device.queue.submit([encoder.finish()]);
 
 	const pixels = await captureTexturePixels(device, target, size, size);
@@ -640,7 +651,6 @@ async function composeWithQuad({
 	meshColor.destroy();
 	meshNormal.destroy();
 	target.destroy();
-	compositor.destroy();
 	return pixels;
 }
 

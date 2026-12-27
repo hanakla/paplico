@@ -636,10 +636,7 @@ export async function runPerfCheck(
 		"acquireRegion",
 	]);
 	wrapMethods(sceneRenderer.colorAtlas, "ColorBakeAtlas", ["multiplyMasks"]);
-	wrapMethods(sceneRenderer.solidPasses, "Solid3DPasses", [
-		"planSolid",
-		"bakeSolid",
-	]);
+	wrapMethods(sceneRenderer.meshLitPass, "MeshLitPass", ["encodePass"]);
 	wrapMethods(filterRenderer, "FilterRenderer", ["applyFilters"]);
 	wrapMethods(uiLayer, "UILayer", ["render"]);
 

@@ -7,9 +7,9 @@ import type {
 	RawRGBA,
 	Viewport,
 } from "../../../schema";
-import type { Solid3DPasses } from "../../filters/shared/Solid3DPasses";
 import type { FrameRequest } from "../../types";
 import type { BufferArena } from "../00_gpu/BufferArena";
+import type { MeshLitPass } from "../00_gpu/MeshLitPass";
 import {
 	bindRenderPass,
 	type DeferredRenderPass,
@@ -37,6 +37,7 @@ import type {
 	FilterChainOptions,
 	FilterRenderer,
 } from "../02_primitives/FilterRenderer";
+import type { GlassPipelines } from "../02_primitives/glass";
 import type { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import type { WetEdgePass } from "../02_primitives/WetEdgePass";
 import type { DeviceElementPipelines } from "../03_elements/drawElement";
@@ -101,7 +102,8 @@ export interface SceneResources {
 	readonly backdropSnapshot: BackdropSnapshot;
 	readonly mixStrokes: MixStrokeRenderer;
 	readonly blurStrokes: BlurStrokeRenderer;
-	readonly solidPasses: Solid3DPasses;
+	readonly meshLitPass: MeshLitPass;
+	readonly glassPipelines: GlassPipelines;
 	/** Textures to destroy after the submit. */
 	readonly deferredTextures: GPUTexture[];
 }

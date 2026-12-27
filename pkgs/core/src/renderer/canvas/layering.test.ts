@@ -90,7 +90,7 @@ describe("renderer/canvas unidirectional layering & Biome boundary rules", () =>
 		expect(violations).toEqual([]);
 	});
 
-	it("should let every canvas file import only from its own layer, lower ones, and the external allowlist", () => {
+	it("should let every canvas file import only from its own layer, lower ones, and the external allowlist, and only tests from filters/", () => {
 		const files = collectTypeScriptFiles(CANVAS_ROOT).filter(
 			(filePath) => path.relative(CANVAS_ROOT, filePath) !== "layering.test.ts",
 		);
@@ -141,10 +141,8 @@ describe("renderer/canvas unidirectional layering & Biome boundary rules", () =>
 				}
 
 				if (isInside(resolved, FILTERS_ROOT)) {
-					if (FILTERS_VIRTUAL_LAYER > importerLayer) {
-						violations.push(
-							`${relFromCanvas} (layer ${importerLayer}) imports from ../filters/ (virtual layer ${FILTERS_VIRTUAL_LAYER})`,
-						);
+					if (!isTestFile) {
+						violations.push(`${relFromCanvas} imports from ../filters/`);
 					}
 					continue;
 				}

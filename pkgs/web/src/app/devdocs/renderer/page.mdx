@@ -436,6 +436,7 @@ RenderOrchestrator がGPUデバイスとパイプラインを一元管理する�
 | canvas/00_gpu/ | meshLit.wgsl | 3Dメッシュのライティング描画 |
 | canvas/02_primitives/ | blit.wgsl | テクスチャの転写。四辺形、メッシュ、マスク付き、マスクチェーン、背面の置き換え、背面の再標本化の各種類を含む |
 | canvas/02_primitives/ | composite.wgsl | ブレンドモード合成 |
+| canvas/02_primitives/ | glass.wgsl | 3Dガラスの屈折と、ガラスの下に敷く絵の合成 |
 | canvas/02_primitives/ | softProofBlit.wgsl | ソフトプルーフの 3D LUT を掛ける |
 | canvas/02_primitives/ | wetEdge.wgsl | 水彩のウェットエッジ |
 | canvas/02_primitives/strips/ | strip.wgsl | 被覆率 strip のインスタンス描画 |
@@ -446,8 +447,6 @@ RenderOrchestrator がGPUデバイスとパイプラインを一元管理する�
 | canvas/05_canvas/ | dotGrid.wgsl | アートボードが無いドキュメントのドット背景 |
 | shaders/ | blendModes.wgsl | ブレンドモード関数。composite と SVG の feBlend が共有する |
 | shaders/ | quadProjection.wgsl | 四辺形への転写の射影補正 |
-| shaders/ | uvRectBlit.wgsl | テクスチャの一部矩形の転写。3Dガラスの屈折合成が使う |
-| shaders/ | extrudeRefraction.wgsl | 3Dガラスの屈折合成 |
 | shaders/ | coonsPatchCompute.wgsl | フリーグラデーションのテクスチャを作るコンピュートシェーダー |
 | shaders/ | worldCellHash.wgsl | ワールド空間グリッドのセル乱数。散布系フィルターが使う |
 | shaders/ | bezierPath.wgsl | ベジェ曲線の線の描画。UILayer とアウトライン表示が使う |

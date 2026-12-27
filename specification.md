@@ -880,7 +880,7 @@ normal 以外のブレンドは、カスタム WGSL シェーダーの `COMPOSIT
 
 - **pre-filter**：`preProcess` を実装したフィルタ。ラスタライズの前に、PathSegment 配列を変形する。zigzag などがこれにあたる。実行するのは、`document/elementGeometry/preFilters.ts` の関数 `applyPreFilters` である。
 - **post-filter**：`postProcess` を実装したフィルタ。要素をラスタライズしたテクスチャに、compute パスか render パスを掛ける。実行するのは `FilterRenderer.applyFilters` である。
-- **3D ソリッド**：extrude3d と revolve3d。要素の平らな絵の代わりに、メッシュを描く。描くのは `Solid3DPasses` である。
+- **3D ソリッド**：extrude3d と revolve3d。要素の平らな絵の代わりに、メッシュを描く。描くのは `renderer/canvas/04_scene/bakeSolid3D.ts` である。
 - **backdrop**：要素の下にある合成結果にフィルタを掛ける。
   - `BackdropSnapshot` が、描きかけのテクスチャからワールド領域を切り出す。
   - `prepareBackdropReads` が、シーンを描く前に要求を集める。最初の切り出しは、同じ濃度の要求をまとめて覆う。

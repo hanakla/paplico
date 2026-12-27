@@ -38,6 +38,7 @@
 - **Filters**
   - The renderer holds the tasks of `io.dispatchDeferredTask` in one place. Imports of `@paplico/core/filters` are unchanged.
   - The math of `3d-rotate` and the outlines and meshes of 3D solids lie with the other geometry code. Imports of `@paplico/core/filters` are unchanged.
+  - The renderer holds the drawing of 3D solids and glass. Imports of `@paplico/core/filters` are unchanged.
 
 ## [0.24.0] - 2026-12-25
 

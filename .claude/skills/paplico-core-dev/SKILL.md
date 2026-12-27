@@ -69,8 +69,6 @@ renderer/filters/ (one folder per filter: <Name>Filter/<Name>Filter.ts
         │     contract between a filter and the engine)
         ├── solid3DParams              (what Extrude3D/Revolve3D declare about
         │     their solid; draws nothing itself)
-        ├── Solid3DPasses, ExtrudeMeshBaker, RefractionCompositor (the GPU
-        │     passes of the solids, driven by canvas/04_scene)
         └── distanceField              (shared JFA distance field — outline,
               drop-shadow spread, inner glow)
 ```
@@ -224,9 +222,9 @@ definition into the `Filter2DHandler` that the renderer calls.
 fill/stroke are not handled by a filter. `drawPathAppearances` draws them.
 
 A 3D solid is not a filter pass either. Its definition only describes the solid:
-margin, params, colors, and the def ids that it references. `bakeSolid3D.ts` and
-`encodeSolidNode.ts` in `renderer/canvas/04_scene/` drive `Solid3DPasses`, which
-builds the mesh and draws it at its own bounds. An enabled solid suppresses the
+margin, params, colors, and the def ids that it references. `planSolid3D.ts`,
+`bakeSolid3D.ts` and `encodeSolidNode.ts` in `renderer/canvas/04_scene/` build
+the mesh and draw it at its own bounds. An enabled solid suppresses the
 element's own fill/stroke through the processor-agnostic
 `isElementRenderReplaced(element, filterRenderer)`. See "3D features" below.
 
@@ -264,7 +262,7 @@ completely differently for anything applied per element:
 | Mechanism | Applies per-element GPU state? |
 |-----------|-------------------------------|
 | Geometry draw (strip / unified / dab / ribbon pipelines) | Yes — samples the mask group (BG3) and the transforms-buffer entry |
-| **Texture blit** (`blitTexture`, `blitQuad`, `blitMesh`, `drawSurface`, glass from `Solid3DPasses`) | **No** — each takes what it applies as an argument |
+| **Texture blit** (`blitTexture`, `blitQuad`, `blitMesh`, `drawSurface`, glass from `encodeGlassSolid`) | **No** — each takes what it applies as an argument |
 
 So a property wired only into the geometry shaders silently does nothing for
 every blit-drawn element, and the failure is invisible: no error, the element
@@ -656,7 +654,9 @@ Paplico has two independent 3D features — **do not conflate them**:
 | `solid3DParams` | filters/shared/solid3DParams.ts | Parameters and declarations that extrude3d and revolve3d share |
 | `buildSolidOutline` | renderer/geometry/solidOutline.ts | The outline that an element becomes a solid from |
 | `SOLID_MESH_BUILDERS` | renderer/geometry/solidMesh.ts | The kinds of 3D solids and how each builds its mesh |
-| `Solid3DPasses`, `ExtrudeMeshBaker`, `ExtrudeFrameEntry` | filters/shared/ | GPU passes of the solids, mesh build/bake core, and a baked solid |
+| `planSolids`, `PlannedSolid` | canvas/04_scene/planSolid3D.ts | Which solids an element becomes, and how each is projected |
+| `bakeSolidMesh`, `BakedSolid` | canvas/02_primitives/bakeSolidMesh.ts | Mesh and lit picture of one solid |
+| `encodeGlassSolid`, `GlassPipelines` | canvas/02_primitives/glass.ts | GPU passes of glass |
 | `MeshLitPass` | canvas/00_gpu/MeshLitPass.ts | Lit-mesh GPU pass |
 | `computeDistanceField` | filters/shared/distanceField.ts | Shared JFA distance field over an alpha silhouette |
 | `ScenePlan`, `DocumentPlanStructure`, `TransientPlan`, `DrawNodeMode` | canvas/04_scene/planScene.ts | What a render draws and how |
@@ -672,7 +672,7 @@ Paplico has two independent 3D features — **do not conflate them**:
 
 ## Reference Documents
 
-- `references/extrude-3d-appearance.md` — extrude3d appearance filter (opaque `encodeOpaqueSolids` vs glass `encodeGlassSolids`), ExtrudeMeshBaker, GPU passes, mesh/cache
+- `references/extrude-3d-appearance.md` — extrude3d appearance filter (opaque `encodeOpaqueSolids` vs glass `encodeGlassSolids`), planning, GPU passes, mesh/cache
 - `references/scene3d.md` — Scene3D atari feature: three.js boundary, scene data model, VRM/IK, lineart, perspective guides, Scene3DTool
 - `references/brush-engine.md` — Brush settings model and curve matrix, routing and how a stroke reaches the picture, dab/path GPU layouts, wash, colour mixing, backdrop blur, the wet layer, ribbons, caches, testing constraints
 - `references/rasterization-dpi.md` — Fixed rasterization resolution (R), which density each texture gets, filter contract, persistence, gotchas

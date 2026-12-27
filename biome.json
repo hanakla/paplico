@@ -124,7 +124,10 @@
 			}
 		},
 		{
-			"includes": ["pkgs/core/src/renderer/canvas/02_primitives/**"],
+			"includes": [
+				"pkgs/core/src/renderer/canvas/02_primitives/**",
+				"!**/*.test.ts"
+			],
 			"linter": {
 				"rules": {
 					"style": {
@@ -137,10 +140,11 @@
 											"**/03_elements/**",
 											"**/04_scene/**",
 											"**/05_canvas/**",
+											"**/filters/**",
 											"**/RenderOrchestrator*",
 											"**/ui/**"
 										],
-										"message": "02_primitives cannot import from 03_elements..05_canvas, RenderOrchestrator, or ui."
+										"message": "02_primitives cannot import from 03_elements..05_canvas, filters, RenderOrchestrator, or ui."
 									}
 								]
 							}
@@ -150,7 +154,10 @@
 			}
 		},
 		{
-			"includes": ["pkgs/core/src/renderer/canvas/03_elements/**"],
+			"includes": [
+				"pkgs/core/src/renderer/canvas/03_elements/**",
+				"!**/*.test.ts"
+			],
 			"plugins": ["./biome-plugins/no-class-in-03-elements.grit"],
 			"linter": {
 				"rules": {
@@ -163,10 +170,11 @@
 										"group": [
 											"**/04_scene/**",
 											"**/05_canvas/**",
+											"**/filters/**",
 											"**/RenderOrchestrator*",
 											"**/ui/**"
 										],
-										"message": "03_elements cannot import from 04_scene..05_canvas, RenderOrchestrator, or ui."
+										"message": "03_elements cannot import from 04_scene..05_canvas, filters, RenderOrchestrator, or ui."
 									}
 								]
 							}
@@ -176,7 +184,10 @@
 			}
 		},
 		{
-			"includes": ["pkgs/core/src/renderer/canvas/04_scene/**"],
+			"includes": [
+				"pkgs/core/src/renderer/canvas/04_scene/**",
+				"!**/*.test.ts"
+			],
 			"linter": {
 				"rules": {
 					"style": {
@@ -187,10 +198,11 @@
 									{
 										"group": [
 											"**/05_canvas/**",
+											"**/filters/**",
 											"**/RenderOrchestrator*",
 											"**/ui/**"
 										],
-										"message": "04_scene cannot import from 05_canvas, RenderOrchestrator, or ui."
+										"message": "04_scene cannot import from 05_canvas, filters, RenderOrchestrator, or ui."
 									}
 								]
 							}
@@ -200,7 +212,10 @@
 			}
 		},
 		{
-			"includes": ["pkgs/core/src/renderer/canvas/05_canvas/**"],
+			"includes": [
+				"pkgs/core/src/renderer/canvas/05_canvas/**",
+				"!**/*.test.ts"
+			],
 			"linter": {
 				"rules": {
 					"style": {
@@ -209,8 +224,12 @@
 							"options": {
 								"patterns": [
 									{
-										"group": ["**/RenderOrchestrator*", "**/ui/**"],
-										"message": "05_canvas cannot import from RenderOrchestrator or ui."
+										"group": [
+											"**/filters/**",
+											"**/RenderOrchestrator*",
+											"**/ui/**"
+										],
+										"message": "05_canvas cannot import from filters, RenderOrchestrator or ui."
 									}
 								]
 							}

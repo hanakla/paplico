@@ -1,9 +1,9 @@
-import { PROJECTIVE_QUAD_WGSL } from "./quadProjection.wgsl";
+import { PROJECTIVE_QUAD_WGSL } from "../../shaders/quadProjection.wgsl";
 
 /**
- * Glass refraction shader for the extrude appearance.
+ * Refraction of a glass solid.
  *
- * Run by RefractionCompositor over a BackdropEffectSample (the shared capture
+ * `encodeGlassSolid` runs it over a `BackdropSample` (the shared capture
  * + Gaussian-pyramid levels built by BackdropSnapshot).
  * Samples the solid's premultiplied color, its screen-space normal
  * (+ coverage, smoothed over a 5-tap cross to soften mesh face seams), and
@@ -46,7 +46,7 @@ import { PROJECTIVE_QUAD_WGSL } from "./quadProjection.wgsl";
  * All texture reads use textureSampleLevel (explicit LOD): the backdrop has no
  * mips and the reads happen in per-fragment (coverage-dependent) control flow.
  */
-export const EXTRUDE_REFRACTION_SHADER = /* wgsl */ `
+export const GLASS_REFRACTION_SHADER = /* wgsl */ `
 ${PROJECTIVE_QUAD_WGSL}
 
 	struct Uniforms {
@@ -237,12 +237,11 @@ ${PROJECTIVE_QUAD_WGSL}
 `;
 
 /**
- * Pixel-exact copy / coverage cut-out passes for the glass virtual-backdrop
- * composite (multi-entry intermediate route). textureLoad by target pixel
- * index keeps the pass correct across pool-quantized texture sizes — every
- * participating texture holds its content at the origin.
+ * Cuts the glass out of the copy of the target that it was composed onto. Each
+ * texture holds its content at the origin, so reading by pixel index is right
+ * for the larger textures that the pool hands out.
  */
-export const EXTRUDE_COVERAGE_CUT_SHADER = /* wgsl */ `
+export const GLASS_COVERAGE_CUT_SHADER = /* wgsl */ `
 	@group(0) @binding(0) var srcTex: texture_2d<f32>;
 	@group(0) @binding(1) var covTex: texture_2d<f32>;
 
@@ -253,16 +252,48 @@ export const EXTRUDE_COVERAGE_CUT_SHADER = /* wgsl */ `
 		return vec4f(x, y, 0.0, 1.0);
 	}
 
-	/** target = src (plain copy; covTex is ignored). */
-	@fragment
-	fn fragmentCopy(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-		return textureLoad(srcTex, vec2i(pos.xy), 0);
-	}
-
 	/** target = src x coverage.r — cuts the union replace-result out of the
 	 *  virtual backdrop so only glass content reaches downstream filters. */
 	@fragment
-	fn fragmentCut(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	fn fragmentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		return textureLoad(srcTex, vec2i(pos.xy), 0) * textureLoad(covTex, vec2i(pos.xy), 0).r;
+	}
+`;
+
+/** Draws a sub-rect of a texture over the viewport. The uv shrinks with a
+ *  destination that is clamped to the target. */
+export const GLASS_UNDERLAY_SHADER = /* wgsl */ `
+	struct Uniforms {
+		// Sub-rect of the source to map over the viewport (minU, minV, maxU, maxV).
+		uvRect: vec4f,
+	}
+
+	@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+	@group(0) @binding(1) var samp: sampler;
+	@group(0) @binding(2) var srcTex: texture_2d<f32>;
+
+	struct VertexOutput {
+		@builtin(position) position: vec4f,
+		@location(0) uv: vec2f,
+	}
+
+	@vertex
+	fn vertexMain(@builtin(vertex_index) vi: u32) -> VertexOutput {
+		var pos = array<vec2f, 3>(
+			vec2f(-1.0, -1.0),
+			vec2f(3.0, -1.0),
+			vec2f(-1.0, 3.0),
+		);
+		var out: VertexOutput;
+		let p = pos[vi];
+		out.position = vec4f(p, 0.0, 1.0);
+		out.uv = vec2f((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
+		return out;
+	}
+
+	@fragment
+	fn fragmentMain(in: VertexOutput) -> @location(0) vec4f {
+		let uv = mix(uniforms.uvRect.xy, uniforms.uvRect.zw, in.uv);
+		return textureSampleLevel(srcTex, samp, uv, 0.0);
 	}
 `;

@@ -374,11 +374,13 @@ export class DocumentCaches {
 	}
 
 	public commitStaged(): void {
+		this.appearance.commitRecorded();
 		this.defs.commitStaged();
 	}
 
 	public abortStaged(deferDestroy = false): void {
 		abortFilterTextures(this.filterTextures);
+		this.appearance.abortRecorded();
 		this.defs.abortStaged(deferDestroy);
 	}
 

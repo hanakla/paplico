@@ -23,9 +23,10 @@ export interface AppearanceCacheEntry {
 export class AppearanceCache {
 	private cache = new Map<string, AppearanceCacheEntry>();
 	private pendingDestroy: AppearanceCacheEntry[] = [];
-	/** Last live instance count seen per `elementId::baseUid`, so a steady
-	 *  frame costs a lookup instead of a scan. See pruneInstances. */
-	private instanceCounts = new Map<string, number>();
+	/** What `keepOnly` was last told, by the key of the element and the group. */
+	private readonly keptGroups = new Map<string, KeptGroup>();
+	/** Keys whose content is drawn by commands that were not submitted yet. */
+	private readonly recordedKeys = new Set<string>();
 
 	public get residentBytes(): number {
 		return this.cache.values().reduce((total, { bytes }) => total + bytes, 0);
@@ -60,44 +61,43 @@ export class AppearanceCache {
 	}
 
 	/**
-	 * Drop the entries an element's per-instance appearances left behind when
-	 * their count shrank.
-	 *
-	 * A blend bakes one solid — and one shadow — PER interpolated instance, each
-	 * under a synthetic `<baseUid>:instance-<n>` appearance uid. Lowering the
-	 * blend's step count simply stops asking for the high indices, and the
-	 * engine's stale-entry pruning only checks whether the ELEMENT is still
-	 * alive, so those GPU textures would sit in the cache until the element was
-	 * deleted. Call this with the instance count that is actually live.
-	 *
-	 * Producers call this every frame, so the steady state must be free: the
-	 * last count is remembered per appearance and only a DECREASE walks the
-	 * indices that disappeared. The whole cache is scanned once — the first
-	 * time an appearance is seen — to catch instances that predate the
-	 * bookkeeping.
+	 * Tell which entries `elementId` still has in `group`. The ones that it had
+	 * there at the last call and no longer has are dropped. Nothing asks for them
+	 * again, and the element they belong to is still alive.
 	 */
-	public pruneInstances(
+	public keepOnly(
 		elementId: string,
-		baseUid: string,
-		liveCount: number,
+		group: string,
+		uids: ReadonlySet<string>,
 	): void {
-		const countKey = buildAppearanceKey(elementId, baseUid);
-		const previous = this.instanceCounts.get(countKey);
-		this.instanceCounts.set(countKey, liveCount);
-		if (previous === undefined) {
-			const prefix = `${countKey}${INSTANCE_SEPARATOR}`;
-			for (const key of [...this.cache.keys()]) {
-				if (!key.startsWith(prefix)) continue;
-				const index = Number(key.slice(prefix.length));
-				if (Number.isInteger(index) && index >= liveCount) this.delete(key);
-			}
-			return;
+		const key = buildAppearanceKey(elementId, group);
+		for (const uid of this.keptGroups.get(key)?.uids ?? []) {
+			if (!uids.has(uid)) this.deleteEntry(elementId, uid);
 		}
-		for (let index = liveCount; index < previous; index++) {
-			this.delete(
-				buildAppearanceKey(elementId, instanceAppearanceUid(baseUid, index)),
-			);
-		}
+		if (uids.size > 0) this.keptGroups.set(key, { elementId, group, uids });
+		else this.keptGroups.delete(key);
+	}
+
+	/** The element and the group of every `keepOnly` that kept something. */
+	public listKeptGroups(): readonly Pick<KeptGroup, "elementId" | "group">[] {
+		return [...this.keptGroups.values()];
+	}
+
+	/** Note that the commands of the current recording make the content of an
+	 *  entry. */
+	public markRecorded(elementId: string, appearanceUid: string): void {
+		this.recordedKeys.add(buildAppearanceKey(elementId, appearanceUid));
+	}
+
+	/** Keep what was recorded. Call right after the submit. */
+	public commitRecorded(): void {
+		this.recordedKeys.clear();
+	}
+
+	/** Drop the entries whose commands will not run. */
+	public abortRecorded(): void {
+		this.deleteMany([...this.recordedKeys]);
+		this.recordedKeys.clear();
 	}
 
 	public deleteMany(keys: readonly string[]): void {
@@ -111,7 +111,8 @@ export class AppearanceCache {
 	public clear(): void {
 		for (const entry of this.cache.values()) this.deferDestroy(entry);
 		this.cache.clear();
-		this.instanceCounts.clear();
+		this.keptGroups.clear();
+		this.recordedKeys.clear();
 		this.flushPendingDestroy();
 	}
 
@@ -134,14 +135,14 @@ export class AppearanceCache {
 	}
 }
 
-/**
- * Separator between a per-instance appearance's base uid and its instance
- * index. Every producer of instance-scoped appearance uids must build them
- * with `instanceAppearanceUid` so `pruneInstances` can find them again.
- */
-const INSTANCE_SEPARATOR = ":instance-";
+/** The entries that an element has for one purpose. */
+interface KeptGroup {
+	readonly elementId: string;
+	readonly group: string;
+	readonly uids: ReadonlySet<string>;
+}
 
 /** The appearance uid one interpolated instance of a blend renders under. */
 export function instanceAppearanceUid(baseUid: string, index: number): string {
-	return `${baseUid}${INSTANCE_SEPARATOR}${index}`;
+	return `${baseUid}:instance-${index}`;
 }

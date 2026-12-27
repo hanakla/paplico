@@ -72,8 +72,8 @@ submit.
 - `DefTextureCache`, `MaskAtlas`, and the filtered bakes stage what a frame
   writes. `commitStaged` runs after the submit. `abortStaged` runs when
   recording failed, and the committed entries are still intact then.
-- `Solid3DPasses.abort` and `MixStrokeRenderer.abort` drop the entries whose
-  commands never ran.
+- `AppearanceCache.abortRecorded` and `MixStrokeRenderer.abort` drop the entries
+  whose commands never ran.
 - A replaced or evicted resource goes into the pending list of its cache.
   `flushDeferredDestroys` or `flushPendingDestroy` destroys it after the submit.
   Textures without a cache go into `SceneResources.deferredTextures`.
@@ -335,21 +335,21 @@ Extrude and revolve use `AppearanceCache` for three results:
    and element transform so those changes reuse vertex/index buffers.
 2. The baked picture, held with the mesh. `buildExtrudeBakeKey` hashes rotation,
    perspective, density, material, pattern revision, output margin, and paint.
-3. The underlays of glass, such as its drop shadow. `Solid3DPasses` drops them
-   when the element no longer has one.
+3. The underlays of glass, such as its drop shadow. `releaseStaleUnderlays` drops
+   them when the element no longer has one.
 
 The textures belong to the cache. A filter chain after a solid therefore runs
 over a copy (`bakeFilteredSolid`). The refraction of glass is composed whenever
 the glass is drawn and is not cached.
 
-A blend bakes one solid per interpolated instance. `AppearanceCache.pruneInstances`
-takes the live count. Without that call, the entries of removed steps stay until
+A blend bakes one solid per interpolated instance. `AppearanceCache.keepOnly`
+takes the uids that it still has. Without that call, the entries of removed steps stay until
 the element is deleted.
 
 Sources: `canvas/00_gpu/TextureReadback.ts`, `canvas/01_caches/DeferredFilterTasks.ts`,
 `canvas/02_primitives/FilterRenderer.ts`, `canvas/04_scene/bakeSolid3D.ts`,
 `renderer/filters/{DropShadowFilter,PathUnionFilter}/*Filter.ts`,
-`renderer/filters/shared/{ExtrudeMeshBaker,Solid3DPasses,RefractionCompositor}.ts`.
+`canvas/02_primitives/{bakeSolidMesh,glass}.ts`, `canvas/04_scene/planSolid3D.ts`.
 
 ## Scene3D caches
 

@@ -1,20 +1,23 @@
 import {
 	type AnyArtObject,
-	type BoundingBox,
 	type Filter,
 	getContainerChildIds,
 	isGroup,
 	type TextElement,
 } from "../../../schema";
-import type { SolidPattern } from "../../filters/shared/ExtrudeMeshBaker";
+import { unionBounds } from "../../../utils/geometry/primitives/box";
 import type { SolidTextOutline } from "../../geometry/solidOutline";
 import type { RenderPass } from "../00_gpu/RenderPass";
-import type { SurfacePlacement } from "../00_gpu/RenderSurface";
 import {
+	computeQuadBounds,
 	type RenderSurface,
 	releaseRenderSurface,
 } from "../00_gpu/RenderSurface";
-import type { BackdropRequest } from "../02_primitives/BackdropSnapshot";
+import type {
+	BackdropEffectLayer,
+	BackdropRequest,
+} from "../02_primitives/BackdropSnapshot";
+import type { BakedSolid, SolidPattern } from "../02_primitives/bakeSolidMesh";
 import { loadTextPaths } from "../03_elements/drawText";
 import {
 	bakeFilteredSolid,
@@ -23,20 +26,15 @@ import {
 	type FilterRun,
 } from "./bakeFilters";
 import {
-	bakeSolids,
+	bakeSolid,
 	bakeSolidUnderlays,
 	closeGlassLayer,
-	collectSolidPatternDefIds,
 	composeGlassIntoLayer,
 	composeGlassOntoTarget,
 	computeGlassBackdropRequest,
 	createSolidLayers,
-	listSolidFilters,
 	needsGlassLayer,
 	openGlassLayer,
-	planSolids,
-	type SolidAlbedoBake,
-	type SolidPlan,
 	type SolidUnderlays,
 } from "./bakeSolid3D";
 import { drawCoveringSurface } from "./drawBackdropFilter";
@@ -65,6 +63,13 @@ import {
 } from "./ongoingSceneRender";
 import { getNodeMasks } from "./planScene";
 import {
+	collectSolidPatternDefIds,
+	listSolidFilters,
+	planSolids,
+	type SolidAlbedoSource,
+	type SolidPlan,
+} from "./planSolid3D";
+import {
 	compositeSurface,
 	drawSurface,
 	finishSurface,
@@ -72,9 +77,6 @@ import {
 	type SurfaceComposite,
 } from "./surfaces";
 import { withoutBakedPictures } from "./takeNodePicture";
-
-type SolidLayer = ReturnType<typeof createSolidLayers>[number];
-type BakedSolids = ReturnType<typeof bakeSolids>;
 
 /** Glass solids of one node and processor, and the backdrop they refract. */
 export interface GlassRead {
@@ -96,19 +98,23 @@ export function planGlassReads(
 	{ element }: FilteredNode,
 	targetZoom: number,
 ): GlassRead[] {
-	const { solidPasses } = render.resources;
-	return listSolidFilters(solidPasses, element)
+	const { filterCapabilities } = render.resources;
+	return listSolidFilters(filterCapabilities, element)
 		.map((filter) => planNodeSolids(render, state, element, filter))
 		.filter(({ isGlass }) => isGlass)
 		.map((plan) => ({
 			plan,
-			request: computeGlassBackdropRequest(solidPasses, plan, targetZoom),
+			request: computeGlassBackdropRequest(
+				filterCapabilities,
+				plan,
+				targetZoom,
+			),
 		}));
 }
 
 /** The solids of a node, in the order in which they are drawn. */
 export interface OpaqueSolids {
-	readonly layers: readonly SolidLayer[];
+	readonly layers: readonly BackdropEffectLayer[];
 	/** The last layer behind the filters after it, which the caller releases. */
 	readonly filteredSurface: RenderSurface | null;
 }
@@ -135,14 +141,16 @@ export function planAlbedoTarget(
 	{ resources }: ScenePlanning,
 	plans: readonly SolidPlan[],
 ): BakeTarget | null {
-	const bake = plans
-		.flatMap(({ albedoBakes }) => albedoBakes)
-		.find(({ element }) => isGroup(element));
+	const plan = plans.find(
+		({ element, solids }) =>
+			isGroup(element) && solids.some(({ albedo }) => albedo),
+	);
+	const albedo = plan?.solids.find((solid) => solid.albedo)?.albedo;
 	const area =
-		bake &&
+		albedo &&
 		createBakeArea(
-			bake.worldBounds,
-			bake.rasterScale,
+			albedo.worldBounds,
+			plan.rasterScale,
 			resources.device.limits.maxTextureDimension2D,
 			false,
 		);
@@ -228,7 +236,6 @@ export function encodeGlassSolids(
 	opacity: number,
 ): RenderPass {
 	const { resources, encoder, docCaches } = render;
-	const { solidPasses } = resources;
 	const { nodeIndex } = filtered.node;
 	closePass(render, state, pass, target);
 	for (const { plan, request } of reads) {
@@ -247,9 +254,8 @@ export function encodeGlassSolids(
 			continue;
 		}
 		const underlays = bakeSolidUnderlays(
-			solidPasses,
+			resources,
 			encoder,
-			render.resources.texturePool,
 			docCaches.appearance,
 			plan,
 			solids,
@@ -293,7 +299,7 @@ function planNodeSolids(
 	const { elementsMap } = plan.transient;
 	const textOutlines = collectTextOutlines(planning, element);
 	const solidPlan = planSolids(
-		resources.solidPasses,
+		resources.device,
 		docCaches.appearance,
 		element,
 		filter,
@@ -353,7 +359,6 @@ function collectPatterns(
 ): Map<string, SolidPattern> {
 	const patterns = new Map<string, SolidPattern>();
 	for (const defId of collectSolidPatternDefIds(
-		resources.solidPasses,
 		element,
 		plan.transient.elementsMap,
 	)) {
@@ -369,31 +374,31 @@ function encodeSolidBakes(
 	state: SceneRenderState,
 	filtered: FilteredNode,
 	plan: SolidPlan,
-): BakedSolids {
+): readonly BakedSolid[] {
 	const { resources, encoder, docCaches } = render;
-	const albedoSurfaces = new Map<string, RenderSurface>();
-	for (const bake of plan.albedoBakes) {
-		const surface = drawAlbedo(render, state, filtered, bake);
-		if (surface) albedoSurfaces.set(bake.surfaceKey, surface);
-	}
-	const solids = bakeSolids(
-		resources.solidPasses,
-		encoder,
-		resources.texturePool,
-		docCaches.appearance,
-		plan,
-		albedoSurfaces,
-		resources.deferredTextures,
-	);
-	for (const surface of albedoSurfaces.values()) releaseRenderSurface(surface);
-	return solids;
+	return plan.solids.map((solid) => {
+		const albedo =
+			solid.albedo &&
+			drawAlbedo(render, state, filtered, solid.albedo, plan.rasterScale);
+		const baked = bakeSolid(
+			resources,
+			encoder,
+			docCaches.appearance,
+			plan,
+			solid,
+			albedo,
+		);
+		if (albedo) releaseRenderSurface(albedo);
+		return baked;
+	});
 }
 
 function drawAlbedo(
 	render: OngoingSceneRender,
 	state: SceneRenderState,
 	{ node }: FilteredNode,
-	{ element, elementOverrides, worldBounds, rasterScale }: SolidAlbedoBake,
+	{ element, elementOverrides, worldBounds }: SolidAlbedoSource,
+	rasterScale: number,
 ): RenderSurface | null {
 	const area = createBakeArea(
 		worldBounds,
@@ -431,7 +436,7 @@ function drawSolidLayers(
 	render: OngoingSceneRender,
 	state: SceneRenderState,
 	target: DrawTarget,
-	layers: readonly SolidLayer[],
+	layers: readonly BackdropEffectLayer[],
 	nodeIndex: number,
 	opacity: number,
 ): RenderPass {
@@ -453,7 +458,14 @@ function drawSolidLayers(
 		render,
 		state,
 		target,
-		uniteLayerBounds(layers),
+		unionBounds(
+			layers.map(({ surface: { placement } }) => ({
+				bounds:
+					placement.kind === "world-quad"
+						? computeQuadBounds(placement.quad)
+						: placement.bounds,
+			})),
+		),
 		false,
 		opacity,
 	);
@@ -472,7 +484,7 @@ function drawSolidLayers(
 function drawLayers(
 	render: OngoingSceneRender,
 	pass: RenderPass,
-	layers: readonly SolidLayer[],
+	layers: readonly BackdropEffectLayer[],
 	opacity: number,
 ): void {
 	for (const layer of layers) {
@@ -489,15 +501,15 @@ function drawLayers(
 function composeOntoTarget(
 	{ resources, encoder }: OngoingSceneRender,
 	target: DrawTarget,
-	solids: BakedSolids,
+	solids: readonly BakedSolid[],
 	request: BackdropRequest,
 ): void {
-	const { solidPasses, backdropSnapshot } = resources;
+	const { backdropSnapshot } = resources;
 	for (const solid of solids) {
 		const sample = backdropSnapshot.acquireSample(encoder, target, request);
 		if (!sample) continue;
 		backdropSnapshot.noteDraw(
-			composeGlassOntoTarget(solidPasses, encoder, target, solid, sample),
+			composeGlassOntoTarget(resources, encoder, target, solid, sample),
 		);
 	}
 }
@@ -508,7 +520,7 @@ function composeThroughLayer(
 	state: SceneRenderState,
 	target: DrawTarget,
 	plan: SolidPlan,
-	solids: BakedSolids,
+	solids: readonly BakedSolid[],
 	underlays: SolidUnderlays,
 	request: BackdropRequest,
 	beneath: PictureBeneath,
@@ -517,16 +529,9 @@ function composeThroughLayer(
 	elementId: string,
 ): void {
 	const { resources, encoder } = render;
-	const { solidPasses, backdropSnapshot, filterRenderer, texturePool } =
-		resources;
+	const { backdropSnapshot, filterRenderer } = resources;
 	const picture = openPicture(render, state, beneath);
-	const layer = openGlassLayer(
-		solidPasses,
-		encoder,
-		texturePool,
-		picture,
-		solids.length,
-	);
+	const layer = openGlassLayer(resources, encoder, picture, solids.length);
 	for (const solid of solids) {
 		const sample = backdropSnapshot.acquireSample(
 			encoder,
@@ -535,7 +540,7 @@ function composeThroughLayer(
 		);
 		if (!sample) continue;
 		const drawnBounds = composeGlassIntoLayer(
-			solidPasses,
+			resources,
 			encoder,
 			layer,
 			solid,
@@ -546,9 +551,8 @@ function composeThroughLayer(
 	// The pool can hand the copy to the next layer, which holds another picture.
 	if (layer.virtualBackdrop) backdropSnapshot.invalidate();
 	const glass = closeGlassLayer(
-		solidPasses,
+		resources,
 		encoder,
-		texturePool,
 		layer,
 		underlays,
 		plan.filter.opacity,
@@ -582,29 +586,6 @@ function composeThroughLayer(
 	if (target.effectBackdrop === "self") {
 		backdropSnapshot.noteDraw(request.bounds);
 	}
-}
-
-function uniteLayerBounds(layers: readonly SolidLayer[]): BoundingBox | null {
-	const corners = layers.flatMap(({ surface }) =>
-		listCorners(surface.placement),
-	);
-	if (corners.length === 0) return null;
-	const minX = Math.min(...corners.map(({ x }) => x));
-	const minY = Math.min(...corners.map(({ y }) => y));
-	const maxX = Math.max(...corners.map(({ x }) => x));
-	const maxY = Math.max(...corners.map(({ y }) => y));
-	return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
-}
-
-function listCorners(
-	placement: SurfacePlacement,
-): readonly { readonly x: number; readonly y: number }[] {
-	if (placement.kind === "world-quad") return placement.quad;
-	const { minX, minY, maxX, maxY } = placement.bounds;
-	return [
-		{ x: minX, y: minY },
-		{ x: maxX, y: maxY },
-	];
 }
 
 function getRasterScale({ document }: ScenePlanning): number {
