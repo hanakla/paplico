@@ -1,4 +1,3 @@
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../PipelineFactory";
 import type { TexturePool } from "./TexturePool";
 
@@ -58,7 +57,6 @@ export class TextureReadback {
 		texturePool: TexturePool,
 		source: GPUTexture,
 		{ width, height }: { width: number; height: number },
-		profiler?: GPUTimingProfiler | null,
 	): PendingPixels {
 		const { device, label } = this;
 		const bytes = texturePool.acquireExact(
@@ -74,7 +72,6 @@ export class TextureReadback {
 		);
 		const pass = encoder.beginRenderPass({
 			label: `${label} Pass`,
-			timestampWrites: profiler?.timestampWrites(label),
 			colorAttachments: [
 				{
 					view: bytes.createView(),

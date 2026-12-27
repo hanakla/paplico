@@ -463,6 +463,7 @@ pkgs/core/
     │   └── strokePreview.ts   # Brush preview scene builder
     ├── renderer/          # WebGPU rendering engine
     │   ├── RenderOrchestrator.ts  # Top-level orchestrator (device init, canvas targets, render dispatch)
+    │   ├── renderOffscreen.ts     # Functions that record and submit an export, and read its pixels back
     │   ├── RenderScheduler.ts     # requestAnimationFrame scheduling, dirty strategy
     │   ├── CanvasTarget.ts        # Canvas element wrapper (resize observer, viewport state)
     │   ├── DocumentChangeSubscriber.ts # Document change -> dirty notification

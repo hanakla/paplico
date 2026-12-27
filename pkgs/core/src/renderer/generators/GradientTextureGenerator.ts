@@ -1,9 +1,10 @@
-import Delaunator from "delaunator";
 import {
 	colorToRawRGBA,
 	type FreeGradient,
 	type FreeGradientStop,
 } from "../../schema";
+import { compileShaderModule } from "../../utils/wgpu-utils";
+import { COONS_PATCH_COMPUTE_SHADER } from "../shaders/coonsPatchCompute.wgsl";
 
 interface CacheEntry {
 	texture: GPUTexture;
@@ -11,16 +12,11 @@ interface CacheEntry {
 }
 
 /**
- * Generates GPU textures for free-form gradients using
- * Delaunay triangulation + triangular Coons Patch interpolation.
+ * Generates GPU textures for free-form gradients.
  *
- * ## Pipeline
- * 1. Compute Delaunay triangulation from stop positions (CPU, via delaunator).
- * 2. For each Delaunay edge, look up the cubic Bezier control points
- *    from the two endpoint stops' `edgeCPs` entries.
- * 3. Pack stops, triangle indices, and edge CPs into GPU buffers.
- * 4. Dispatch a compute shader that evaluates Coons Patch interpolation
- *    per pixel in OKLab color space.
+ * A compute shader mixes the colors of the stops per pixel in OKLab, weighted
+ * by distance. The control points of a stop stretch its reach toward its
+ * neighbors.
  *
  * Results are cached keyed by gradient definition hash (including CPs).
  * Textures unused for 10+ frames are automatically evicted.
@@ -28,7 +24,6 @@ interface CacheEntry {
 export class GradientTextureGenerator {
 	private device: GPUDevice;
 	private computePipeline: GPUComputePipeline;
-	private computeBindGroupLayout: GPUBindGroupLayout;
 	private textureCache: Map<string, CacheEntry> = new Map();
 	private frameCounter = 0;
 
@@ -36,8 +31,6 @@ export class GradientTextureGenerator {
 	private computeUniformBuffer: GPUBuffer | null = null;
 	private computeStopsBuffer: GPUBuffer | null = null;
 	private computeStopsBufferSize = 0;
-	private computeTrianglesBuffer: GPUBuffer | null = null;
-	private computeTrianglesBufferSize = 0;
 	private computeEdgeCPsBuffer: GPUBuffer | null = null;
 	private computeEdgeCPsBufferSize = 0;
 
@@ -48,26 +41,27 @@ export class GradientTextureGenerator {
 	/** EdgeCP struct: cp(2) + pad(2) = 4 floats */
 	public static readonly FLOATS_PER_EDGE_CP = 4;
 
-	public constructor(
-		device: GPUDevice,
-		computePipeline: GPUComputePipeline,
-		computeBindGroupLayout: GPUBindGroupLayout,
-	) {
+	public constructor(device: GPUDevice) {
 		this.device = device;
-		this.computePipeline = computePipeline;
-		this.computeBindGroupLayout = computeBindGroupLayout;
+		this.computePipeline = device.createComputePipeline({
+			label: "Coons Patch Compute Pipeline",
+			layout: "auto",
+			compute: {
+				module: compileShaderModule(device, {
+					label: "Coons Patch Compute Shader",
+					code: COONS_PATCH_COMPUTE_SHADER,
+				}).module,
+				entryPoint: "main",
+			},
+		});
 	}
 
 	/**
 	 * Call at the start of each frame. Increments frame counter and evicts
 	 * textures unused for EVICT_AFTER_FRAMES frames.
-	 *
-	 * @returns Array of evicted GPUTextures (caller should invalidate any
-	 *          bind groups referencing these textures)
 	 */
-	public beginFrame(): GPUTexture[] {
+	public beginFrame(): void {
 		this.frameCounter++;
-		const evicted: GPUTexture[] = [];
 
 		for (const [key, entry] of this.textureCache) {
 			if (
@@ -75,7 +69,6 @@ export class GradientTextureGenerator {
 				GradientTextureGenerator.EVICT_AFTER_FRAMES
 			) {
 				entry.texture.destroy();
-				evicted.push(entry.texture);
 				this.textureCache.delete(key);
 			}
 		}
@@ -88,12 +81,9 @@ export class GradientTextureGenerator {
 			const toRemove = entries.length - GradientTextureGenerator.MAX_CACHE_SIZE;
 			for (let i = 0; i < toRemove; i++) {
 				entries[i][1].texture.destroy();
-				evicted.push(entries[i][1].texture);
 				this.textureCache.delete(entries[i][0]);
 			}
 		}
-
-		return evicted;
 	}
 
 	/**
@@ -129,30 +119,19 @@ export class GradientTextureGenerator {
 		externalEncoder?: GPUCommandEncoder,
 	): GPUTexture {
 		const { stops } = gradient;
-		const stopCount = stops.length;
-
-		// --- Delaunay triangulation (requires ≥ 3 non-collinear points) ---
-		let triangleIndices: Uint32Array;
-		if (stopCount >= 3) {
-			const delaunay = Delaunator.from(stops.map((s) => [s.x, s.y]));
-			triangleIndices = new Uint32Array(delaunay.triangles);
-		} else {
-			triangleIndices = new Uint32Array(0);
-		}
-		const triangleCount = triangleIndices.length / 3;
 
 		// --- Uniform buffer (create once, reuse) ---
 		if (!this.computeUniformBuffer) {
 			this.computeUniformBuffer = this.device.createBuffer({
 				label: "FreeGradient CoonsPatch Uniforms",
-				size: 16, // 4 x u32
+				size: 16, // 3 x u32, padded
 				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 			});
 		}
 		this.device.queue.writeBuffer(
 			this.computeUniformBuffer,
 			0,
-			new Uint32Array([width, height, stopCount, triangleCount]),
+			new Uint32Array([width, height, stops.length]),
 		);
 
 		// --- Stops storage buffer ---
@@ -174,31 +153,7 @@ export class GradientTextureGenerator {
 			stopData as GPUAllowSharedBufferSource,
 		);
 
-		// --- Triangles storage buffer (flat u32 array, 3 indices per triangle) ---
-		// Round up to multiple of 4 bytes (u32 is already 4 bytes, so just ensure min size)
-		const triNeeded = Math.max(triangleIndices.byteLength, 4);
-		if (
-			!this.computeTrianglesBuffer ||
-			this.computeTrianglesBufferSize < triNeeded
-		) {
-			this.computeTrianglesBuffer?.destroy();
-			const allocSize = Math.max(triNeeded, 256);
-			this.computeTrianglesBuffer = this.device.createBuffer({
-				label: "FreeGradient CoonsPatch Triangles",
-				size: allocSize,
-				usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-			});
-			this.computeTrianglesBufferSize = allocSize;
-		}
-		if (triangleIndices.byteLength > 0) {
-			this.device.queue.writeBuffer(
-				this.computeTrianglesBuffer,
-				0,
-				triangleIndices as GPUAllowSharedBufferSource,
-			);
-		}
-
-		// --- Edge CPs storage buffer (stopCount * stopCount entries, 4 floats each) ---
+		// --- Edge CPs storage buffer (one entry of 4 floats per pair of stops) ---
 		const edgeCPData = packEdgeCPs(stops);
 		const edgeCPNeeded = Math.max(edgeCPData.byteLength, 16);
 		if (
@@ -228,10 +183,10 @@ export class GradientTextureGenerator {
 			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
 		});
 
-		// --- Bind group (5 entries: uniforms, stops, triangles, edgeCPs, output) ---
+		// --- Bind group (uniforms, stops, edgeCPs, output) ---
 		const bindGroup = this.device.createBindGroup({
 			label: "FreeGradient CoonsPatch Bind Group",
-			layout: this.computeBindGroupLayout,
+			layout: this.computePipeline.getBindGroupLayout(0),
 			entries: [
 				{
 					binding: 0,
@@ -243,13 +198,9 @@ export class GradientTextureGenerator {
 				},
 				{
 					binding: 2,
-					resource: { buffer: this.computeTrianglesBuffer },
-				},
-				{
-					binding: 3,
 					resource: { buffer: this.computeEdgeCPsBuffer },
 				},
-				{ binding: 4, resource: texture.createView() },
+				{ binding: 3, resource: texture.createView() },
 			],
 		});
 
@@ -282,8 +233,6 @@ export class GradientTextureGenerator {
 		this.computeUniformBuffer = null;
 		this.computeStopsBuffer?.destroy();
 		this.computeStopsBuffer = null;
-		this.computeTrianglesBuffer?.destroy();
-		this.computeTrianglesBuffer = null;
 		this.computeEdgeCPsBuffer?.destroy();
 		this.computeEdgeCPsBuffer = null;
 	}

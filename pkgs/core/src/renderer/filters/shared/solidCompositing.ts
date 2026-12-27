@@ -28,7 +28,6 @@ import type {
 	FilterUnderlay,
 } from "../../canvas/02_primitives/FilterRenderer";
 import { resolveRenderConfigure } from "../../canvas/02_primitives/FilterRenderer";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import type { ExtrudeFrameEntry } from "./ExtrudeMeshBaker";
 import type {
 	RefractionBackdrop,
@@ -233,7 +232,6 @@ export function buildGlassUnderlays(
 		set(appearanceUid: string, entry: AppearanceCacheEntry): void;
 	},
 	rasterScale: number,
-	profiler?: GPUTimingProfiler | null,
 ): {
 	layers: FilterUnderlay[];
 	fallbackFilters: Filter[];
@@ -270,7 +268,6 @@ export function buildGlassUnderlays(
 						rasterScale,
 						appearanceCache,
 						coverageHash: solid.contentHash,
-						profiler,
 					},
 					instanceFilter,
 				);
@@ -311,7 +308,6 @@ export function composeSolidRefraction(
 	solid: ExtrudeFrameEntry,
 	backdrop: RefractionBackdrop,
 	coverage?: { view: GPUTextureView; load: boolean },
-	profiler?: GPUTimingProfiler | null,
 ): void {
 	const { refraction, uvRect } = solid;
 	if (!refraction) return;
@@ -345,8 +341,6 @@ export function composeSolidRefraction(
 			],
 			quadQ: computeQuadProjectiveWeights(quad),
 		},
-		profiler,
-		undefined,
 		coverage,
 	);
 }

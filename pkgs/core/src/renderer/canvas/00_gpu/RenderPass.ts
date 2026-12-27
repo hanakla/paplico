@@ -135,31 +135,3 @@ function resolvePassSettings(
 		scissor,
 	};
 }
-
-/**
- * Construct an unrotated offscreen Viewport anchored at the top-left corner
- * `(bounds.minX, bounds.maxY)` of `bounds` so texel `(0, 0)` maps to
- * `(bounds.minX, bounds.maxY)` across a `[width, height]` texture at `density`
- * texels per world unit (when `width > ceil(bounds.width * density)` due to
- * pool quantization, extra padding falls to the right and bottom).
- */
-export function createBoundsViewport(
-	bounds: BoundingBox,
-	width: number,
-	height: number,
-	density?: number,
-): Viewport {
-	const resolvedZoom =
-		density ??
-		(bounds.width > 0
-			? width / bounds.width
-			: bounds.height > 0
-				? height / bounds.height
-				: 1);
-	return {
-		x: bounds.minX + width / (2 * resolvedZoom),
-		y: bounds.maxY - height / (2 * resolvedZoom),
-		zoom: resolvedZoom,
-		rotation: 0,
-	};
-}

@@ -3,13 +3,16 @@ import {
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
-} from "../document/factory";
-import type { AnyArtObject, Document, Group, Path } from "../schema";
-import { flatLayerList } from "../testUtils/mockElements";
-import { createTestRenderer } from "../testUtils/visualRegression";
+} from "../../../document/factory";
+import type { AnyArtObject, Document, Group, Path } from "../../../schema";
+import { flatLayerList } from "../../../testUtils/mockElements";
+import {
+	createTestRenderer,
+	getTestCanvas,
+} from "../../../testUtils/visualRegression";
 
 /** On a tile-based GPU a pass without a draw still loads and stores its target. */
-describe("render passes of nested surfaces", () => {
+describe("surfaces", () => {
 	it("should draw in every pass when groups begin with a group that needs its own surface", async () => {
 		const { renderer } = await createTestRenderer();
 		const device = renderer.getDevice();
@@ -17,6 +20,7 @@ describe("render passes of nested surfaces", () => {
 		const passes = trackDraws(device);
 
 		renderer.render(
+			getTestCanvas(renderer),
 			{
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				document: createNestedDocument(),

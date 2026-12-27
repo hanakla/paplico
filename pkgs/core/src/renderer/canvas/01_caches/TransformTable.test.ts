@@ -288,10 +288,15 @@ describe("TransformTable", () => {
 			writes.length = 0;
 
 			const slotB = table.getSlot("b");
-			table.writeMaskInfo(slotB, {
-				layerIndex: 3,
-				bounds: { minX: 1, minY: 2, maxX: 3, maxY: 4, width: 2, height: 2 },
-			});
+			table.writeMaskBatch([
+				[
+					slotB,
+					{
+						layerIndex: 3,
+						bounds: { minX: 1, minY: 2, maxX: 3, maxY: 4, width: 2, height: 2 },
+					},
+				],
+			]);
 
 			expect(writes).toHaveLength(1);
 			expect(writes[0].offset).toBe(slotB * STRIDE_BYTES);

@@ -9,7 +9,6 @@ import {
 	isFilterEnabled,
 } from "../../../schema";
 import type { QuadCorners } from "../../../utils/geometry/space/quadProjection";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import type { BufferArena } from "../00_gpu/BufferArena";
 import { MAX_IDLE_TEMP_PAIR_BYTES } from "../00_gpu/gpuCacheBudget";
 import {
@@ -122,8 +121,6 @@ export interface Filter2DPassBindings {
 	bufferArena: BufferArena;
 	/** Lends the textures that a pass needs only while it is recorded. */
 	texturePool: TexturePool;
-	profiler?: GPUTimingProfiler | null;
-	timingLabel?: string;
 	sceneInfo: FilterSceneInfo;
 	/** Where the filter keeps results for later renders. Without it, it makes
 	 *  them in every render. */
@@ -199,8 +196,6 @@ export interface FilterUnderlayPassBindings {
 	};
 	/** Identifies the content of `coverage`, for the handler's cache hash. */
 	coverageHash: string;
-	profiler?: GPUTimingProfiler | null;
-	timingLabel?: string;
 }
 
 /** What a filter adds beneath the element, at its own world bounds. */
@@ -329,8 +324,6 @@ export interface FilterChainOptions {
 	/** Shape of the element, for a chain that runs on a backdrop. */
 	readonly maskTexture?: GPUTexture;
 	readonly backdropBlur?: Filter2DPassBindings["backdropBlur"];
-	readonly profiler?: GPUTimingProfiler | null;
-	readonly timingLabel?: string;
 }
 
 /** Textures of one size that a chain alternates between. */
@@ -595,8 +588,6 @@ export class FilterRenderer {
 			commandEncoder: encoder,
 			bufferArena,
 			texturePool,
-			profiler: options.profiler,
-			timingLabel: options.timingLabel,
 			sceneInfo: { textureSize: { width, height }, dpiScale },
 			sourceWorldSize:
 				contentBounds &&
@@ -677,13 +668,7 @@ export class FilterRenderer {
 							);
 							this.deferredTasks.enqueue(
 								deferredTask,
-								this.textureReadback.record(
-									encoder,
-									texturePool,
-									source,
-									size,
-									options.profiler,
-								),
+								this.textureReadback.record(encoder, texturePool, source, size),
 							);
 						}
 						return result;

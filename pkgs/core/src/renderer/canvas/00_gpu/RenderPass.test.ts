@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screenToWorld } from "../../../utils/geometry/space/coordinates";
-import { bindRenderPass, createBoundsViewport } from "./RenderPass";
+import { bindRenderPass } from "./RenderPass";
 
 describe("bindRenderPass", () => {
 	it("should bind @group(0) viewport uniform, apply optional scissor, and compute default visible world bounds", () => {
@@ -62,23 +61,5 @@ describe("bindRenderPass", () => {
 
 		expect(pass.cullBounds).toBeNull();
 		expect(pass.clampRegion).toBeNull();
-	});
-});
-
-describe("createBoundsViewport", () => {
-	it("should anchor texel (0, 0) at bounds top-left even when texture dimensions are padded past bounds * density", () => {
-		const bounds = {
-			minX: -40,
-			minY: -10,
-			maxX: 60,
-			maxY: 30,
-			width: 100,
-			height: 40,
-		};
-		// Pool-quantized texture larger than 100*2 x 40*2 (256 x 128 at density 2)
-		const vp = createBoundsViewport(bounds, 256, 128, 2);
-		const topLeftWorld = screenToWorld(0, 0, vp, 256, 128);
-		expect(topLeftWorld.x).toBeCloseTo(bounds.minX);
-		expect(topLeftWorld.y).toBeCloseTo(bounds.maxY);
 	});
 });

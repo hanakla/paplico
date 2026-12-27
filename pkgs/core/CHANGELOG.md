@@ -5,6 +5,9 @@
 ### Breaking API Changes
 
 - Remove `io.memoTexture`. Use `io.memo` instead.
+- Remove `io.timestampWrites`. Use the Perf Check of the Development menu to time GPU passes instead.
+- `ExportRenderer` has `filterRenderer` instead of `getFilterHandler` and `calculateFilterExpansion`.
+- `io.buildBlurPyramid` takes the source, its size and the level count, instead of a label as a fourth argument.
 
 ### Features
 
@@ -13,6 +16,15 @@
 - **Filters**
   - `io.memo` keeps any value of a filter across renders, such as a texture of any size and format, or the buffers of a mesh with its vertex count. With `dependsOnSource`, the value is made again when the input of the filter changes.
 
+### Fixes
+
+- **Filters**
+  - Fix a filter staying unusable when it is registered with `Paplico.registerFilter` while the engine starts.
+- **Renderer**
+  - Fix a canvas staying bound to the lost GPU device after the engine recovered.
+  - Fix the GPU device restarting twice when HDR is switched around the time the device is lost.
+  - Fix GPU memory leaking when a canvas is added while HDR is switched.
+
 ### Performance
 
 - **Renderer**
@@ -20,6 +32,9 @@
 
 ### Refactoring
 
+- **Renderer**
+  - Duplicate and unused code of the renderer is gone. Imports are unchanged.
+  - The engine no longer times GPU passes itself, so the `[GPU Timing]` lines are gone from the console.
 - **Filters**
   - The renderer holds the tasks of `io.dispatchDeferredTask` in one place. Imports of `@paplico/core/filters` are unchanged.
   - The math of `3d-rotate` and the outlines and meshes of 3D solids lie with the other geometry code. Imports of `@paplico/core/filters` are unchanged.

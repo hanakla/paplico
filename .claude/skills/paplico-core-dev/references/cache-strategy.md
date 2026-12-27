@@ -258,8 +258,7 @@ Sources: `canvas/02_primitives/brush/{BrushTextureStore,BrushTextureArrayBuilder
   definition plus output size. It evicts entries unused for 10 frames or beyond
   32 entries, and reuses grow-only compute buffers.
 - `MeshGradientTextureGenerator` actively caches prepared vertex/face/edge-curve
-  GPU data by hash with the same 10-frame/32-entry policy. Its `textureCache`
-  field currently has no `set()` call, so it is not an active texture cache.
+  GPU data by hash with the same 10-frame/32-entry policy.
 
 Sources: `canvas/03_elements/{drawPath,paintBindGroup}.ts`,
 `canvas/01_caches/GradientCache.ts`,
@@ -397,21 +396,19 @@ These mechanisms affect cache freshness but should not be mistaken for
 cross-frame content caches:
 
 - `RenderScheduler` coalesces dirty reasons in a per-frame set and retains a
-  100 ms interaction settle window to choose `viewportBlit` / `fullInteraction`
+  100 ms interaction settle window to choose `viewportBlit` / `full`
   versus `viewportSettle` after the gesture, which blits a store exact for the
   view and redraws otherwise.
 - `DocumentChangeSubscriber` incrementally updates `SpatialIndex` and clears
   changed bounds from Yjs deltas.
 - `CanvasTarget` lazily memoizes its configured `GPUCanvasContext` until HDR
   reconfiguration or disposal.
-- `GPUTimingProfiler` reuses two readback buffers and accumulates per-label
-  timings until the reporting interval clears them.
 - `computeWorldJoints()` and mesh-gradient edge maps are function-local memos;
   they exist only for one computation.
 - `PaplicoUI.preToolingSnapshot` and pattern-edit working IDs are operation
   recovery state, not performance caches.
 
-Sources: `renderer/{RenderScheduler,DocumentChangeSubscriber,CanvasTarget,GPUTimingProfiler}.ts`,
+Sources: `renderer/{RenderScheduler,DocumentChangeSubscriber,CanvasTarget}.ts`,
 `collaboration/YjsProvider.ts`, `scene3d/vrm/ikSolver.ts`,
 `utils/geometry/measure/meshTopology.ts`, `ui/PaplicoUI.ts`, `editSessions/PaplicoPatternEdit.ts`.
 

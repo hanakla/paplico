@@ -564,7 +564,7 @@ describe("WebGPU Visual Regression - testDocument.ts全機能", () => {
 			onTestFinished(() => service.destroy());
 
 			const doc = withScene3DDisplayMode(await loadTestDocument(), displayMode);
-			renderer.setScene3DServiceProvider(() => service);
+			renderer.callbacks.getScene3DService = () => service;
 			const artboard = doc.artboards.find((ab) => ab.name === "3D Scene")!;
 
 			const texture = await renderArtboardForTest(renderer, artboard, doc, 1);

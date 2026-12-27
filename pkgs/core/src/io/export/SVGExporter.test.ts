@@ -131,17 +131,20 @@ const makeMockRenderer = (): ExportRenderer => {
 	};
 	return {
 		getTextRenderer: () => null,
-		getFilterHandler,
 		getGeometryResults: () => undefined,
-		calculateFilterExpansion: (filters: Filter[]) =>
-			Math.max(
-				0,
-				...filters.map(
-					(filter) =>
-						getFilterHandler(filter.processor)?.getExpansionMargin?.(filter) ??
-						0,
+		filterRenderer: {
+			getHandler: getFilterHandler,
+			calculateExpansion: (filters: Filter[]) =>
+				Math.max(
+					0,
+					...filters.map(
+						(filter) =>
+							getFilterHandler(filter.processor)?.getExpansionMargin?.(
+								filter,
+							) ?? 0,
+					),
 				),
-			),
+		},
 		ensureTextDocumentResolver: () => () => {},
 		dropDocumentCaches: vi.fn(),
 	} as unknown as ExportRenderer;
@@ -1027,7 +1030,7 @@ function makeGlyphRenderer(
 			getFlowChainMembers: (el: TextElement) =>
 				flowChain.some((member) => member.id === el.id) ? flowChain : null,
 		}),
-		getFilterHandler: () => undefined,
+		filterRenderer: null,
 		getGeometryResults: () => undefined,
 		ensureTextDocumentResolver: () => () => {},
 		dropDocumentCaches: vi.fn(),

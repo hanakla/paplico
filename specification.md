@@ -446,9 +446,8 @@ type FillColor = SolidColor | TexturedFill;
 - `RadialGradient`：中心 `cx,cy`、半径 `radiusX,radiusY`、`rotation`、stops で表す。座標と半径は、バウンディングボックスを0〜1とした相対値である。
 - `FreeGradient`：フリーフォームのグラデーション。
   - stops は、バウンディングボックス相対の座標と `edgeCPs?` を持つ。
-  - stops を Delaunay 三角形分割する。
-  - できた三角形を、三角形 Coons パッチとして GPU で描く。
-  - 色は OKLab で補間する。
+  - 各ピクセルの色は、すべての stop の色を OKLab で混ぜて決める。近い stop ほど重くする。
+  - `edgeCPs` は、その向きへ stop の色を広げる。
 - `MeshGradient`：自己完結型のメッシュグラデーション。vertices、faces、handles を持つ。面の分割と派生色に対応する。
 - `PatternFill`：`Document.defs` の pattern を `defId` で参照する。scale、rotation、offset を持つ。タイルは、要素のバウンディングボックスに固定される。そのため、タイルは要素の変形に追従する。
 
@@ -640,7 +639,6 @@ RenderOrchestrator は、GPU デバイスと描画先を管理する。
 - canvasFormat を HDR の可否で選ぶ。`rgba16float` が使えて HDR が有効なら、`rgba16float` にする。それ以外は、`navigator.gpu.getPreferredCanvasFormat()` の値を使う。colorSpace の既定は `display-p3` である。
 - 1フレームでは、CanvasTargetPresenter と UILayer を1つの command encoder に積む。`queue.submit` は1回だけ呼ぶ。
 - デバイスロストから復旧する。再初期化は最大5回試す。待ち時間は1秒から始めて、試すたびに倍にする。
-- `GPUTimingProfiler` が、timestamp query で GPU パスの時間を計る。
 
 RenderOrchestrator は、複数の `CanvasTarget` を管理する。各オブジェクトを持つ単位は次のとおり。
 
@@ -676,9 +674,9 @@ DirtyReason は10種ある。
 
 `editingScope` は、編集スコープの変化である。**編集スコープ**は、ユーザーがグループなどの中に入って編集している状態である。入った要素は、スタック `editingScopeStack` に積む。ツールと選択は、スタックの一番上の要素の中だけに効く。それ以外の部分は暗く表示する。編集セッションも、始めるときにこのスタックに積む。
 
-戦略は6種ある。
+戦略は5種ある。
 
-> `full` / `fullInteraction` / `fullTransformOnly` / `viewportBlit` / `viewportSettle` / `overlayOnly`
+> `full` / `fullTransformOnly` / `viewportBlit` / `viewportSettle` / `overlayOnly`
 
 判定には、「その場の描画が要る」という条件を使う。`preview` を含むか、transient 要素か override があるときに、この条件が成り立つ。transient 要素は、ツールのプレビューなど、そのフレームだけ足す要素である。override は、既存の要素をそのフレームだけ差し替えたものである。
 
@@ -689,7 +687,7 @@ DirtyReason は10種ある。
 3. インタラクション中で、`render` を含み、その場の描画が要らない：**`viewportBlit`**。`render` による描き直しは、操作が落ち着くまで待たせる。
 4. インタラクション中で、`viewport` を含む：
    - その場の描画が要らない：**`viewportBlit`**。
-   - それ以外：**`fullInteraction`**。
+   - それ以外：**`full`**。
 5. ドキュメントの描き直しが保留中で、`selection` と `cursor` 以外の理由を含み、その場の描画が要らない：**`viewportBlit`**。保留が解けたら描き直す。
 6. `viewport` を含み、`render` がなく、その場の描画が要らない：**`viewportSettle`**。操作が止まった後のフレームである。
 7. `selection` か `cursor` だけを含み、その場の描画が要らない：**`viewportBlit`**。
@@ -941,7 +939,7 @@ outline は、要素ごとに最大6つの variant を持つ。variant は、同
 
 ### generators/
 
-- `GradientTextureGenerator`：FreeGradient のテクスチャを作る。Delaunay 分割と、三角形 Coons パッチの compute シェーダーを使う。
+- `GradientTextureGenerator`：FreeGradient のテクスチャを作る。compute シェーダーで描く。
 - `MeshGradientTextureGenerator`：メッシュグラデーションのテクスチャを作る。キャッシュは2段である。
 
 ### UILayer

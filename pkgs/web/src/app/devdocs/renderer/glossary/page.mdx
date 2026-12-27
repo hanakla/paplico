@@ -135,7 +135,7 @@ GPUに描画命令を1回発行すること。回数が多いほどオーバー�
 
 ### RenderStrategy
 
-DirtyReasonから解決された再描画戦略。`full`（全体再レンダリング）、`fullInteraction`（操作中に blit できないフレームの再レンダリング）、`fullTransformOnly`（形状非変更操作用）、`viewportBlit`（ストアの blit、UIのみ再描画）、`viewportSettle`（ビューポート操作が止まった直後のフレーム）、`overlayOnly`（キャッシュを捨てずに再レンダリング）の6段階がある。ストアのどこを描き直すかは、この戦略とストアの状態から `planStoreRedraw` が決める。
+DirtyReasonから解決された再描画戦略。`full`（全体再レンダリング）、`fullTransformOnly`（形状非変更操作用）、`viewportBlit`（ストアの blit、UIのみ再描画）、`viewportSettle`（ビューポート操作が止まった直後のフレーム）、`overlayOnly`（キャッシュを捨てずに再レンダリング）の5段階がある。ストアのどこを描き直すかは、この戦略とストアの状態から `planStoreRedraw` が決める。
 
 → [レンダラーアーキテクチャ](/devdocs/renderer)
 

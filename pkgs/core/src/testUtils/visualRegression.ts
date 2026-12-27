@@ -10,6 +10,8 @@ import { getTestFontManager } from "./fontSetup";
 
 let cachedGpu: globalThis.GPU | null = null;
 
+const testCanvases = new WeakMap<RenderOrchestrator, CanvasTarget>();
+
 /**
  * Get Node.js WebGPU GPU instance (cached) and inject globals.
  * Called from vitest.setup.ts and createTestRenderer().
@@ -82,7 +84,7 @@ export async function createTestRenderer({
 
 	const canvas = createCanvasTarget(() => renderer.getDevice(), pixelRatio);
 	await renderer.initCanvasTarget(canvas);
-	renderer.setCanvasTarget(canvas);
+	testCanvases.set(renderer, canvas);
 
 	return { renderer, canvas };
 }
@@ -301,6 +303,48 @@ export function expectPngBufferMatch(
 	if (fs.existsSync(diffPath)) {
 		fs.unlinkSync(diffPath);
 	}
+}
+
+/** The renderer that `createTestRenderer` makes. */
+export type TestRenderer = RenderOrchestrator;
+
+/** The canvas that `createTestRenderer` made with `renderer`. */
+export function getTestCanvas(renderer: TestRenderer): CanvasTarget {
+	const canvas = testCanvases.get(renderer);
+	if (!canvas) throw new Error("The renderer has no test canvas");
+	return canvas;
+}
+
+/** What `canvas` shows after the last frame, in the channel order of the
+ *  canvas format. */
+export async function capturePresentedPixels(
+	renderer: TestRenderer,
+	canvas: CanvasTarget,
+): Promise<Uint8Array> {
+	const device = renderer.getDevice();
+	if (!device) throw new Error("Test renderer has no GPU device");
+	const texture = getPresentedTexture(canvas);
+	return captureTexturePixels(device, texture, texture.width, texture.height);
+}
+
+/** What `canvas` shows after the last frame, as RGBA. */
+export async function capturePresentedRgba(
+	renderer: TestRenderer,
+	canvas: CanvasTarget,
+): Promise<Uint8Array> {
+	const pixels = await capturePresentedPixels(renderer, canvas);
+	if (getPresentedTexture(canvas).format.startsWith("bgra")) {
+		for (let i = 0; i < pixels.length; i += 4) {
+			[pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
+		}
+	}
+	return pixels;
+}
+
+function getPresentedTexture(canvas: CanvasTarget): GPUTexture {
+	return (
+		canvas as unknown as { _context: GPUCanvasContext }
+	)._context.getCurrentTexture();
 }
 
 /**

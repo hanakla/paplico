@@ -42,7 +42,6 @@ export const blurFilter = defineFilter({
 				source,
 				size,
 				requiredPyramidLevels(sigma),
-				"Blur Filter",
 			);
 			const { lo, hi, mix } = selectPyramidLevels(sigma, levels.length);
 			const getTexture = (index: number): GPUTexture =>

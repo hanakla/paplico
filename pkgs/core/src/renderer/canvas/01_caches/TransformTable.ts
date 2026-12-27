@@ -399,13 +399,6 @@ export class TransformTable {
 		return this.auxiliarySlotById;
 	}
 
-	public writeMaskInfo(slot: number, maskInfo: GPUMaskInfo | null): void {
-		if (!this.gpuBuffer || !this.cpuF32 || !this.cpuU32 || slot <= 0) return;
-		if ((slot + 1) * GPU_TRANSFORM_VALUES > this.cpuF32.length) return;
-		this.writeMaskFields(this.cpuF32, this.cpuU32, slot, maskInfo);
-		this.uploadSlotRange(slot, slot);
-	}
-
 	/**
 	 * Give the slots in `entries` their mask and take the mask away from every
 	 * other slot that got one here before.

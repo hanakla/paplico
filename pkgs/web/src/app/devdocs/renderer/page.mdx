@@ -13,7 +13,7 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
 ## 全体像
 
 1. `RenderScheduler` が DirtyReason を集約し、そのフレームで使う `RenderStrategy` を決める。
-2. `RenderOrchestrator` がアクティブな `CanvasTarget` の `CanvasTargetPresenter` に描画を依頼する。
+2. `RenderOrchestrator` が、渡された `CanvasTarget` の `CanvasTargetPresenter` に描画を依頼する。
 3. `CanvasTargetPresenter` がキャッシュをドキュメントに同期する。同時に、ドキュメントの描画ノードの構造を用意する。
 4. `planStoreRedraw()` がストアのどこを描き直すかを決める。ストアは、ビューポートとその周囲の余白を描いたテクスチャである。
 5. 描き直しが要るフレームでは、`planScene()` が見えるノードを選び、ノードごとの描き方を決める。
@@ -222,6 +222,7 @@ ndcY = 1 - (screenY / canvasHeight) * 2;
 | ディレクトリ | 主要モジュール | 役割 |
 |---|---|---|
 | 直下 | RenderOrchestrator | GPUデバイス初期化、共有リソースの生成、キャンバスターゲット管理、エクスポート |
+| 直下 | renderOffscreen | エクスポートの描画の記録と送信、画素の読み戻し |
 | 直下 | RenderScheduler | DirtyReason の収集と RenderStrategy への解決、rAFによるフレームスケジューリング |
 | 直下 | CanvasTarget | Canvas要素のラッパー。サイズとビューポートの状態を保持 |
 | 直下 | PipelineFactory | GPUパイプライン生成の共通ヘルパー |
@@ -295,9 +296,8 @@ flowchart TB
 
 | Strategy | 説明 | トリガーとなる DirtyReason |
 |---|---|---|
-| `full` | ドキュメントを描き直す | `document`, `editingScope`, `resize`, `collaboration` |
+| `full` | ドキュメントを描き直す | `document`, `editingScope`, `resize`, `collaboration`。操作中の `viewport` に `preview` が同乗したとき、またはプレビュー要素や上書き中の要素があるとき |
 | `fullTransformOnly` | 要素のローカルバウンズを保ったまま描き直す。移動・ペースト・複製など、形状が変わらない操作に使う | `elementMove` |
-| `fullInteraction` | ビューポート操作中に転写だけでは足りないフレーム | 操作中の `viewport` に `preview` が同乗したとき、またはプレビュー要素や上書き中の要素があるとき |
 | `viewportBlit` | ストアを今のビューポートへ転写し、UIレイヤーだけを描き直す | 操作中の `viewport`。`selection` / `cursor` のみのとき |
 | `viewportSettle` | ビューポート操作が止まった直後のフレーム。ストアが今の表示と一致すれば転写だけで済ませる | 操作後の `viewport` |
 | `overlayOnly` | ドキュメントの内容は同じまま描き直す | `preview`, 操作中でない `render` |
@@ -348,7 +348,7 @@ HDR 露出とソフトプルーフはストアに含まれない。どちらも�
 各ステップの詳細を順に見ていく。
 
 1. **スケジューリング**: RenderScheduler が同一フレーム内の複数の `markDirty` を1回にまとめる。ブラウザの画面更新に同期する `requestAnimationFrame` のコールバックで `resolveStrategy()` を実行する
-2. **ディスパッチ**: RenderOrchestrator がアクティブな CanvasTarget のサイズを更新する。続いて `DocumentCaches` を取得し、コマンドエンコーダーを1つ作る
+2. **ディスパッチ**: RenderOrchestrator が、渡された CanvasTarget のサイズを更新する。続いて `DocumentCaches` を取得し、コマンドエンコーダーを1つ作る
 3. **同期**: `CanvasTargetPresenter` が、変更要素 ID を使って `DocumentCaches` と `CanvasTargetCaches` を更新する。`resolveDocumentPlanStructure()` と `resolveTransientPlan()` が描画ノードを用意する
 4. **描き直しの判定**: `planStoreRedraw()` が、転写だけで済ませるか、どこを描き直すかを決める
 5. **シーンの計画**: `planScene()` が描き直す範囲でノードをカリングし、ノードごとの描き方と必要なマスクを決める
@@ -374,7 +374,7 @@ HDR 露出とソフトプルーフはストアに含まれない。どちらも�
 - **ドキュメントのキャッシュ**: `createDocumentCacheRegistry()` の台帳を持つ。同じドキュメントを表示するキャンバスは、1つの `DocumentCaches` を共有する
 - **CanvasTarget**: キャンバスごとに `CanvasTargetPresenter`・`CanvasTargetCaches`・`SceneRenderer`・`UILayer` を持つ
 - **オフスクリーンの SceneRenderer**: エクスポート、サムネイル、塗りつぶし用の画像を描く。キャンバスのキャッシュには触れない
-- **render()**: `FrameRequest` と `UIOverlayState` を受け取る。アクティブなターゲットの `CanvasTargetPresenter` と `UILayer` を同じコマンドエンコーダーで記録し、submit する
+- **render()**: 描画先の `CanvasTarget` と、`FrameRequest`、`UIOverlayState` を受け取る。描画先の `CanvasTargetPresenter` と `UILayer` を同じコマンドエンコーダーで記録し、submit する
 
 RenderOrchestrator がGPUデバイスとパイプラインを一元管理する理由は、シェーダーのコンパイルとパイプラインの生成が高コストだからである。デバイス単位のリソースは1回だけ生成し、全キャンバスターゲットで共有する。キャンバスごとのリソースは分離し、キャンバスを閉じたときにまとめて破棄する。
 
@@ -436,7 +436,6 @@ RenderOrchestrator がGPUデバイスとパイプラインを一元管理する�
 | canvas/00_gpu/ | meshLit.wgsl | 3Dメッシュのライティング描画 |
 | canvas/02_primitives/ | blit.wgsl | テクスチャの転写。四辺形、メッシュ、マスク付き、マスクチェーン、背面の置き換え、背面の再標本化の各種類を含む |
 | canvas/02_primitives/ | composite.wgsl | ブレンドモード合成 |
-| canvas/02_primitives/ | colorBakeAtlasMask.wgsl | 共有ページ上のサーフェスへマスクを掛けるコンピュートシェーダー |
 | canvas/02_primitives/ | softProofBlit.wgsl | ソフトプルーフの 3D LUT を掛ける |
 | canvas/02_primitives/ | wetEdge.wgsl | 水彩のウェットエッジ |
 | canvas/02_primitives/strips/ | strip.wgsl | 被覆率 strip のインスタンス描画 |

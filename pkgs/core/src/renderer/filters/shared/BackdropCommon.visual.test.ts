@@ -23,6 +23,7 @@ import {
 	captureTexturePixels,
 	createTestRenderer,
 	expectVisualMatch,
+	getTestCanvas,
 	renderArtboardForTest,
 	renderWithViewport,
 } from "../../../testUtils/visualRegression";
@@ -624,6 +625,7 @@ describe("Backdrop capture density at a high rasterizationDpi", () => {
 		doc.rasterizationDpi = 300;
 
 		renderer.render(
+			getTestCanvas(renderer),
 			{
 				viewport: { x: 0, y: 0, zoom: 1.5, rotation: 0 },
 				document: doc,

@@ -107,7 +107,7 @@ export async function runPerfCheck(
 		return null;
 	}
 	const td = orchestrator.targets
-		? [...orchestrator.targets.values()][0]
+		? [...orchestrator.targets.values()][0]?.resources
 		: null;
 	const presenter = td?.presenter;
 	const sceneRenderer = td?.sceneRenderer;
@@ -503,7 +503,7 @@ export async function runPerfCheck(
 		"render",
 		(orig) =>
 			function (this: unknown, ...a: any[]) {
-				const req = a[0];
+				const req = a[1];
 				const strategy =
 					req && typeof req === "object" && "strategy" in req
 						? String(req.strategy)

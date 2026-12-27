@@ -17,6 +17,7 @@ import { getTestDevice } from "../../../testUtils/shaderTestHarness";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 import { BufferArena } from "../../canvas/00_gpu/BufferArena";
 import { SharedBindLayouts } from "../../canvas/00_gpu/SharedBindLayouts";
@@ -316,7 +317,7 @@ async function renderKeptBake(
 	const { renderer } = await createTestRenderer();
 	const device = renderer.getDevice();
 	if (!device) throw new Error("no GPU device");
-	const blur = renderer.getFilterHandler("blur");
+	const blur = renderer.filterRenderer?.getHandler("blur");
 	if (!blur?.postProcess) throw new Error("blur handler not registered");
 	let blurTexels = 0;
 	const blurPostProcess = blur.postProcess;
@@ -349,7 +350,7 @@ async function renderKeptBake(
 			{ r: 1, g: 1, b: 1, a: 1 },
 			unchanged,
 			undefined,
-			false,
+			getTestCanvas(renderer),
 			false,
 		);
 	}

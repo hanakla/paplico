@@ -9,6 +9,7 @@ import { rectPath, solidFillAppearance } from "../../../testUtils/svgFixtures";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 
 /** World size of the view. It is wider than the 512 units that one chunk of a
@@ -53,7 +54,7 @@ describe("pictures of a filter across zooms", () => {
 					{ r: 1, g: 1, b: 1, a: 1 },
 					{ upserted: new Set(), deleted: new Set() },
 					undefined,
-					false,
+					getTestCanvas(renderer),
 					false,
 				);
 				const device = renderer.getDevice();
@@ -92,7 +93,7 @@ describe("pictures of a filter across zooms", () => {
 				undefined,
 				undefined,
 				undefined,
-				false,
+				getTestCanvas(renderer),
 			);
 			texture?.destroy();
 		}
@@ -140,7 +141,7 @@ describe("a filter that keeps the document resolution on a backdrop", () => {
 			undefined,
 			undefined,
 			undefined,
-			false,
+			getTestCanvas(renderer),
 		);
 		texture?.destroy();
 

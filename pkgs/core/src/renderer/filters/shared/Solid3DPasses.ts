@@ -14,7 +14,6 @@ import type {
 	AppearanceCacheEntry,
 } from "../../canvas/01_caches/AppearanceCache";
 import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
 	isSolid3DProcessor,
 	SOLID_MESH_BUILDERS,
@@ -116,7 +115,6 @@ export class Solid3DPasses {
 		solid: PlannedSolid,
 		albedo: RenderSurface | null,
 		replacedTextures: GPUTexture[],
-		profiler?: GPUTimingProfiler | null,
 	): ExtrudeFrameEntry {
 		if (!solid.cachedBake) {
 			this.recordedEntries.push({
@@ -132,7 +130,6 @@ export class Solid3DPasses {
 			solid,
 			albedo,
 			replacedTextures,
-			profiler,
 		);
 	}
 
@@ -150,7 +147,6 @@ export class Solid3DPasses {
 		underlayFilters: readonly Filter[],
 		solids: readonly ExtrudeFrameEntry[],
 		rasterScale: number,
-		profiler?: GPUTimingProfiler | null,
 	): { layers: FilterUnderlay[]; fallbackFilters: Filter[] } {
 		const { layers, fallbackFilters, writtenUids } = buildGlassUnderlays(
 			this.device,
@@ -168,7 +164,6 @@ export class Solid3DPasses {
 				},
 			},
 			rasterScale,
-			profiler,
 		);
 		this.replaceUnderlayRecord(cache, {
 			elementId,

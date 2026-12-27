@@ -10,7 +10,6 @@ import {
 	worldToScreen,
 } from "../../utils/geometry/space/coordinates";
 import { compileShaderModule } from "../../utils/wgpu-utils";
-import type { GPUTimingProfiler } from "../GPUTimingProfiler";
 import { createGeometryPipeline } from "../PipelineFactory";
 import {
 	createStrokeBezierPipeline,
@@ -123,7 +122,6 @@ export class UILayer {
 		artboards?: Artboard[] | null,
 		canvasWidth?: number,
 		canvasHeight?: number,
-		profiler?: GPUTimingProfiler | null,
 		documentBleed?: BleedMargins,
 	): void {
 		const overlayEntries = uiState.overlays
@@ -206,7 +204,6 @@ export class UILayer {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites("UI"),
 		};
 
 		const passEncoder = encoder.beginRenderPass(passDescriptor);
@@ -245,7 +242,6 @@ export class UILayer {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites("UI Blit"),
 		};
 
 		const blitPass = encoder.beginRenderPass(blitPassDescriptor);

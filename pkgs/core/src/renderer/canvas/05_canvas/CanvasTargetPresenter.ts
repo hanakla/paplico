@@ -276,7 +276,6 @@ export class CanvasTargetPresenter {
 			holdsPanRedraw: now < this.panRedrawHeldUntil,
 			drawSettingsKey: JSON.stringify([
 				storeColor,
-				request.paintArtboardBackgrounds,
 				request.excludeDrafts,
 				isOutlineView && this.pixelRatio,
 				editingScopeStack.map(({ id }) => id),
@@ -324,10 +323,7 @@ export class CanvasTargetPresenter {
 					clearColor: canvasColor,
 					showsDotGrid: !hasArtboards,
 					hdrExposure: isOutlineView ? undefined : request.hdrExposure,
-					softProof:
-						request.softProof === true && !isOutlineView
-							? this.softProof
-							: null,
+					softProof: isOutlineView ? null : this.softProof,
 					pixelPreview: isPixelPreview,
 				},
 				targetCaches,
@@ -564,7 +560,6 @@ export class CanvasTargetPresenter {
 				drawModeBuffer: targetCaches.acquireDrawModeBuffer(
 					structure.nodesByIndex.length + transient.nodesByIndex.length,
 				),
-				elementFilter: request.elementFilter,
 				previewedElementIds,
 				editedGroupId: request.editingScopeStack?.at(-1)?.id,
 				isolatedElementId: request.isolatedElementId,
@@ -574,13 +569,11 @@ export class CanvasTargetPresenter {
 				clearColor,
 				scissor: plan.scissor,
 				paintArtboardBackgrounds:
-					request.paintArtboardBackgrounds ??
-					(request.clearColorOverride === undefined && structure.hasArtboards),
+					request.clearColorOverride === undefined && structure.hasArtboards,
 				transientElementIds: collectLiveGeometryIds(transientElements),
 				excludeDrafts: request.excludeDrafts ?? false,
 				getDefRevision: request.getDefRevision,
 				previewedElementIds,
-				hidesFilteredElements: request.elementFilter !== undefined,
 				expectedMixStrokes: plan.expectedMixStrokes,
 				editing: isOutlineView ? undefined : request,
 			};

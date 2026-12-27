@@ -568,9 +568,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.rendererStore.scene3dEditorCamera = camera;
 			this.markDirty("selection");
 		};
-		this.renderer.setExternalSourceProviderLookup(
-			(id) => this.externalSourceProviders.get(id)?.provider,
-		);
+		this.renderer.callbacks.getExternalSourceProvider = (id) =>
+			this.externalSourceProviders.get(id)?.provider;
 		for (const definition of options.filters ?? []) {
 			this.registerFilter(definition).catch(reportFilterFailure);
 		}
@@ -1001,7 +1000,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		console.log("✅ WebGPU renderer initialized");
 
-		this.renderer.setDeviceLostCallbacks({
+		Object.assign(this.renderer.callbacks, {
 			onDeviceLost: () => {
 				this.emit("deviceLost", undefined as unknown as undefined);
 			},
@@ -1012,11 +1011,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			onDeviceRecoveryFailed: () => {
 				this.emit("deviceRecoveryFailed", undefined as unknown as undefined);
 			},
-		});
-
-		// Null until the lazily loaded three.js runtime is there. Resolving that
-		// load requests a render.
-		this.renderer.setScene3DServiceProvider(getScene3DServiceSync);
+			// Null until the lazily loaded three.js runtime is there. Resolving that
+			// load requests a render.
+			getScene3DService: getScene3DServiceSync,
+		} satisfies RenderOrchestrator["callbacks"]);
 
 		// Re-evaluate font-missing outlines and the selection's axis values once a
 		// still-loading font arrives, so neither stays on the not-yet-loaded state.
@@ -1041,7 +1039,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const getGeometryResults = () =>
 			this.renderer.getGeometryResults(this.rendererStore.document.id);
 		this.spatialIndex.setFilterLookup({
-			getHandler: (processor) => this.renderer.getFilterHandler(processor),
+			getHandler: (processor) =>
+				this.renderer.filterRenderer?.getHandler(processor),
 			get geometryResults() {
 				return getGeometryResults();
 			},
@@ -1076,13 +1075,17 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			onClipboardWriteFailed: (error) =>
 				this.emit("clipboardWriteFailed", { error }),
 			filterHandlerLookup: (processor) =>
-				this.renderer.getFilterHandler(processor),
+				this.renderer.filterRenderer?.getHandler(processor),
 			getGeometryResults,
 			toolSettings: this.toolSettings,
 			getTextRenderer: () => this.renderer.getTextRenderer(),
 			selection: this.selection,
 			scaleFilters: (filters, scaleX, scaleY) =>
-				this.renderer.scaleFilters(filters, scaleX, scaleY),
+				filters.map(
+					(filter) =>
+						this.renderer.filterRenderer?.scaleFilter(filter, scaleX, scaleY) ??
+						filter,
+				),
 			invalidateTextCache: (elementId) =>
 				this.renderer.invalidateTextCache(elementId),
 			// `this.patternEdit` is assigned right after this constructor call
@@ -1194,9 +1197,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.panMarginPx,
 				this.documentResolutionScale,
 			);
-			this.renderer.setExternalSourceProviderLookup(
-				(id) => this.externalSourceProviders.get(id)?.provider,
-			);
+			this.renderer.callbacks.getExternalSourceProvider = (id) =>
+				this.externalSourceProviders.get(id)?.provider;
 			for (const definition of this.externalFilters) {
 				this.renderer.registerFilter(definition).catch(reportFilterFailure);
 			}
@@ -1215,7 +1217,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			// the new renderer.
 			for (const { target } of this.renderOutputTargets.values()) {
 				target.unconfigureContext();
-				await this.renderer.initCanvasTarget(target, { renderOutput: true });
+				await this.renderer.initCanvasTarget(target, "renderOutput");
 			}
 
 			// 6. Restore document state (loadYjsState handles startRendering,
@@ -1263,38 +1265,39 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			}),
 		);
 
-		this.renderer.setOnRequestRender(() => {
-			this.documentCacheInvalidationOwed = true;
-			this.markDirty("render");
-		});
-		this.renderer.setOnRequestPartialRender(() => this.markDirty("render"));
-		this.renderer.setOnPumpFrame(() => this.markDirty("cursor"));
-		this.renderer.setOnDocumentRenderResumed(() => {
-			for (const { scheduler } of this.allTargetEntries()) {
-				scheduler.resumeDocumentRender();
-			}
-		});
-
-		this.renderer.setOnTextBoundsComputed((boundsById) => {
-			this.spatialIndex.setMultipleTextBounds(boundsById);
-
-			// Precise bounds also reshape ancestor group bboxes, so refresh the
-			// selection when a text or any of its ancestors is selected.
-			const selectedIds = new Set(this.rendererStore.selectedElementIds);
-			if (selectedIds.size === 0) return;
-			const isInSelection = (elementId: string): boolean => {
-				let id: string | null = elementId;
-				while (id) {
-					if (selectedIds.has(id)) return true;
-					id = this.spatialIndex.getParentGroupId(id);
+		Object.assign(this.renderer.callbacks, {
+			onRequestRender: () => {
+				this.documentCacheInvalidationOwed = true;
+				this.markDirty("render");
+			},
+			onRequestPartialRender: () => this.markDirty("render"),
+			onPumpFrame: () => this.markDirty("cursor"),
+			onDocumentRenderResumed: () => {
+				for (const { scheduler } of this.allTargetEntries()) {
+					scheduler.resumeDocumentRender();
 				}
-				return false;
-			};
-			if (boundsById.keys().some(isInSelection)) {
-				this.selection.updateSelectionBounds();
-				this.tool?.refreshUI?.();
-			}
-		});
+			},
+			onTextBoundsComputed: (boundsById) => {
+				this.spatialIndex.setMultipleTextBounds(boundsById);
+
+				// Precise bounds also reshape ancestor group bboxes, so refresh the
+				// selection when a text or any of its ancestors is selected.
+				const selectedIds = new Set(this.rendererStore.selectedElementIds);
+				if (selectedIds.size === 0) return;
+				const isInSelection = (elementId: string): boolean => {
+					let id: string | null = elementId;
+					while (id) {
+						if (selectedIds.has(id)) return true;
+						id = this.spatialIndex.getParentGroupId(id);
+					}
+					return false;
+				};
+				if (boundsById.keys().some(isInSelection)) {
+					this.selection.updateSelectionBounds();
+					this.tool?.refreshUI?.();
+				}
+			},
+		} satisfies RenderOrchestrator["callbacks"]);
 
 		for (const { scheduler } of this.allTargetEntries()) {
 			scheduler.revive();
@@ -1303,7 +1306,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	}
 
 	private stopRendering(): void {
-		this.renderer.setOnPumpFrame(null);
+		this.renderer.callbacks.onPumpFrame = undefined;
 		this.renderChangeSubscriber.stop();
 		for (const { scheduler } of this.allTargetEntries()) {
 			scheduler.destroy();
@@ -1969,7 +1972,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.renderer.getMaxTextureDimension(),
 		);
 		const { target } = output;
-		await this.renderer.initCanvasTarget(target, { renderOutput: true });
+		await this.renderer.initCanvasTarget(target, "renderOutput");
 
 		const scheduler = this.createRenderScheduler(
 			(strategy, changedElements) => {
@@ -2108,7 +2111,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 * element type.
 	 */
 	public setOutlineView(enabled: boolean): void {
-		this.renderer.setOutlineView(enabled);
+		this.renderer.displaySettings = {
+			...this.renderer.displaySettings,
+			outlineView: enabled,
+		};
 		this.markDirty("render");
 	}
 
@@ -2131,7 +2137,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 * rasterization DPI with nearest-neighbor upscaling.
 	 */
 	public setPixelPreview(enabled: boolean): void {
-		this.renderer.setPixelPreview(enabled);
+		this.renderer.displaySettings = {
+			...this.renderer.displaySettings,
+			pixelPreview: enabled,
+		};
 		this.markDirty("render");
 	}
 
@@ -2161,12 +2170,15 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.softProof.settingsKey = null;
 			// Invalidate any in-flight LUT build so it can't re-enable proofing.
 			this.softProof.generation++;
-			this.renderer.setSoftProofLut(null);
+			this.showSoftProofLut(null);
 			this.markDirty("render");
 			return false;
 		}
 		const result = await this.rebuildSoftProofLut();
-		if (result !== "superseded") this.softProof.active = result === "applied";
+		if (result !== "superseded") {
+			this.softProof.active = result === "applied";
+			if (!this.softProof.active) this.showSoftProofLut(null);
+		}
 		return this.softProof.active;
 	}
 
@@ -2199,9 +2211,18 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		if (generation !== this.softProof.generation) return "superseded";
 
 		this.softProof.settingsKey = settingsKey;
-		this.renderer.setSoftProofLut(lut);
+		this.showSoftProofLut(lut);
 		this.markDirty("render");
 		return "applied";
+	}
+
+	private showSoftProofLut(
+		softProofLut: RenderOrchestrator["displaySettings"]["softProofLut"],
+	): void {
+		this.renderer.displaySettings = {
+			...this.renderer.displaySettings,
+			softProofLut,
+		};
 	}
 
 	/** Rebuild the soft proof LUT when colorProfile settings changed while proofing. */
@@ -2250,12 +2271,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const uiState = isActiveTarget
 			? this.rendererStore.uiOverlayState
 			: INACTIVE_TARGET_UI_OVERLAY_STATE;
-		this.renderer.setCanvasTarget(target);
 
 		const volatileIds = this.evaluatorStack.getVolatileIds();
 		const transientElements = this.evaluatorStack.getTransientElements();
 
 		return this.renderer.render(
+			target,
 			{
 				viewport: target.getViewport(),
 				document: doc,
@@ -2281,7 +2302,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					!this.softProof.active && doc.hdr?.enabled
 						? (doc.hdr.exposure ?? 0)
 						: undefined,
-				softProof: this.softProof.active,
 				blitStaleComposite:
 					strategy === RenderStrategy.viewportBlit &&
 					this.renderer.isDocumentRenderOnHold,
@@ -3123,7 +3143,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		);
 
 		const target = new CanvasTarget(new OffscreenCanvas(300, 150));
-		await this.renderer.initCanvasTarget(target, { isolated: true });
+		await this.renderer.initCanvasTarget(target, "isolated");
 		try {
 			const pages = await renderPdfPreviewPages({
 				...this.createExportContext(),
@@ -4214,7 +4234,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (
 					this.rendererStore.editingScopeStack.length > 0 ||
 					this.scene3dController.getEditingElementId() ||
-					this.renderer.isOutlineViewEnabled
+					this.renderer.displaySettings.outlineView
 				) {
 					return pickWithScopeOpen(world, viewport.zoom);
 				}
@@ -4737,14 +4757,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 *  this filter — derived from the registered filter handler (UI shows the
 	 *  toggle only when this returns true). */
 	public canApplyFilterToBackdrop(filter: Filter): boolean {
-		return this.renderer.canApplyFilterToBackdrop(filter);
+		return this.renderer.filterRenderer?.canApplyToBackdrop(filter) ?? false;
 	}
 
 	/** Whether a filter processor can be used as a sub-filter under a fill or
 	 *  stroke — derived from the registered filter handler. */
 	public isUsableAsSubFilter(processor: string): boolean {
 		return isUsableAsSubFilter(
-			{ getHandler: (p) => this.renderer.getFilterHandler(p) },
+			{ getHandler: (p) => this.renderer.filterRenderer?.getHandler(p) },
 			processor,
 		);
 	}

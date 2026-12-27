@@ -2,7 +2,6 @@ import {
 	compileShaderModule,
 	type StructuredView,
 } from "../../../utils/wgpu-utils";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../PipelineFactory";
 import type { BufferArena } from "./BufferArena";
 import {
@@ -156,8 +155,6 @@ export class BlurPyramidBuilder {
 		sourceUsedWidth: number,
 		sourceUsedHeight: number,
 		levelCount: number,
-		profiler?: GPUTimingProfiler | null,
-		timingLabel = "Blur Pyramid Build",
 	): BlurPyramidLevel[] {
 		if (levelCount === 0) return [];
 		this.ensurePipeline(source.format);
@@ -182,10 +179,8 @@ export class BlurPyramidBuilder {
 				dstWidth,
 				srcHeight,
 				[1, 0],
-				profiler,
 				undefined,
 				true,
-				timingLabel,
 			);
 			// Vertical: halve Y while blurring along Y.
 			const dst = acquireTexture(dstWidth, dstHeight, source.format);
@@ -199,10 +194,8 @@ export class BlurPyramidBuilder {
 				dstWidth,
 				dstHeight,
 				[0, 1],
-				profiler,
 				undefined,
 				true,
-				timingLabel,
 			);
 
 			levels.push({
@@ -230,10 +223,8 @@ export class BlurPyramidBuilder {
 		dstUsedWidth: number,
 		dstUsedHeight: number,
 		axis: [number, number],
-		profiler?: GPUTimingProfiler | null,
 		dirtyRects?: readonly BlurPixelRect[],
 		fullUpdate = true,
-		timingLabel = "Blur Pyramid Build",
 	): void {
 		if (!fullUpdate && (!dirtyRects || dirtyRects.length === 0)) return;
 		this.ensurePipeline(dst.format);
@@ -265,7 +256,6 @@ export class BlurPyramidBuilder {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites(timingLabel),
 		});
 		pass.setViewport(0, 0, dstUsedWidth, dstUsedHeight, 0, 1);
 		pass.setPipeline(this.pipeline!);
@@ -304,8 +294,6 @@ export class BlurPyramidBuilder {
 		dstUsedWidth: number,
 		dstUsedHeight: number,
 		dirtyRects: readonly BlurPixelRect[],
-		profiler?: GPUTimingProfiler | null,
-		timingLabel = "Blur Pyramid Patch",
 	): void {
 		if (dirtyRects.length === 0) return;
 		this.ensurePipeline(dst.format);
@@ -334,7 +322,6 @@ export class BlurPyramidBuilder {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites(timingLabel),
 		});
 		pass.setViewport(0, 0, dstUsedWidth, dstUsedHeight, 0, 1);
 		pass.setPipeline(fusedPipeline);

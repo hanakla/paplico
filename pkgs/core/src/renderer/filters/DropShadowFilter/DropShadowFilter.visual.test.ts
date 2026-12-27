@@ -8,21 +8,21 @@ import {
 	type Path,
 	type RawRGBA,
 	type Viewport,
-} from "../schema";
+} from "../../../schema";
 import {
 	mockDocument,
 	mockGroup,
 	mockLayer,
 	mockPath,
-} from "../testUtils/mockElements";
-import { closedRectSegments } from "../testUtils/segmentFactory";
+} from "../../../testUtils/mockElements";
+import { closedRectSegments } from "../../../testUtils/segmentFactory";
 import {
-	captureTexturePixels,
+	capturePresentedRgba,
 	createTestRenderer,
-} from "../testUtils/visualRegression";
-import type { CanvasTarget } from "./CanvasTarget";
-import type { DropShadowFilter } from "./filters/DropShadowFilter/DropShadowFilter";
-import type { FrameRequest } from "./types";
+	getTestCanvas,
+} from "../../../testUtils/visualRegression";
+import type { FrameRequest } from "../../types";
+import type { DropShadowFilter } from "./DropShadowFilter";
 
 /** World (0, 0) sits at screen (400, 300), one world unit per pixel. */
 const VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
@@ -197,12 +197,13 @@ async function renderFrames(
 	if (!device) throw new Error("Test renderer has no GPU device");
 	const shadowPasses = trackShadowPasses(device);
 	let followUpRequested = false;
-	renderer.setOnRequestRender(() => {
+	renderer.callbacks.onRequestRender = () => {
 		followUpRequested = true;
-	});
+	};
 	const renderFrame = async (strategy: FrameRequest["strategy"]) => {
 		followUpRequested = false;
 		renderer.render(
+			getTestCanvas(renderer),
 			{
 				viewport: VIEWPORT,
 				document,
@@ -224,16 +225,7 @@ async function renderFrames(
 		shadowPasses.count = 0;
 		await renderFrame("full");
 	}
-	const texture = presentedTexture(canvas);
-	const pixels = await captureTexturePixels(device, texture, 800, 600);
-	if (texture.format.startsWith("bgra")) {
-		for (let offset = 0; offset < pixels.length; offset += 4) {
-			[pixels[offset], pixels[offset + 2]] = [
-				pixels[offset + 2],
-				pixels[offset],
-			];
-		}
-	}
+	const pixels = await capturePresentedRgba(renderer, canvas);
 	return { pixels, shadowPasses: shadowPasses.count };
 }
 
@@ -250,12 +242,6 @@ function trackShadowPasses(device: GPUDevice): { count: number } {
 		return encoder;
 	}) as typeof device.createCommandEncoder;
 	return counter;
-}
-
-function presentedTexture(canvas: CanvasTarget): GPUTexture {
-	return (
-		canvas as unknown as { _context: GPUCanvasContext }
-	)._context.getCurrentTexture();
 }
 
 function colorAtWorld(pixels: Uint8Array, x: number, y: number): RawRGBA {

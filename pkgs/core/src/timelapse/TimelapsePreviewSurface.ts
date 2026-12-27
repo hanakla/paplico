@@ -24,7 +24,7 @@ export class TimelapsePreviewSurface {
 		canvas: HTMLCanvasElement,
 	): Promise<TimelapsePreviewSurface> {
 		const target = new CanvasTarget(canvas);
-		await renderer.initCanvasTarget(target, { isolated: true });
+		await renderer.initCanvasTarget(target, "isolated");
 		return new TimelapsePreviewSurface(renderer, target);
 	}
 

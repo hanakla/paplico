@@ -224,7 +224,7 @@ describe("RenderScheduler", () => {
 			expect(lastCall(callback)[0]).toBe("overlayOnly");
 		});
 
-		it("should fall back to fullInteraction when a preview rides with a viewport change", () => {
+		it("should re-render when a preview rides with a viewport change", () => {
 			const callback = vi.fn();
 			const scheduler = new RenderScheduler(callback);
 
@@ -233,7 +233,7 @@ describe("RenderScheduler", () => {
 			scheduler.markDirty("preview");
 			flushFrame();
 
-			expect(lastCall(callback)[0]).toBe("fullInteraction");
+			expect(lastCall(callback)[0]).toBe("full");
 		});
 
 		it("should blit the cached frame when a render dirt rides with a viewport change", () => {
@@ -278,7 +278,7 @@ describe("RenderScheduler", () => {
 			}
 		});
 
-		it("should fall back to fullInteraction when a preview and a render dirt ride with a viewport change", () => {
+		it("should re-render when a preview and a render dirt ride with a viewport change", () => {
 			const callback = vi.fn();
 			const scheduler = new RenderScheduler(callback);
 
@@ -287,7 +287,7 @@ describe("RenderScheduler", () => {
 			scheduler.markDirty("render");
 			flushFrame();
 
-			expect(lastCall(callback)[0]).toBe("fullInteraction");
+			expect(lastCall(callback)[0]).toBe("full");
 		});
 
 		it("should request a settle frame once the interaction settles", () => {

@@ -169,14 +169,16 @@ export class SVGExporter implements IExporter {
 			document: doc,
 			textAxisPathIds: collectTextAxisPathIds(doc),
 			filterKind: (filter) =>
-				classifyFilterHandler(renderer.getFilterHandler(filter.processor)),
+				classifyFilterHandler(
+					renderer.filterRenderer?.getHandler(filter.processor),
+				),
 			filterReplacesElementRender: (filter) =>
-				renderer
-					.getFilterHandler(filter.processor)
+				renderer.filterRenderer
+					?.getHandler(filter.processor)
 					?.replacesElementRender?.(filter) ?? false,
 			filterNeedsBackdrop: (filter) =>
-				renderer
-					.getFilterHandler(filter.processor)
+				renderer.filterRenderer
+					?.getHandler(filter.processor)
 					?.getRenderConfigure?.(filter).needsBackdrop ?? false,
 		};
 
@@ -193,10 +195,11 @@ export class SVGExporter implements IExporter {
 			classify,
 			cullBounds: artboardBounds,
 			filterResolver: {
-				getHandler: (processor) => renderer.getFilterHandler(processor),
+				getHandler: (processor) =>
+					renderer.filterRenderer?.getHandler(processor),
 				geometryResults: renderer.getGeometryResults(doc.id),
 				calculateExpansion: (filters, bounds) =>
-					renderer.calculateFilterExpansion(filters, bounds),
+					renderer.filterRenderer?.calculateExpansion(filters, bounds) ?? 0,
 			},
 			outlineText: (element) =>
 				textRenderer
@@ -282,8 +285,9 @@ function disableIncompatibleFilters(
 	const disable = (filter: Filter): Filter => {
 		const compatible =
 			isSvgNativeFilter(filter.processor) ||
-			classifyFilterHandler(renderer.getFilterHandler(filter.processor)) !==
-				"raster";
+			classifyFilterHandler(
+				renderer.filterRenderer?.getHandler(filter.processor),
+			) !== "raster";
 		return {
 			...filter,
 			...(compatible ? {} : { enabled: false }),
@@ -322,7 +326,8 @@ async function outlineStrokes(
 	const deps = {
 		objects,
 		filterRenderer: {
-			getHandler: (processor: string) => renderer.getFilterHandler(processor),
+			getHandler: (processor: string) =>
+				renderer.filterRenderer?.getHandler(processor),
 			geometryResults: renderer.getGeometryResults(doc.id),
 		},
 	};

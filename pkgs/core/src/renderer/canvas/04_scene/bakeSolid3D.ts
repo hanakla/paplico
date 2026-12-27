@@ -30,7 +30,6 @@ import {
 	splitFiltersAfterGlass,
 	unionSolidWorldBounds,
 } from "../../filters/shared/solidCompositing";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
 	buildSolidOutline,
 	collectBlendExtrudeInstances,
@@ -242,7 +241,6 @@ export function bakeSolids(
 	plan: SolidPlan,
 	albedoSurfaces: ReadonlyMap<string, RenderSurface>,
 	replacedTextures: GPUTexture[],
-	profiler?: GPUTimingProfiler | null,
 ): ExtrudeFrameEntry[] {
 	return plan.solids.map((solid) =>
 		passes.bakeSolid(
@@ -255,7 +253,6 @@ export function bakeSolids(
 				buildAlbedoKey(plan.element.id, solid.app.uid, plan.rasterScale),
 			) ?? null,
 			replacedTextures,
-			profiler,
 		),
 	);
 }
@@ -280,7 +277,6 @@ export function bakeSolidUnderlays(
 	cache: AppearanceCache,
 	plan: SolidPlan,
 	solids: readonly ExtrudeFrameEntry[],
-	profiler?: GPUTimingProfiler | null,
 ): SolidUnderlays {
 	return passes.bakeUnderlays(
 		encoder,
@@ -291,7 +287,6 @@ export function bakeSolidUnderlays(
 		plan.underlayFilters,
 		solids,
 		plan.rasterScale,
-		profiler,
 	);
 }
 
@@ -343,7 +338,6 @@ export function composeGlassOntoTarget(
 	target: BackdropTarget,
 	solid: ExtrudeFrameEntry,
 	backdrop: BackdropSample,
-	profiler?: GPUTimingProfiler | null,
 ): BoundingBox {
 	encodeGlass(
 		passes,
@@ -354,7 +348,6 @@ export function composeGlassOntoTarget(
 		solid,
 		backdrop,
 		undefined,
-		profiler,
 	);
 	return getSolidWorldBounds(solid);
 }
@@ -419,7 +412,6 @@ export function composeGlassIntoLayer(
 	layer: OpenGlassLayer,
 	solid: ExtrudeFrameEntry,
 	backdrop: BackdropSample,
-	profiler?: GPUTimingProfiler | null,
 ): BoundingBox {
 	encodeGlass(
 		passes,
@@ -430,7 +422,6 @@ export function composeGlassIntoLayer(
 		solid,
 		backdrop,
 		{ view: layer.coverage.createView(), load: layer.hasSolids },
-		profiler,
 	);
 	layer.hasSolids = true;
 	return getSolidWorldBounds(solid);
@@ -653,7 +644,6 @@ function encodeGlass(
 	solid: ExtrudeFrameEntry,
 	backdrop: BackdropSample,
 	coverage: { view: GPUTextureView; load: boolean } | undefined,
-	profiler?: GPUTimingProfiler | null,
 ): void {
 	composeSolidRefraction(
 		passes.refraction,
@@ -666,7 +656,6 @@ function encodeGlass(
 		solid,
 		backdrop,
 		coverage,
-		profiler,
 	);
 }
 

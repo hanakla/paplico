@@ -9,7 +9,6 @@ import type {
 } from "../../../../schema";
 import { expandBounds } from "../../../../utils/geometry/primitives/box";
 import { compileShaderModule } from "../../../../utils/wgpu-utils";
-import type { GPUTimingProfiler } from "../../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../../PipelineFactory";
 import type { BufferArena } from "../../00_gpu/BufferArena";
 import {
@@ -153,7 +152,6 @@ export class BlurStrokeRenderer {
 		stamps: DocumentStamps,
 		maskBindGroup: GPUBindGroup,
 		isLiveGeometry: boolean,
-		profiler?: GPUTimingProfiler | null,
 	): BackdropEffectLayer | null {
 		const stroke = resolveBackdropBlurStroke(path);
 		if (!stroke || path.segments.length === 0) return null;
@@ -161,12 +159,7 @@ export class BlurStrokeRenderer {
 		const { strokeColor } = (filter as StrokeAppearance).paramData.params;
 		if (!strokeColor) return null;
 
-		const below = this.acquireBlurredBackdrop(
-			encoder,
-			source,
-			request,
-			profiler,
-		);
+		const below = this.acquireBlurredBackdrop(encoder, source, request);
 		const { transformsBindGroup } = transforms;
 		if (!below || !transformsBindGroup) return null;
 
@@ -185,7 +178,6 @@ export class BlurStrokeRenderer {
 		);
 		const coveragePass = encoder.beginRenderPass({
 			label: "Blur Stroke Coverage Pass",
-			timestampWrites: profiler?.timestampWrites("Blur Stroke Coverage"),
 			colorAttachments: [
 				{
 					view: coverage.createView(),
@@ -238,7 +230,6 @@ export class BlurStrokeRenderer {
 		const picture = this.acquireStrokeTexture(width, height, "Blur Stroke");
 		const picturePass = encoder.beginRenderPass({
 			label: "Blur Stroke Pass",
-			timestampWrites: profiler?.timestampWrites("Blur Stroke Composite"),
 			colorAttachments: [
 				{
 					view: picture.createView(),
@@ -301,15 +292,9 @@ export class BlurStrokeRenderer {
 		encoder: GPUCommandEncoder,
 		source: BackdropTarget,
 		request: BlurStrokeRequest,
-		profiler?: GPUTimingProfiler | null,
 	): { region: BackdropRegion; levels: BackdropBlurLevels } | null {
 		const acquire = () => {
-			const region = this.snapshot.acquireRegion(
-				encoder,
-				source,
-				request,
-				profiler,
-			);
+			const region = this.snapshot.acquireRegion(encoder, source, request);
 			const levels = region?.sampleBlur(request.blurSigma);
 			return region && levels ? { region, levels } : null;
 		};

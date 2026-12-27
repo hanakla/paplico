@@ -17,6 +17,7 @@ import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 import type { RenderOrchestrator } from "../../RenderOrchestrator";
 import type { ChangedElements } from "../../types";
@@ -135,7 +136,7 @@ async function renderFrame(
 		BACKGROUND,
 		UNCHANGED,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 	);
 	if (!texture) throw new Error("repro render returned no texture");
 	const device = renderer.getDevice();

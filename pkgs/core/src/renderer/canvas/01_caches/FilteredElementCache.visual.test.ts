@@ -1,12 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import { createArtboard } from "../document/factory";
-import type { Document, FillAppearance, Path } from "../schema";
-import { mockDocument, mockLayer, mockPath } from "../testUtils/mockElements";
-import { closedRectSegments } from "../testUtils/segmentFactory";
-import { createTestRenderer } from "../testUtils/visualRegression";
-import type { BlurFilter } from "./filters/BlurFilter/BlurFilter";
-import type { RenderOrchestrator } from "./RenderOrchestrator";
-import type { FrameRequest } from "./types";
+import { createArtboard } from "../../../document/factory";
+import type { Document, FillAppearance, Filter, Path } from "../../../schema";
+import {
+	mockDocument,
+	mockLayer,
+	mockPath,
+} from "../../../testUtils/mockElements";
+import { closedRectSegments } from "../../../testUtils/segmentFactory";
+import {
+	createTestRenderer,
+	getTestCanvas,
+	type TestRenderer,
+} from "../../../testUtils/visualRegression";
+import type { FrameRequest } from "../../types";
 
 /** More frames than the editor needs to finish its bakes. */
 const MAX_EDITOR_FRAMES = 8;
@@ -15,7 +21,7 @@ const MAX_EDITOR_FRAMES = 8;
  * The editor keeps filtered bakes across its frames. An export drawn through
  * the editor's target between two of them must leave those bakes alone.
  */
-describe("filtered bakes across an export", () => {
+describe("FilteredElementCache", () => {
 	it("should keep the editor's filtered bakes after an export", async () => {
 		const { renderer } = await createTestRenderer();
 		const document = blurredDocument();
@@ -37,15 +43,16 @@ describe("filtered bakes across an export", () => {
  * follow-up frame each time the renderer asks for one. The full frame leaves
  * the bake it wants kept to that follow-up.
  */
-function renderEditorFrames(renderer: RenderOrchestrator, document: Document) {
+function renderEditorFrames(renderer: TestRenderer, document: Document) {
 	let followUpRequested = false;
-	renderer.setOnRequestRender(() => {
+	renderer.callbacks.onRequestRender = () => {
 		followUpRequested = true;
-	});
+	};
 	let strategy: FrameRequest["strategy"] = "full";
 	for (let frame = 0; frame < MAX_EDITOR_FRAMES; frame++) {
 		followUpRequested = false;
 		renderer.render(
+			getTestCanvas(renderer),
 			{
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				document,
@@ -61,7 +68,7 @@ function renderEditorFrames(renderer: RenderOrchestrator, document: Document) {
 }
 
 /** Starts counting the bakes stored in the filtered element cache. */
-function countFilteredBakes(renderer: RenderOrchestrator): () => number {
+function countFilteredBakes(renderer: TestRenderer): () => number {
 	const device = renderer.getDevice();
 	if (!device) throw new Error("Expected an initialized device");
 	const spy = vi.spyOn(device, "createTexture");
@@ -89,7 +96,7 @@ function blurredDocument(): Document {
 			},
 		},
 	};
-	const blur: BlurFilter = {
+	const blur: Filter = {
 		uid: "blur",
 		processor: "blur",
 		opacity: 1,

@@ -56,7 +56,6 @@ import {
 	type TexturePool,
 } from "../../canvas/00_gpu/TexturePool";
 import type { AppearanceCacheEntry } from "../../canvas/01_caches/AppearanceCache";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import type { ExtrudeMeshData } from "../../geometry/extrudeMesh";
 import type { SolidMeshBuilder } from "../../geometry/solidMesh";
 import {
@@ -312,7 +311,6 @@ export class ExtrudeMeshBaker {
 		solid: PlannedSolid,
 		albedo: RenderSurface | null,
 		replacedTextures: GPUTexture[],
-		profiler?: GPUTimingProfiler | null,
 	): ExtrudeFrameEntry {
 		const { app, mesh, projection, bakeKey, needsNormal } = solid;
 		const { material } = app.paramData.params as Solid3DBaseParams;
@@ -326,7 +324,6 @@ export class ExtrudeMeshBaker {
 				solid,
 				albedo,
 				replacedTextures,
-				profiler,
 			);
 		return createFrameEntry(
 			createBorrowedTextureRef(bake.color, "appearance-cache"),
@@ -347,7 +344,6 @@ export class ExtrudeMeshBaker {
 		{ app, element, mesh, projection, pattern, ...solid }: PlannedSolid,
 		albedo: RenderSurface | null,
 		replacedTextures: GPUTexture[],
-		profiler?: GPUTimingProfiler | null,
 	): SolidBakeTextures {
 		// The mesh pass takes its multisampled attachments from the pool at the
 		// size of these textures, so they need a size that the pool hands out.
@@ -388,7 +384,6 @@ export class ExtrudeMeshBaker {
 				uvRect: albedo.placement.uvRect,
 			},
 			pattern,
-			profiler,
 		);
 		replaceBake(mesh, solid.bakeKey, color, normal, replacedTextures);
 		return { color, normal };
@@ -529,7 +524,6 @@ export class ExtrudeMeshBaker {
 		material: Material3D,
 		albedo: { texture: GPUTexture; uvRect: BlitUVRect } | null,
 		patternTile: SolidPattern | null,
-		profiler?: GPUTimingProfiler | null,
 	): void {
 		const { pattern } = material;
 		const baseColor = colorToRawRGBA(
@@ -622,7 +616,6 @@ export class ExtrudeMeshBaker {
 					}),
 			},
 			normalTexture,
-			profiler,
 		);
 	}
 

@@ -18,8 +18,6 @@
  *   const t = pool.acquire(...)  // borrow a texture
  *   pool.release(t)              // return it (actual destroy is deferred)
  *   pool.trimIdle(n)             // between frames — free what sat out n frames
- *   const kept = pool.snapshot() // before a one-off render
- *   pool.trimToSnapshot(kept)    // after it — free what it left idle
  *   pool.destroy()               // teardown — destroy everything
  */
 
@@ -328,21 +326,6 @@ export class TexturePool {
 	public releaseAllExcept(kept: ReadonlySet<GPUTexture>): void {
 		for (const texture of [...this.inUse]) {
 			if (!kept.has(texture)) this.release(texture);
-		}
-	}
-
-	/** Every texture the pool holds now, idle or lent out. */
-	public snapshot(): ReadonlySet<GPUTexture> {
-		return new Set([...this.releasedAt.keys(), ...this.inUse]);
-	}
-
-	/**
-	 * Free the idle textures that were not in the pool when `snapshot` was
-	 * taken. Call between frames only.
-	 */
-	public trimToSnapshot(snapshot: ReadonlySet<GPUTexture>): void {
-		for (const [texture, { key }] of this.releasedAt) {
-			if (!snapshot.has(texture)) this.evict(texture, key);
 		}
 	}
 

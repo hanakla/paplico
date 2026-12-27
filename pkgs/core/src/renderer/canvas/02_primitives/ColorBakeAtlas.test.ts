@@ -1,6 +1,4 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BoundingBox } from "../../../schema";
-import type { MaskChainSlot } from "./blit";
 import {
 	type ColorAtlasSlot,
 	ColorBakeAtlas,
@@ -8,16 +6,7 @@ import {
 } from "./ColorBakeAtlas";
 
 const SLOTS_PER_FULL_PAGE = (2_048 / MAX_ATLAS_SLOT_SIZE) ** 2;
-const MAX_SOURCE_PAGES = 9;
-
-const WORLD_BOUNDS: BoundingBox = {
-	minX: 0,
-	minY: 0,
-	maxX: 8,
-	maxY: 8,
-	width: 8,
-	height: 8,
-};
+const MAX_PAGES = 10;
 
 beforeAll(() => {
 	const g = globalThis as Record<string, unknown>;
@@ -95,13 +84,13 @@ describe("02_primitives/ColorBakeAtlas packing", () => {
 
 	it("should add pages as they fill up and return null once the budget is used up", () => {
 		const pages = new Set<GPUTexture>();
-		for (let i = 0; i < SLOTS_PER_FULL_PAGE * MAX_SOURCE_PAGES; i++) {
+		for (let i = 0; i < SLOTS_PER_FULL_PAGE * MAX_PAGES; i++) {
 			pages.add(
 				reserveSlot(atlas, MAX_ATLAS_SLOT_SIZE, MAX_ATLAS_SLOT_SIZE).texture,
 			);
 		}
 
-		expect(pages.size).toBe(MAX_SOURCE_PAGES);
+		expect(pages.size).toBe(MAX_PAGES);
 		expect(atlas.reserve(MAX_ATLAS_SLOT_SIZE, MAX_ATLAS_SLOT_SIZE)).toBeNull();
 	});
 
@@ -136,29 +125,6 @@ describe("02_primitives/ColorBakeAtlas packing", () => {
 		expect(atlas.reserve(16, 16)).not.toBeNull();
 		expect(device.textures).toHaveLength(2);
 	});
-
-	it("should leave out jobs one dispatch cannot run and open no pass for them", () => {
-		const staleSlot = reserveSlot(atlas, 8, 8);
-		atlas.resetAfterSubmit();
-		const slot = reserveSlot(atlas, 8, 8);
-		const mask = createMask({} as GPUTextureView);
-		const beginComputePass = vi.fn();
-		const encoder = { beginComputePass } as unknown as GPUCommandEncoder;
-
-		const masked = atlas.multiplyMasks(encoder, [
-			{ slot, worldBounds: WORLD_BOUNDS, masks: [] },
-			{ slot, worldBounds: WORLD_BOUNDS, masks: Array(17).fill(mask) },
-			{
-				slot,
-				worldBounds: WORLD_BOUNDS,
-				masks: [mask, createMask({} as GPUTextureView)],
-			},
-			{ slot: staleSlot, worldBounds: WORLD_BOUNDS, masks: [mask] },
-		]);
-
-		expect(masked.size).toBe(0);
-		expect(beginComputePass).not.toHaveBeenCalled();
-	});
 });
 
 function reserveSlot(
@@ -181,18 +147,9 @@ function slotsOverlap(a: ColorAtlasSlot, b: ColorAtlasSlot): boolean {
 	);
 }
 
-function createMask(textureView: GPUTextureView): MaskChainSlot {
-	return { textureView, bounds: WORLD_BOUNDS };
-}
-
 function createMockDevice() {
 	const textures: { destroy: ReturnType<typeof vi.fn> }[] = [];
 	const device = {
-		createSampler: () => ({}),
-		createBindGroupLayout: () => ({}),
-		createPipelineLayout: () => ({}),
-		createShaderModule: () => ({}),
-		createComputePipeline: () => ({}),
 		createTexture: ({ size }: { size: [number, number] }) => {
 			const texture = {
 				width: size[0],

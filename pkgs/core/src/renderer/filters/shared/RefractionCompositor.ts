@@ -6,7 +6,6 @@ import {
 import type { BlurTextureCtl } from "../../canvas/00_gpu/BlurPyramid";
 import type { BufferArena } from "../../canvas/00_gpu/BufferArena";
 import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import {
 	EXTRUDE_COVERAGE_CUT_SHADER,
 	EXTRUDE_REFRACTION_SHADER,
@@ -381,8 +380,6 @@ export class RefractionCompositor {
 		meshNormal: GPUTexture,
 		backdrop: RefractionBackdrop,
 		params: RefractionParams,
-		profiler?: GPUTimingProfiler | null,
-		timingLabel?: string,
 		coverage?: { view: GPUTextureView; load: boolean },
 	): void {
 		if (!this.refractionPipeline || !this.refractionUniforms) {
@@ -417,9 +414,6 @@ export class RefractionCompositor {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites(
-				timingLabel ?? "Glass Compose",
-			),
 		});
 		const bindGroup = this.device.createBindGroup({
 			label: "Refraction Bind Group",

@@ -21,6 +21,7 @@ import {
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 import type { RenderOrchestrator } from "../../RenderOrchestrator";
 import type { ChangedElements } from "../../types";
@@ -209,7 +210,7 @@ async function renderFrame(
 		BACKGROUND,
 		changedElements,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 		false,
 	);
 	if (!texture) throw new Error("render returned no texture");

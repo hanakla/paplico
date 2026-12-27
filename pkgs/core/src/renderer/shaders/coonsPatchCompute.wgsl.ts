@@ -1,31 +1,19 @@
 /**
- * Compute shader for generating freeform gradient textures via
- * Delaunay triangulation + triangular Coons Patch interpolation.
- *
- * ## Pipeline overview
- * 1. CPU computes Delaunay triangulation from ColorStop positions.
- * 2. Each Delaunay edge is a cubic Bezier curve, controlled by the
- *    two endpoint stops' edgeCPs (one CP per side).
- * 3. Three Bezier edges forming a triangle define a triangular Coons Patch.
- * 4. For each pixel, the shader finds which triangle contains the pixel,
- *    computes barycentric coordinates, then evaluates the Coons Patch
- *    to interpolate color in OKLab perceptual color space.
- * 5. Pixels outside all triangles (outside the convex hull) take the
- *    nearest stop's color.
+ * Compute shader for generating freeform gradient textures: the colors of all
+ * stops mixed per pixel in OKLab, weighted by inverse distance. The control
+ * points of a stop stretch its reach toward its neighbors.
  *
  * ## GPU inputs
- * - binding 0: ComputeUniforms (width, height, stopCount, triangleCount)
+ * - binding 0: ComputeUniforms (width, height, stopCount)
  * - binding 1: GradientStop[] (color + position per stop)
- * - binding 2: TriangleIndex[] (3 stop indices per triangle, from Delaunay)
- * - binding 3: EdgeCP[] (control points for each directed edge)
- * - binding 4: output texture (rgba8unorm, write-only)
+ * - binding 2: EdgeCP[] (control point for each ordered pair of stops)
+ * - binding 3: output texture (rgba8unorm, write-only)
  */
 export const COONS_PATCH_COMPUTE_SHADER = /* wgsl */ `
 struct ComputeUniforms {
 	width: u32,
 	height: u32,
 	stopCount: u32,
-	triangleCount: u32,
 }
 
 // GradientStop: color(4) + pos(2) + pad(2) = 8 floats = 32 bytes
@@ -44,9 +32,8 @@ struct EdgeCP {
 
 @group(0) @binding(0) var<uniform> params: ComputeUniforms;
 @group(0) @binding(1) var<storage, read> stops: array<GradientStop>;
-@group(0) @binding(2) var<storage, read> triangles: array<u32>;
-@group(0) @binding(3) var<storage, read> edgeCPs: array<EdgeCP>;
-@group(0) @binding(4) var output: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(2) var<storage, read> edgeCPs: array<EdgeCP>;
+@group(0) @binding(3) var output: texture_storage_2d<rgba8unorm, write>;
 
 // ---------------------------------------------------------------------------
 // sRGB <-> OKLab color space conversion
@@ -98,40 +85,6 @@ fn oklabToSrgb(lab: vec3f) -> vec3f {
 		linearToSrgb(clamp(g, 0.0, 1.0)),
 		linearToSrgb(clamp(b, 0.0, 1.0)),
 	);
-}
-
-// ---------------------------------------------------------------------------
-// Bezier evaluation
-// ---------------------------------------------------------------------------
-
-fn cubicBezier2D(p0: vec2f, p1: vec2f, p2: vec2f, p3: vec2f, t: f32) -> vec2f {
-	let mt = 1.0 - t;
-	let mt2 = mt * mt;
-	let t2 = t * t;
-	return mt2 * mt * p0 + 3.0 * mt2 * t * p1 + 3.0 * mt * t2 * p2 + t2 * t * p3;
-}
-
-// ---------------------------------------------------------------------------
-// Barycentric coordinates
-// ---------------------------------------------------------------------------
-
-fn barycentric(p: vec2f, a: vec2f, b: vec2f, c: vec2f) -> vec3f {
-	let v0 = b - a;
-	let v1 = c - a;
-	let v2 = p - a;
-	let d00 = dot(v0, v0);
-	let d01 = dot(v0, v1);
-	let d11 = dot(v1, v1);
-	let d20 = dot(v2, v0);
-	let d21 = dot(v2, v1);
-	let denom = d00 * d11 - d01 * d01;
-	if abs(denom) < 1e-10 {
-		return vec3f(-1.0);
-	}
-	let v = (d11 * d20 - d01 * d21) / denom;
-	let w = (d00 * d21 - d01 * d20) / denom;
-	let u = 1.0 - v - w;
-	return vec3f(u, v, w);
 }
 
 // ---------------------------------------------------------------------------

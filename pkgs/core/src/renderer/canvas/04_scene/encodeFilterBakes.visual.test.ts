@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Document } from "../schema";
-import { loadTestDocument } from "../testUtils/loadTestDocument";
+import type { Document } from "../../../schema";
+import { loadTestDocument } from "../../../testUtils/loadTestDocument";
 import {
 	createTestRenderer,
 	renderArtboardForTest,
-} from "../testUtils/visualRegression";
-import type { RenderOrchestrator } from "./RenderOrchestrator";
+	type TestRenderer,
+} from "../../../testUtils/visualRegression";
 
 type SceneCapture = { dpiScale: number; width: number; height: number };
 
@@ -17,8 +17,8 @@ type SceneCapture = { dpiScale: number; width: number; height: number };
  * the shared test document, so rendering that artboard at different scales is
  * enough to exercise the offscreen filter path without the element being culled.
  */
-describe("Rasterization resolution invariance", () => {
-	let renderer: RenderOrchestrator;
+describe("encodeFilterBakes", () => {
+	let renderer: TestRenderer;
 	let doc: Document;
 
 	beforeEach(async () => {
@@ -68,12 +68,12 @@ describe("Rasterization resolution invariance", () => {
  * postProcess, and returns the FilterSceneInfo of the first blur pass.
  */
 async function captureBlurScene(
-	renderer: RenderOrchestrator,
+	renderer: TestRenderer,
 	doc: Document,
 	artboard: Document["artboards"][number],
 	scale: number,
 ): Promise<SceneCapture> {
-	const handler = renderer.getFilterHandler("blur");
+	const handler = renderer.filterRenderer?.getHandler("blur");
 	if (!handler?.postProcess) throw new Error("blur handler not registered");
 
 	const originalPostProcess = handler.postProcess;

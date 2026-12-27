@@ -2,7 +2,6 @@ import {
 	compileShaderModule,
 	type StructuredView,
 } from "../../../utils/wgpu-utils";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import type { BufferArena } from "./BufferArena";
 import { MESH_LIT_SHADER } from "./meshLit.wgsl";
 import type { TexturePool } from "./TexturePool";
@@ -335,7 +334,6 @@ export class MeshLitPass {
 		params: MeshPassParams,
 		/** Present = MRT variant: also write the screen-space normal here. */
 		normalTexture?: GPUTexture | null,
-		profiler?: GPUTimingProfiler | null,
 	): void {
 		if (!this.pipeline || !this.bindGroupLayout || !this.uniformsView) {
 			console.warn("MeshLitPass used before initialize()");
@@ -495,7 +493,6 @@ export class MeshLitPass {
 				depthLoadOp: "load",
 				depthStoreOp: "discard",
 			},
-			timestampWrites: profiler?.timestampWrites("Extrude Mesh"),
 		});
 		pass.setViewport(0, 0, used.width, used.height, 0, 1);
 		pass.setPipeline(msaaNormal ? this.getMRTPipeline() : this.pipeline);

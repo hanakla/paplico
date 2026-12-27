@@ -76,14 +76,7 @@ export const hkKirakiraFilter = defineFilter({
 				});
 				const reduced =
 					level > 0
-						? io
-								.buildBlurPyramid(
-									io.source,
-									sourceSize,
-									level,
-									"HK Kirakira Filter",
-								)
-								.at(-1)
+						? io.buildBlurPyramid(io.source, sourceSize, level).at(-1)
 						: undefined;
 				const glowSize = reduced
 					? { width: reduced.usedWidth, height: reduced.usedHeight }

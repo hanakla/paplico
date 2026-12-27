@@ -154,43 +154,21 @@ export interface FreeGradientStop {
 	y: number;
 	color: Color;
 	/**
-	 * Per-edge cubic Bezier control points.
+	 * Control points that stretch the reach of this stop toward other stops.
+	 * A key is the ID of the other stop. The tools offer the neighbors in the
+	 * Delaunay triangulation of the stops.
 	 *
-	 * Key = adjacent stop's ID (i.e. the other endpoint of a Delaunay edge).
-	 * Value = the CP coordinate on **this** stop's side of the edge.
-	 *
-	 * Each Delaunay edge becomes a cubic Bezier curve:
-	 *   P0 (this stop) → CP0 (this entry) → CP1 (neighbor's edgeCPs[this.id]) → P3 (neighbor stop)
-	 *
-	 * Three such Bezier edges surrounding a Delaunay triangle form a
-	 * Coons Patch, which is used to interpolate color inside the triangle.
-	 *
-	 * When an edge has no CPs defined, it defaults to linear interpolation
-	 * (CPs placed at 1/3 and 2/3 along the straight line).
+	 * A pair without one is drawn as if the point were at a third of the way.
 	 */
 	edgeCPs?: Record<string, { x: number; y: number }>;
 }
 
 /**
- * Free-form gradient (point cloud + Delaunay triangulation + Coons Patch).
+ * Free-form gradient. Any number of stops lie anywhere within the object.
  *
- * ColorStops can be placed at any position within the object in any quantity.
- *
- * ## Rendering pipeline
- * 1. Delaunay triangulation is computed from the stops array at render time.
- * 2. Each edge of the triangulation is a cubic Bezier curve controlled by
- *    the two endpoint stops' `edgeCPs` entries.
- * 3. Three Bezier edges forming a triangle define a triangular Coons Patch.
- * 4. Inside each patch, color is interpolated via Coons Patch blending
- *    in OKLab perceptual color space.
- * 5. Pixels outside the convex hull take the color of the nearest stop.
- *
- * ## Behavior by stop count
- * - **1 stop**: The entire object is filled with that stop's color.
- * - **2 stops**: Each point takes the color of the nearest ColorStop.
- * - **3+ stops**: Delaunay triangulation → Coons Patch interpolation
- *   in OKLab space. Pixels outside the convex hull take the nearest
- *   stop's color.
+ * Each pixel mixes the colors of all stops in OKLab, weighted by inverse
+ * distance. `edgeCPs` make a stop count as closer in their direction. A single
+ * stop fills the whole object with its color.
  */
 export interface FreeGradient {
 	type: "free";

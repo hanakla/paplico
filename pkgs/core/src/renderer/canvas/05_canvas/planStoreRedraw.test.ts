@@ -341,7 +341,7 @@ describe("05_canvas/planStoreRedraw", () => {
 					drawStore(structure),
 					structure,
 					buildRequest({
-						strategy: "fullInteraction",
+						strategy: "full",
 						transientElements: new Map([
 							["preview", { layerId: "layer-1", element }],
 						]),

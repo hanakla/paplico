@@ -29,10 +29,9 @@ A module in `canvas/` imports only from its own or a lower layer. `canvas/layeri
 
 `RenderScheduler` collects dirty reasons (document change, viewport change, preview update, etc.) and resolves them into one strategy per frame:
 
-- `full` — document mutation, editing scope change, resize, collaboration sync
+- `full` — document mutation, editing scope change, resize, collaboration sync. Also a viewport change during a gesture while a preview or other volatile content is on screen
 - `fullTransformOnly` — shape-preserving changes (move, paste, duplicate). Local bounds stay valid
 - `viewportBlit` — viewport change during a gesture, and selection / cursor changes. Also a `render` dirt during a gesture, which waits for the settle frame
-- `fullInteraction` — viewport change during a gesture while a preview or other volatile content is on screen
 - `viewportSettle` — the frame after a viewport gesture ends
 - `overlayOnly` — preview update, async resource load, and the follow-up frames that replace stale bakes
 
@@ -58,7 +57,7 @@ The store is never rotated. It has the density of the view and a pan margin arou
 - **`redraw` of one rect**: possible when the view is not rotated, the density and the draw settings are the same, and the changed elements are known. The rect covers the old and the new bounds of what changed and the bands that a pan exposed. It grows until every backdrop read that it touches lies inside it as a whole. The other texels are copied.
 - **`redraw` of the whole store**: everything else. The outline view never redraws one rect.
 
-Changed, moved, and live elements count as changed. So do the views of a 3D scene whose definition changed. A partial redraw must give the same pixels as a whole one, and `renderer/partialRedraw.visual.test.ts` compares the two.
+Changed, moved, and live elements count as changed. So do the views of a 3D scene whose definition changed. A partial redraw must give the same pixels as a whole one, and `canvas/05_canvas/CanvasTargetPresenter.visual.test.ts` compares the two.
 
 An effect that reads neighbouring pixels must report how far it reads, or a partial redraw leaves a seam. Filters do that with `getMaxSampleWorldDistance`.
 
@@ -187,7 +186,15 @@ WebGPU reads a buffer when the queue runs the commands, not when a draw is recor
 
 A texture that recorded commands use must outlive the submit. Return pool textures with `TexturePool.release`. Push others to `SceneResources.deferredTextures`, or let the owning cache defer them. `afterSubmit` destroys them.
 
-On device loss `RenderOrchestrator.releaseGPUResources()` releases everything and `attemptRecovery()` initializes again. A new device-wide resource must be released there too.
+On device loss `RenderOrchestrator.releaseGPUResources()` releases everything and `attemptRecovery()` initializes again.
+
+What is made and destroyed with the device is in `resources` (`DeviceResources`), which is null until everything is made. To add a device-wide resource:
+
+1. Add it to `DeviceResources`.
+2. Make it in `createSharedResources`. After an `await` there, check that the device is still the current one.
+3. Destroy it in `destroyDeviceResources`.
+
+`FilterRenderer` is outside `resources`, because `registerFilter` uses it while the rest is still being made.
 
 ## Shader architecture
 

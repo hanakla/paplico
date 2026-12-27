@@ -18,7 +18,10 @@ import type {
 } from "../schema";
 import { loadPapfDocument } from "../testUtils/loadTestDocument";
 import { flatLayerList } from "../testUtils/mockElements";
-import { createTestRenderer } from "../testUtils/visualRegression";
+import {
+	createTestRenderer,
+	getTestCanvas,
+} from "../testUtils/visualRegression";
 import type { RenderOrchestrator } from "./RenderOrchestrator";
 import type { ChangedElements } from "./types";
 
@@ -204,7 +207,11 @@ describe("render perf baseline", () => {
 			viewport: Viewport,
 			strategy: "full" | "viewportBlit",
 		) => {
-			renderer.render({ viewport, document: doc, strategy }, {});
+			renderer.render(
+				getTestCanvas(renderer),
+				{ viewport, document: doc, strategy },
+				{},
+			);
 			await device.queue.onSubmittedWorkDone();
 		};
 
@@ -272,6 +279,7 @@ describe("render perf baseline", () => {
 			};
 			const start = performance.now();
 			renderer.render(
+				getTestCanvas(renderer),
 				{
 					viewport: base,
 					document: current,
@@ -377,7 +385,7 @@ async function renderFrame(
 		BACKGROUND,
 		changedElements,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 		false,
 	);
 	const cpuMs = performance.now() - start;

@@ -19,7 +19,7 @@ import {
 	createTestRenderer,
 	renderWithViewport,
 } from "../testUtils/visualRegression";
-import { PenTool } from "../tools/PenTool";
+import { PenTool } from "./PenTool";
 
 describe("Pen preview and committed ink", () => {
 	it.each([

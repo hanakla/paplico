@@ -13,6 +13,7 @@ import { closedRectSegments } from "../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../testUtils/visualRegression";
 
 const ARTBOARD_WIDTH = 1920;
@@ -194,6 +195,7 @@ async function renderEditorFrame(
 	const device = renderer.getDevice();
 	if (!device) throw new Error("Test renderer has no GPU device");
 	renderer.render(
+		getTestCanvas(renderer),
 		{
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 			document,

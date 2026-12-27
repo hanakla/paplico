@@ -20,6 +20,7 @@ import { flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 import type { RenderOrchestrator } from "../../RenderOrchestrator";
 import type { ChangedElements } from "../../types";
@@ -187,7 +188,7 @@ async function renderFrame(
 			background,
 			UNCHANGED,
 			undefined,
-			false,
+			getTestCanvas(renderer),
 		);
 		if (!texture) throw new Error("render returned no texture");
 	}

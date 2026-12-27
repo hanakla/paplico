@@ -624,7 +624,6 @@ function canRedrawPartially(
 		case "overlayOnly":
 			return hasContentChange || (isFinal && hasDeferredPictures);
 		case "full":
-		case "fullInteraction":
 		case "fullTransformOnly":
 			return hasContentChange;
 	}

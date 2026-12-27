@@ -18,9 +18,9 @@ Default shape:
 
 CPU vs GPU: a monkey-patch measures **CPU wall-clock on the main thread** — how
 long it takes to *record and submit* the frame, not how long the GPU takes to
-*execute* it. For GPU-side timestamps use the existing `GPUTimingProfiler`
-(`renderer/GPUTimingProfiler.ts`), which the render path already threads through
-(`RenderOrchestrator.render` → `profiler.beginFrame()/resolve()/readback()`).
+*execute* it. For GPU-side timestamps use the Perf Check of the Development
+menu (`pkgs/web/src/feats/devtools/perfCheck.ts`), which times every render pass
+with timestamp queries.
 The two are complementary: a frame that is cheap on CPU but janky on screen is a
 GPU-execution problem; a frame expensive on CPU is a recording/allocation
 problem the monkey-patch will localize.
@@ -34,11 +34,11 @@ uses the instance passed to `registerForHotReload` instead. From it:
 | Reach | Path from `window.__paplico` (`p`) | Notes |
 |-------|-----------------------------------|-------|
 | `RenderOrchestrator` | `p.renderer` | private `renderer` field; TS-private is reachable at runtime |
-| target data map | `p.renderer.targets` | `Map<id, { presenter, sceneRenderer, caches, uiLayer, context, ... }>` |
-| `CanvasTargetPresenter` instance | `[...p.renderer.targets.values()][0].presenter` | |
-| `SceneRenderer` instance | `...[0].sceneRenderer` | its `brushRenderer`, `stripRenderer`, `mixStrokes`, `backdropSnapshot` are fields |
-| `CanvasTargetCaches` instance | `...[0].caches` | |
-| `UILayer` instance | `...[0].uiLayer` | |
+| target data map | `p.renderer.targets` | `Map<id, { target, kind, resources: { presenter, sceneRenderer, caches, uiLayer, context, ... } \| null }>` |
+| `CanvasTargetPresenter` instance | `[...p.renderer.targets.values()][0].resources.presenter` | |
+| `SceneRenderer` instance | `...[0].resources.sceneRenderer` | its `brushRenderer`, `stripRenderer`, `mixStrokes`, `backdropSnapshot` are fields |
+| `CanvasTargetCaches` instance | `...[0].resources.caches` | |
+| `UILayer` instance | `...[0].resources.uiLayer` | |
 | `RenderScheduler` | `[...p.canvasTargets.values()][0].scheduler` | `canvasTargets: Map<id, CanvasTargetEntry>` |
 
 TS `private` is a compile-time fiction; all of the above are plain properties at
@@ -46,7 +46,7 @@ runtime, so no bracket-notation escape is needed.
 
 ## Stage tree and where the boundaries are
 
-One frame is `RenderOrchestrator.render(request, uiState)`. Inside it
+One frame is `RenderOrchestrator.render(target, request, uiState)`. Inside it
 (`renderer/RenderOrchestrator.ts`):
 
 ```
@@ -70,10 +70,10 @@ calls them, or use a CPU profile. `src/feats/devtools/perfCheck.ts` in `pkgs/web
 holds a ready list of patchable methods.
 
 `request.strategy` (a `RenderStrategy`) is a field of the `FrameRequest`. That is
-the first argument of `RenderOrchestrator.render` and the third of
+the second argument of `RenderOrchestrator.render` and the third of
 `CanvasTargetPresenter.render`. Bucket frame cost by it to see *which* strategy
 is slow — during pan/zoom the scheduler resolves to `viewportBlit` (or
-`fullInteraction` when a preview rides along). The strategy is only a request:
+`full` when a preview rides along). The strategy is only a request:
 `planStoreRedraw` redraws on a `viewportBlit` frame too when the store no longer
 covers the view. **Count the calls of `drawStore` per strategy** to see whether
 the interaction fast path is actually engaging.
@@ -108,12 +108,13 @@ a redraw the zoom should not be triggering).
 
 - **Instances may not exist yet.** No canvas target ⇒ no `presenter`. Guard and
   bail with a message rather than patching `undefined`.
-- **`RenderOrchestrator` is reconstructed** on device loss/HDR toggle
-  (`this.renderer = new RenderOrchestrator()` runs in more than one place). The
-  prototype patch survives that (same class), but a cached *instance* reference
-  or a patched *instance method* would not — patch the prototype.
+- **A device loss or an HDR toggle replaces what a canvas draws with.**
+  `RenderOrchestrator` stays, but every presenter, `SceneRenderer` and
+  `CanvasTargetCaches` is made anew. A prototype patch survives that (same
+  class), but a cached *instance* reference or a patched *instance method*
+  would not — patch the prototype.
 - **CPU timing hides GPU cost and vice versa.** A slow-looking frame that is
   cheap in every CPU bucket means the cost is in GPU execution or in
-  `getCurrentTexture()`/`submit` back-pressure — switch to `GPUTimingProfiler`.
+  `getCurrentTexture()`/`submit` back-pressure — switch to the Perf Check.
 - **Don't leave it installed.** It adds a closure to every frame; `stop()` when
   done. It lives in the console, not in `core/`.

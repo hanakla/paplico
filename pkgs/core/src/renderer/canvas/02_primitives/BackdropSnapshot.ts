@@ -2,7 +2,6 @@ import type { BoundingBox, Viewport } from "../../../schema";
 import { snapBoundsToRasterGrid } from "../../../utils/geometry/primitives/box";
 import { boundsIntersect } from "../../../utils/geometry/query/hitTest";
 import { compileShaderModule } from "../../../utils/wgpu-utils";
-import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
 import { createFullscreenPipeline } from "../../PipelineFactory";
 import {
 	BlurPyramidBuilder,
@@ -212,7 +211,6 @@ export class BackdropSnapshot {
 		encoder: GPUCommandEncoder,
 		target: BackdropTarget,
 		request: BackdropRequest,
-		profiler?: GPUTimingProfiler | null,
 	): BackdropSample | null {
 		this.removePending(request);
 		const { rect } = computeCaptureArea(request.bounds, target);
@@ -229,13 +227,12 @@ export class BackdropSnapshot {
 				target,
 				request,
 				this.pending.filter(({ rasterScale }) => rasterScale === undefined),
-				profiler,
 			);
 			if (!captured) return null;
 			batch = captured;
 			this.batches.set(TARGET_DENSITY_KEY, batch);
 		} else if (hasDirtyRegion(batch, request.bounds)) {
-			this.patchBatch(encoder, target, batch, profiler);
+			this.patchBatch(encoder, target, batch);
 		}
 
 		return {
@@ -259,12 +256,11 @@ export class BackdropSnapshot {
 		encoder: GPUCommandEncoder,
 		target: BackdropTarget,
 		request: BackdropRequest,
-		profiler?: GPUTimingProfiler | null,
 	): BackdropRegion | null {
 		const scale = requireRasterScale(request);
 		this.removePending(request);
 		if (this.unsharedScales.has(scale)) {
-			return this.acquireOwnRegion(encoder, target, request, profiler);
+			return this.acquireOwnRegion(encoder, target, request);
 		}
 
 		const area = computeCaptureArea(request.bounds, target);
@@ -283,7 +279,6 @@ export class BackdropSnapshot {
 				target,
 				request,
 				this.pending.filter(({ rasterScale }) => rasterScale === scale),
-				profiler,
 			);
 			if (!captured) return null;
 			batch = captured;
@@ -299,7 +294,7 @@ export class BackdropSnapshot {
 		) {
 			this.batches.delete(scale);
 			this.unsharedScales.add(scale);
-			return this.acquireOwnRegion(encoder, target, request, profiler);
+			return this.acquireOwnRegion(encoder, target, request);
 		}
 
 		// Both regions lie on one grid, so the offsets are whole texels.
@@ -337,11 +332,10 @@ export class BackdropSnapshot {
 		encoder: GPUCommandEncoder,
 		target: BackdropTarget,
 		request: BackdropRequest,
-		profiler?: GPUTimingProfiler | null,
 	): BackdropRegion | null {
 		requireRasterScale(request);
 		this.removePending(request);
-		const batch = this.captureBatch(encoder, target, request, [], profiler);
+		const batch = this.captureBatch(encoder, target, request, []);
 		return batch && createRegion(batch.sharp, batch.capturedBounds, batch);
 	}
 
@@ -384,7 +378,6 @@ export class BackdropSnapshot {
 		target: BackdropTarget,
 		request: BackdropRequest,
 		others: readonly BackdropRequest[],
-		profiler?: GPUTimingProfiler | null,
 	): BackdropBatch | null {
 		// A request outside the target is never drawn. Including it would grow
 		// the capture of a small effect to the whole target.
@@ -428,7 +421,7 @@ export class BackdropSnapshot {
 				{ width, height },
 			);
 		} else {
-			this.resample(encoder, target, capturedBounds, sharp, profiler);
+			this.resample(encoder, target, capturedBounds, sharp);
 		}
 
 		return {
@@ -448,8 +441,6 @@ export class BackdropSnapshot {
 				requiredPyramidLevels(
 					Math.max(...requests.map(({ blurSigma }) => blurSigma)),
 				),
-				profiler,
-				"Backdrop Pyramid Build",
 			),
 			dirtyBounds: [],
 		};
@@ -477,7 +468,6 @@ export class BackdropSnapshot {
 		encoder: GPUCommandEncoder,
 		target: BackdropTarget,
 		batch: BackdropBatch,
-		profiler?: GPUTimingProfiler | null,
 	): void {
 		const dirtyRects: TexelRect[] = [];
 		for (const bounds of batch.dirtyBounds) {
@@ -498,7 +488,7 @@ export class BackdropSnapshot {
 		}
 		batch.dirtyBounds = [];
 		if (dirtyRects.length > 0) {
-			this.patchPyramid(encoder, batch, dirtyRects, profiler);
+			this.patchPyramid(encoder, batch, dirtyRects);
 		}
 	}
 
@@ -506,9 +496,7 @@ export class BackdropSnapshot {
 		encoder: GPUCommandEncoder,
 		{ sharp, rect, levels }: BackdropBatch,
 		sharpDirtyRects: readonly TexelRect[],
-		profiler?: GPUTimingProfiler | null,
 	): void {
-		const timingLabel = "Backdrop Pyramid Patch";
 		const dirtyRectsByLevel = planPyramidDirtyRects(
 			sharpDirtyRects,
 			rect.width,
@@ -536,10 +524,8 @@ export class BackdropSnapshot {
 					usedWidth,
 					sourceHeight,
 					[1, 0],
-					profiler,
 					undefined,
 					true,
-					timingLabel,
 				);
 				this.pyramid.encodeLevelPass(
 					encoder,
@@ -551,10 +537,8 @@ export class BackdropSnapshot {
 					usedWidth,
 					usedHeight,
 					[0, 1],
-					profiler,
 					undefined,
 					true,
-					timingLabel,
 				);
 			} else {
 				this.pyramid.encodeFusedLevelPass(
@@ -567,8 +551,6 @@ export class BackdropSnapshot {
 					usedWidth,
 					usedHeight,
 					vertical,
-					profiler,
-					timingLabel,
 				);
 			}
 			source = texture;
@@ -583,7 +565,6 @@ export class BackdropSnapshot {
 		{ texture: source, viewport }: BackdropTarget,
 		bounds: BoundingBox,
 		destination: GPUTexture,
-		profiler?: GPUTimingProfiler | null,
 	): void {
 		const { x, y, zoom } = viewport;
 		const computeU = (worldX: number) =>
@@ -608,7 +589,6 @@ export class BackdropSnapshot {
 					storeOp: "store",
 				},
 			],
-			timestampWrites: profiler?.timestampWrites("Backdrop Capture Resample"),
 		});
 		pass.setPipeline(this.resolveResamplePipeline(destination.format));
 		pass.setBindGroup(

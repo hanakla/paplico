@@ -181,7 +181,6 @@ export class CompiledFilterPass {
 
 		const pass = io.commandEncoder.beginRenderPass({
 			label: `${this.label} Pass`,
-			timestampWrites: io.timestampWrites(this.label),
 			colorAttachments: [
 				{
 					view: output.createView(),
@@ -466,7 +465,6 @@ export class FilterIO {
 		source: GPUTexture,
 		{ width, height }: Size,
 		levelCount: number,
-		label: string,
 	): BlurPyramidLevel[] {
 		return getFrameResources(this.device).blurPyramid.build(
 			this.commandEncoder,
@@ -483,8 +481,6 @@ export class FilterIO {
 			width,
 			height,
 			levelCount,
-			this.bindings.profiler,
-			this.bindings.timingLabel ?? label,
 		);
 	}
 
@@ -493,13 +489,6 @@ export class FilterIO {
 	public getBackdropBlur(worldSigma: number): BackdropBlurLevels | null {
 		const sigma = toBackdropBlurSigma(worldSigma, this.frame.texelsPerWorld);
 		return sigma > 0 ? (this.bindings.backdropBlur?.(sigma) ?? null) : null;
-	}
-
-	public timestampWrites(
-		label: string,
-	): GPURenderPassTimestampWrites | undefined {
-		const { profiler, timingLabel } = this.bindings;
-		return profiler?.timestampWrites(timingLabel ?? label);
 	}
 
 	/**

@@ -12,6 +12,7 @@ import {
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 import { TextRenderer } from "../../../typography/TextRenderer";
 import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
@@ -71,7 +72,7 @@ describe("FilterIO.dispatchDeferredTask", () => {
 		const calls = vi.fn();
 		await renderer.registerFilter(createSwapFilter(calls));
 		const requestRender = vi.fn();
-		renderer.setOnRequestRender(requestRender);
+		renderer.callbacks.onRequestRender = requestRender;
 		const document = createDocument([{ gain: 1 }]);
 
 		expect(await drawLiveCenter(renderer, document)).toEqual(RED);
@@ -174,7 +175,7 @@ describe("FilterIO.dispatchDeferredTask", () => {
 		});
 		await renderer.initCanvasTarget(other);
 		const requestRender = vi.fn();
-		renderer.setOnRequestRender(requestRender);
+		renderer.callbacks.onRequestRender = requestRender;
 		const document = createDocument([{ gain: 1 }]);
 		const drawBoth = async () => {
 			for (const [targetId, x] of [
@@ -503,10 +504,10 @@ describe("RenderOrchestrator.registerFilter", () => {
 				}),
 			),
 		).rejects.toThrow("no texture");
-		expect(renderer.getFilterHandler("test:starts")).toBeUndefined();
+		expect(renderer.filterRenderer?.getHandler("test:starts")).toBeUndefined();
 
 		await renderer.registerFilter(createDefinition(() => {}));
-		expect(renderer.getFilterHandler("test:starts")).toBeDefined();
+		expect(renderer.filterRenderer?.getHandler("test:starts")).toBeDefined();
 	});
 
 	it("should draw a filter that is added after its document was shown", async () => {
@@ -696,7 +697,7 @@ async function drawLiveCenter(
 		{ r: 1, g: 1, b: 1, a: 1 },
 		changedElements ?? undefined,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 		false,
 	);
 	if (!texture) throw new Error("render returned no texture");

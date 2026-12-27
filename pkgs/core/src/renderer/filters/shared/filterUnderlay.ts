@@ -98,8 +98,6 @@ export function createUnderlayBaker(host: FilterHost): (
 			commandEncoder: bindings.commandEncoder,
 			bufferArena: bindings.bufferArena,
 			texturePool: bindings.texturePool,
-			profiler: bindings.profiler,
-			timingLabel: bindings.timingLabel,
 			sourceTexture: source,
 			targetTexture: target,
 			sceneInfo: { textureSize: { width, height }, dpiScale: spatialScale },

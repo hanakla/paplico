@@ -127,24 +127,18 @@ describe("DocumentCaches and CanvasTargetCaches lifecycle", () => {
 			docCaches.destroy();
 		});
 
-		it("should maintain a 4-document LRU registry and flush deferred destroys across inactive documents", () => {
+		it("should maintain a 4-document LRU registry", () => {
 			const { device } = createMockDevice();
 			const registry = createDocumentCacheRegistry(device);
 
 			const docA = registry.acquire("doc-a");
 			const evictedEntry = makeAppearanceEntry();
-			const overwrittenEntry = makeAppearanceEntry();
-			docA.appearance.set("el1", "app", overwrittenEntry);
 			docA.appearance.set("el1", "app", evictedEntry);
 
 			const docB = registry.acquire("doc-b");
 			registry.acquire("doc-c");
 			registry.acquire("doc-d");
 			expect(registry.size).toBe(4);
-
-			// Overwritten entry in deactivated doc-a must still flush
-			registry.flushDeferredDestroys();
-			expect(overwrittenEntry.destroy).toHaveBeenCalledTimes(1);
 
 			// Touch doc-a so doc-b becomes the oldest LRU entry
 			expect(registry.acquire("doc-a")).toBe(docA);

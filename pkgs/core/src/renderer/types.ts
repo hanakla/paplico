@@ -76,10 +76,8 @@ export interface FrameRequest {
 	 */
 	changedElements?: ChangedElements;
 	getDefRevision?: (defId: string) => number;
-	/** Monotonic def-generation counter (DefIndex.getGlobalRevision). Changes
-	 *  when any shared def edit alters pixels without a per-element document
-	 *  delta — the tile cache watches it to invalidate def-sourced tiles that
-	 *  changedElements alone would miss. */
+	/** Changes with every edit of a shared def, which can alter pixels that
+	 *  `changedElements` does not tell of. See `DefIndex.getGlobalRevision`. */
 	defRevision?: number;
 	boundsCache?: WorldBoundsCache;
 	editingScopeStack?: EditingScope[];
@@ -96,41 +94,18 @@ export interface FrameRequest {
 	/** Transient new elements to render within specific layers.
 	 *  Appended to the layer's element list for this frame only. */
 	transientElements?: ReadonlyMap<string, TransientElementEntry>;
-	/** Disable viewport culling (for export/offscreen rendering where
-	 *  transforms may place elements inside target bounds post-transform). */
-	disableViewportCulling?: boolean;
-	/** Render only elements with these IDs (for clipboard export). */
-	elementFilter?: ReadonlySet<string>;
-	/** True while rendering to an image export. */
-	isExport?: boolean;
 	/** Skip Scene3D elements not flagged `includeInExport`, so drafts stay
 	 *  out of a picture made for others. */
 	excludeDrafts?: boolean;
-	/** True for a render the target does not count among its own frames: an
-	 *  export drawn through the editor's target between its frames. Such a
-	 *  render leaves the target's cross-frame caches to the target's own
-	 *  frames instead of invalidating them. */
-	preservesTargetCaches?: boolean;
 	/** Override the clear color instead of deriving it from artboards. */
 	clearColorOverride?: RawRGBA;
-	/** Paint artboard backgrounds even when clearColorOverride is set (raster
-	 *  analysis renders that need artboard edges to act as color barriers). */
-	paintArtboardBackgrounds?: boolean;
 	/** HDR exposure in EV stops. When defined (even 0), the HDR post-process
 	 *  pass runs (sRGB linearize → PQ roundtrip → sRGB re-encode).
 	 *  undefined = HDR disabled, skip the pass entirely. */
 	hdrExposure?: number;
-	/** Apply the soft proof 3D LUT (CMYK print simulation) as the final
-	 *  display pass. No-op while no LUT is uploaded. Mutually exclusive with
-	 *  hdrExposure — if both are set, exposure wins and proof is skipped. */
-	softProof?: boolean;
 	/** A viewportBlit frame blits the cached composite even when it is stale
 	 *  or no longer covers the view, because document renders are on hold. */
 	blitStaleComposite?: boolean;
-	/** True while the user is actively panning/zooming. Tile rendering bakes
-	 *  at a reduced budget during interaction and fully at settle. When unset,
-	 *  the renderer derives it from the frame strategy (fullInteraction). */
-	interacting?: boolean;
 }
 
 /** UI overlay state passed to UILayer for rendering tool-specific overlays. */

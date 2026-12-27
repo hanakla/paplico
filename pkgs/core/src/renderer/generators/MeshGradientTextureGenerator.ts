@@ -6,11 +6,6 @@ import {
 } from "../../schema";
 import { getEffectiveMeshEdgeCurve } from "../../utils/geometry/measure/meshTopology";
 
-interface TextureCacheEntry {
-	texture: GPUTexture;
-	lastUsedFrame: number;
-}
-
 interface PreparedCacheEntry {
 	data: PreparedMeshGradientData;
 	lastUsedFrame: number;
@@ -32,15 +27,13 @@ const FLOATS_PER_CURVE = 8;
 const EDGES_PER_FACE = 4;
 
 /**
- * Generates GPU textures for mesh gradients using the
- * "Bézier polygon hit + Coons Patch color (no holes)" algorithm.
+ * Packs mesh gradients into the GPU buffers that the paint shader reads.
  *
- * Results are cached by gradient definition hash. Textures unused for 10+
+ * Results are cached by gradient definition hash. Buffers unused for 10+
  * frames are evicted.
  */
 export class MeshGradientTextureGenerator {
 	private device: GPUDevice;
-	private textureCache: Map<string, TextureCacheEntry> = new Map();
 	private preparedDataCache: Map<string, PreparedCacheEntry> = new Map();
 	/** The prepared-data key of each gradient object, derived once: a frame
 	 *  that leaves a gradient alone hands in the object the last one drew. */
@@ -56,33 +49,8 @@ export class MeshGradientTextureGenerator {
 		this.device = device;
 	}
 
-	public beginFrame(): GPUTexture[] {
+	public beginFrame(): void {
 		this.frameCounter++;
-		const evicted: GPUTexture[] = [];
-
-		for (const [key, entry] of this.textureCache) {
-			if (
-				this.frameCounter - entry.lastUsedFrame >
-				MeshGradientTextureGenerator.EVICT_AFTER_FRAMES
-			) {
-				entry.texture.destroy();
-				evicted.push(entry.texture);
-				this.textureCache.delete(key);
-			}
-		}
-
-		if (this.textureCache.size > MeshGradientTextureGenerator.MAX_CACHE_SIZE) {
-			const entries = [...this.textureCache.entries()].sort(
-				(a, b) => a[1].lastUsedFrame - b[1].lastUsedFrame,
-			);
-			const toRemove =
-				entries.length - MeshGradientTextureGenerator.MAX_CACHE_SIZE;
-			for (let i = 0; i < toRemove; i++) {
-				entries[i][1].texture.destroy();
-				evicted.push(entries[i][1].texture);
-				this.textureCache.delete(entries[i][0]);
-			}
-		}
 
 		for (const [key, entry] of this.preparedDataCache) {
 			if (
@@ -117,8 +85,6 @@ export class MeshGradientTextureGenerator {
 				this.preparedDataCache.delete(entries[i][0]);
 			}
 		}
-
-		return evicted;
 	}
 
 	public prepareMeshGradientData(
@@ -191,10 +157,6 @@ export class MeshGradientTextureGenerator {
 	}
 
 	public destroy(): void {
-		for (const entry of this.textureCache.values()) {
-			entry.texture.destroy();
-		}
-		this.textureCache.clear();
 		for (const entry of this.preparedDataCache.values()) {
 			entry.data.vertexBuffer.destroy();
 			entry.data.faceBuffer.destroy();
@@ -242,7 +204,7 @@ function evalCurve(curve: Curve, t: number): [number, number] {
 
 /**
  * Pack vertices + faces + edge curves into the three GPU buffer layouts
- * expected by coonsPatchCompute.wgsl.ts.
+ * that the paint shader expects.
  *
  * Note: quad edges are reordered on the GPU side (edges 2 & 3 reversed) so
  * that the inverse Coons map receives edges consistent with the (u, v)
@@ -342,15 +304,9 @@ function swap(arr: Float32Array, a: number, b: number): void {
 	arr[b] = t;
 }
 
-function computeMeshGradientHash(
-	gradient: MeshGradient,
-	width?: number,
-	height?: number,
-): string {
+function computeMeshGradientHash(gradient: MeshGradient): string {
 	const { vertices, faces } = gradient;
-	const parts: string[] = [
-		`${width ?? 0},${height ?? 0},${vertices.length},${faces.length}`,
-	];
+	const parts: string[] = [`${vertices.length},${faces.length}`];
 
 	for (let i = 0; i < vertices.length; i++) {
 		const v = vertices[i];

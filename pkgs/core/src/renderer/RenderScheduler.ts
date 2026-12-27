@@ -28,7 +28,7 @@ export type DirtyReason =
 	| "resize" // Canvas resize
 	| "collaboration" // Remote changes via Yjs
 	| "render" // Async resource loaded (text path, brush texture) — needs re-render but not full cache invalidation
-	| "elementMove"; // Shape-preserving document change (moves, paste, duplicate) — skips boundsCache invalidation
+	| "elementMove"; // Shape-preserving document change (moves, paste, duplicate) — keeps the local bounds
 
 /** How long after the last viewport change a gesture counts as over. */
 const SETTLE_DELAY_MS = 100;
@@ -373,8 +373,8 @@ export class RenderScheduler {
 			if (FULL_RENDER_REASONS.has(reason)) return RenderStrategy.full;
 		}
 
-		// Shape-preserving changes: re-render document but keep boundsCache
-		// (local element bounds are unchanged by moves/paste/duplicate).
+		// Shape-preserving changes: re-render the document but keep the
+		// local bounds, which moves/paste/duplicate leave alone.
 		if (this.dirtyReasons.has("elementMove")) {
 			return RenderStrategy.fullTransformOnly;
 		}
@@ -408,9 +408,7 @@ export class RenderScheduler {
 			// frame no longer covers the visible world (e.g. a pan past the
 			// store margin). Overlay-only reasons (selection/cursor) ride along
 			// because the overlay layer re-renders every frame anyway.
-			return canBlit
-				? RenderStrategy.viewportBlit
-				: RenderStrategy.fullInteraction;
+			return canBlit ? RenderStrategy.viewportBlit : RenderStrategy.full;
 		}
 
 		// What remains re-renders the document without new content of the
@@ -439,12 +437,8 @@ export class RenderScheduler {
 			return RenderStrategy.viewportBlit;
 		}
 
-		// "render" reason: async resource loaded (text path, brush texture), a
-		// post-process change (HDR / soft proof), or a tile-convergence follow-up.
-		// overlayOnly re-renders the document (to show the result) without full
-		// cache invalidation (boundsCache, geometryCache), and stays
-		// non-interacting — so a tile-convergence follow-up bakes at the settle
-		// budget and keeps converging instead of trickling at the interaction one.
+		// "render" reason: an async resource arrived (text path, brush texture), a
+		// post-process change (HDR / soft proof), or bakes left for a later frame.
 		return RenderStrategy.overlayOnly;
 	}
 }

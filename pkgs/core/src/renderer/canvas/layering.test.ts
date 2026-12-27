@@ -52,7 +52,6 @@ const ALLOWED_EXTERNAL_PREFIXES: readonly string[] = [
 	"renderer/ExternalSourceProvider.ts",
 	"renderer/helpers.ts",
 	"renderer/PipelineFactory.ts",
-	"renderer/GPUTimingProfiler.ts",
 	"renderer/webkitTextureRelease.ts",
 	"renderer/generators/",
 	"renderer/geometry/",

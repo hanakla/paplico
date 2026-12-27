@@ -1,15 +1,14 @@
-import { createIdentityTransform } from "../document/factory";
+import { createIdentityTransform } from "../../../document/factory";
 import {
 	mockDocument,
 	mockGroup,
 	mockLayer,
 	mockPath,
-} from "../testUtils/mockElements";
-import { closedRectSegments } from "../testUtils/segmentFactory";
-import { FontManager } from "../typography/fonts/FontManager";
-import { RenderOrchestrator } from "./RenderOrchestrator";
+} from "../../../testUtils/mockElements";
+import { closedRectSegments } from "../../../testUtils/segmentFactory";
+import { computeElementsExportBounds } from "./exportBounds";
 
-describe("RenderOrchestrator.computeElementsExportBounds", () => {
+describe("computeElementsExportBounds", () => {
 	it("should place a group child at the group's world position", () => {
 		const child = mockPath("child-1");
 		child.segments = closedRectSegments(0, 0, 40, 40);
@@ -19,9 +18,7 @@ describe("RenderOrchestrator.computeElementsExportBounds", () => {
 			[mockLayer("layer-1", [group.id])],
 		);
 
-		const bounds = new RenderOrchestrator(
-			new FontManager({ loaders: [] }),
-		).computeElementsExportBounds([child.id], document);
+		const bounds = computeElementsExportBounds([child.id], document, null);
 
 		expect(bounds).not.toBeNull();
 		expect(bounds!.centerX).toBeCloseTo(520);
@@ -38,9 +35,7 @@ describe("RenderOrchestrator.computeElementsExportBounds", () => {
 			[mockLayer("layer-1", [group.id])],
 		);
 
-		const bounds = new RenderOrchestrator(
-			new FontManager({ loaders: [] }),
-		).computeElementsExportBounds([child.id], document);
+		const bounds = computeElementsExportBounds([child.id], document, null);
 
 		expect(bounds).not.toBeNull();
 		// The square sits at x 100..140, y 0..40 in the group's space. A quarter

@@ -6,7 +6,6 @@ import type {
 	Viewport,
 } from "../../../../schema";
 import { expandBounds } from "../../../../utils/geometry/primitives/box";
-import type { GPUTimingProfiler } from "../../../GPUTimingProfiler";
 import type { BufferArena } from "../../00_gpu/BufferArena";
 import {
 	createBorrowedTextureRef,
@@ -186,7 +185,6 @@ export class MixStrokeRenderer {
 		transforms: TransformTable,
 		maskBindGroup: GPUBindGroup,
 		isGrowing: boolean,
-		profiler?: GPUTimingProfiler | null,
 	): BackdropEffectLayer | null {
 		const stroke = resolveMixingStroke(path);
 		if (!stroke || path.segments.length === 0) return null;
@@ -207,12 +205,11 @@ export class MixStrokeRenderer {
 						backdropContentKey,
 						source,
 					);
-		const below = this.snapshot.acquireRegion(
-			encoder,
-			source,
-			{ bounds, blurSigma: 0, rasterScale },
-			profiler,
-		);
+		const below = this.snapshot.acquireRegion(encoder, source, {
+			bounds,
+			blurSigma: 0,
+			rasterScale,
+		});
 		const { transformsBuffer, transformsBindGroup } = transforms;
 		if (!below || !transformsBuffer || !transformsBindGroup) return null;
 

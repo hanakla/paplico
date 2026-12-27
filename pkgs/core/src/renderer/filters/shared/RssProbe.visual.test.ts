@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Document, RawRGBA, Viewport } from "../../../schema";
 import { loadTestDocument } from "../../../testUtils/loadTestDocument";
-import { createTestRenderer } from "../../../testUtils/visualRegression";
+import {
+	createTestRenderer,
+	getTestCanvas,
+} from "../../../testUtils/visualRegression";
 import type { RenderOrchestrator } from "../../RenderOrchestrator";
 import type { ChangedElements } from "../../types";
 
@@ -39,7 +42,7 @@ async function renderFrame(
 		BACKGROUND,
 		UNCHANGED,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 	);
 	if (!texture) throw new Error("render returned no texture");
 	texture.destroy();

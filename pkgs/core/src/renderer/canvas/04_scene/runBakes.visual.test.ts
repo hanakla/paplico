@@ -9,6 +9,7 @@ import { rectPath, solidFillAppearance } from "../../../testUtils/svgFixtures";
 import {
 	captureTexturePixels,
 	createTestRenderer,
+	getTestCanvas,
 } from "../../../testUtils/visualRegression";
 
 describe("runBakes", () => {
@@ -66,6 +67,7 @@ describe("runBakes", () => {
 		if (!device || !context) throw new Error("Expected a canvas to draw on");
 
 		renderer.render(
+			getTestCanvas(renderer),
 			{
 				viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 				document: documentOf([child, mockGroup("group", ["child"])]),
@@ -145,7 +147,7 @@ describe("runBakes", () => {
 				undefined,
 				{ upserted: new Set(), deleted: new Set() },
 				undefined,
-				false,
+				getTestCanvas(renderer),
 				false,
 			);
 			if (!texture) throw new Error("Expected a texture");
@@ -190,7 +192,7 @@ async function listPassLoadOps(
 		undefined,
 		undefined,
 		undefined,
-		false,
+		getTestCanvas(renderer),
 		false,
 	);
 	texture?.destroy();

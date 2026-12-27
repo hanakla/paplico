@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
 	createDefaultDocument,
 	createStrokeBrushSettings,
-} from "../document/factory";
+} from "../../../document/factory";
 import {
 	type AnyArtObject,
 	type AppearancePreset,
+	type BlendMode,
 	type Document,
 	type Filter,
 	type FilterEntry,
@@ -13,28 +14,46 @@ import {
 	generateUid,
 	type Path,
 	type RepeatObject,
-} from "../schema";
-import { mockDocument, mockGroup, mockLayer } from "../testUtils/mockElements";
-import { rectPath, solidFillAppearance } from "../testUtils/svgFixtures";
+} from "../../../schema";
+import {
+	BLUE,
+	documentOf,
+	GREEN,
+	isColor,
+	ORIGIN,
+	openView,
+	RED,
+	type RGB,
+	rect,
+	stroke,
+	textElement,
+} from "../../../testUtils/canvasView";
+import {
+	mockDocument,
+	mockGroup,
+	mockLayer,
+} from "../../../testUtils/mockElements";
+import { rectPath, solidFillAppearance } from "../../../testUtils/svgFixtures";
 import {
 	captureTexturePixels,
 	createTestRenderer,
-} from "../testUtils/visualRegression";
-import type { RenderOrchestrator } from "./RenderOrchestrator";
-import type { ChangedElements, FrameRequest } from "./types";
+	getTestCanvas,
+	type TestRenderer,
+} from "../../../testUtils/visualRegression";
+import type { ChangedElements, FrameRequest } from "../../types";
 
 const SIZE = 400;
-const RED = solidFillAppearance(1, 0, 0);
+const RED_FILL = solidFillAppearance(1, 0, 0);
 const PRESET_REF: FilterEntry = { uid: "ref", type: "preset", presetUid: "p" };
 
-describe("appearances that an element does not hold itself", () => {
+describe("planScene", () => {
 	describe("appearance presets", () => {
 		it("should draw an element with the filters of its preset", async () => {
 			const { renderer } = await createTestRenderer();
 			const document = createDocument(
 				[square("a", 100, [PRESET_REF])],
 				["a"],
-				[preset([RED])],
+				[preset([RED_FILL])],
 			);
 
 			expect(await drawnBox(renderer, document)).toMatchObject({
@@ -49,7 +68,7 @@ describe("appearances that an element does not hold itself", () => {
 			const before = createDocument(
 				[square("a", 100, [PRESET_REF])],
 				["a"],
-				[preset([RED])],
+				[preset([RED_FILL])],
 			);
 			await drawnBox(renderer, before);
 			const after = {
@@ -66,7 +85,7 @@ describe("appearances that an element does not hold itself", () => {
 
 		it("should draw a preview with the filters of its preset", async () => {
 			const { renderer } = await createTestRenderer();
-			const document = createDocument([], [], [preset([RED])]);
+			const document = createDocument([], [], [preset([RED_FILL])]);
 			const element = square("preview", 100, [PRESET_REF]);
 
 			const box = await drawnBox(
@@ -162,7 +181,7 @@ describe("appearances that an element does not hold itself", () => {
 					createDocument(
 						[
 							square("a", 200),
-							{ ...square("clip", 100), filters: [stroke(20)] },
+							{ ...square("clip", 100), filters: [blueStroke(20)] },
 							{
 								...mockGroup("edited", ["a", "clip"]),
 								clipPathId: "clip",
@@ -188,7 +207,7 @@ describe("appearances that an element does not hold itself", () => {
 		const document = createDocument(
 			[
 				square("green", 300, [solidFillAppearance(0, 1, 0)]),
-				square("a", 100, [{ ...RED, blendMode: "multiply" }]),
+				square("a", 100, [{ ...RED_FILL, blendMode: "multiply" }]),
 				withFilters({ ...mockGroup("union", ["a"]), opacity }, [union]),
 			],
 			["green", "union"],
@@ -219,6 +238,48 @@ describe("appearances that an element does not hold itself", () => {
 	});
 });
 
+describe("texts on a path", () => {
+	it("should draw the path of two texts beneath the lower one, whatever the upper one is drawn from", async () => {
+		const view = await openView();
+		const [lower, upper] = ["lower", "upper"].map((id) => {
+			const text = textElement(id, "■■■■■■");
+			text.axisBinding = { mode: "inShape", pathObjectId: "axis" };
+			return text;
+		});
+		const axis = rect("axis", ORIGIN, 200, 100, BLUE);
+		const faintGroup = { ...mockGroup("group", ["upper"]), opacity: 0.001 };
+
+		const pixels = await view.settle(
+			documentOf([lower, faintGroup], [upper, axis]),
+		);
+
+		const lowerAlone = await view.settle(documentOf([lower], [axis]));
+		const rows = pixels.rowsOf(isColor(BLUE));
+		expect(rows.length).toBeGreaterThan(0);
+		expect(rows).toEqual(lowerAlone.rowsOf(isColor(BLUE)));
+	});
+
+	it("should draw the path of a text beneath all of its appearances", async () => {
+		const view = await openView();
+		const createDocument = (blendMode: BlendMode) => {
+			const text = textElement("text", "■■■■■■");
+			text.axisBinding = { mode: "inShape", pathObjectId: "axis" };
+			text.filters = [
+				solidFillAppearance(...RED),
+				{ ...stroke(GREEN, 2, "center"), blendMode },
+			];
+			return documentOf([text], [rect("axis", ORIGIN, 200, 100, BLUE)]);
+		};
+
+		const blended = await view.settle(createDocument("screen"));
+
+		const plain = await view.settle(createDocument("normal"));
+		const isRed = ([r, g, b]: RGB) => r > 200 && g < 60 && b < 60;
+		expect(plain.count(isRed)).toBeGreaterThan(100);
+		expect(blended.count(isRed)).toBeGreaterThan(plain.count(isRed) * 0.8);
+	});
+});
+
 // Helpers
 
 function createFilter(processor: string, params: object): Filter {
@@ -241,7 +302,7 @@ function offset(distance: number): Filter {
 	});
 }
 
-function stroke(width: number): Filter {
+function blueStroke(width: number): Filter {
 	return createFilter("stroke", {
 		strokeColor: {
 			type: "solid",
@@ -258,7 +319,7 @@ function preset(filters: Filter[]): AppearancePreset {
 function square(
 	id: string,
 	side: number,
-	filters: FilterEntry[] = [RED],
+	filters: FilterEntry[] = [RED_FILL],
 ): Path {
 	return { ...rectPath(id, { x: 0, y: 0 }, side, side, []), filters };
 }
@@ -284,6 +345,7 @@ function createDocument(
 async function drawEdited(document: Document) {
 	const { renderer, canvas } = await createTestRenderer();
 	renderer.render(
+		getTestCanvas(renderer),
 		{
 			viewport: { x: 0, y: 0, zoom: 1, rotation: 0 },
 			document,
@@ -297,7 +359,7 @@ async function drawEdited(document: Document) {
 }
 
 async function drawnBox(
-	renderer: RenderOrchestrator,
+	renderer: TestRenderer,
 	document: Document,
 	transientElements?: FrameRequest["transientElements"],
 ) {
@@ -313,7 +375,7 @@ async function drawnBox(
 		{ r: 1, g: 1, b: 1, a: 1 },
 		unchanged,
 		transientElements,
-		false,
+		getTestCanvas(renderer),
 		false,
 	);
 	if (!texture) throw new Error("The renderer returned no texture");
@@ -324,10 +386,7 @@ async function drawnBox(
 
 /** Size of the box around everything that is red, blue or black, and the middle
  *  pixel. The frame around an edited group is light. */
-async function measureDrawnBox(
-	renderer: RenderOrchestrator,
-	texture: GPUTexture,
-) {
+async function measureDrawnBox(renderer: TestRenderer, texture: GPUTexture) {
 	const { width, height } = texture;
 	const pixels = await readPixels(renderer, texture);
 	let [minX, minY, maxX, maxY] = [width, height, -1, -1];
@@ -348,7 +407,7 @@ async function measureDrawnBox(
 	};
 }
 
-async function readPixels(renderer: RenderOrchestrator, texture: GPUTexture) {
+async function readPixels(renderer: TestRenderer, texture: GPUTexture) {
 	const device = renderer.getDevice();
 	if (!device) throw new Error("The renderer has no device");
 	const { width, height } = texture;

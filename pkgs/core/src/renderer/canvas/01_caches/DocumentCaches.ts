@@ -91,8 +91,6 @@ export interface DocumentCacheRegistry {
 	invalidateText(elementId?: string): void;
 	/** Plan every document again with a filter that was just registered. */
 	noteRegisteredFilter(): void;
-	flushDeferredDestroys(): void;
-	residentGpuBytes(): number;
 	destroyAll(): void;
 }
 
@@ -485,20 +483,6 @@ export function createDocumentCacheRegistry(
 
 		noteRegisteredFilter(): void {
 			for (const entry of map.values()) entry.noteRegisteredFilter();
-		},
-
-		flushDeferredDestroys(): void {
-			for (const entry of map.values()) {
-				entry.flushDeferredDestroys();
-			}
-		},
-
-		residentGpuBytes(): number {
-			let total = 0;
-			for (const entry of map.values()) {
-				total += entry.residentGpuBytes;
-			}
-			return total;
 		},
 
 		destroyAll(): void {

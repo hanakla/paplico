@@ -4,7 +4,10 @@ import { createStrokeBrushSettings } from "../document/factory";
 import type { DocumentCacheRegistry } from "../renderer/canvas/01_caches/DocumentCaches";
 import type { BrushSettings, EmbeddedFile, PathSegment } from "../schema";
 import { BUILTIN_BRUSH_IDS } from "../schema";
-import { createTestRenderer } from "../testUtils/visualRegression";
+import {
+	createTestRenderer,
+	getTestCanvas,
+} from "../testUtils/visualRegression";
 import { createBrushStrokePreviewScene } from "./strokePreview";
 
 describe("brushStrokePreview", () => {
@@ -262,6 +265,7 @@ describe("brushStrokePreview", () => {
 			});
 			for (let frame = 0; frame < 2; frame++) {
 				renderer.render(
+					getTestCanvas(renderer),
 					{
 						viewport: {
 							x: scene.bounds.centerX,
@@ -344,9 +348,9 @@ function countDocumentCacheEntries(
 ): number {
 	const caches = (
 		renderer as {
-			documentCaches: DocumentCacheRegistry | null;
+			resources: { documentCaches: DocumentCacheRegistry } | null;
 		}
-	).documentCaches?.peek(documentId);
+	).resources?.documentCaches.peek(documentId);
 	if (!caches) return 0;
 	return [...caches.outline.keys(), ...caches.stamp.keys()].length;
 }

@@ -22,7 +22,7 @@ Paplico.ts (facade — public API boundary)
   └── RenderOrchestrator (renderer/)
       ├── CanvasTarget           (DOM canvas wrapper, resize, viewport state)
       ├── RenderScheduler        (rAF scheduling, dirty → full/fullTransformOnly/
-      │                            fullInteraction/viewportBlit/viewportSettle/
+      │                            viewportBlit/viewportSettle/
       │                            overlayOnly)
       ├── document cache registry (DocumentCaches per document, shared by canvases and exports)
       ├── UILayer                (renderer/ui/ — overlays, gizmos, guides, cursors)
@@ -364,7 +364,7 @@ definition:
 
 - **Layers** — put code in the lowest layer of `renderer/canvas/` that knows enough for it, and import only downwards. `layering.test.ts` and Biome enforce it
 - **Plan first** — a rule about how a node is drawn goes into `planScene`. A new kind of node needs a `DrawNodeMode`, its route in `encodeDrawNodes`, and bounds that cover everything it paints
-- **Partial redraws** — `planStoreRedraw` must know every input that changes pixels. A new frame-wide setting goes into `drawSettingsKey`. An effect that reads around itself reports its reach. Otherwise the picture is right after a full redraw and stale or cut after an edit. Test it in `partialRedraw.visual.test.ts`
+- **Partial redraws** — `planStoreRedraw` must know every input that changes pixels. A new frame-wide setting goes into `drawSettingsKey`. An effect that reads around itself reports its reach. Otherwise the picture is right after a full redraw and stale or cut after an edit. Test it in `CanvasTargetPresenter.visual.test.ts`
 - **Passes** — take the pass that a function returns, close a pass before its target is read, and flush the ribbons before a blit into an open pass. See "Passes" in `references/rendering-pipeline.md`
 - **Uniforms** — acquire a slot of `BufferArena` for each use. Never write twice to one buffer within a frame, because every draw then sees the last value
 - **Cache** — for any new cache texture, define its owner, key, invalidation, and safe destroy point; see `references/cache-strategy.md`

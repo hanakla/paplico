@@ -33,12 +33,6 @@ type RenderSurfaceAlpha = "premultiplied" | "straight" | "scalar";
 
 export type RenderSurfaceOpacity = "intrinsic" | "placement-baked";
 
-declare const placementOpacityBrand: unique symbol;
-
-export type PlacementOpacity = number & {
-	readonly [placementOpacityBrand]: "PlacementOpacity";
-};
-
 interface FrameTextureRef {
 	kind: "frame-owned";
 	texture: GPUTexture;
@@ -107,23 +101,6 @@ export function createRenderSurface<
 	return { texture, placement, ...metadata };
 }
 
-export function createPlacementOpacity(value: number): PlacementOpacity {
-	if (!Number.isFinite(value) || value < 0 || value > 1) {
-		throw new RangeError(
-			"Placement opacity must be finite and between 0 and 1",
-		);
-	}
-	return value as PlacementOpacity;
-}
-
-export function combinePlacementOpacity(
-	...opacities: readonly PlacementOpacity[]
-): PlacementOpacity {
-	return createPlacementOpacity(
-		opacities.reduce((combined, opacity) => combined * opacity, 1),
-	);
-}
-
 export function createFrameTextureRef(
 	texture: GPUTexture,
 	releaseTexture: (texture: GPUTexture) => void,
@@ -151,25 +128,6 @@ export function releaseRenderSurface(surface: RenderSurface): void {
 	if (surface.texture.kind === "frame-owned") {
 		surface.texture.release();
 	}
-}
-
-export function replaceRenderSurface<
-	const Role extends RenderSurfaceRole,
-	const Alpha extends RenderSurfaceAlpha,
-	const Opacity extends RenderSurfaceOpacity,
->(
-	current: RenderSurface<Role, Alpha, Opacity>,
-	replacement: Pick<RenderSurface, "texture" | "placement">,
-): RenderSurface<Role, Alpha, Opacity> {
-	if (current.texture.texture !== replacement.texture.texture) {
-		releaseRenderSurface(current);
-	}
-	return {
-		...replacement,
-		role: current.role,
-		alphaMode: current.alphaMode,
-		opacityState: current.opacityState,
-	};
 }
 
 export function computeQuadBounds(quad: BlitQuad): BoundingBox {
