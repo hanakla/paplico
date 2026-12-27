@@ -27,6 +27,8 @@ type LinkedFileStatus = "missing" | "changed";
 /** The part of a document that says which files its elements show. */
 type AssetSource = Snapshot<Pick<Document, "objects" | "scenes3d">>;
 
+const NO_UIDS: readonly string[] = [];
+
 /** Linked files that differ from their source, by EmbeddedFile.uid. */
 export const linkedFilesState = proxy<{
 	status: Record<string, LinkedFileStatus>;
@@ -186,11 +188,11 @@ export async function replaceAssetFile(
  * of 3D scenes. Brush textures are left out.
  */
 export function collectAssetResourceUids(document: AssetSource): Set<string> {
-	return new Set(
-		Object.values(document.objects).flatMap((element) =>
-			assetResourceUidsOf(element, document),
-		),
-	);
+	const uids = new Set<string>();
+	for (const element of Object.values(document.objects)) {
+		for (const uid of assetResourceUidsOf(element, document)) uids.add(uid);
+	}
+	return uids;
 }
 
 /**
@@ -210,9 +212,9 @@ export function collectAssetElementIds(
 function assetResourceUidsOf(
 	element: Snapshot<AnyArtObject>,
 	document: AssetSource,
-): string[] {
+): readonly string[] {
 	if (element.type === "image") return [element.resourceUid];
-	if (element.type !== "scene3d") return [];
+	if (element.type !== "scene3d") return NO_UIDS;
 
 	return (document.scenes3d?.[element.sceneId]?.nodes ?? []).flatMap((node) =>
 		node.kind === "primitive" ? [] : [node.resourceUid],

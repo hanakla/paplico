@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AnyArtObject, Document, Path } from "../schema";
+import type { AnyArtObject, Document, FillAppearance, Path } from "../schema";
 import {
 	DocumentEvaluatorStack,
 	type EvaluatedChangeNotification,
@@ -246,6 +246,46 @@ describe("DocumentEvaluatorStack", () => {
 		includeVirtual = false;
 		handle.invalidate();
 		expect([...(events.at(-1)?.delta.deleted ?? [])]).toEqual(["virtual-1"]);
+	});
+
+	describe("when the shared document reports an element in new objects", () => {
+		const p1: Path = {
+			...makePath("p1", 0, 0),
+			filters: [createFill(0)],
+		};
+		const update = (next: Path) =>
+			new DocumentEvaluatorStack(makeDoc({ p1 })).applyAuthoringObjectsDelta({
+				added: new Map(),
+				updated: new Map([["p1", next]]),
+				deleted: new Set(),
+			});
+
+		it("should tell that only the transform changed", () => {
+			const moved = structuredClone(p1);
+			moved.transform.x = 20;
+
+			const { evaluatedDoc, transformOnly } = update(moved);
+
+			const result = evaluatedDoc.objects.p1 as Path;
+			expect(transformOnly).toBe(true);
+			expect(result.transform.x).toBe(20);
+			expect(result.filters).toBe(p1.filters);
+			expect(result.segments).toBe(p1.segments);
+		});
+
+		it("should replace the filters alone when a color changed", () => {
+			const { evaluatedDoc, delta, transformOnly } = update({
+				...structuredClone(p1),
+				filters: [createFill(1)],
+			});
+
+			const result = evaluatedDoc.objects.p1 as Path;
+			expect(transformOnly).toBe(false);
+			expect(delta.updated.get("p1")).toBe(result);
+			expect(result.filters).toEqual([createFill(1)]);
+			expect(result.segments).toBe(p1.segments);
+			expect(result.transform).toBe(p1.transform);
+		});
 	});
 
 	it("should keep element overrides above high-priority evaluators, batch setElementOverrides, and block virtual element writes", () => {
@@ -538,6 +578,24 @@ describe("DocumentEvaluatorStack", () => {
 		expect(stack.getTransientElements().size).toBe(0);
 	});
 });
+
+function createFill(red: number): FillAppearance {
+	return {
+		uid: "fill",
+		processor: "fill",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				fill: {
+					type: "solid",
+					color: { type: "rgb", r: red, g: 0, b: 0, a: 1 },
+				},
+			},
+		},
+	};
+}
 
 function makePath(id: string, x: number, y: number): Path {
 	return {

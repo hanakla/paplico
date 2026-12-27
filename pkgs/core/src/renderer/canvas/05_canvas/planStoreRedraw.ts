@@ -1,5 +1,6 @@
 import { resolveBrushRenderRequirements } from "../../../brush/access";
 import { localAppearances } from "../../../document/appearancePresets";
+import { hasSameContent } from "../../../document/compareElements";
 import {
 	type AnyArtObject,
 	type BoundingBox,
@@ -86,7 +87,7 @@ export interface DrawnNodes
 	/** How many of the nodes, from the first one on, are layer content. */
 	readonly layerContentCount: number;
 	/** A copy, because the plan structure updates its bounds in place. */
-	readonly boundsMinMaxByNode: Float32Array;
+	readonly expandedWorldBoundsByNode: Float32Array;
 }
 
 export interface DrawnDocumentNodes
@@ -557,7 +558,7 @@ function recordChangedScenes(
 	if (store.scenes3d === scenes3d) return store;
 	const changedSceneIds = new Set(
 		Object.keys({ ...store.scenes3d, ...scenes3d }).filter(
-			(id) => !isSameValue(store.scenes3d?.[id], scenes3d?.[id]),
+			(id) => !hasSameContent(store.scenes3d?.[id], scenes3d?.[id]),
 		),
 	);
 	if (changedSceneIds.size === 0) return store;
@@ -597,15 +598,10 @@ function hasSameDrawSettings(
 	return (
 		store.drawSettingsKey === drawSettingsKey &&
 		store.rasterScale === rasterScale &&
-		isSameValue(store.artboards, frame.document.artboards) &&
-		isSameValue(store.appearancePresets, frame.document.appearancePresets) &&
+		hasSameContent(store.artboards, frame.document.artboards) &&
+		hasSameContent(store.appearancePresets, frame.document.appearancePresets) &&
 		(!usesDefs || store.defRevision === frame.defRevision)
 	);
-}
-
-/** Compare plain data. A loaded document can hold equal data in new objects. */
-function isSameValue(a: unknown, b: unknown): boolean {
-	return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Whether the frame's reason to draw is one whose region is known. */
@@ -722,7 +718,7 @@ function copyDrawnNodes(table: DrawNodeTable): DrawnNodes {
 		subtreeEndByNode: table.subtreeEndByNode,
 		parentNodeByNode: table.parentNodeByNode,
 		layerContentCount: table.maskContentStartIndex - table.baseNodeIndex,
-		boundsMinMaxByNode: table.boundsMinMaxByNode,
+		expandedWorldBoundsByNode: table.expandedWorldBoundsByNode,
 	};
 }
 
@@ -773,7 +769,7 @@ function collectChangedBounds(
 			const row = nodeIndex - baseNodeIndex;
 			if (row < table.layerContentCount) {
 				isLocated = true;
-				const nodeBounds = readBoundsSlot(table.boundsMinMaxByNode, row);
+				const nodeBounds = readBoundsSlot(table.expandedWorldBoundsByNode, row);
 				if (nodeBounds) bounds.push(nodeBounds);
 			}
 			for (
@@ -821,7 +817,8 @@ function collectMovedNodeIds(
 		}
 	};
 	if (drawn.nodesByIndex === current.nodesByIndex) {
-		if (drawn.boundsMinMaxByNode === current.boundsMinMaxByNode) return moved;
+		if (drawn.expandedWorldBoundsByNode === current.expandedWorldBoundsByNode)
+			return moved;
 		for (let index = 0; index < current.layerContentCount; index++) {
 			if (!hasSameBounds(drawn, index, current, index)) {
 				addMoved(current.nodesByIndex[index]);
@@ -966,10 +963,10 @@ function collectBackdropReadRects(
 	const layerContentCount = maskContentStartIndex - baseNodeIndex;
 	for (let index = 0; index < layerContentCount; index++) {
 		// A node that only blends reads no texel but the one it draws.
-		if (table.baseDrawModeByNode[index] !== DrawNodeMode.BackdropBreak)
+		if (table.unculledDrawModeByNode[index] !== DrawNodeMode.BackdropBreak)
 			continue;
 		const node = nodesByIndex[index];
-		const bounds = readBoundsSlot(table.boundsMinMaxByNode, index);
+		const bounds = readBoundsSlot(table.expandedWorldBoundsByNode, index);
 		if (!bounds) continue;
 		const element = elementsMap.get(getNodeId(node));
 		if (
@@ -1081,8 +1078,8 @@ function hasSameBounds(
 	for (let i = 0; i < 4; i++) {
 		if (
 			!Object.is(
-				a.boundsMinMaxByNode[aIndex * 4 + i],
-				b.boundsMinMaxByNode[bIndex * 4 + i],
+				a.expandedWorldBoundsByNode[aIndex * 4 + i],
+				b.expandedWorldBoundsByNode[bIndex * 4 + i],
 			)
 		) {
 			return false;

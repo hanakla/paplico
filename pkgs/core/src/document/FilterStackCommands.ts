@@ -5,6 +5,7 @@ import {
 	isAppearancePresetRef,
 	type StrokeAppearance,
 } from "../schema";
+import { hasSameContent } from "./compareElements";
 import {
 	type FilterCapabilityLookup,
 	isUsableAsSubFilter,
@@ -435,5 +436,5 @@ export function areBrushSettingsSemanticallyEqual(
 	right: unknown,
 ): boolean {
 	if (left == null || right == null) return left == null && right == null;
-	return JSON.stringify(left) === JSON.stringify(right);
+	return hasSameContent(left, right);
 }

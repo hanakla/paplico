@@ -1,6 +1,7 @@
 import { resolveBrushRenderRequirements } from "../../../brush/access";
 import { localAppearances } from "../../../document/appearancePresets";
 import { getClipPathStrokeId } from "../../../document/clipPathStroke";
+import { hasSameContent } from "../../../document/compareElements";
 import { collectDrawableAppearances } from "../../../document/elementGeometry/appearancePasses";
 import {
 	classifyFilterHandler,
@@ -57,7 +58,11 @@ import type {
 	FrameRequest,
 	TransientElementEntry,
 } from "../../types";
-import { buildClipMaskKey, buildObjectMaskKey } from "../01_caches/cacheKeys";
+import {
+	addReferencedDefIds,
+	buildClipMaskKey,
+	buildObjectMaskKey,
+} from "../01_caches/cacheKeys";
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import { MAX_ATLAS_SLOT_SIZE } from "../02_primitives/ColorBakeAtlas";
 import type { FilterRenderer } from "../02_primitives/FilterRenderer";
@@ -158,7 +163,7 @@ export interface DrawNodeTable {
 	/** Every object that a node of the table can be drawn from. */
 	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
 	/** Flat `[minX, minY, maxX, maxY]` per node (`NaN` at its start when empty). */
-	readonly boundsMinMaxByNode: Float32Array;
+	readonly expandedWorldBoundsByNode: Float32Array;
 	/** Index of the last descendant of each node, or of the node itself. */
 	readonly subtreeEndByNode: Uint32Array;
 	/** Container of each node, `-1` for none. */
@@ -176,7 +181,10 @@ export interface DrawNodeTable {
 	/** Geometry filters that the groups above each node pass down to it. */
 	readonly inheritedPreFiltersByNode: readonly (Filter[] | undefined)[];
 	/** `DrawNodeMode` of each node before anything is culled. */
-	readonly baseDrawModeByNode: Uint8Array;
+	readonly unculledDrawModeByNode: Uint8Array;
+	/** 1 where drawing the node reads what lies beneath the surface it is in,
+	 *  because of a blend or composition mode. */
+	readonly containsBlendByNode: Uint8Array;
 	/** Texts that run along a path, in draw order. */
 	readonly axisTextNodes: readonly number[];
 	readonly meshNodes: readonly number[];
@@ -372,7 +380,7 @@ export interface PlanSceneOptions {
 interface MutableStructureRecord extends DocumentPlanStructure {
 	objectsRef: Document["objects"];
 	/** An update replaces the array, which others may still hold. */
-	boundsMinMaxByNode: Float32Array;
+	expandedWorldBoundsByNode: Float32Array;
 	/** Which presets the elements were expanded with. */
 	readonly presetsRevision: number;
 	layerTreeRef: Document["layerTree"];
@@ -387,7 +395,8 @@ interface MutableStructureRecord extends DocumentPlanStructure {
 	readonly repeatSourcesById: ReadonlyMap<string, StaticDrawNode[]>;
 	/** Ids of the clip groups and clip paths that `clipStrokesByNode` was built from. */
 	readonly clipStrokeSourceIds: ReadonlySet<string>;
-	/** Objects without a node whose shape a `path-union` group draws. */
+	/** Objects inside a `path-union` group. The group can draw the shape and the
+	 *  paint of those that have no node. */
 	readonly unionSourceIds: ReadonlySet<string>;
 	/** Nodes drawn from other objects, by the id of each object that shapes them,
 	 *  however deeply it is nested. A clip path shapes its group. */
@@ -433,6 +442,7 @@ interface MutableMaskContent extends MaskContent {
 }
 
 const EMPTY_DEPENDENCIES: readonly string[] = [];
+const NO_IDS: readonly string[] = [];
 const NO_MASKS: readonly NodeMask[] = [];
 const EMPTY_MASKS: ReadonlyMap<number, readonly NodeMask[]> = new Map();
 const NO_INLINE_MASKS: ReadonlyMap<number, string> = new Map();
@@ -511,7 +521,13 @@ export function resolveDocumentPlanStructure(
 		);
 		if (
 			changedElements &&
-			canApplyDeltaUpdate(existing, document, docCaches, changedElements)
+			canApplyDeltaUpdate(
+				existing,
+				document,
+				docCaches,
+				changedElements,
+				options.filterLookup ?? null,
+			)
 		) {
 			applyDeltaUpdate(
 				existing,
@@ -811,7 +827,7 @@ export function isDrawnPastView(
 	return (
 		!isLayerContent(plan, nodeIndex) ||
 		readsWholeSubtree(
-			table.baseDrawModeByNode[nodeIndex - table.baseNodeIndex],
+			table.unculledDrawModeByNode[nodeIndex - table.baseNodeIndex],
 		) ||
 		isInsideBake(table, nodeIndex)
 	);
@@ -844,22 +860,22 @@ export function getNodeBounds(
 ): BoundingBox | null {
 	const table = selectNodeTable(plan, nodeIndex);
 	return readBoundsSlot(
-		table.boundsMinMaxByNode,
+		table.expandedWorldBoundsByNode,
 		nodeIndex - table.baseNodeIndex,
 	);
 }
 
-/** Bounds at `row` of a `boundsMinMaxByNode` array, null when it holds none. */
+/** Bounds at `row` of a `expandedWorldBoundsByNode` array, null when it holds none. */
 export function readBoundsSlot(
-	boundsMinMaxByNode: Float32Array,
+	expandedWorldBoundsByNode: Float32Array,
 	row: number,
 ): BoundingBox | null {
 	const offset = row * 4;
-	const minX = boundsMinMaxByNode[offset];
+	const minX = expandedWorldBoundsByNode[offset];
 	if (Number.isNaN(minX)) return null;
-	const minY = boundsMinMaxByNode[offset + 1];
-	const maxX = boundsMinMaxByNode[offset + 2];
-	const maxY = boundsMinMaxByNode[offset + 3];
+	const minY = expandedWorldBoundsByNode[offset + 1];
+	const maxX = expandedWorldBoundsByNode[offset + 2];
+	const maxY = expandedWorldBoundsByNode[offset + 3];
 	return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
 
@@ -870,16 +886,16 @@ export function isOutsideRegion(
 	region: BoundingBox | null | undefined,
 ): boolean {
 	if (!region) return false;
-	const { boundsMinMaxByNode, baseNodeIndex } = selectNodeTable(
+	const { expandedWorldBoundsByNode, baseNodeIndex } = selectNodeTable(
 		plan,
 		nodeIndex,
 	);
 	const offset = (nodeIndex - baseNodeIndex) * 4;
 	return (
-		boundsMinMaxByNode[offset] > region.maxX ||
-		boundsMinMaxByNode[offset + 1] > region.maxY ||
-		boundsMinMaxByNode[offset + 2] < region.minX ||
-		boundsMinMaxByNode[offset + 3] < region.minY
+		expandedWorldBoundsByNode[offset] > region.maxX ||
+		expandedWorldBoundsByNode[offset + 1] > region.maxY ||
+		expandedWorldBoundsByNode[offset + 2] < region.minX ||
+		expandedWorldBoundsByNode[offset + 3] < region.minY
 	);
 }
 
@@ -967,23 +983,26 @@ export function hasBlendingNode(
 	nodes: readonly StaticDrawNode[],
 	plan: Pick<ScenePlan, "structure" | "transient">,
 ): boolean {
-	return nodes.some((node) => {
-		const element = getNodeElement(plan, node);
-		if (!element) return false;
-		if (
-			(element.blendMode ?? "normal") !== "normal" ||
-			(element.compositionMode ?? "normal") !== "normal" ||
-			hasBlendingAppearance(element) ||
-			borrowsBlendingPaint(element, plan.transient.elementsMap)
-		) {
-			return true;
-		}
-		return (
-			node.kind === "container" &&
-			!(isGroup(element) && element.isolated) &&
-			hasBlendingNode(node.children, plan)
+	return nodes.some(({ nodeIndex }) => {
+		const { containsBlendByNode, baseNodeIndex } = selectNodeTable(
+			plan,
+			nodeIndex,
 		);
+		return containsBlendByNode[nodeIndex - baseNodeIndex] === 1;
 	});
+}
+
+/** Whether `element` itself blends, whatever its children do. */
+function blendsWithBackdrop(
+	element: AnyArtObject,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+): boolean {
+	return (
+		(element.blendMode ?? "normal") !== "normal" ||
+		(element.compositionMode ?? "normal") !== "normal" ||
+		hasBlendingAppearance(element) ||
+		borrowsBlendingPaint(element, elementsMap)
+	);
 }
 
 function hasBlendingAppearance(element: AnyArtObject): boolean {
@@ -1879,7 +1898,7 @@ function planMasks(
 			const [first, last] = getNodeRange(picture, root);
 			for (let index = first; index <= last; index++) {
 				drawModeByNode[index] =
-					table.baseDrawModeByNode[index - table.baseNodeIndex];
+					table.unculledDrawModeByNode[index - table.baseNodeIndex];
 				uncroppedContent.add(index);
 			}
 		}
@@ -1965,12 +1984,12 @@ function samplesInlineMask(element: AnyArtObject | undefined): boolean {
 
 /** Whether a filtered container draws the node, which it may do past the view. */
 function isInsideBake(
-	{ parentNodeByNode, baseDrawModeByNode, baseNodeIndex }: DrawNodeTable,
+	{ parentNodeByNode, unculledDrawModeByNode, baseNodeIndex }: DrawNodeTable,
 	nodeIndex: number,
 ): boolean {
 	let index = parentNodeByNode[nodeIndex - baseNodeIndex];
 	while (index >= 0) {
-		if (readsWholeSubtree(baseDrawModeByNode[index - baseNodeIndex])) {
+		if (readsWholeSubtree(unculledDrawModeByNode[index - baseNodeIndex])) {
 			return true;
 		}
 		index = parentNodeByNode[index - baseNodeIndex];
@@ -2019,6 +2038,7 @@ function canApplyDeltaUpdate(
 	document: Document,
 	docCaches: DocumentCaches,
 	changedElements: ChangedElements | null | undefined,
+	filterLookup: FilterCapabilityLookup | null,
 ): boolean {
 	if (!changedElements || changedElements.deleted.size > 0) return false;
 	if (
@@ -2035,66 +2055,119 @@ function canApplyDeltaUpdate(
 		const prev = record.elementsMap.get(id);
 		if (!stored || !prev) return false;
 		const next = docCaches.expandAppearancePresets(stored);
-		if (next.type !== prev.type) return false;
 		if (record.clipStrokeSourceIds.has(id)) return false;
-		if (
-			(next.compositionMode ?? "normal") !== (prev.compositionMode ?? "normal")
-		) {
-			return false;
-		}
-		if ((next.visible !== false) !== (prev.visible !== false)) {
-			return false;
-		}
-		if ((next.isGuide === true) !== (prev.isGuide === true)) return false;
-		if (next.filters !== prev.filters) {
-			// Another paint can use another def, and a blend takes over some of the
-			// appearances of its keys.
-			if (Object.keys(document.defs ?? {}).length > 0) return false;
-			if (record.blendPartIds.has(id)) return false;
-		}
-		if (
-			next.type === "text" &&
-			prev.type === "text" &&
-			next.axisBinding?.pathObjectId !== prev.axisBinding?.pathObjectId
-		) {
-			return false;
-		}
 
 		const nodeIndex = record.nodeIndexById.get(id);
+		const inheritedPreFilters =
+			nodeIndex === undefined
+				? undefined
+				: record.inheritedPreFiltersByNode[nodeIndex];
+		if (
+			!hasSameContent(
+				readNodeRebuildValues(prev, inheritedPreFilters, filterLookup),
+				readNodeRebuildValues(next, inheritedPreFilters, filterLookup),
+			)
+		) {
+			return false;
+		}
+		if (next.filters !== prev.filters) {
+			// A blend takes over some of the appearances of its keys.
+			if (record.blendPartIds.has(id)) return false;
+			if (filterLookup && !paintsWithSameDefs(prev, next, filterLookup)) {
+				return false;
+			}
+		}
+
 		if (nodeIndex === undefined) {
 			// Off-layer / hidden object update that still doesn't exist in the drawn tree.
-			if (isGroup(next) || getContainerChildIds(next)) return false;
+			if (getContainerChildIds(next)) return false;
 			// A clip path without a node gains one when it gets a stroke.
 			if (next.filters !== prev.filters) return false;
 			if (record.unionSourceIds.has(id)) return false;
 			continue;
 		}
-
-		if (isGroup(next) && isGroup(prev)) {
-			if (!sameStringArray(next.childIds, prev.childIds)) return false;
-			if ((next.clipPathId ?? null) !== (prev.clipPathId ?? null)) return false;
-			// Group pre-filter changes affect descendant inherited geometry bounds;
-			// fall back to full rebuild when a group carries filters.
-			if ((next.filters?.length ?? 0) > 0 || (prev.filters?.length ?? 0) > 0) {
-				return false;
-			}
-		} else if (
-			!sameStringArray(
-				getContainerChildIds(next) ?? [],
-				getContainerChildIds(prev) ?? [],
-			)
+		// Group pre-filter changes affect descendant inherited geometry bounds;
+		// fall back to full rebuild when a group carries filters.
+		if (
+			isGroup(next) &&
+			((next.filters?.length ?? 0) > 0 || (prev.filters?.length ?? 0) > 0)
 		) {
 			return false;
-		}
-		if (next.mask || prev.mask) {
-			const nextMaskIds = next.mask?.elementIds;
-			const prevMaskIds = prev.mask?.elementIds;
-			if (!nextMaskIds || !prevMaskIds) return false;
-			if (!sameStringArray(nextMaskIds, prevMaskIds)) return false;
 		}
 	}
 
 	return true;
+}
+
+/**
+ * The values of an element that `applyDeltaUpdate` cannot apply. A change to
+ * one of them needs `buildStructureRecord`.
+ */
+interface NodeRebuildValues {
+	readonly type: AnyArtObject["type"];
+	readonly visible: boolean;
+	readonly isGuide: boolean;
+	readonly compositionMode: CompositionMode;
+	readonly childIds: readonly string[];
+	readonly clipPathId: string | null;
+	readonly maskElementIds: readonly string[];
+	/** The path that a text runs along. */
+	readonly axisPathId: string | null;
+	readonly hasPathUnion: boolean;
+	/** Geometry filters that a group passes down to its children. */
+	readonly passedPreFilters: Filter[] | undefined;
+}
+
+/**
+ * `buildNodeTable` makes the nodes from these values, and `canApplyDeltaUpdate`
+ * compares them, so that a value added here is taken into account by both.
+ */
+function readNodeRebuildValues(
+	element: AnyArtObject,
+	inheritedPreFilters: Filter[] | undefined,
+	filterLookup: FilterCapabilityLookup | null,
+): NodeRebuildValues {
+	const group = isGroup(element) ? element : null;
+	let passedPreFilters: Filter[] | undefined;
+	if (group) {
+		passedPreFilters = filterLookup
+			? groupPassThroughPreFilters(group, inheritedPreFilters, filterLookup)
+			: inheritedPreFilters;
+	}
+	return {
+		type: element.type,
+		visible: element.visible !== false,
+		isGuide: element.isGuide === true,
+		compositionMode: getOwnCompositionMode(element),
+		childIds: getContainerChildIds(element) ?? NO_IDS,
+		clipPathId: group?.clipPathId ?? null,
+		maskElementIds: element.mask?.elementIds ?? NO_IDS,
+		axisPathId:
+			(element.type === "text" && element.axisBinding?.pathObjectId) || null,
+		hasPathUnion: group !== null && hasGroupPathUnion(group),
+		passedPreFilters,
+	};
+}
+
+function paintsWithSameDefs(
+	a: AnyArtObject,
+	b: AnyArtObject,
+	filterLookup: FilterCapabilityLookup,
+): boolean {
+	const [defsOfA, defsOfB] = [a, b].map(({ filters }) => {
+		const patternIds = new Set<string>();
+		const brushIds = new Set<string>();
+		addReferencedDefIds(filters, filterLookup, patternIds, brushIds);
+		return { patternIds, brushIds };
+	});
+	return (
+		hasSameIds(defsOfA.patternIds, defsOfB.patternIds) &&
+		hasSameIds(defsOfA.brushIds, defsOfB.brushIds)
+	);
+}
+
+function hasSameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+	return a.size === b.size && a.isSubsetOf(b);
 }
 
 function applyDeltaUpdate(
@@ -2106,8 +2179,8 @@ function applyDeltaUpdate(
 	localBoundsCache: LocalBoundsCache,
 ): void {
 	// The store of a canvas tells by the array whether bounds may have changed.
-	const boundsMinMaxByNode = record.boundsMinMaxByNode.slice();
-	record.boundsMinMaxByNode = boundsMinMaxByNode;
+	const expandedWorldBoundsByNode = record.expandedWorldBoundsByNode.slice();
+	record.expandedWorldBoundsByNode = expandedWorldBoundsByNode;
 	const {
 		elementsMap,
 		nodeIndexById,
@@ -2115,7 +2188,7 @@ function applyDeltaUpdate(
 		parentNodeByNode,
 		parentMatrixByNode,
 		inheritedPreFiltersByNode,
-		baseDrawModeByNode,
+		unculledDrawModeByNode,
 	} = record;
 
 	for (const id of changedElements.upserted) {
@@ -2159,9 +2232,10 @@ function applyDeltaUpdate(
 				children: existingNode.children,
 			};
 			replaceNodeReference(record, nodeIndex, updatedContainer);
-			baseDrawModeByNode[nodeIndex] = nextBaseMode;
+			unculledDrawModeByNode[nodeIndex] = nextBaseMode;
+			updateContainsBlend(record, updatedContainer);
 			// The transform of the group may have changed, which moves what is inside.
-			const groupMatrix = placeElement(parentMatrix, rawElement);
+			const groupMatrix = placeGroupContent(parentMatrix, rawElement);
 			updateSubtreeTransforms(
 				record,
 				docCaches,
@@ -2186,7 +2260,8 @@ function applyDeltaUpdate(
 				dependencyIds: metrics.dependencyIds,
 			};
 			replaceNodeReference(record, nodeIndex, updatedElement);
-			baseDrawModeByNode[nodeIndex] = nextBaseMode;
+			unculledDrawModeByNode[nodeIndex] = nextBaseMode;
+			updateContainsBlend(record, updatedElement);
 
 			const bbox = computeElementExpandedWorldBounds(
 				placedElement,
@@ -2195,7 +2270,7 @@ function applyDeltaUpdate(
 				localBoundsCache,
 				parentMatrix,
 			);
-			writeBoundsSlot(boundsMinMaxByNode, nodeIndex, bbox);
+			writeBoundsSlot(expandedWorldBoundsByNode, nodeIndex, bbox);
 		}
 
 		for (
@@ -2210,6 +2285,7 @@ function applyDeltaUpdate(
 	for (const index of [...staleContainers].sort((a, b) => b - a)) {
 		const container = nodesByIndex[index];
 		if (container.kind !== "container") continue;
+		updateContainsBlend(record, container);
 		recomputeContainerBounds(record, container, filterLookup, localBoundsCache);
 	}
 
@@ -2221,6 +2297,23 @@ function applyDeltaUpdate(
 	);
 	rememberTextBounds(record, localBoundsCache);
 	record.objectsRef = document.objects;
+}
+
+/** Write `containsBlendByNode` of `node`. Its children must be up to date. */
+function updateContainsBlend(
+	record: MutableStructureRecord,
+	node: StaticDrawNode,
+): void {
+	const element = getStoredElement(record, node);
+	if (!element) return;
+	record.containsBlendByNode[node.nodeIndex] = Number(
+		blendsWithBackdrop(element, record.elementsMap) ||
+			(node.kind === "container" &&
+				!(isGroup(element) && element.isolated) &&
+				node.children.some(
+					(child) => record.containsBlendByNode[child.nodeIndex] === 1,
+				)),
+	);
 }
 
 /** Place the content of every object mask under its owner's current transform. */
@@ -2313,7 +2406,7 @@ function updateSubtreeTransforms(
 		if (child.kind === "container") {
 			const groupObj = record.elementsMap.get(child.groupId);
 			const nextMatrix = groupObj
-				? placeElement(containerMatrix, groupObj)
+				? placeGroupContent(containerMatrix, groupObj)
 				: containerMatrix;
 			updateSubtreeTransforms(
 				record,
@@ -2338,9 +2431,19 @@ function updateSubtreeTransforms(
 				localBoundsCache,
 				parentMatrix,
 			);
-			writeBoundsSlot(record.boundsMinMaxByNode, child.nodeIndex, bbox);
+			writeBoundsSlot(record.expandedWorldBoundsByNode, child.nodeIndex, bbox);
 		}
 	}
+}
+
+/** The matrix of what is inside `group`, null when nothing places it. */
+function placeGroupContent(
+	parentMatrix: ElementTransform | null,
+	group: AnyArtObject,
+): ElementTransform | null {
+	return parentMatrix === null && isIdentityTransform(group.transform)
+		? null
+		: placeElement(parentMatrix, group);
 }
 
 function recomputeContainerBounds(
@@ -2353,7 +2456,7 @@ function recomputeContainerBounds(
 	let minY = Number.POSITIVE_INFINITY;
 	let maxX = Number.NEGATIVE_INFINITY;
 	let maxY = Number.NEGATIVE_INFINITY;
-	const b = record.boundsMinMaxByNode;
+	const b = record.expandedWorldBoundsByNode;
 
 	for (const child of container.children) {
 		const off = child.nodeIndex * 4;
@@ -2501,7 +2604,7 @@ function getEmptyTransientPlan(
 		transformSlotByNode: new Uint32Array(),
 		nodeIndexById: new Map(),
 		elementsMap: structure.elementsMap,
-		boundsMinMaxByNode: new Float32Array(),
+		expandedWorldBoundsByNode: new Float32Array(),
 		subtreeEndByNode: new Uint32Array(),
 		parentNodeByNode: new Int32Array(),
 		clipStrokesByNode: new Map(),
@@ -2510,7 +2613,8 @@ function getEmptyTransientPlan(
 		repeatSourcesById: new Map(),
 		parentMatrixByNode: [],
 		inheritedPreFiltersByNode: [],
-		baseDrawModeByNode: new Uint8Array(),
+		unculledDrawModeByNode: new Uint8Array(),
+		containsBlendByNode: new Uint8Array(),
 		axisTextNodes: [],
 		meshNodes: [],
 		maskedNodes: [],
@@ -2628,6 +2732,7 @@ function buildNodeTable(
 	const parentMatrixByNode: Array<ElementTransform | null> = [];
 	const inheritedPreFiltersByNode: Array<Filter[] | undefined> = [];
 	let baseModeBuf = new Uint8Array(capacity);
+	let containsBlendBuf = new Uint8Array(capacity);
 	const repeatNodes: MaskedNode[] = [];
 	const clipStrokesByNode = new Map<number, AnyArtObject>();
 	const clipStrokeSourceIds = new Set<string>();
@@ -2672,6 +2777,10 @@ function buildNodeTable(
 		const nextModes = new Uint8Array(nextCap);
 		nextModes.set(baseModeBuf);
 		baseModeBuf = nextModes;
+
+		const nextBlends = new Uint8Array(nextCap);
+		nextBlends.set(containsBlendBuf);
+		containsBlendBuf = nextBlends;
 	};
 
 	const walkNode = (
@@ -2681,9 +2790,14 @@ function buildNodeTable(
 		inheritedPre: Filter[] | undefined,
 		slotOwnerId = rawElement.id,
 	): StaticDrawNode | null => {
+		const values = readNodeRebuildValues(
+			rawElement,
+			inheritedPre,
+			filterLookup,
+		);
 		if (
-			rawElement.visible === false ||
-			rawElement.isGuide === true ||
+			!values.visible ||
+			values.isGuide ||
 			textAxisPathIds.has(rawElement.id)
 		) {
 			return null;
@@ -2700,10 +2814,10 @@ function buildNodeTable(
 		nodeIndexById.set(rawElement.id, nodeIndex);
 
 		const slot = docCaches.getOrAssignElementSlot(slotOwnerId);
-		if (getOwnCompositionMode(rawElement) !== "normal") {
+		if (values.compositionMode !== "normal") {
 			hasCompositionMode = true;
 		}
-		if (rawElement.mask?.elementIds.length) {
+		if (values.maskElementIds.length > 0) {
 			maskOwnerNodeIndices.push({
 				nodeIndex,
 				maskDepth,
@@ -2714,7 +2828,7 @@ function buildNodeTable(
 				maskDepth,
 				defId: currentDefId,
 			});
-		} else if (isGroup(rawElement) && rawElement.clipPathId != null) {
+		} else if (values.clipPathId !== null) {
 			maskedNodes.push({
 				nodeIndex,
 				maskDepth,
@@ -2737,50 +2851,44 @@ function buildNodeTable(
 		baseModeBuf[row] = baseMode;
 
 		if (isGroup(rawElement)) {
-			const nextMatrix =
-				parentMatrix === null && isIdentityTransform(rawElement.transform)
-					? null
-					: placeElement(parentMatrix, rawElement);
-			const passedPreFilters = filterLookup
-				? groupPassThroughPreFilters(rawElement, inheritedPre, filterLookup)
-				: inheritedPre;
-
+			const nextMatrix = placeGroupContent(parentMatrix, rawElement);
 			const children: StaticDrawNode[] = [];
 			let minX = Number.POSITIVE_INFINITY;
 			let minY = Number.POSITIVE_INFINITY;
 			let maxX = Number.NEGATIVE_INFINITY;
 			let maxY = Number.NEGATIVE_INFINITY;
 
-			const contentChildren = rawElement.childIds
-				.filter((id) => id !== rawElement.clipPathId)
+			const contentChildren = values.childIds
+				.filter((id) => id !== values.clipPathId)
 				.map((id) => elementsMap.get(id))
 				.filter((child) => child !== undefined);
-			const drawnChildren = filterGroupPassThroughChildren(
-				rawElement,
-				contentChildren,
-				elementsMap,
-			);
-			if (drawnChildren.length < contentChildren.length) {
-				collectSubtreeIds(
-					contentChildren.filter((child) => !drawnChildren.includes(child)),
-					elementsMap,
-					unionSourceIds,
-				);
+			const drawnChildren = values.hasPathUnion
+				? filterGroupPassThroughChildren(
+						rawElement,
+						contentChildren,
+						elementsMap,
+					)
+				: contentChildren;
+			if (values.hasPathUnion) {
+				collectSubtreeIds(contentChildren, elementsMap, unionSourceIds);
 			}
 			for (const childObj of drawnChildren) {
 				const childNode = walkNode(
 					childObj,
 					nodeIndex,
 					nextMatrix,
-					passedPreFilters,
+					values.passedPreFilters,
 				);
 				if (!childNode) continue;
 				children.push(childNode);
 				const strokeNode = walkClipStroke(childObj, nodeIndex, nextMatrix);
 				if (strokeNode) children.push(strokeNode);
 			}
+			let childBlends = false;
 			for (const child of children) {
-				const cOff = (child.nodeIndex - baseNodeIndex) * 4;
+				const childRow = child.nodeIndex - baseNodeIndex;
+				childBlends ||= containsBlendBuf[childRow] === 1;
+				const cOff = childRow * 4;
 				const cMinX = boundsBuf[cOff];
 				if (Number.isNaN(cMinX)) continue;
 				minX = Math.min(minX, cMinX);
@@ -2824,6 +2932,10 @@ function buildNodeTable(
 				);
 			}
 
+			containsBlendBuf[row] = Number(
+				blendsWithBackdrop(rawElement, elementsMap) ||
+					(!rawElement.isolated && childBlends),
+			);
 			subtreeEndBuf[row] = baseNodeIndex + nodesByIndex.length - 1;
 			const containerNode: StaticDrawNode = {
 				kind: "container",
@@ -2862,8 +2974,10 @@ function buildNodeTable(
 			boundsBuf[bOff + 3] = bbox.maxY;
 		}
 
-		for (const sourceId of collectShapeSourceIds(rawElement, elementsMap)) {
-			addDependentNode(sourceId, nodeIndex);
+		if (values.childIds.length > 0 || values.axisPathId !== null) {
+			for (const sourceId of collectShapeSourceIds(rawElement, elementsMap)) {
+				addDependentNode(sourceId, nodeIndex);
+			}
 		}
 
 		const elementNode: StaticDrawNode = {
@@ -2879,11 +2993,10 @@ function buildNodeTable(
 					: [...metrics.dependencyIds, slotOwnerId],
 		};
 		nodesByIndex[row] = elementNode;
-		if (rawElement.type === "text" && rawElement.axisBinding) {
-			axisTextNodes.push(nodeIndex);
-		}
-		if (rawElement.type === "mesh") meshNodes.push(nodeIndex);
-		if (isRepeat(rawElement))
+		containsBlendBuf[row] = Number(blendsWithBackdrop(rawElement, elementsMap));
+		if (values.axisPathId !== null) axisTextNodes.push(nodeIndex);
+		if (values.type === "mesh") meshNodes.push(nodeIndex);
+		if (values.type === "repeat")
 			repeatNodes.push({
 				nodeIndex,
 				maskDepth,
@@ -3021,7 +3134,7 @@ function buildNodeTable(
 		transformSlotByNode: slotBuf.subarray(0, finalCount),
 		nodeIndexById,
 		elementsMap,
-		boundsMinMaxByNode: boundsBuf.subarray(0, finalCount * 4),
+		expandedWorldBoundsByNode: boundsBuf.subarray(0, finalCount * 4),
 		subtreeEndByNode: subtreeEndBuf.subarray(0, finalCount),
 		parentNodeByNode: parentBuf.subarray(0, finalCount),
 		clipStrokesByNode,
@@ -3030,7 +3143,8 @@ function buildNodeTable(
 		repeatSourcesById,
 		parentMatrixByNode,
 		inheritedPreFiltersByNode,
-		baseDrawModeByNode: baseModeBuf.subarray(0, finalCount),
+		unculledDrawModeByNode: baseModeBuf.subarray(0, finalCount),
+		containsBlendByNode: containsBlendBuf.subarray(0, finalCount),
 		axisTextNodes,
 		meshNodes,
 		maskedNodes,
@@ -3604,22 +3718,22 @@ function computeElementExpandedWorldBounds(
 }
 
 function writeBoundsSlot(
-	boundsMinMaxByNode: Float32Array,
+	expandedWorldBoundsByNode: Float32Array,
 	nodeIndex: number,
 	bbox: BoundingBox | null,
 ): void {
 	const off = nodeIndex * 4;
 	if (!bbox) {
-		boundsMinMaxByNode[off] = Number.NaN;
-		boundsMinMaxByNode[off + 1] = 0;
-		boundsMinMaxByNode[off + 2] = 0;
-		boundsMinMaxByNode[off + 3] = 0;
+		expandedWorldBoundsByNode[off] = Number.NaN;
+		expandedWorldBoundsByNode[off + 1] = 0;
+		expandedWorldBoundsByNode[off + 2] = 0;
+		expandedWorldBoundsByNode[off + 3] = 0;
 		return;
 	}
-	boundsMinMaxByNode[off] = bbox.minX;
-	boundsMinMaxByNode[off + 1] = bbox.minY;
-	boundsMinMaxByNode[off + 2] = bbox.maxX;
-	boundsMinMaxByNode[off + 3] = bbox.maxY;
+	expandedWorldBoundsByNode[off] = bbox.minX;
+	expandedWorldBoundsByNode[off + 1] = bbox.minY;
+	expandedWorldBoundsByNode[off + 2] = bbox.maxX;
+	expandedWorldBoundsByNode[off + 3] = bbox.maxY;
 }
 
 function resolveCullBounds(
@@ -3659,20 +3773,20 @@ function populateDrawModes(
 	drawModeByNode: Uint8Array,
 	{
 		baseNodeIndex,
-		baseDrawModeByNode,
-		boundsMinMaxByNode,
+		unculledDrawModeByNode,
+		expandedWorldBoundsByNode,
 		subtreeEndByNode,
 		detachedStartIndex,
 	}: DrawNodeTable,
 	cullBounds: BoundingBox | null,
 ): void {
 	if (cullBounds === null) {
-		drawModeByNode.set(baseDrawModeByNode);
+		drawModeByNode.set(unculledDrawModeByNode);
 		return;
 	}
 
 	const culledCount = detachedStartIndex - baseNodeIndex;
-	drawModeByNode.set(baseDrawModeByNode.subarray(culledCount), culledCount);
+	drawModeByNode.set(unculledDrawModeByNode.subarray(culledCount), culledCount);
 
 	const cMinX = cullBounds.minX;
 	const cMinY = cullBounds.minY;
@@ -3681,20 +3795,20 @@ function populateDrawModes(
 
 	for (let i = 0; i < culledCount; i++) {
 		const off = i * 4;
-		const minX = boundsMinMaxByNode[off];
+		const minX = expandedWorldBoundsByNode[off];
 		if (Number.isNaN(minX)) {
 			// Empty container or unmeasured async element (e.g. text awaiting font load):
 			// keep enabled so drawing can trigger measurement / resource load.
-			drawModeByNode[i] = baseDrawModeByNode[i];
+			drawModeByNode[i] = unculledDrawModeByNode[i];
 			continue;
 		}
-		const maxX = boundsMinMaxByNode[off + 2];
+		const maxX = expandedWorldBoundsByNode[off + 2];
 		if (minX > cMaxX || maxX < cMinX) {
 			i = subtreeEndByNode[i] - baseNodeIndex;
 			continue;
 		}
-		const minY = boundsMinMaxByNode[off + 1];
-		const maxY = boundsMinMaxByNode[off + 3];
+		const minY = expandedWorldBoundsByNode[off + 1];
+		const maxY = expandedWorldBoundsByNode[off + 3];
 		if (minY > cMaxY || maxY < cMinY) {
 			i = subtreeEndByNode[i] - baseNodeIndex;
 			continue;
@@ -3703,27 +3817,18 @@ function populateDrawModes(
 		const end = subtreeEndByNode[i] - baseNodeIndex;
 		if (
 			end > i &&
-			(readsWholeSubtree(baseDrawModeByNode[i]) ||
+			(readsWholeSubtree(unculledDrawModeByNode[i]) ||
 				(minX >= cMinX && maxX <= cMaxX && minY >= cMinY && maxY <= cMaxY))
 		) {
 			// The whole subtree lies inside `cullBounds`, or a filter of the
 			// container reads more of it than the view shows.
-			drawModeByNode.set(baseDrawModeByNode.subarray(i, end + 1), i);
+			drawModeByNode.set(unculledDrawModeByNode.subarray(i, end + 1), i);
 			i = end;
 			continue;
 		}
 
-		drawModeByNode[i] = baseDrawModeByNode[i];
+		drawModeByNode[i] = unculledDrawModeByNode[i];
 	}
-}
-
-function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
-	if (a === b) return true;
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
 }
 
 function applyElementFilterMask(

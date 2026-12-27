@@ -5,6 +5,7 @@ import {
 	type Artboard,
 	type BoundingBox,
 	type Document,
+	type DocumentResource,
 	getArtboardBounds,
 	isBinaryResource,
 } from "@paplico/core/schema";
@@ -18,8 +19,8 @@ import {
 	Trash2,
 	TriangleAlert,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSnapshot } from "valtio";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { snapshot, useSnapshot } from "valtio";
 import { IconButton } from "@/components/IconButton";
 import { Menu } from "@/components/Menu";
 import { toastManager } from "@/components/Toast";
@@ -35,10 +36,6 @@ import {
 	replaceAssetFile,
 } from "@/stores/linkedFilesStore";
 import { useEventCallback } from "@/utils/hooks";
-
-/** How long the document has to stay unchanged before it is searched for
- *  unused files. */
-const UNUSED_FILES_CHECK_DELAY_MS = 300;
 
 /**
  * Tabs for the files the elements of the document show, embedded or linked to
@@ -99,15 +96,18 @@ export function AssetPanel() {
 		});
 	});
 
-	// The search walks the whole document, and a drag changes the document on
-	// every pointer move, so it waits until the changes stop.
+	const handleReplaceFile = useEventCallback((uid: string) => {
+		const resource = resources[uid];
+		if (isBinaryResource(resource)) void replaceAssetFile(paplico, resource);
+	});
+
+	// The search walks the whole document, so it runs only to show the menu.
 	const [hasUnusedFiles, setHasUnusedFiles] = useState(false);
-	useEffect(() => {
-		const timer = setTimeout(() => {
-			setHasUnusedFiles(findUnusedResourceUids(doc as Document).length > 0);
-		}, UNUSED_FILES_CHECK_DELAY_MS);
-		return () => clearTimeout(timer);
-	}, [doc]);
+	const handleMenuOpenChange = useEventCallback((open: boolean) => {
+		if (!open) return;
+		const { document } = snapshot(paplico.uiState);
+		setHasUnusedFiles(findUnusedResourceUids(document as Document).length > 0);
+	});
 
 	const assetResources = useMemo(() => {
 		const assetUids = collectAssetResourceUids({ objects, scenes3d });
@@ -146,7 +146,7 @@ export function AssetPanel() {
 					{t("assetPanel.assets")}
 				</span>
 				{tab === "assets" && (
-					<Menu.Root>
+					<Menu.Root onOpenChange={handleMenuOpenChange}>
 						<BUIMenu.Trigger
 							render={
 								<IconButton
@@ -200,90 +200,23 @@ export function AssetPanel() {
 						className="min-h-0 flex-1 divide-y divide-border overflow-y-auto"
 					>
 						{assetResources.map((resource) => (
-							<li
+							<AssetRow
 								key={resource.uid}
-								data-selected={
-									selectedResourceUids.has(resource.uid) || undefined
+								uid={resource.uid}
+								name={resource.name}
+								type={resource.type}
+								sourcePath={
+									resource.type === "linked" ? resource.sourcePath : undefined
 								}
-								className="flex items-center gap-1.5 py-0.5 pl-3 pr-1 data-selected:bg-accent/30"
-							>
-								{resource.type === "linked" ? (
-									<Link2
-										className="shrink-0 text-muted-foreground"
-										size={14}
-										aria-label={t("assetPanel.linked")}
-									>
-										<title>{resource.sourcePath}</title>
-									</Link2>
-								) : resource.type === "external" ? (
-									<ExternalLink
-										className="shrink-0 text-muted-foreground"
-										size={14}
-										aria-label={t("assetPanel.external")}
-									>
-										<title>{t("assetPanel.external")}</title>
-									</ExternalLink>
-								) : (
-									<Package
-										className="shrink-0 text-muted-foreground"
-										size={14}
-										aria-label={t("assetPanel.embedded")}
-									>
-										<title>{t("assetPanel.embedded")}</title>
-									</Package>
-								)}
-								<span className="min-w-0 flex-1 truncate text-xs">
-									{resource.name}
-								</span>
-								{status[resource.uid] === "missing" && (
-									<TriangleAlert
-										className="shrink-0 text-yellow-500"
-										size={14}
-										aria-label={t("assetPanel.sourceMissing")}
-									>
-										<title>{t("assetPanel.sourceMissing")}</title>
-									</TriangleAlert>
-								)}
-								<Menu.Root>
-									<BUIMenu.Trigger
-										render={
-											<IconButton
-												$size="xs"
-												$variant="ghost"
-												aria-label={t("assetPanel.moreActions")}
-											>
-												<Ellipsis size={14} />
-											</IconButton>
-										}
-									/>
-									<Menu.Portal>
-										<Menu.Positioner side="bottom" align="end" sideOffset={4}>
-											<Menu.Popup>
-												<Menu.Item
-													onClick={() => handleSelectElements(resource.uid)}
-												>
-													<SquareDashedMousePointer size={14} />
-													{t("assetPanel.selectElements")}
-												</Menu.Item>
-												<Menu.Item
-													disabled={
-														!isBinaryResource(resource) ||
-														!resource.mimeType.startsWith("image/")
-													}
-													onClick={() => {
-														if (isBinaryResource(resource)) {
-															void replaceAssetFile(paplico, resource);
-														}
-													}}
-												>
-													<Replace size={14} />
-													{t("assetPanel.replace")}
-												</Menu.Item>
-											</Menu.Popup>
-										</Menu.Positioner>
-									</Menu.Portal>
-								</Menu.Root>
-							</li>
+								isReplaceable={
+									isBinaryResource(resource) &&
+									resource.mimeType.startsWith("image/")
+								}
+								isSelected={selectedResourceUids.has(resource.uid)}
+								isMissing={status[resource.uid] === "missing"}
+								onSelectElements={handleSelectElements}
+								onReplace={handleReplaceFile}
+							/>
 						))}
 					</ul>
 				)}
@@ -295,6 +228,106 @@ export function AssetPanel() {
 		</Tabs.Root>
 	);
 }
+
+/**
+ * One file of the list. The panel renders on every change to the document, and
+ * a row renders only when what it shows changed.
+ */
+const AssetRow = memo(function AssetRow({
+	uid,
+	name,
+	type,
+	sourcePath,
+	isReplaceable,
+	isSelected,
+	isMissing,
+	onSelectElements,
+	onReplace,
+}: {
+	uid: string;
+	name: string;
+	type: DocumentResource["type"];
+	sourcePath: string | undefined;
+	isReplaceable: boolean;
+	isSelected: boolean;
+	isMissing: boolean;
+	onSelectElements: (uid: string) => void;
+	onReplace: (uid: string) => void;
+}) {
+	const t = useTranslation();
+	return (
+		<li
+			data-selected={isSelected || undefined}
+			className="flex items-center gap-1.5 py-0.5 pl-3 pr-1 data-selected:bg-accent/30"
+		>
+			{type === "linked" ? (
+				<Link2
+					className="shrink-0 text-muted-foreground"
+					size={14}
+					aria-label={t("assetPanel.linked")}
+				>
+					<title>{sourcePath}</title>
+				</Link2>
+			) : type === "external" ? (
+				<ExternalLink
+					className="shrink-0 text-muted-foreground"
+					size={14}
+					aria-label={t("assetPanel.external")}
+				>
+					<title>{t("assetPanel.external")}</title>
+				</ExternalLink>
+			) : (
+				<Package
+					className="shrink-0 text-muted-foreground"
+					size={14}
+					aria-label={t("assetPanel.embedded")}
+				>
+					<title>{t("assetPanel.embedded")}</title>
+				</Package>
+			)}
+			<span className="min-w-0 flex-1 truncate text-xs">{name}</span>
+			{isMissing && (
+				<TriangleAlert
+					className="shrink-0 text-yellow-500"
+					size={14}
+					aria-label={t("assetPanel.sourceMissing")}
+				>
+					<title>{t("assetPanel.sourceMissing")}</title>
+				</TriangleAlert>
+			)}
+			<Menu.Root>
+				<BUIMenu.Trigger
+					render={
+						<IconButton
+							$size="xs"
+							$variant="ghost"
+							aria-label={t("assetPanel.moreActions")}
+						>
+							<Ellipsis size={14} />
+						</IconButton>
+					}
+				/>
+				<Menu.Portal>
+					<Menu.Positioner side="bottom" align="end" sideOffset={4}>
+						<Menu.Popup>
+							<Menu.Item onClick={() => onSelectElements(uid)}>
+								<SquareDashedMousePointer size={14} />
+								{t("assetPanel.selectElements")}
+							</Menu.Item>
+							<Menu.Item
+								disabled={!isReplaceable}
+								onClick={() => onReplace(uid)}
+							>
+								<Replace size={14} />
+								{t("assetPanel.replace")}
+							</Menu.Item>
+						</Menu.Popup>
+					</Menu.Positioner>
+				</Menu.Portal>
+			</Menu.Root>
+		</li>
+	);
+});
 
 /**
  * The part of the canvas the panel's surface covers, as insets along the

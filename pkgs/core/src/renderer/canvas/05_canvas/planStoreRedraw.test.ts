@@ -674,7 +674,7 @@ function buildStructure(roots: readonly TestNode[]): DocumentPlanStructure {
 		],
 		hasArtboards: false,
 		defaultClearColor: { r: 1, g: 1, b: 1, a: 1 },
-		boundsMinMaxByNode: new Float32Array(bounds),
+		expandedWorldBoundsByNode: new Float32Array(bounds),
 		subtreeEndByNode: new Uint32Array(subtreeEnds),
 		clipStrokesByNode: new Map(),
 		usedDefIds: { patternIds: new Set(), brushIds: new Set() },
@@ -696,7 +696,8 @@ function buildStructure(roots: readonly TestNode[]): DocumentPlanStructure {
 		maskContentStartIndex: nodesByIndex.length,
 		detachedStartIndex: nodesByIndex.length,
 		inheritedPreFiltersByNode: [],
-		baseDrawModeByNode: Uint8Array.from(nodesByIndex, (node) =>
+		containsBlendByNode: new Uint8Array(nodesByIndex.length),
+		unculledDrawModeByNode: Uint8Array.from(nodesByIndex, (node) =>
 			node.hasBackdropDependency
 				? DrawNodeMode.BackdropBreak
 				: DrawNodeMode.Inline,

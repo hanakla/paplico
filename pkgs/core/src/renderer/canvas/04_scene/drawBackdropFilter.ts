@@ -836,16 +836,16 @@ function mayOverlap(
 ): boolean {
 	const nodeIndex = findNodeById(plan, elementId)?.nodeIndex;
 	if (nodeIndex === undefined) return true;
-	const { boundsMinMaxByNode, baseNodeIndex } = selectNodeTable(
+	const { expandedWorldBoundsByNode, baseNodeIndex } = selectNodeTable(
 		plan,
 		nodeIndex,
 	);
 	const offset = (nodeIndex - baseNodeIndex) * 4;
 	return !(
-		boundsMinMaxByNode[offset] > bounds.maxX ||
-		boundsMinMaxByNode[offset + 1] > bounds.maxY ||
-		boundsMinMaxByNode[offset + 2] < bounds.minX ||
-		boundsMinMaxByNode[offset + 3] < bounds.minY
+		expandedWorldBoundsByNode[offset] > bounds.maxX ||
+		expandedWorldBoundsByNode[offset + 1] > bounds.maxY ||
+		expandedWorldBoundsByNode[offset + 2] < bounds.minX ||
+		expandedWorldBoundsByNode[offset + 3] < bounds.minY
 	);
 }
 

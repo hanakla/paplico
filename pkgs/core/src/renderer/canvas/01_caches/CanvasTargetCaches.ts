@@ -368,19 +368,14 @@ export class CanvasTargetCaches {
 		changedClosure: ReadonlySet<string>,
 	): void {
 		for (const [key, entry] of this.stagedFiltered) {
-			let stale = changedClosure.has(key);
-			if (!stale) {
-				for (const dep of entry.dependencyIds) {
-					if (changedIds.has(dep)) {
-						stale = true;
-						break;
-					}
-				}
+			if (
+				!changedClosure.has(key) &&
+				entry.dependencyIds.isDisjointFrom(changedIds)
+			) {
+				continue;
 			}
-			if (stale) {
-				this.deferredTextures.push(entry.texture);
-				this.stagedFiltered.delete(key);
-			}
+			this.deferredTextures.push(entry.texture);
+			this.stagedFiltered.delete(key);
 		}
 	}
 

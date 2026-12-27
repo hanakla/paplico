@@ -139,15 +139,11 @@ export class FilteredElementCache {
 	): void {
 		const stale: string[] = [];
 		for (const [key, entry] of this.cache) {
-			if (changedClosure.has(key)) {
+			if (
+				changedClosure.has(key) ||
+				!entry.dependencyIds.isDisjointFrom(changedIds)
+			) {
 				stale.push(key);
-				continue;
-			}
-			for (const dep of entry.dependencyIds) {
-				if (changedIds.has(dep)) {
-					stale.push(key);
-					break;
-				}
 			}
 		}
 		this.deleteMany(stale);

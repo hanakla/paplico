@@ -108,7 +108,7 @@ describe("04_scene/planScene", () => {
 				options,
 			);
 
-			expect([...structure.boundsMinMaxByNode.slice(0, 4)]).toEqual([
+			expect([...structure.expandedWorldBoundsByNode.slice(0, 4)]).toEqual([
 				-500, 0, 500, 20,
 			]);
 		});
@@ -543,8 +543,10 @@ describe("04_scene/planScene", () => {
 			const moved = { ...child, transform: { ...child.transform, x: 30 } };
 
 			expectSameBoundsAsRebuild(elements, ["g"], moved);
-			const { boundsMinMaxByNode } = planChange(elements, ["g"], moved);
-			expect([...boundsMinMaxByNode.slice(0, 4)]).toEqual([-10, -40, 130, 100]);
+			const { expandedWorldBoundsByNode } = planChange(elements, ["g"], moved);
+			expect([...expandedWorldBoundsByNode.slice(0, 4)]).toEqual([
+				-10, -40, 130, 100,
+			]);
 		});
 
 		it("should follow a child that moves inside a path-union group", () => {
@@ -556,7 +558,7 @@ describe("04_scene/planScene", () => {
 				blendMode: "normal",
 				paramData: { version: "1", params: {} },
 			} as Filter;
-			const { boundsMinMaxByNode } = planChange(
+			const { expandedWorldBoundsByNode } = planChange(
 				[
 					{ ...mockGroup("g", ["child"]), filters: [union, wideStroke()] },
 					child,
@@ -570,7 +572,9 @@ describe("04_scene/planScene", () => {
 							: undefined,
 				},
 			);
-			expect([...boundsMinMaxByNode.slice(0, 4)]).toEqual([460, -40, 600, 100]);
+			expect([...expandedWorldBoundsByNode.slice(0, 4)]).toEqual([
+				460, -40, 600, 100,
+			]);
 		});
 
 		it("should grow a compound path when its source grows", () => {
@@ -653,13 +657,13 @@ describe("04_scene/planScene", () => {
 					],
 				]),
 			});
-			const { boundsMinMaxByNode } = resolveDocumentPlanStructure(
+			const { expandedWorldBoundsByNode } = resolveDocumentPlanStructure(
 				later,
 				docCaches,
 				{ localBoundsCache, changedElements: noChanges },
 			);
 
-			expect(boundsMinMaxByNode[2]).toBeGreaterThanOrEqual(900);
+			expect(expandedWorldBoundsByNode[2]).toBeGreaterThanOrEqual(900);
 		});
 
 		it("should add and remove the node of an element that toggles being a guide", () => {
@@ -845,6 +849,223 @@ describe("04_scene/planScene", () => {
 		expect(planNewArea.drawModeByNode[p1Idx]).not.toBe(DrawNodeMode.Hidden);
 
 		docCaches.destroy();
+	});
+
+	describe("a change to one element", () => {
+		const pattern = (defId: string) =>
+			({
+				uid: "fill",
+				processor: "fill",
+				opacity: 1,
+				blendMode: "normal",
+				paramData: {
+					version: "1",
+					params: { fill: { type: "pattern", defId } },
+				},
+			}) as Filter;
+		const brushTip = (defId: string): Filter => {
+			const appearance = stroke("tip");
+			appearance.paramData.params.brushSettings = {
+				...createDefaultBrushSettings(),
+				tip: { kind: "image", sources: [{ kind: "def", defId }] },
+			} as StrokeAppearance["paramData"]["params"]["brushSettings"];
+			return appearance;
+		};
+		const union = {
+			uid: "union",
+			processor: "path-union",
+			opacity: 1,
+			blendMode: "normal",
+			paramData: { version: "1", params: {} },
+		} as Filter;
+		const path = (id: string, changes: Partial<Path> = {}): Path => ({
+			...createRectPath(id, 0, 0, 40, 40),
+			...changes,
+		});
+		const group = (
+			id: string,
+			childIds: string[],
+			changes: Partial<Group> = {},
+		): Group => ({ ...mockGroup(id, childIds), ...changes });
+		/** What the defs `a` and `b` hold. */
+		const cells = [path("cell-a"), path("cell-b")];
+
+		it.each<[string, AnyArtObject[], AnyArtObject]>([
+			[
+				"the width of a stroke",
+				[path("p", { filters: [stroke("s")] })],
+				path("p", { filters: [{ ...stroke("s"), opacity: 0.5 }] }),
+			],
+			[
+				"the paint beside a pattern that stays",
+				[path("p", { filters: [pattern("a")] })],
+				path("p", { filters: [pattern("a"), stroke("s")] }),
+			],
+			[
+				"the blend mode of a path in nested groups",
+				[group("outer", ["inner"]), group("inner", ["p"]), path("p")],
+				path("p", { blendMode: "multiply" }),
+			],
+			[
+				"the blend mode of a path in an isolated group",
+				[
+					group("outer", ["inner"]),
+					group("inner", ["p"], { isolated: true }),
+					path("p"),
+				],
+				path("p", { blendMode: "multiply" }),
+			],
+			[
+				"whether a group is isolated",
+				[
+					group("outer", ["inner"]),
+					group("inner", ["p"]),
+					path("p", { blendMode: "multiply" }),
+				],
+				group("inner", ["p"], { isolated: true }),
+			],
+			[
+				"whether a group knocks out",
+				[group("g", ["p", "q"]), path("p"), path("q")],
+				group("g", ["p", "q"], { compositionMode: "knockout" }),
+			],
+		])("should update the structure in place for %s", (_, elements, changed) => {
+			const { before, updated, rebuilt } = resolveChange(
+				[...elements, ...cells],
+				changed,
+			);
+
+			expect(updated).toBe(before);
+			expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+		});
+
+		it.each<[string, AnyArtObject[], AnyArtObject]>([
+			[
+				"another pattern",
+				[path("p", { filters: [pattern("a")] })],
+				path("p", { filters: [pattern("b")] }),
+			],
+			[
+				"a def that turns from a pattern into a brush",
+				[path("p", { filters: [pattern("a")] })],
+				path("p", { filters: [brushTip("a")] }),
+			],
+			[
+				"no pattern where it was the only user of one",
+				[path("p", { filters: [pattern("a")] })],
+				path("p", { filters: [] }),
+			],
+			["visible", [path("p")], path("p", { visible: false })],
+			["isGuide", [path("p")], path("p", { isGuide: true })],
+			[
+				"compositionMode",
+				[path("p")],
+				path("p", { compositionMode: "alpha-lock" }),
+			],
+			[
+				"childIds",
+				[group("g", ["p", "q"]), path("p"), path("q")],
+				group("g", ["q", "p"]),
+			],
+			[
+				"clipPathId",
+				[group("g", ["p", "q"]), path("p"), path("q")],
+				group("g", ["p", "q"], { clipPathId: "q" }),
+			],
+			[
+				"the elements of a mask",
+				[path("p", { mask: { elementIds: ["cell-a"] } })],
+				path("p", { mask: { elementIds: ["cell-b"] } }),
+			],
+			[
+				"path-union",
+				[group("g", ["p"], { filters: [union] }), path("p")],
+				group("g", ["p"], { filters: [{ ...union, enabled: false }] }),
+			],
+			[
+				"the blend mode of a path that a path-union group paints with",
+				[group("g", ["p"], { filters: [union] }), path("p")],
+				path("p", { blendMode: "multiply" }),
+			],
+		])("should build the structure anew for %s", (_, elements, changed) => {
+			const { before, updated, rebuilt } = resolveChange(
+				[...elements, ...cells],
+				changed,
+			);
+
+			expect(updated).not.toBe(before);
+			expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+		});
+
+		it("should not tell the parent of an isolated group about a blend inside it", () => {
+			const { rebuilt } = resolveChange(
+				[
+					group("outer", ["inner"]),
+					group("inner", ["p"], { isolated: true }),
+					path("p"),
+				],
+				path("p", { blendMode: "multiply" }),
+			);
+
+			expect([...rebuilt.containsBlendByNode]).toEqual([0, 0, 1]);
+		});
+
+		/** Change an element of a planned document whose first element is its only
+		 *  top-level one, and plan the result without the former plan as well. */
+		function resolveChange(elements: AnyArtObject[], changed: AnyArtObject) {
+			const makeDef = (id: string): DefEntry => ({
+				id,
+				kind: "pattern",
+				tile: { width: 40, height: 40 },
+				rootElementIds: [`cell-${id}`],
+			});
+			const document: Document = {
+				...mockDocument(elements, [mockLayer("layer-1", [elements[0].id])]),
+				defs: { a: makeDef("a"), b: makeDef("b") },
+			};
+			const after: Document = {
+				...document,
+				objects: { ...document.objects, [changed.id]: changed },
+			};
+			const docCaches = new DocumentCaches(createStubDevice(), "doc-before");
+			const options = { filterLookup, localBoundsCache: new Map() };
+			const before = resolveDocumentPlanStructure(document, docCaches, options);
+			return {
+				before,
+				updated: resolveDocumentPlanStructure(after, docCaches, {
+					...options,
+					changedElements: {
+						upserted: new Set([changed.id]),
+						deleted: new Set(),
+					},
+				}),
+				rebuilt: resolveDocumentPlanStructure(
+					after,
+					new DocumentCaches(createStubDevice(), "doc-after"),
+					{ filterLookup },
+				),
+			};
+		}
+
+		/** Everything of a structure but the slots, which are given out in the
+		 *  order in which the elements came up. */
+		function describeStructure(structure: DocumentPlanStructure) {
+			return {
+				nodes: structure.nodesByIndex,
+				bounds: structure.expandedWorldBoundsByNode,
+				drawModes: structure.unculledDrawModeByNode,
+				blends: structure.containsBlendByNode,
+				parents: structure.parentNodeByNode,
+				parentMatrices: structure.parentMatrixByNode,
+				inheritedPreFilters: structure.inheritedPreFiltersByNode,
+				layers: structure.layers,
+				rootNodes: structure.rootNodes,
+				usedDefIds: structure.usedDefIds,
+				defContent: structure.defContentById,
+				masks: structure.maskContentByOwner,
+				maskedNodes: structure.maskedNodes,
+			};
+		}
 	});
 
 	it("should see an element that moved in place when structure reuse is off", () => {
@@ -1276,7 +1497,7 @@ function expectSameBoundsAsRebuild(
 		new DocumentCaches(createStubDevice(), "doc-rebuilt"),
 		{ filterLookup },
 	);
-	expect([...updated.boundsMinMaxByNode]).toEqual([
-		...rebuilt.boundsMinMaxByNode,
+	expect([...updated.expandedWorldBoundsByNode]).toEqual([
+		...rebuilt.expandedWorldBoundsByNode,
 	]);
 }

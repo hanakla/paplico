@@ -1,5 +1,6 @@
 import type { AnyArtObject, Artboard, Document, LayerNode } from "../schema";
 import { createNullProtoRecord } from "../utils/lang";
+import { replaceEqualPropertiesWithPrevious } from "./compareElements";
 import type { ObjectsChangeDelta } from "./objectsChangeDelta";
 
 // 1. Main types and interfaces
@@ -376,7 +377,7 @@ export class DocumentEvaluatorStack {
 	}
 
 	public applyAuthoringObjectsDelta(
-		authoringDelta: ObjectsChangeDelta,
+		incomingDelta: ObjectsChangeDelta,
 	): EvaluatedChangeNotification {
 		const prevAuthoring = this.authoringDoc;
 		const prevPreOverride = this.preOverrideDoc;
@@ -386,6 +387,22 @@ export class DocumentEvaluatorStack {
 		const hadOverrideOverlay =
 			this.elementOverrides.size > 0 || this.silentDroppedOverrideIds.size > 0;
 
+		const authoringDelta: ObjectsChangeDelta = {
+			...incomingDelta,
+			updated: new Map(
+				incomingDelta.updated
+					.entries()
+					.map(([id, element]) => [
+						id,
+						id in prevAuthoring.objects
+							? replaceEqualPropertiesWithPrevious(
+									prevAuthoring.objects[id],
+									element,
+								)
+							: element,
+					]),
+			),
+		};
 		const nextAuthoringObjects = createNullProtoRecord(
 			this.authoringDoc.objects,
 		);

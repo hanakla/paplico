@@ -29,6 +29,7 @@
 
 - **Renderer**
   - A redraw that shows many elements no longer stalls in a document with a `frost-glass` filter or another one that reads the backdrop.
+  - Editing an element no longer stalls in a document that holds patterns and tens of thousands of elements.
 
 ### Refactoring
 
