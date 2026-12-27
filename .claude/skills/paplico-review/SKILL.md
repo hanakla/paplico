@@ -58,6 +58,9 @@ Look for:
   existing dispatch (`isContainer` / `getContainerChildIds` /
   `drawElement` dispatch), repeated identical conditions, nesting that
   early returns would flatten.
+- Code in the wrong place. Check every file that the diff adds or moves under
+  `pkgs/core/src/`, and every import between its directories, against
+  `pkgs/core/architecture-guideline.md`.
 - Over-abstraction: unused options/parameters, exports nothing imports
   (`yarn lint:unused` catches most), identity type intersections
   (`X & { field }` where `field` is already required on `X` — delete the

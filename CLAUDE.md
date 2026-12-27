@@ -437,6 +437,8 @@ Key formulas:
 
 **IMPORTANT: All drawing engine code lives in `pkgs/core/src/` (`@paplico/core`)**
 
+**CRITICAL: Before you add or move a file in `pkgs/core/src/`, read `pkgs/core/architecture-guideline.md`.** It decides what each directory holds, what it must not hold, and which directories it may import.
+
 **core root placement rule:** `pkgs/core/src/` root holds only the Paplico facade family (`Paplico*.ts`), the root entry (`index.ts`), the document schema (`schema.ts`), and `dev-hmr.ts`. Everything else lives in a role-named directory. Do not add new loose files to the package root.
 
 ```
@@ -477,7 +479,7 @@ pkgs/core/
     │   ├── ui/            # UI render layer (UILayer: selection overlay, cursor, guides) + types.ts (UI overlay data types) + constants.ts (UI colors)
     │   ├── filters/       # One folder per filter: `<Name>Filter/<Name>Filter.ts` (a `defineFilter` value) with its WGSL and tests; `svg/` groups the svg:* filters; `shared/` holds files used by several filters and cross-filter visual tests; filterCatalog + `@paplico/core/filters` entry (index.ts)
     │   ├── generators/    # Texture generators (gradient, mesh gradient)
-    │   ├── geometry/      # GPU mesh geometry (extrude and revolve meshes, stroke strips)
+    │   ├── geometry/      # Geometry for GPU meshes (outlines and meshes of 3D solids, stroke strips)
     │   └── shaders/       # Shared pipeline WGSL shaders (filter-specific WGSL lives in filters/)
     ├── tools/             # Drawing tools (Pen, Path, Shape, Text, Select, Eraser, Gradient, MeshDeform, PathEdit, Artboard) + ToolContext (tool -> engine bridge) + TextToolController
     ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyServerCollaboration, relay socket

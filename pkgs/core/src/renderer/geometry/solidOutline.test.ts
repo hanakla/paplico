@@ -1,25 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
-import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
+import { describe, expect, it } from "vitest";
+import { CompoundPathCache } from "../../document/elementGeometry/CompoundPathCache";
+import type { FilterCapabilityLookup } from "../../document/elementGeometry/filterCapabilities";
 import type {
 	AnyArtObject,
 	BezierPoint,
 	CubicBezierSegment,
 	Filter,
 	Path,
-} from "../../../schema";
-import { computeSubPathSignedArea } from "../../../utils/geometry/measure/area";
-import { pathUnionFilter } from "../PathUnionFilter/PathUnionFilter";
-import { createFilterHandler } from "./defineFilter";
-import type { Solid3DFilterLookup } from "./solidCompositing";
+} from "../../schema";
+import { computeSubPathSignedArea } from "../../utils/geometry/measure/area";
+import { pathUnionFilter } from "../filters/PathUnionFilter/PathUnionFilter";
+import { createFilterHandler } from "../filters/shared/defineFilter";
 import {
-	buildExtrudeOutline,
-	buildTextGlyphOutline,
-	collectGroupExtrudeOutline,
+	buildSolidOutline,
 	resolveFillAppearance,
 	resolveFillBaseColor,
+	type SolidTextOutline,
 } from "./solidOutline";
 
-describe("collectGroupExtrudeOutline", () => {
+describe("buildSolidOutline of a group", () => {
 	it("should apply group-level pre-filters to a combined extrude outline even without group fill/stroke", () => {
 		const child = childFillPath("child-1");
 		const group = groupWithExtrude(["child-1"]);
@@ -34,17 +33,9 @@ describe("collectGroupExtrudeOutline", () => {
 								translateSegments(segments, 10, 0),
 						}
 					: undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
-			toMap(group, child),
-			{} as unknown as CompoundPathCache,
-			{ x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-			filterRenderer,
-			() => null,
-			() => {},
-		);
+		const outline = buildSegments(group, toMap(group, child), filterRenderer);
 
 		const xs = outline.flatMap((seg) => [
 			...(seg.start ? [seg.start.x] : []),
@@ -62,29 +53,17 @@ describe("collectGroupExtrudeOutline", () => {
 		const elementsMap = toMap(filletedChild);
 		const filterRenderer = {
 			getHandler: () => undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 
-		const sharpOutline = collectGroupExtrudeOutline(
-			groupWithExtrude(["child-1"]) as unknown as Parameters<
-				typeof collectGroupExtrudeOutline
-			>[0],
+		const sharpOutline = buildSegments(
+			groupWithExtrude(["child-1"]),
 			toMap(sharpChild),
-			{} as unknown as CompoundPathCache,
-			{ x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
 			filterRenderer,
-			() => null,
-			() => {},
 		);
-		const filletedOutline = collectGroupExtrudeOutline(
-			groupWithExtrude(["child-1"]) as unknown as Parameters<
-				typeof collectGroupExtrudeOutline
-			>[0],
+		const filletedOutline = buildSegments(
+			groupWithExtrude(["child-1"]),
 			elementsMap,
-			{} as unknown as CompoundPathCache,
-			{ x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
 			filterRenderer,
-			() => null,
-			() => {},
 		);
 
 		// A fillet has strictly more (small, curved) segments than a sharp
@@ -98,7 +77,7 @@ describe("collectGroupExtrudeOutline", () => {
 	const identity = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 };
 	const noOpFilterRenderer = {
 		getHandler: () => undefined,
-	} as unknown as Solid3DFilterLookup;
+	} as unknown as FilterCapabilityLookup;
 
 	function keyPath(id: string, offsetX: number, offsetY: number): AnyArtObject {
 		return {
@@ -134,15 +113,7 @@ describe("collectGroupExtrudeOutline", () => {
 		const group = groupWithExtrude(["blend-1"]);
 		const elementsMap = toMap(group, blend, keyA, keyB);
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
-			elementsMap,
-			{} as unknown as CompoundPathCache,
-			identity,
-			noOpFilterRenderer,
-			() => null,
-			() => {},
-		);
+		const outline = buildSegments(group, elementsMap, noOpFilterRenderer);
 
 		expect(outline.length).toBeGreaterThan(0);
 		// 2 keys + 1 intermediate (spacing: steps, count 1) = 3 sub-paths.
@@ -155,15 +126,7 @@ describe("collectGroupExtrudeOutline", () => {
 		const group = groupWithExtrude(["blend-1"]);
 		const elementsMap = toMap(group, blend, keyA);
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
-			elementsMap,
-			{} as unknown as CompoundPathCache,
-			identity,
-			noOpFilterRenderer,
-			() => null,
-			() => {},
-		);
+		const outline = buildSegments(group, elementsMap, noOpFilterRenderer);
 
 		expect(outline).toEqual([]);
 	});
@@ -192,26 +155,16 @@ describe("collectGroupExtrudeOutline", () => {
 			blendMode: "normal",
 			segments: squareSegments(),
 		} as unknown as Path;
-		const resolveTextOutline = vi.fn(() => ({
-			paths: [glyphPath],
-			localBounds: { minX: 0, minY: 0, maxX: 40, maxY: 40 },
-		}));
-		const requestTextOutline = vi.fn();
+		const textOutlines = new Map([["text-1", createTextOutline([glyphPath])]]);
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
+		const outline = buildSegments(
+			group,
 			elementsMap,
-			{} as unknown as CompoundPathCache,
-			identity,
 			noOpFilterRenderer,
-			resolveTextOutline as unknown as Parameters<
-				typeof collectGroupExtrudeOutline
-			>[5],
-			requestTextOutline,
+			textOutlines,
 		);
 
 		expect(outline.length).toBeGreaterThan(0);
-		expect(requestTextOutline).not.toHaveBeenCalled();
 		// The glyph starts at 0 on both axes, and the text lies at (10, 20).
 		const anchors = outline.flatMap((s) =>
 			s.start ? [s.start, s.end] : [s.end],
@@ -220,25 +173,18 @@ describe("collectGroupExtrudeOutline", () => {
 		expect(Math.min(...anchors.map((p) => p.y))).toBeCloseTo(20);
 	});
 
-	it("should contribute nothing (yet) for a text child on a cache miss, and warm the cache", () => {
+	it("should wait for a text child whose outline is missing", () => {
 		const text = textChild("text-1", 10, 20);
 		const group = groupWithExtrude(["text-1"]);
-		const elementsMap = toMap(group, text);
-		const requestTextOutline = vi.fn();
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
-			elementsMap,
-			{} as unknown as CompoundPathCache,
-			identity,
+		const { outline, pendingTextIds } = build(
+			group,
+			toMap(group, text),
 			noOpFilterRenderer,
-			() => null,
-			requestTextOutline,
 		);
 
-		expect(outline).toEqual([]);
-		expect(requestTextOutline).toHaveBeenCalledTimes(1);
-		expect(requestTextOutline.mock.calls[0][0].id).toBe("text-1");
+		expect(outline).toBeNull();
+		expect([...pendingTextIds]).toEqual(["text-1"]);
 	});
 
 	it("should contribute an image child's rectangular plane to the group's extrude outline", () => {
@@ -255,15 +201,7 @@ describe("collectGroupExtrudeOutline", () => {
 		const group = groupWithExtrude(["image-1"]);
 		const elementsMap = toMap(group, image);
 
-		const outline = collectGroupExtrudeOutline(
-			group as unknown as Parameters<typeof collectGroupExtrudeOutline>[0],
-			elementsMap,
-			{} as unknown as CompoundPathCache,
-			identity,
-			noOpFilterRenderer,
-			() => null,
-			() => {},
-		);
+		const outline = buildSegments(group, elementsMap, noOpFilterRenderer);
 
 		expect(outline.length).toBeGreaterThan(0);
 		const anchors = outline.flatMap((s) =>
@@ -274,15 +212,15 @@ describe("collectGroupExtrudeOutline", () => {
 	});
 });
 
-describe("buildExtrudeOutline", () => {
+describe("buildSolidOutline of a path", () => {
 	it("should return the segments as-is without a stroke appearance", () => {
 		const segments = squareSegments();
-		expect(buildExtrudeOutline([appearance("fill")], segments)).toBe(segments);
+		expect(sweepPath([appearance("fill")], segments)).toEqual(segments);
 	});
 
 	it("should sweep an open path into a closed slab outline", () => {
 		const line = [lineSeg({ x: 0, y: 0 }, { x: 40, y: 0 }, true)];
-		const outline = buildExtrudeOutline([strokeAppearance(10)], line);
+		const outline = sweepPath([strokeAppearance(10)], line);
 
 		const subs = splitByIsMoved(outline);
 		expect(subs).toHaveLength(1);
@@ -296,10 +234,7 @@ describe("buildExtrudeOutline", () => {
 	});
 
 	it("should build an outer ring and a counter-wound hole for a stroke-only closed path", () => {
-		const outline = buildExtrudeOutline(
-			[strokeAppearance(10)],
-			squareSegments(),
-		);
+		const outline = sweepPath([strokeAppearance(10)], squareSegments());
 
 		const areas = splitByIsMoved(outline).map(computeSubPathSignedArea);
 		expect(areas).toHaveLength(2);
@@ -310,7 +245,7 @@ describe("buildExtrudeOutline", () => {
 	});
 
 	it("should merge fill and stroke into one solid with no hole", () => {
-		const outline = buildExtrudeOutline(
+		const outline = sweepPath(
 			[solidFillAppearance(), strokeAppearance(10)],
 			squareSegments(),
 		);
@@ -324,10 +259,7 @@ describe("buildExtrudeOutline", () => {
 
 	it("should collapse the hole when the stroke is wider than the shape", () => {
 		// A 40×40 square with a 120-wide stroke is fully painted — no frame hole.
-		const outline = buildExtrudeOutline(
-			[strokeAppearance(120)],
-			squareSegments(),
-		);
+		const outline = sweepPath([strokeAppearance(120)], squareSegments());
 
 		const areas = splitByIsMoved(outline).map(computeSubPathSignedArea);
 		expect(areas).toHaveLength(1);
@@ -401,14 +333,12 @@ describe("resolveFillBaseColor", () => {
 	});
 });
 
-describe("buildTextGlyphOutline", () => {
+describe("buildSolidOutline of a text", () => {
 	it("should run an element geometry filter once over the whole text", () => {
-		const cached = {
-			paths: [
-				{ id: "glyph-0", segments: squareSegments() },
-				{ id: "glyph-1", segments: translateSegments(squareSegments(), 20, 0) },
-			] as unknown as Path[],
-		};
+		const cached = [
+			{ id: "glyph-0", segments: squareSegments() },
+			{ id: "glyph-1", segments: translateSegments(squareSegments(), 20, 0) },
+		] as unknown as Path[];
 		const receivedSegmentCounts: number[] = [];
 		const filterRenderer = {
 			getHandler: (processor: string) =>
@@ -420,9 +350,9 @@ describe("buildTextGlyphOutline", () => {
 							},
 						}
 					: undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 
-		const outline = buildTextGlyphOutline(
+		const outline = buildText(
 			cached,
 			{ x: 0, y: 0, filters: [appearance("path-union")] },
 			filterRenderer,
@@ -436,11 +366,9 @@ describe("buildTextGlyphOutline", () => {
 	});
 
 	it("should run the geometry filter before the stroke sweep, as the path branch does", () => {
-		const cached = {
-			paths: [
-				{ id: "glyph-0", segments: squareSegments() },
-			] as unknown as Path[],
-		};
+		const cached = [
+			{ id: "glyph-0", segments: squareSegments() },
+		] as unknown as Path[];
 		const receivedSegmentCounts: number[] = [];
 		const filterRenderer = {
 			getHandler: (processor: string) =>
@@ -452,9 +380,9 @@ describe("buildTextGlyphOutline", () => {
 							},
 						}
 					: undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 
-		const outline = buildTextGlyphOutline(
+		const outline = buildText(
 			cached,
 			{
 				x: 0,
@@ -478,26 +406,24 @@ describe("buildTextGlyphOutline", () => {
 		const filterRenderer = {
 			getHandler: (processor: string) =>
 				processor === "path-union" ? handler : undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 		const counter = (dx: number) =>
 			reverseSubPath(translateSegments(squareSegments(20), dx + 10, 10));
-		const cached = {
-			paths: [
-				{
-					id: "glyph-0",
-					segments: [...squareSegments(), ...counter(0)],
-				},
-				{
-					id: "glyph-1",
-					segments: [
-						...translateSegments(squareSegments(), 60, 0),
-						...counter(60),
-					],
-				},
-			] as unknown as Path[],
-		};
+		const cached = [
+			{
+				id: "glyph-0",
+				segments: [...squareSegments(), ...counter(0)],
+			},
+			{
+				id: "glyph-1",
+				segments: [
+					...translateSegments(squareSegments(), 60, 0),
+					...counter(60),
+				],
+			},
+		] as unknown as Path[];
 
-		const outline = buildTextGlyphOutline(
+		const outline = buildText(
 			cached,
 			{ x: 0, y: 0, filters: [appearance("path-union")] },
 			filterRenderer,
@@ -526,23 +452,21 @@ describe("buildTextGlyphOutline", () => {
 		const filterRenderer = {
 			getHandler: (processor: string) =>
 				processor === "path-union" ? handler : undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 		const counter = (dx: number) =>
 			reverseSubPath(translateSegments(squareSegments(20), dx + 10, 10));
-		const cached = {
-			paths: [
-				{ id: "glyph-0", segments: [...squareSegments(), ...counter(0)] },
-				{
-					id: "glyph-1",
-					segments: [
-						...translateSegments(squareSegments(), 60, 0),
-						...counter(60),
-					],
-				},
-			] as unknown as Path[],
-		};
+		const cached = [
+			{ id: "glyph-0", segments: [...squareSegments(), ...counter(0)] },
+			{
+				id: "glyph-1",
+				segments: [
+					...translateSegments(squareSegments(), 60, 0),
+					...counter(60),
+				],
+			},
+		] as unknown as Path[];
 
-		const outline = buildTextGlyphOutline(
+		const outline = buildText(
 			cached,
 			{
 				x: 0,
@@ -566,16 +490,14 @@ describe("buildTextGlyphOutline", () => {
 	});
 
 	it("should leave the glyph outlines untouched when no geometry filter is enabled", () => {
-		const cached = {
-			paths: [
-				{ id: "glyph-0", segments: squareSegments() },
-			] as unknown as Path[],
-		};
+		const cached = [
+			{ id: "glyph-0", segments: squareSegments() },
+		] as unknown as Path[];
 		const filterRenderer = {
 			getHandler: () => undefined,
-		} as unknown as Solid3DFilterLookup;
+		} as unknown as FilterCapabilityLookup;
 
-		const outline = buildTextGlyphOutline(
+		const outline = buildText(
 			cached,
 			{ x: 5, y: 7, filters: [appearance("path-union")] },
 			filterRenderer,
@@ -587,6 +509,62 @@ describe("buildTextGlyphOutline", () => {
 });
 
 // Helpers
+
+function build(
+	element: AnyArtObject,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	filterLookup: FilterCapabilityLookup,
+	textOutlines: ReadonlyMap<string, SolidTextOutline> = new Map(),
+) {
+	return buildSolidOutline(
+		element,
+		elementsMap,
+		new Map(),
+		new CompoundPathCache(),
+		textOutlines,
+		filterLookup,
+	);
+}
+
+/** The outline that the mesh is made of, or nothing. */
+function buildSegments(...args: Parameters<typeof build>) {
+	return build(...args).outline?.segments ?? [];
+}
+
+function sweepPath(filters: Filter[], segments: CubicBezierSegment[]) {
+	const path = { ...childFillPath("path"), segments, filters } as AnyArtObject;
+	return buildSegments(path, toMap(path), { getHandler: () => undefined });
+}
+
+function buildText(
+	glyphs: Path[],
+	text: { x: number; y: number; filters: Filter[] },
+	filterLookup: FilterCapabilityLookup,
+) {
+	const element = { ...text, id: "text", type: "text" } as AnyArtObject;
+	const { outline } = build(
+		element,
+		toMap(element),
+		filterLookup,
+		new Map([["text", createTextOutline(glyphs)]]),
+	);
+	if (!outline) throw new Error("Expected an outline");
+	return outline;
+}
+
+function createTextOutline(paths: Path[]): SolidTextOutline {
+	return {
+		paths,
+		localBounds: {
+			minX: 0,
+			minY: 0,
+			maxX: 40,
+			maxY: 40,
+			width: 40,
+			height: 40,
+		},
+	};
+}
 
 function toMap(...elements: AnyArtObject[]): Map<string, AnyArtObject> {
 	return new Map(elements.map((el) => [el.id, el]));

@@ -12,14 +12,11 @@ import {
 	type Solid3DBaseParams,
 } from "../../../schema";
 import { expandBounds } from "../../../utils/geometry/primitives/box";
-import {
-	type ExtrudeFrameEntry,
-	type ExtrudeOutline,
-	extrudeNeedsBackdrop,
-	type PlannedSolid,
-	type SolidAlbedoSource,
-	type SolidPattern,
-	type SolidTextOutline,
+import type {
+	ExtrudeFrameEntry,
+	PlannedSolid,
+	SolidAlbedoSource,
+	SolidPattern,
 } from "../../filters/shared/ExtrudeMeshBaker";
 import type { Solid3DPasses } from "../../filters/shared/Solid3DPasses";
 import {
@@ -33,8 +30,13 @@ import {
 	splitFiltersAfterGlass,
 	unionSolidWorldBounds,
 } from "../../filters/shared/solidCompositing";
-import { collectBlendExtrudeInstances } from "../../filters/shared/solidOutline";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
+import {
+	buildSolidOutline,
+	collectBlendExtrudeInstances,
+	type SolidOutline,
+	type SolidTextOutline,
+} from "../../geometry/solidOutline";
 import {
 	createFrameTextureRef,
 	type RenderSurface,
@@ -57,6 +59,7 @@ import type {
 	BackdropSample,
 	BackdropTarget,
 } from "../02_primitives/BackdropSnapshot";
+import { resolveRenderConfigure } from "../02_primitives/FilterRenderer";
 
 /** Resolved values that the solids of a scene are built from. */
 export interface SolidResources {
@@ -127,7 +130,7 @@ export function listSolidFilters(
 	const plannedGlass: Filter[] = [];
 	return localAppearances(element.filters).filter((filter) => {
 		if (!passes.drawsFilter(filter)) return false;
-		if (!isGlassFilter(filter)) return true;
+		if (!isGlassFilter(passes, filter)) return true;
 		if (plannedGlass.some((other) => sharesGlassPlan(filter, other)))
 			return false;
 		plannedGlass.push(filter);
@@ -172,7 +175,7 @@ export function planSolids(
 ): SolidPlan {
 	const { rasterScale } = resources;
 	const filters = localAppearances(element.filters);
-	const isGlass = isGlassFilter(filter);
+	const isGlass = isGlassFilter(passes, filter);
 	const downstream = isGlass
 		? splitFiltersAfterGlass(filters, filter.processor, passes.filterLookup)
 		: null;
@@ -499,7 +502,7 @@ export function closeGlassLayer(
 interface SolidShape {
 	readonly app: Filter;
 	readonly element: AnyArtObject;
-	readonly outline: ExtrudeOutline;
+	readonly outline: SolidOutline;
 }
 
 function collectSolidShapes(
@@ -525,13 +528,12 @@ function collectSolidShapes(
 			filterCapabilities,
 		);
 		// Glass without any instance falls back to one solid of the whole blend.
-		if (shapes.length > 0 || !isGlassFilter(filter)) {
+		if (shapes.length > 0 || !isGlassFilter(passes, filter)) {
 			return { shapes, pendingTextIds: new Set() };
 		}
 	}
 
-	const { outline, pendingTextIds } = passes.buildOutline(
-		filter.processor,
+	const { outline, pendingTextIds } = buildSolidOutline(
 		element,
 		elementsMap,
 		parentGroupMap,
@@ -540,12 +542,12 @@ function collectSolidShapes(
 		filterCapabilities,
 	);
 	if (!outline) return { shapes: [], pendingTextIds };
-	const apps = isGlassFilter(filter)
+	const apps = isGlassFilter(passes, filter)
 		? localAppearances(element.filters).filter(
 				(candidate) =>
 					sharesGlassPlan(candidate, filter) &&
 					isFilterEnabled(candidate) &&
-					isGlassFilter(candidate),
+					isGlassFilter(passes, candidate),
 			)
 		: [filter];
 	return {
@@ -679,10 +681,11 @@ function createLayers(
 	}));
 }
 
-function isGlassFilter(filter: Filter): boolean {
-	return extrudeNeedsBackdrop(
-		(filter.paramData.params as Solid3DBaseParams).material,
-	);
+function isGlassFilter(passes: Solid3DPasses, filter: Filter): boolean {
+	return resolveRenderConfigure(
+		passes.filterLookup.getHandler(filter.processor),
+		filter,
+	).needsBackdrop;
 }
 
 function sharesGlassPlan(a: Filter, b: Filter): boolean {

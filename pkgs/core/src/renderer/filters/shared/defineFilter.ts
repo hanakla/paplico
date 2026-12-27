@@ -6,6 +6,7 @@ import type {
 	FilterUnderlayPassBindings,
 	RegisterableFilterHandler,
 } from "../../canvas/02_primitives/FilterRenderer";
+import { isSolid3DProcessor } from "../../geometry/solidMesh";
 import {
 	createSubFilter,
 	FilterHost,
@@ -24,7 +25,6 @@ import {
 	scaleParams,
 } from "./filterParams";
 import { createUnderlayBaker } from "./filterUnderlay";
-import { SOLID_3D_PROCESSORS } from "./solid3DParams";
 
 /** Version of the contract between a filter and the engine: the shader
  *  prelude, `FilterHost`, and `FilterIO`. */
@@ -338,7 +338,7 @@ export function createFilterHandler<S extends FilterParamSchema>(
 		attributes: { sourceResolution, sourceRenderArea, usableAsSubFilter } = {},
 		collectReferencedDefIds,
 	} = definition;
-	const isSolid = SOLID_3D_PROCESSORS.some((id) => id === definition.id);
+	const isSolid = isSolid3DProcessor(definition.id);
 	const instance = definition.setup?.();
 	let host: FilterHost | null = null;
 	let bakeUnderlay: ReturnType<typeof createUnderlayBaker> | null = null;

@@ -1,8 +1,5 @@
-import type { Revolve3DParams } from "../../../schema";
 import { lerp } from "../../../utils/math";
-import { buildRevolveMesh } from "../../geometry/revolveMesh";
 import { defineFilter } from "../shared/defineFilter";
-import type { Solid3DMeshStrategy } from "../shared/ExtrudeMeshBaker";
 import { p } from "../shared/filterParams";
 import {
 	adjustMaterialColors,
@@ -12,32 +9,6 @@ import {
 	perspectiveMarginFactor,
 	SOLID_3D_DECLARATIONS,
 } from "../shared/solid3DParams";
-
-/** The revolve3d mesh strategy: sweep the profile outline around a vertical
- *  axis at its left/right edge (± offset) into a solid of revolution. */
-export const REVOLVE_SOLID_STRATEGY: Solid3DMeshStrategy = {
-	processor: "revolve3d",
-	isEnabled: (params) => (params as Revolve3DParams).angleDeg > 0,
-	meshParamsHash: (params) => {
-		const p = params as Revolve3DParams;
-		return `r:${p.angleDeg}:${p.offset}:${p.axis}:${p.cap}`;
-	},
-	buildMesh: ({ segments, params, tolerance, uvInset }) => {
-		const p = params as Revolve3DParams;
-		return buildRevolveMesh({
-			segments,
-			angleDeg: p.angleDeg,
-			offset: p.offset,
-			axis: p.axis,
-			cap: p.cap,
-			tolerance,
-			uvInset,
-			// Store positions center-relative so large world coordinates keep
-			// their fp32 depth bits; the baker compensates with T(center).
-			rebaseToCenter: true,
-		});
-	},
-};
 
 /**
  * A revolved solid escapes the flat outline sideways by up to the profile

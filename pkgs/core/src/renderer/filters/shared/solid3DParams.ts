@@ -8,12 +8,7 @@ import {
 } from "../../../schema";
 import { lerpOptionalRGBColor, lerpOptionalScalar } from "../../../utils/color";
 import { lerp } from "../../../utils/math";
-import { extrudeNeedsBackdrop } from "./ExtrudeMeshBaker";
 import { p } from "./filterParams";
-
-/** The appearances that the renderer draws as a solid, in place of the fills and
- *  strokes of the element. */
-export const SOLID_3D_PROCESSORS = ["extrude3d", "revolve3d"] as const;
 
 /** The parameters that every 3D solid (extrude3d / revolve3d) has. */
 export function createSolid3DParams({
@@ -195,5 +190,18 @@ function lerpMaterialColor(
 		toRGBColor(colorToRawRGBA(a)),
 		toRGBColor(colorToRawRGBA(b)),
 		t,
+	);
+}
+
+/** Distortion glass = any backdrop-warping param set (ior > 1 / aberration / blur). */
+function extrudeNeedsBackdrop(material: {
+	refraction?: number;
+	aberration?: number;
+	blur?: number;
+}): boolean {
+	return (
+		(material.refraction ?? 1) > 1 ||
+		(material.aberration ?? 0) > 0 ||
+		(material.blur ?? 0) > 0
 	);
 }

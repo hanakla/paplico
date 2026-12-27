@@ -6,32 +6,35 @@ import polygonClipping, {
 import {
 	readStoredBrushSize,
 	readStoredBrushStroking,
-} from "../../../brush/access";
-import { localAppearances } from "../../../document/appearancePresets";
-import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import { isGeometryFilter } from "../../../document/elementGeometry/filterCapabilities";
+} from "../../brush/access";
+import { localAppearances } from "../../document/appearancePresets";
+import type { CompoundPathCache } from "../../document/elementGeometry/CompoundPathCache";
+import {
+	type FilterCapabilities,
+	type FilterCapabilityLookup,
+	isGeometryFilter,
+} from "../../document/elementGeometry/filterCapabilities";
 import {
 	collectGroupSegments,
 	hasGroupPathUnion,
 	resolveGroupPathUnion,
-} from "../../../document/elementGeometry/groupGeometry";
+} from "../../document/elementGeometry/groupGeometry";
 import {
 	buildImageRoundedOutline,
 	hasImageCornerRadius,
-} from "../../../document/elementGeometry/imageGeometry";
+} from "../../document/elementGeometry/imageGeometry";
 import {
 	applyPreFilters,
 	geometryFilters,
 	resolveElementGeometry,
-} from "../../../document/elementGeometry/preFilters";
-import { buildTextGeometry } from "../../../document/elementGeometry/textGeometry";
-import { createIdentityTransform } from "../../../document/factory";
+} from "../../document/elementGeometry/preFilters";
+import { buildTextGeometry } from "../../document/elementGeometry/textGeometry";
+import { createIdentityTransform } from "../../document/factory";
 import {
 	type AnyArtObject,
 	type BlendObject,
 	type BoundingBox,
 	type Color,
-	type CompoundPath,
 	type CubicBezierSegment,
 	type ElementTransform,
 	type FillAppearance,
@@ -48,29 +51,180 @@ import {
 	type Solid3DBaseParams,
 	type StrokeAppearance,
 	type TextElement,
-} from "../../../schema";
-import { flattenBezierPath } from "../../../utils/geometry/generate/bezierFlatten";
+} from "../../schema";
+import { flattenBezierPath } from "../../utils/geometry/generate/bezierFlatten";
 import {
 	computeBlendIntermediates,
 	type FilterInterpolator,
 	resolveBlendSourcePath,
 	resolveBlendSpinePath,
-} from "../../../utils/geometry/generate/blendInterpolation";
-import { applyCornerRadius } from "../../../utils/geometry/generate/cornerRadius";
-import { generateRectangleSegments } from "../../../utils/geometry/generate/shapeSegments";
-import { splitIntoSubPaths } from "../../../utils/geometry/primitives/segment";
-import { groupRingsByContainment } from "../../../utils/geometry/query/ringContainment";
-import { toWorldPathWithGradients } from "../../../utils/geometry/reshape/resize";
-import { appendSubpath } from "../../../utils/geometry/reshape/segment";
-import { placeElement } from "../../../utils/geometry/space/coordinates";
+} from "../../utils/geometry/generate/blendInterpolation";
+import { applyCornerRadius } from "../../utils/geometry/generate/cornerRadius";
+import { generateRectangleSegments } from "../../utils/geometry/generate/shapeSegments";
+import { splitIntoSubPaths } from "../../utils/geometry/primitives/segment";
+import { groupRingsByContainment } from "../../utils/geometry/query/ringContainment";
+import { toWorldPathWithGradients } from "../../utils/geometry/reshape/resize";
+import { appendSubpath } from "../../utils/geometry/reshape/segment";
+import {
+	composeAncestorMatrix,
+	placeElement,
+} from "../../utils/geometry/space/coordinates";
 import {
 	reconstructSegmentsFromWorld,
 	toWorldPath,
 	transformSegmentsToWorld,
 	translateSegments,
-} from "../../../utils/geometry/space/worldSegments";
-import { neverReached } from "../../../utils/lang";
-import type { Solid3DFilterLookup } from "./solidCompositing";
+} from "../../utils/geometry/space/worldSegments";
+import { neverReached } from "../../utils/lang";
+
+/** The outline of a solid, in the space that its mesh lies in. */
+export interface SolidOutline {
+	segments: CubicBezierSegment[];
+	/** Flat geometry without the stroke sweep, for the picture of the surface. */
+	flatSegments: CubicBezierSegment[];
+	/** Whether the segments are in world space instead of that of the element. */
+	worldSpace: boolean;
+}
+
+/** Glyph outlines of a text element, as the text path cache holds them. */
+export interface SolidTextOutline {
+	readonly paths: Path[];
+	readonly localBounds: BoundingBox;
+}
+
+/** Looks up the filters, whose parameters the steps of a blend mix. */
+interface SolidFilterLookup extends FilterCapabilityLookup {
+	getHandler(
+		processor: string,
+	):
+		| (FilterCapabilities & { readonly onInterpolate?: FilterInterpolator })
+		| undefined;
+}
+
+/** Outlines of the texts by id, and the ids that were asked for in vain. */
+interface TextOutlines {
+	readonly resolved: ReadonlyMap<string, SolidTextOutline>;
+	readonly pendingIds: Set<string>;
+}
+
+/**
+ * Build the outline that `element` becomes a solid from, or null when there is
+ * nothing to make a solid of. A text that `textOutlines` lacks adds nothing, and
+ * its id is returned as pending. Pass the cached outline objects themselves:
+ * their identity is what keeps the stroke sweep of an unchanged text from
+ * running again.
+ */
+export function buildSolidOutline(
+	element: AnyArtObject,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	parentGroupMap: ReadonlyMap<string, string>,
+	compoundPathCache: CompoundPathCache,
+	textOutlines: ReadonlyMap<string, SolidTextOutline>,
+	filterLookup: FilterCapabilityLookup,
+): { outline: SolidOutline | null; pendingTextIds: ReadonlySet<string> } {
+	const texts = { resolved: textOutlines, pendingIds: new Set<string>() };
+	const outline = buildElementOutline(
+		element,
+		elementsMap,
+		parentGroupMap,
+		compoundPathCache,
+		texts,
+		filterLookup,
+	);
+	return {
+		outline: outline && outline.segments.length > 0 ? outline : null,
+		pendingTextIds: texts.pendingIds,
+	};
+}
+
+/** The switch covers every element type, so that a new one cannot be left out
+ *  without a type error. */
+function buildElementOutline(
+	element: AnyArtObject,
+	elementsMap: ReadonlyMap<string, AnyArtObject>,
+	parentGroupMap: ReadonlyMap<string, string>,
+	compoundPathCache: CompoundPathCache,
+	texts: TextOutlines,
+	filterLookup: FilterCapabilityLookup,
+): SolidOutline | null {
+	const filters = localAppearances(element.filters);
+	// The stroke is swept into the shape, so that a path without a fill, such as
+	// an open one, becomes a solid of what it paints.
+	const sweep = (
+		flatSegments: CubicBezierSegment[],
+		worldSpace: boolean,
+	): SolidOutline => ({
+		segments: buildExtrudeOutline(filters, flatSegments),
+		flatSegments,
+		worldSpace,
+	});
+	switch (element.type) {
+		case "path":
+			return sweep(
+				resolveElementGeometry(element.segments, filters, filterLookup),
+				false,
+			);
+		case "image":
+			return sweep(buildImageRectOutline(element), false);
+		case "compound-path":
+			// Its own transform is ignored, because the sources define the position.
+			return sweep(
+				compoundPathCache.resolveDrawn(
+					element,
+					(id) => elementsMap.get(id),
+					filterLookup,
+				),
+				true,
+			);
+		case "text": {
+			const cached = findTextOutline(texts, element);
+			return (
+				cached && {
+					...buildTextGlyphOutline(cached, element, filterLookup),
+					worldSpace: false,
+				}
+			);
+		}
+		case "group": {
+			const segments = collectGroupExtrudeOutline(
+				element,
+				elementsMap,
+				compoundPathCache,
+				placeElement(
+					composeAncestorMatrix(element, elementsMap, parentGroupMap),
+					element,
+				),
+				filterLookup,
+				texts,
+			);
+			return { segments, flatSegments: segments, worldSpace: true };
+		}
+		case "blend": {
+			const segments = collectBlendExtrudeOutline(
+				element,
+				elementsMap,
+				null,
+				filterLookup,
+			);
+			return { segments, flatSegments: segments, worldSpace: true };
+		}
+		case "mesh":
+		case "scene3d":
+		case "repeat":
+			return null;
+		default:
+			return neverReached(element);
+	}
+}
+
+function findTextOutline(
+	{ resolved, pendingIds }: TextOutlines,
+	{ id }: TextElement,
+): SolidTextOutline | null {
+	const outline = resolved.get(id);
+	if (!outline) pendingIds.add(id);
+	return outline ?? null;
+}
 
 /**
  * The color of the element's own fill: the solid fill color, or the first stop
@@ -117,7 +271,7 @@ export function resolveFillAppearance(
  * holes to CW so buildExtrudeMesh's dominant-winding rule unions/cuts them
  * deterministically. Without a stroke the input is returned as-is.
  */
-export function buildExtrudeOutline(
+function buildExtrudeOutline(
 	filters: readonly Filter[] | undefined,
 	segments: CubicBezierSegment[],
 ): CubicBezierSegment[] {
@@ -206,17 +360,14 @@ export function buildExtrudeOutline(
  * outlines of all their glyphs as one, from the paths that `drawText` draws (see collectTextExtrudeOutline). Image children contribute the outline
  * of their rect.
  */
-export function collectGroupExtrudeOutline(
+function collectGroupExtrudeOutline(
 	group: Group,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	compoundPathCache: CompoundPathCache,
 	/** The chain the group's children are placed under. */
 	childrenMatrix: ElementTransform,
-	filterRenderer: Solid3DFilterLookup,
-	resolveTextOutline: (
-		element: TextElement,
-	) => { paths: Path[]; localBounds: BoundingBox } | null,
-	requestTextOutline: (element: TextElement) => void,
+	filterRenderer: FilterCapabilityLookup,
+	texts: TextOutlines,
 ): CubicBezierSegment[] {
 	const result: CubicBezierSegment[] = [];
 	const append = (segments: CubicBezierSegment[]): void =>
@@ -232,12 +383,8 @@ export function collectGroupExtrudeOutline(
 	// raw child outlines.
 	if (shouldUseCombinedGroupShape) {
 		const textGlyphResolver = (text: TextElement) => {
-			const cached = resolveTextOutline(text);
-			if (!cached) {
-				requestTextOutline(text);
-				return null;
-			}
-			return resolveOffsetTextGlyphs(cached, text);
+			const cached = findTextOutline(texts, text);
+			return cached && resolveOffsetTextGlyphs(cached, text);
 		};
 		let flat: CubicBezierSegment[];
 		let outlineFilters = localAppearances(group.filters);
@@ -338,13 +485,7 @@ export function collectGroupExtrudeOutline(
 					break;
 				case "text":
 					append(
-						collectTextExtrudeOutline(
-							child,
-							nodeMatrix,
-							resolveTextOutline,
-							requestTextOutline,
-							filterRenderer,
-						),
+						collectTextExtrudeOutline(child, nodeMatrix, texts, filterRenderer),
 					);
 					break;
 				case "group":
@@ -402,7 +543,7 @@ interface ResolvedBlendItems {
 function resolveBlendItems(
 	blend: BlendObject,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	filterRenderer: Solid3DFilterLookup,
+	filterRenderer: FilterCapabilityLookup,
 	interpolateOtherFilter?: FilterInterpolator,
 ): ResolvedBlendItems | null {
 	if (blend.objectIds.length < 2) return null;
@@ -454,12 +595,12 @@ function resolveBlendItems(
  * interpolated) depth. Returns an empty array when fewer than two keys
  * resolve.
  */
-export function collectBlendExtrudeOutline(
+function collectBlendExtrudeOutline(
 	blend: BlendObject,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	/** The chain the blend's ancestors place it under, or null. */
 	parentMatrix: ElementTransform | null,
-	filterRenderer: Solid3DFilterLookup,
+	filterRenderer: FilterCapabilityLookup,
 ): CubicBezierSegment[] {
 	const resolved = resolveBlendItems(blend, elementsMap, filterRenderer);
 	if (!resolved) return [];
@@ -516,7 +657,7 @@ interface BlendExtrudeInstance {
 export function collectBlendExtrudeInstances(
 	blend: BlendObject,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	filterRenderer: Solid3DFilterLookup,
+	filterRenderer: SolidFilterLookup,
 	/** The 3D solid processor whose per-key appearances shape the instances
 	 *  ("extrude3d" / "revolve3d"). */
 	processor: string,
@@ -588,7 +729,7 @@ export function collectBlendExtrudeInstances(
 /**
  * Combine a Text element's cached glyph outlines (one Path per non-empty
  * glyph) into one multi-subpath outline in the element's own LOCAL space,
- * running the SAME pipeline `buildOutline`'s path branch runs — corner radius,
+ * running the SAME pipeline a path runs — corner radius,
  * then the element's geometry pre-filters, then the stroke sweep — over the
  * glyphs as a single shape. The order is the point: `buildExtrudeOutline`
  * normalizes winding (solids CCW, holes CW) through polygon-clipping, so a
@@ -606,10 +747,10 @@ export function collectBlendExtrudeInstances(
  * moves as one rigid shape instead of each glyph spinning around its own
  * center.
  */
-export function buildTextGlyphOutline(
+function buildTextGlyphOutline(
 	cached: { paths: Path[] },
 	element: { x: number; y: number; filters?: FilterEntry[] },
-	filterRenderer: Solid3DFilterLookup,
+	filterRenderer: FilterCapabilityLookup,
 ): TextGlyphOutline {
 	// The stroke sweep polygon-clips every sub-path of the whole text at once,
 	// which costs tens of milliseconds on a line of CJK glyphs — far too much to
@@ -674,20 +815,12 @@ const textOutlineMemo = new WeakMap<
 function computeTextGlyphOutline(
 	cached: { paths: Path[] },
 	element: { x: number; y: number; filters?: FilterEntry[] },
-	filterRenderer: Solid3DFilterLookup,
+	filterRenderer: FilterCapabilityLookup,
 ): TextGlyphOutline {
-	const ox = element.x;
-	const oy = element.y;
 	// Corner radius and the geometry filters both run inside buildTextGeometry,
 	// over the concatenated text — the same resolution the flat render uses.
-	const glyphFills = cached.paths.map((glyphPath) =>
-		glyphPath.segments.map((seg) => ({
-			...seg,
-			start: seg.start
-				? { ...seg.start, x: seg.start.x + ox, y: seg.start.y + oy }
-				: undefined,
-			end: { ...seg.end, x: seg.end.x + ox, y: seg.end.y + oy },
-		})),
+	const glyphFills = resolveOffsetTextGlyphs(cached, element).map(
+		({ segments }) => segments,
 	);
 	const flatSegments = buildTextGeometry(
 		glyphFills,
@@ -708,7 +841,7 @@ function computeTextGlyphOutline(
  * rectangle around its (center) x/y that its texture is painted onto, with the
  * rounded corners of the image when it has them.
  */
-export function buildImageRectOutline(
+function buildImageRectOutline(
 	element: Pick<
 		ImageObject,
 		| "x"
@@ -732,48 +865,20 @@ export function buildImageRectOutline(
 }
 
 /**
- * A standalone CompoundPath's world-space fill outline: every source path is
- * folded to world as it is drawn (toCompoundSourceWorldPath) and boolean-combined,
- * exactly as normal compound-path rendering does (renderCompoundPath) — the
- * compound's own transform is ignored, since the sources already define the
- * world position. Empty when no source resolves to a path.
- */
-export function collectCompoundPathFillOutline(
-	compound: CompoundPath,
-	elementsMap: ReadonlyMap<string, AnyArtObject>,
-	compoundPathCache: CompoundPathCache,
-	filterRenderer: Solid3DFilterLookup,
-): CubicBezierSegment[] {
-	return compoundPathCache.resolveDrawn(
-		compound,
-		(id) => elementsMap.get(id),
-		filterRenderer,
-	);
-}
-
-/**
  * A Text element's world-space extrusion outline: its combined glyph outline
  * (buildTextGlyphOutline) folded to world ONCE via the element's own
  * transform composed with the ancestor chain, around the combined outline's
- * own bbox center — so a rotated/scaled text block stays rigid. Returns an
- * empty array on a cache miss (font still loading) after firing
- * `requestTextOutline` to warm the cache for a later frame — the same
- * flicker-prevention gap the rest of text rendering already tolerates.
+ * own bbox center — so a rotated/scaled text block stays rigid. Empty while the
+ * font is still loading.
  */
 function collectTextExtrudeOutline(
 	element: TextElement,
 	ancestorTransform: ElementTransform | undefined,
-	resolveTextOutline: (
-		element: TextElement,
-	) => { paths: Path[]; localBounds: BoundingBox } | null,
-	requestTextOutline: (element: TextElement) => void,
-	filterRenderer: Solid3DFilterLookup,
+	texts: TextOutlines,
+	filterRenderer: FilterCapabilityLookup,
 ): CubicBezierSegment[] {
-	const cached = resolveTextOutline(element);
-	if (!cached) {
-		requestTextOutline(element);
-		return [];
-	}
+	const cached = findTextOutline(texts, element);
+	if (!cached) return [];
 	const local = buildTextGlyphOutline(cached, element, filterRenderer).segments;
 	if (local.length === 0) return [];
 	const world = toWorldPath(

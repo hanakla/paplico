@@ -7,6 +7,8 @@ description: Paplico drawing engine (core/) architecture, change impact, and dev
 
 Scope: `pkgs/core/src/` (`@paplico/core`). External boundary is `Paplico.ts` (facade) plus the entry barrels listed in `pkgs/core/package.json` `exports`. No references to React, Valtio stores, Next.js, or anything in `pkgs/web`. Paths below written as `core/...` are relative to `pkgs/core/src/`.
 
+Before you add or move a file, read `pkgs/core/architecture-guideline.md`. It decides what each directory holds and which directories may import which.
+
 ## Module Diagram
 
 ```
@@ -188,7 +190,7 @@ Control points are stored relative to their anchor (cp1 relative to start, cp2 r
 - `computeElementPaintHash` in `cacheKeys.ts` has a `default` branch that hashes fills and strokes only. A type whose look comes from other fields compiles there, and its kept filter bakes then miss some changes
 - An element that is built from other elements must name them in `getContainerChildIds` (`schema.ts`) or, when it does not contain them, in `collectShapeSourceIds` (`planScene.ts`). Otherwise the plan does not update it when a source changes
 - `samplesInlineMask` (`planScene.ts`) returns false for unknown types. They are masked on a surface, which is right for blits and slower than needed for strips
-- `drawClipSilhouette`, `OutlineViewRenderer`, and `ExtrudeMeshBaker` switch over the type and end in `neverReached`, so the compiler points at them
+- `drawClipSilhouette`, `OutlineViewRenderer`, and `solidOutline.ts` switch over the type and end in `neverReached`, so the compiler points at them
 
 ### Adding a new tool
 
@@ -213,7 +215,7 @@ filter that needs both into two filters.
 | **Image effect** | raster → raster (same size) | `postProcess` | blur, drop shadow, frost glass, pixelate, halftone |
 | **CPU image effect** | pixels → pixels, later than the render | `postProcess` with `io.dispatchDeferredTask` | none built in |
 | **Underlay** | silhouette → raster beneath the element | `postProcessUnderlay`, next to `postProcess` | drop shadow |
-| **3D solid** | none; it replaces the flat look | `id` in `SOLID_3D_PROCESSORS` | **extrude3d / revolve3d** (shared `solid3DParams.ts`) |
+| **3D solid** | none; it replaces the flat look | `id` in `SOLID_MESH_BUILDERS` | **extrude3d / revolve3d** (shared `solid3DParams.ts`) |
 
 A filter does not know the canvas renderer. `postProcess(io, params)` reads
 `io.source` and draws into `io.target`. `createFilterHandler` turns the
@@ -652,6 +654,8 @@ Paplico has two independent 3D features — **do not conflate them**:
 | `FilterRenderRequirements` | canvas/02_primitives/FilterRenderer.ts | What a filter needs from the renderer (backdrop, mask, source, `cropSafe`) |
 | `FilterCapabilities`, `isElementRenderReplaced` | document/elementGeometry/filterCapabilities.ts | What `document/` may ask of a filter; the processor-agnostic "an appearance renders the element in place of its flat look" (suppresses fill/stroke) |
 | `solid3DParams` | filters/shared/solid3DParams.ts | Parameters and declarations that extrude3d and revolve3d share |
+| `buildSolidOutline` | renderer/geometry/solidOutline.ts | The outline that an element becomes a solid from |
+| `SOLID_MESH_BUILDERS` | renderer/geometry/solidMesh.ts | The kinds of 3D solids and how each builds its mesh |
 | `Solid3DPasses`, `ExtrudeMeshBaker`, `ExtrudeFrameEntry` | filters/shared/ | GPU passes of the solids, mesh build/bake core, and a baked solid |
 | `MeshLitPass` | canvas/00_gpu/MeshLitPass.ts | Lit-mesh GPU pass |
 | `computeDistanceField` | filters/shared/distanceField.ts | Shared JFA distance field over an alpha silhouette |

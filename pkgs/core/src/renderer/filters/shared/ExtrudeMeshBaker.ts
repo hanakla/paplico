@@ -1,6 +1,4 @@
 import { localAppearances } from "../../../document/appearancePresets";
-import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
-import { resolveElementGeometry } from "../../../document/elementGeometry/preFilters";
 import {
 	createDefaultColor,
 	createIdentityTransform,
@@ -12,7 +10,6 @@ import {
 	type CubicBezierSegment,
 	colorToRawRGBA,
 	type ElementTransform,
-	type Extrude3DParams,
 	type Filter,
 	type Group,
 	getTransform,
@@ -20,7 +17,6 @@ import {
 	type Material3D,
 	type Path,
 	type Solid3DBaseParams,
-	type TextElement,
 	type Vec3,
 } from "../../../schema";
 import {
@@ -30,9 +26,7 @@ import {
 import { scaledDistanceRange } from "../../../utils/geometry/primitives/strokeRange";
 import {
 	applyTransformToPoint,
-	composeAncestorMatrix,
 	composeAncestorTransform,
-	placeElement,
 } from "../../../utils/geometry/space/coordinates";
 import {
 	type Mat4,
@@ -46,7 +40,6 @@ import {
 	mat4TransformPoint,
 	mat4Translation,
 } from "../../../utils/geometry/space/mat4";
-import { neverReached } from "../../../utils/lang";
 import {
 	MeshLitPass,
 	type MeshPassGeometry,
@@ -64,89 +57,21 @@ import {
 } from "../../canvas/00_gpu/TexturePool";
 import type { AppearanceCacheEntry } from "../../canvas/01_caches/AppearanceCache";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
+import type { ExtrudeMeshData } from "../../geometry/extrudeMesh";
+import type { SolidMeshBuilder } from "../../geometry/solidMesh";
 import {
-	buildExtrudeMesh,
-	type ExtrudeMeshData,
-} from "../../geometry/extrudeMesh";
-import type { Solid3DFilterLookup } from "./solidCompositing";
-import {
-	buildExtrudeOutline,
-	buildImageRectOutline,
-	buildTextGlyphOutline,
-	collectBlendExtrudeOutline,
-	collectCompoundPathFillOutline,
-	collectGroupExtrudeOutline,
 	resolveFillAppearance,
 	resolveFillBaseColor,
 	resolveStrokeBaseColor,
-} from "./solidOutline";
+	type SolidOutline,
+} from "../../geometry/solidOutline";
+import type { Solid3DFilterLookup } from "./solidCompositing";
 
 /** Element-scoped appearance cache view (element id pre-bound). */
 export interface ScopedAppearanceCache {
 	get(appearanceUid: string): AppearanceCacheEntry | undefined;
 	set(appearanceUid: string, entry: AppearanceCacheEntry): void;
 }
-
-/** The extrusion outline in the space its mesh lives in (element-local for a
- *  path, world for a group). */
-export interface ExtrudeOutline {
-	segments: CubicBezierSegment[];
-	/** Original flat geometry (without the stroke sweep) — the bake draws
-	 *  fill/stroke appearances on this so they land at their true spots. */
-	flatSegments: CubicBezierSegment[];
-	/** `segments` are already in world space (groups); skip the element
-	 *  transform on both the blit and the bake. */
-	worldSpace: boolean;
-}
-
-/**
- * Per-processor strategy shaping a 3D solid appearance's mesh. Everything else
- * in the baker (outline building, albedo bake, projection, lighting, glass,
- * caching) is shared and reads only Solid3DBaseParams. Extrude and revolve
- * each define one and hand it to their own ExtrudeMeshBaker instance.
- */
-export interface Solid3DMeshStrategy {
-	/** The appearance processor this strategy serves ("extrude3d" / "revolve3d"). */
-	readonly processor: string;
-	/** False when the params produce no solid (depth <= 0 / angleDeg <= 0). */
-	isEnabled(params: Solid3DBaseParams): boolean;
-	/**
-	 * Mesh-hash fragment for the mesh-shaping params only — rotation/lighting/
-	 * material stay out (uniforms/render-hash side), so rotating or relighting
-	 * reuses the mesh.
-	 */
-	meshParamsHash(params: Solid3DBaseParams): string;
-	/** Build the center-rebased CPU mesh. Null on degenerate input. */
-	buildMesh(args: {
-		segments: CubicBezierSegment[];
-		params: Solid3DBaseParams;
-		tolerance: number;
-		uvInset: number;
-	}): ExtrudeMeshData | null;
-}
-
-/** The extrude3d mesh strategy. */
-export const EXTRUDE_SOLID_STRATEGY: Solid3DMeshStrategy = {
-	processor: "extrude3d",
-	isEnabled: (params) => (params as Extrude3DParams).depth > 0,
-	meshParamsHash: (params) => {
-		const p = params as Extrude3DParams;
-		return `${p.depth}:${p.bevel?.size ?? 0}`;
-	},
-	buildMesh: ({ segments, params, tolerance, uvInset }) => {
-		const p = params as Extrude3DParams;
-		return buildExtrudeMesh({
-			segments,
-			depth: p.depth,
-			tolerance,
-			bevelSize: p.bevel?.size ?? 0,
-			uvInset,
-			// Store positions center-relative so large world coordinates keep
-			// their fp32 depth bits; the baker compensates with T(center).
-			rebaseToCenter: true,
-		});
-	},
-};
 
 /** A rendered solid to draw in the main pass. Its textures can belong to a cache. */
 export interface ExtrudeFrameEntry {
@@ -195,12 +120,6 @@ export interface ExtrudeFrameEntry {
 	};
 }
 
-/** Glyph outlines of a text element, as the text path cache holds them. */
-export interface SolidTextOutline {
-	readonly paths: Path[];
-	readonly localBounds: BoundingBox;
-}
-
 /** A tiled surface pattern that a material samples. */
 export interface SolidPattern {
 	readonly texture: GPUTexture;
@@ -223,7 +142,7 @@ export interface SolidAlbedoSource {
 export interface SolidSource {
 	readonly app: Filter;
 	readonly element: AnyArtObject;
-	readonly outline: ExtrudeOutline;
+	readonly outline: SolidOutline;
 	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
 	readonly parentGroupMap: ReadonlyMap<string, string>;
 	readonly pattern: SolidPattern | null;
@@ -273,16 +192,6 @@ interface SolidProjection {
 	readonly height: number;
 }
 
-interface OutlineSource {
-	readonly element: AnyArtObject;
-	readonly elementsMap: ReadonlyMap<string, AnyArtObject>;
-	readonly parentGroupMap: ReadonlyMap<string, string>;
-	readonly compoundPathCache: CompoundPathCache;
-	readonly filterLookup: Solid3DFilterLookup;
-	readonly resolveTextOutline: (text: TextElement) => SolidTextOutline | null;
-	readonly requestTextOutline: (text: TextElement) => void;
-}
-
 /** Flattening tolerance at bucket 1 (world units). */
 const BASE_FLATTEN_TOLERANCE = 0.25;
 /** Longest allowed offscreen side in pixels. */
@@ -297,7 +206,7 @@ const ABERRATION_SCALE = 0.5;
 
 /**
  * The 3D-solid rendering core: builds one appearance's outline mesh through
- * the injected per-processor strategy (cached in the AppearanceCache —
+ * the injected mesh builder (cached in the AppearanceCache —
  * rotation/lighting/transform stay out of the hash so rotating or moving
  * reuses the mesh) and encodes one depth-tested offscreen pass through the
  * shared MeshLitPass.
@@ -306,41 +215,8 @@ export class ExtrudeMeshBaker {
 	public constructor(
 		private readonly device: GPUDevice,
 		private readonly filterRenderer: Solid3DFilterLookup,
-		private readonly strategy: Solid3DMeshStrategy,
+		private readonly meshBuilder: SolidMeshBuilder,
 	) {}
-
-	/**
-	 * Build the outline that `element` is extruded from, or null when there is
-	 * nothing to extrude. `textOutlines` holds resolved text outlines by id. A
-	 * text without one adds nothing, and its id is returned as pending.
-	 * Pass the cached outline objects themselves: their identity is what keeps
-	 * the stroke sweep of an unchanged text from running again.
-	 */
-	public buildOutline(
-		element: AnyArtObject,
-		elementsMap: ReadonlyMap<string, AnyArtObject>,
-		parentGroupMap: ReadonlyMap<string, string>,
-		compoundPathCache: CompoundPathCache,
-		textOutlines: ReadonlyMap<string, SolidTextOutline>,
-		filterLookup: Solid3DFilterLookup,
-	): {
-		outline: ExtrudeOutline | null;
-		pendingTextIds: ReadonlySet<string>;
-	} {
-		const pendingTextIds = new Set<string>();
-		const outline = this.buildElementOutline({
-			element,
-			elementsMap,
-			compoundPathCache,
-			parentGroupMap,
-			filterLookup,
-			resolveTextOutline: (text) => textOutlines.get(text.id) ?? null,
-			requestTextOutline: (text) => {
-				pendingTextIds.add(text.id);
-			},
-		});
-		return { outline, pendingTextIds };
-	}
 
 	/** What shapes the mesh besides its outline. */
 	public getMeshSettings(
@@ -348,7 +224,7 @@ export class ExtrudeMeshBaker {
 		rasterScale: number,
 	): { meshParamsHash: string; toleranceBucket: number; uvInset: number } {
 		return {
-			meshParamsHash: this.strategy.meshParamsHash(params),
+			meshParamsHash: this.meshBuilder.meshParamsHash(params),
 			toleranceBucket: computeToleranceBucket(rasterScale),
 			// Pull wall/bevel UV samples ~1.5 bake texels inside the outline so
 			// they read the fill color instead of its antialiased coverage edge.
@@ -366,7 +242,7 @@ export class ExtrudeMeshBaker {
 	): PlannedSolid | null {
 		const { app, element, outline, bakeKey, rasterScale, needsNormal } = source;
 		const params = app.paramData.params as Solid3DBaseParams;
-		if (!this.strategy.isEnabled(params)) return null;
+		if (!this.meshBuilder.isEnabled(params)) return null;
 
 		const { toleranceBucket, uvInset } = this.getMeshSettings(
 			params,
@@ -462,126 +338,6 @@ export class ExtrudeMeshBaker {
 			solid.quad,
 			`${mesh.hash}::${bakeKey}`,
 		);
-	}
-
-	/**
-	 * Build the extrude outline for an element, or null when there is nothing
-	 * to extrude. A path/text element extrudes its own outline in
-	 * element-local space (the blit re-applies the element transform). A
-	 * group extrudes the combined outline of every descendant in WORLD space,
-	 * so its mesh, its baked texture, and its blit all live in one frame — no
-	 * per-face uv remap needed.
-	 *
-	 * Exhaustively switches over every AnyArtObject variant so adding a new
-	 * element type without deciding its extrude behavior here is a type
-	 * error, not a silently-empty outline (the bug class this guards:
-	 * Blend/Text were once unhandled group-child cases that contributed
-	 * nothing, with no compiler signal).
-	 */
-	private buildElementOutline(geom: OutlineSource): ExtrudeOutline | null {
-		const element = geom.element;
-
-		switch (element.type) {
-			case "path": {
-				const flatSegments = resolveElementGeometry(
-					element.segments,
-					localAppearances(element.filters),
-					geom.filterLookup,
-				);
-				// Fold the stroke's swept outline into the extruded shape so stroked
-				// paths — including open ones, which have no fill area at all —
-				// extrude their painted region, Illustrator-style.
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					flatSegments,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: false };
-			}
-			case "group": {
-				const childrenMatrix = placeElement(
-					composeAncestorMatrix(element, geom.elementsMap, geom.parentGroupMap),
-					element,
-				);
-				const segments = collectGroupExtrudeOutline(
-					element,
-					geom.elementsMap,
-					geom.compoundPathCache,
-					childrenMatrix,
-					geom.filterLookup,
-					geom.resolveTextOutline,
-					geom.requestTextOutline,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: true };
-			}
-			case "text": {
-				const cached = geom.resolveTextOutline(element);
-				if (!cached) {
-					// Font/layout still loading — nothing to extrude yet; warm the
-					// cache for a later frame (same flicker-prevention gap normal
-					// text rendering already tolerates).
-					geom.requestTextOutline(element);
-					return null;
-				}
-				const { segments, flatSegments } = buildTextGlyphOutline(
-					cached,
-					element,
-					geom.filterLookup,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: false };
-			}
-			case "blend": {
-				// Already fully composed (own transform folded in, no ancestor) —
-				// same worldSpace:true convention as a group's pre-baked outline.
-				const segments = collectBlendExtrudeOutline(
-					element,
-					geom.elementsMap,
-					null,
-					geom.filterLookup,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: true };
-			}
-			case "image": {
-				// No vector geometry of its own — extrude the flat rectangular
-				// plane its texture is painted onto.
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					buildImageRectOutline(element),
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments: segments, worldSpace: false };
-			}
-			case "compound-path": {
-				// Boolean-combine the sources into their world-space fill outline
-				// (same as normal compound-path rendering); the compound's own
-				// transform is already folded into the sources. Sweep in any
-				// stroke for the mesh silhouette while keeping the fill outline
-				// for the albedo bake.
-				const flatSegments = collectCompoundPathFillOutline(
-					element,
-					geom.elementsMap,
-					geom.compoundPathCache,
-					geom.filterLookup,
-				);
-				if (flatSegments.length === 0) return null;
-				const segments = buildExtrudeOutline(
-					localAppearances(element.filters),
-					flatSegments,
-				);
-				if (segments.length === 0) return null;
-				return { segments, flatSegments, worldSpace: true };
-			}
-			case "mesh":
-			case "scene3d":
-			case "repeat":
-				// Not extrudable directly (yet) — no outline.
-				return null;
-			default:
-				return neverReached(element);
-		}
 	}
 
 	private renderSolid(
@@ -885,7 +641,7 @@ export class ExtrudeMeshBaker {
 
 	/**
 	 * Mesh lookup through the element-scoped AppearanceCache. The hash covers
-	 * the outline geometry, the strategy's mesh-shaping params (depth/bevel for
+	 * the outline geometry, the mesh-shaping params (depth/bevel for
 	 * extrude, angle/offset/axis/cap for revolve), the tolerance bucket, and
 	 * the UV inset — rotation/lighting/transform are uniforms or blit-side, so
 	 * rotating or moving the solid reuses the mesh.
@@ -904,7 +660,7 @@ export class ExtrudeMeshBaker {
 			| undefined;
 		if (cached && cached.hash === hash) return cached;
 
-		const mesh = this.strategy.buildMesh({
+		const mesh = this.meshBuilder.buildMesh({
 			segments,
 			params,
 			tolerance: BASE_FLATTEN_TOLERANCE / toleranceBucket,
@@ -969,7 +725,7 @@ function countTextureBytes(texture: GPUTexture | null | undefined): number {
  * true 3D extent decides the rotation/perspective center and the projected
  * bounds. For an extrusion this box equals the profile x [-depth, 0]; a
  * revolved solid grows past the profile in X and Z. The XY center is also the
- * mesh's rebase origin (see strategy.buildMesh). Null when the box projects
+ * mesh's rebase origin (see meshBuilder.buildMesh). Null when the box projects
  * through the projection plane.
  */
 function projectSolid(
@@ -1162,19 +918,6 @@ function createFrameEntry(
 	};
 }
 
-/** Distortion glass = any backdrop-warping param set (ior > 1 / aberration / blur). */
-export function extrudeNeedsBackdrop(material: {
-	refraction?: number;
-	aberration?: number;
-	blur?: number;
-}): boolean {
-	return (
-		(material.refraction ?? 1) > 1 ||
-		(material.aberration ?? 0) > 0 ||
-		(material.blur ?? 0) > 0
-	);
-}
-
 /**
  * GPU mesh cached per (elementId, appearanceUid) in the AppearanceCache.
  * `hash` covers what shapes the mesh and alone decides whether it is rebuilt.
@@ -1196,7 +939,7 @@ function computeToleranceBucket(dpiScale: number): number {
 
 /** The 8 corners of a solid's 3D bounding box (mesh bounds3d) — the inputs to
  *  the projected-bounds/offscreen sizing in the baker. */
-export function boxCorners3d(bounds: {
+function boxCorners3d(bounds: {
 	minX: number;
 	minY: number;
 	minZ: number;

@@ -1,4 +1,8 @@
-import { SOLID_3D_PROCESSORS } from "../renderer/filters/shared/solid3DParams";
+import {
+	isSolid3DProcessor,
+	SOLID_MESH_BUILDERS,
+	type Solid3DProcessor,
+} from "../renderer/geometry/solidMesh";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import { type RGBA, UI_THEME } from "../renderer/ui/theme";
 import {
@@ -78,11 +82,9 @@ const ROTATE_AXES: ReadonlyArray<{
 	},
 ];
 
-type Solid3DGizmoProcessor = (typeof SOLID_3D_PROCESSORS)[number];
-
 interface Solid3DGizmoTarget {
 	filterIndex: number;
-	processor: Solid3DGizmoProcessor;
+	processor: Solid3DProcessor;
 	params: Solid3DBaseParams;
 }
 
@@ -100,19 +102,16 @@ export function resolveSolid3DTarget(
 	const filterIndex = element.filters.findIndex(
 		(f) =>
 			!isAppearancePresetRef(f) &&
-			(SOLID_3D_PROCESSORS as readonly string[]).includes(f.processor) &&
+			isSolid3DProcessor(f.processor) &&
 			f.enabled !== false,
 	);
 	if (filterIndex < 0) return null;
 	const filter = element.filters[filterIndex];
 	if (!filter || isAppearancePresetRef(filter)) return null;
-	const processor = filter.processor as Solid3DGizmoProcessor;
+	const { processor } = filter;
 	const params = filter.paramData.params as Solid3DBaseParams;
-	if (processor === "extrude3d") {
-		if (!((params as Extrude3DParams).depth > 0)) return null;
-	} else if (!((params as Revolve3DParams).angleDeg > 0)) {
-		return null;
-	}
+	if (!isSolid3DProcessor(processor)) return null;
+	if (!SOLID_MESH_BUILDERS[processor].isEnabled(params)) return null;
 	return { filterIndex, processor, params };
 }
 
@@ -348,7 +347,7 @@ interface Bounds3D {
  * z' = -r·sinθ), so its box follows the cos/sin extremes over the sweep.
  */
 function solid3DBounds(
-	processor: Solid3DGizmoProcessor,
+	processor: Solid3DProcessor,
 	params: Solid3DBaseParams,
 	bounds: { minX: number; minY: number; maxX: number; maxY: number },
 ): Bounds3D {

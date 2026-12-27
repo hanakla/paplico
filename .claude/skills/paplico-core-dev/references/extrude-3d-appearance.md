@@ -11,7 +11,7 @@ pipeline. `revolve3d` is the same machinery with another mesh.
 resources. `solid3DParams.ts` (`renderer/filters/shared/`) supplies
 what extrude and revolve share:
 
-- It is in `SOLID_3D_PROCESSORS`: the solid replaces the flat 2D look.
+- It is in `SOLID_MESH_BUILDERS`: the solid replaces the flat 2D look.
 - `getReads()` returns `backdrop: true` for glass.
 - `getExpansionWorldMargin()` is an upper bound on how far the solid can escape the
   flat outline. Viewport culling uses it, so a bound that is too small makes a
@@ -21,9 +21,9 @@ The drawing lives next to it in `renderer/filters/shared/`:
 
 - `Solid3DPasses` — one instance per `SceneRenderer`. It owns the lit mesh pass,
   the glass refraction, and one `ExtrudeMeshBaker` per processor.
-- `ExtrudeMeshBaker` — `buildOutline`, `planSolid` (mesh and projection, records no
-  commands), `bakePlannedSolid`. A `Solid3DMeshStrategy` per processor supplies the
-  mesh (`EXTRUDE_SOLID_STRATEGY`, `REVOLVE_SOLID_STRATEGY`).
+- `ExtrudeMeshBaker` — `planSolid` (mesh and projection, records no commands),
+  `bakePlannedSolid`. `SOLID_MESH_BUILDERS` (`renderer/geometry/solidMesh.ts`)
+  supplies the mesh of each processor.
 - `RefractionCompositor` — warps the backdrop under glass.
 
 `renderer/canvas/04_scene/bakeSolid3D.ts` plans and bakes the solids of an element,
@@ -73,7 +73,7 @@ at the element's z-order, so `planScene` marks the node `BackdropBreak` and
 
 ### Mesh, GPU pass, cache
 
-- `buildOutline` exhaustively switches over the element type (a `neverReached`
+- `buildSolidOutline` (`renderer/geometry/solidOutline.ts`) exhaustively switches over the element type (a `neverReached`
   default forces a decision when a new element type is added; mesh, scene3d and
   repeat return null). A stroke is swept into the outline, so an open stroked path
   extrudes its painted region. A group extrudes the world-space union of every

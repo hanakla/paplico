@@ -1,5 +1,4 @@
 import { localAppearances } from "../../../document/appearancePresets";
-import type { CompoundPathCache } from "../../../document/elementGeometry/CompoundPathCache";
 import {
 	type AnyArtObject,
 	type Filter,
@@ -16,15 +15,15 @@ import type {
 } from "../../canvas/01_caches/AppearanceCache";
 import type { FilterUnderlay } from "../../canvas/02_primitives/FilterRenderer";
 import type { GPUTimingProfiler } from "../../GPUTimingProfiler";
-import { REVOLVE_SOLID_STRATEGY } from "../Revolve3DFilter/Revolve3DFilter";
 import {
-	EXTRUDE_SOLID_STRATEGY,
+	isSolid3DProcessor,
+	SOLID_MESH_BUILDERS,
+} from "../../geometry/solidMesh";
+import {
 	type ExtrudeFrameEntry,
 	ExtrudeMeshBaker,
-	type ExtrudeOutline,
 	type PlannedSolid,
 	type SolidSource,
-	type SolidTextOutline,
 } from "./ExtrudeMeshBaker";
 import { RefractionCompositor } from "./RefractionCompositor";
 import {
@@ -74,38 +73,16 @@ export class Solid3DPasses {
 		this.refraction = new RefractionCompositor(device, bufferArena);
 		this.refraction.initialize(colorFormat);
 		this.bakers = new Map(
-			[EXTRUDE_SOLID_STRATEGY, REVOLVE_SOLID_STRATEGY].map((strategy) => [
-				strategy.processor,
-				new ExtrudeMeshBaker(device, filterLookup, strategy),
+			Object.entries(SOLID_MESH_BUILDERS).map(([processor, meshBuilder]) => [
+				processor,
+				new ExtrudeMeshBaker(device, filterLookup, meshBuilder),
 			]),
 		);
 	}
 
 	/** Whether the filter is an enabled 3D solid that these passes draw. */
 	public drawsFilter(filter: Filter): boolean {
-		return isFilterEnabled(filter) && this.bakers.has(filter.processor);
-	}
-
-	public buildOutline(
-		processor: string,
-		element: AnyArtObject,
-		elementsMap: ReadonlyMap<string, AnyArtObject>,
-		parentGroupMap: ReadonlyMap<string, string>,
-		compoundPathCache: CompoundPathCache,
-		textOutlines: ReadonlyMap<string, SolidTextOutline>,
-		filterLookup: Solid3DFilterLookup,
-	): {
-		outline: ExtrudeOutline | null;
-		pendingTextIds: ReadonlySet<string>;
-	} {
-		return this.getBaker(processor).buildOutline(
-			element,
-			elementsMap,
-			parentGroupMap,
-			compoundPathCache,
-			textOutlines,
-			filterLookup,
-		);
+		return isFilterEnabled(filter) && isSolid3DProcessor(filter.processor);
 	}
 
 	public getMeshSettings(

@@ -6,10 +6,8 @@ import {
 	isGroup,
 	type TextElement,
 } from "../../../schema";
-import type {
-	SolidPattern,
-	SolidTextOutline,
-} from "../../filters/shared/ExtrudeMeshBaker";
+import type { SolidPattern } from "../../filters/shared/ExtrudeMeshBaker";
+import type { SolidTextOutline } from "../../geometry/solidOutline";
 import type { RenderPass } from "../00_gpu/RenderPass";
 import type { SurfacePlacement } from "../00_gpu/RenderSurface";
 import {
