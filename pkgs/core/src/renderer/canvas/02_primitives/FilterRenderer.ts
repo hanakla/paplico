@@ -663,22 +663,30 @@ export class FilterRenderer {
 					dispatchDeferredTask: ({ source, size, keptTextures, ...task }) => {
 						hasDeferredResult = true;
 						if (!keptTextures) return null;
-						return this.deferredTasks.request(
-							{ ...task, ...keptTextures, filterUid: filter.uid },
-							() => {
-								this.textureReadback ??= new TextureReadback(
-									this.device,
-									"Deferred Task Readback",
-								);
-								return this.textureReadback.record(
+						const deferredTask = {
+							...task,
+							...keptTextures,
+							filterUid: filter.uid,
+						};
+						const { result, needsInput } =
+							this.deferredTasks.request(deferredTask);
+						if (needsInput) {
+							this.textureReadback ??= new TextureReadback(
+								this.device,
+								"Deferred Task Readback",
+							);
+							this.deferredTasks.enqueue(
+								deferredTask,
+								this.textureReadback.record(
 									encoder,
 									texturePool,
 									source,
 									size,
 									options.profiler,
-								);
-							},
-						);
+								),
+							);
+						}
+						return result;
 					},
 					...(maskTexture &&
 					resolveRenderConfigure(handler, filter).needsBackdrop

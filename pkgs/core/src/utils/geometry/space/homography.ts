@@ -1,18 +1,5 @@
-/**
- * Perspective-warp math (CLIP STUDIO「自由変形」/ Illustrator Free Distort
- * equivalent) — pure homography functions, no filter registration.
- *
- * A 3x3 homography H maps four source corners onto four dragged corners with
- * real perspective foreshortening — something an affine transform cannot
- * express. `PaplicoCommands.computePerspectiveWarpUpdates` combines these with
- * the shared bake machinery (`utils/geometry/pointDeform.ts`) and the adaptive
- * bezier subdivision in `projectiveBezier.ts` (shared with the Rotate3D
- * pre-filter, which is why this file lives beside it) to destructively bake
- * the warp into element geometry.
- */
-
-import type { BoundingBox } from "../../../schema";
-import type { Point } from "./projectiveBezier";
+import type { Point } from "../../../schema";
+import type { QuadCorners } from "./quadProjection";
 
 /** Row-major 3x3 homography [ h0 h1 h2 ; h3 h4 h5 ; h6 h7 h8 ]. */
 type Homography = [
@@ -27,40 +14,8 @@ type Homography = [
 	number,
 ];
 
-// Bake tolerance: geometry written into the document should favour a stable
-// anchor count over sub-pixel projection accuracy (unlike the render-time
-// Rotate3D tolerance) — refitted control points absorb the difference.
-const PROJECTION_ERROR_THRESHOLD_RATIO = 0.005; // 0.5% of source diagonal
-const MIN_PROJECTION_ERROR_THRESHOLD = 0.1;
 /** Keep the projective denominator away from 0 (point at/behind the horizon). */
 const MIN_W_MARGIN = 1e-3;
-
-/** The four corners of a rectangle in TL, TR, BR, BL order (world Y up). */
-export function cornersFromBounds(
-	bounds: Pick<BoundingBox, "minX" | "minY" | "maxX" | "maxY">,
-): [Point, Point, Point, Point] {
-	return [
-		{ x: bounds.minX, y: bounds.maxY }, // TL
-		{ x: bounds.maxX, y: bounds.maxY }, // TR
-		{ x: bounds.maxX, y: bounds.minY }, // BR
-		{ x: bounds.minX, y: bounds.minY }, // BL
-	];
-}
-
-/**
- * Adaptive-subdivision error tolerance for projecting geometry of the given
- * source size (matches the Rotate3D pre-filter's tolerance scaling).
- */
-export function projectionErrorThreshold(size: {
-	width: number;
-	height: number;
-}): number {
-	const halfDiag = Math.sqrt(size.width ** 2 + size.height ** 2) / 2;
-	return Math.max(
-		halfDiag * PROJECTION_ERROR_THRESHOLD_RATIO,
-		MIN_PROJECTION_ERROR_THRESHOLD,
-	);
-}
 
 /** Apply a homography with a near-plane clamp so w never crosses 0. */
 export function projectViaH(x: number, y: number, H: Homography): Point {
@@ -79,8 +34,8 @@ export function projectViaH(x: number, y: number, H: Homography): Point {
  * elimination. Returns null when the system is singular (degenerate quad).
  */
 export function solveHomography(
-	src: [Point, Point, Point, Point],
-	dst: [Point, Point, Point, Point],
+	src: QuadCorners,
+	dst: QuadCorners,
 ): Homography | null {
 	// Each correspondence contributes two rows of an 8x8 system A·h = b.
 	const A: number[][] = [];

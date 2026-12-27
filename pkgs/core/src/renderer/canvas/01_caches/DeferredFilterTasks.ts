@@ -59,12 +59,12 @@ export class DeferredFilterTasks {
 		private readonly onResultArrived: () => void,
 	) {}
 
-	/** The last result of `task`. `recordInput` is called when the task has to run
-	 *  after this render. */
-	public request(
-		task: DeferredFilterTask,
-		recordInput: () => PendingPixels,
-	): GPUTexture | null {
+	/** The last result of `task`, and whether the task has to run after this
+	 *  render. If so, record a copy of its input and pass it to `enqueue`. */
+	public request(task: DeferredFilterTask): {
+		result: GPUTexture | null;
+		needsInput: boolean;
+	} {
 		const { textures } = task;
 		// Until its own result arrives, that of another part or density stands in.
 		const shown =
@@ -77,13 +77,17 @@ export class DeferredFilterTasks {
 		const underWay =
 			runs.find((run) => run.task.frameKey === task.frameKey) ??
 			(runs.length >= MAX_RUNS_PER_OWNER ? runs[0] : undefined);
-		if (underWay) {
-			underWay.isOutdated = true;
-		} else if (!this.isWaiting(task)) {
-			this.waiting.push({ task, input: recordInput() });
-		}
-		// Only textures are kept under these keys.
-		return (shown?.result?.value as GPUTexture | undefined) ?? null;
+		if (underWay) underWay.isOutdated = true;
+		return {
+			// Only textures are kept under these keys.
+			result: (shown?.result?.value as GPUTexture | undefined) ?? null,
+			needsInput: !underWay && !this.isWaiting(task),
+		};
+	}
+
+	/** Run `task` on `input` once the commands that copy it were submitted. */
+	public enqueue(task: DeferredFilterTask, input: PendingPixels): void {
+		this.waiting.push({ task, input });
 	}
 
 	/** Start the tasks of the last render. Call right after its submit. */

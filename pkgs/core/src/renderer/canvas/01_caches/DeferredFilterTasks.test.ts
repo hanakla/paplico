@@ -20,14 +20,24 @@ describe("DeferredFilterTasks", () => {
 		vi.unstubAllGlobals();
 	});
 
+	/** What a render does with a task. Returns the picture that it shows. */
+	const render = (
+		task: DeferredFilterTask,
+		recordInput: () => PendingPixels,
+	): GPUTexture | null => {
+		const { result, needsInput } = tasks.request(task);
+		if (needsInput) tasks.enqueue(task, recordInput());
+		return result;
+	};
+
 	it("should return the result of an earlier render, and count its arrival", async () => {
 		const task = createTask();
 
-		expect(tasks.request(task, createInput)).toBeNull();
+		expect(render(task, createInput)).toBeNull();
 		tasks.startAfterSubmit();
 		expect(await tasks.settle()).toBe(true);
 
-		expect(tasks.request(task, createInput)).not.toBeNull();
+		expect(render(task, createInput)).not.toBeNull();
 		expect(tasks.getResultRevision("filter-1")).toBe(1);
 		expect(onResultArrived).toHaveBeenCalledTimes(1);
 		expect(tasks.hasPending).toBe(false);
@@ -37,13 +47,13 @@ describe("DeferredFilterTasks", () => {
 		const textures = createFilterTextures();
 		const recordInput = vi.fn(createInput);
 		for (const frameKey of ["a", "b", "c"]) {
-			tasks.request(createTask({ textures, frameKey }), recordInput);
+			render(createTask({ textures, frameKey }), recordInput);
 			tasks.startAfterSubmit();
 		}
 		expect(recordInput).toHaveBeenCalledTimes(2);
 
 		await tasks.settle();
-		tasks.request(createTask({ textures, frameKey: "c" }), recordInput);
+		render(createTask({ textures, frameKey: "c" }), recordInput);
 
 		expect(recordInput).toHaveBeenCalledTimes(3);
 	});
@@ -51,7 +61,7 @@ describe("DeferredFilterTasks", () => {
 	it("should not count the tasks of another canvas", () => {
 		const recordInput = vi.fn(createInput);
 		for (let canvas = 0; canvas < 3; canvas++) {
-			tasks.request(createTask(), recordInput);
+			render(createTask(), recordInput);
 			tasks.startAfterSubmit();
 		}
 
@@ -62,8 +72,8 @@ describe("DeferredFilterTasks", () => {
 		const task = createTask();
 		const recordInput = vi.fn(createInput);
 
-		tasks.request(task, recordInput);
-		tasks.request(task, recordInput);
+		render(task, recordInput);
+		render(task, recordInput);
 		tasks.startAfterSubmit();
 		await tasks.settle();
 
@@ -74,7 +84,7 @@ describe("DeferredFilterTasks", () => {
 	it("should not run again for the same input and parameters", async () => {
 		const task = createTask();
 		const runTask = async (task: DeferredFilterTask, color: number) => {
-			tasks.request(task, () => createInput(color));
+			render(task, () => createInput(color));
 			tasks.startAfterSubmit();
 			return tasks.settle();
 		};
@@ -89,14 +99,14 @@ describe("DeferredFilterTasks", () => {
 
 	it("should ask for another render when one came while a task ran", async () => {
 		const task = createTask();
-		tasks.request(task, createInput);
+		render(task, createInput);
 		tasks.startAfterSubmit();
 		await tasks.settle();
 		onResultArrived.mockClear();
 
-		tasks.request(task, createInput);
+		render(task, createInput);
 		tasks.startAfterSubmit();
-		tasks.request(task, createInput);
+		render(task, createInput);
 
 		expect(await tasks.settle()).toBe(true);
 		expect(task.makeImage).toHaveBeenCalledTimes(1);
@@ -106,7 +116,7 @@ describe("DeferredFilterTasks", () => {
 	it("should keep nothing that arrives after its canvas closed", async () => {
 		const task = createTask();
 		const input = createInput();
-		tasks.request(task, () => input);
+		render(task, () => input);
 		tasks.startAfterSubmit();
 		closeFilterTextures(task.textures);
 
@@ -119,7 +129,7 @@ describe("DeferredFilterTasks", () => {
 	it("should give up the input of a render that was not submitted", () => {
 		const task = createTask();
 		const input = createInput();
-		tasks.request(task, () => input);
+		render(task, () => input);
 
 		tasks.discardWaiting();
 		tasks.startAfterSubmit();

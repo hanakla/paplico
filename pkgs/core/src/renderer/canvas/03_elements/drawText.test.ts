@@ -17,7 +17,7 @@ import { brandLocalBBox } from "../../../utils/geometry/primitives/box";
 import {
 	applyRotate3DWithContext,
 	createRotate3DProjectionContext,
-} from "../../filters/Rotate3DFilter/Rotate3DFilter";
+} from "../../../utils/geometry/reshape/rotate3d";
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import { drawPath } from "./drawPath";
 import {

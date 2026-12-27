@@ -60,16 +60,6 @@ import {
 import { findUnusedResourceUids } from "./io/papf/gc";
 import type { PaplicoSelection } from "./PaplicoSelection";
 import type { FilterRenderer } from "./renderer/canvas/02_primitives/FilterRenderer";
-import {
-	cornersFromBounds,
-	projectionErrorThreshold,
-	projectViaH,
-	solveHomography,
-} from "./renderer/filters/shared/perspectiveWarp";
-import {
-	fitSegmentsWithProjection,
-	type Point,
-} from "./renderer/filters/shared/projectiveBezier";
 import type { RendererState } from "./renderer/types";
 import { setArtboardSelectionOverlay } from "./renderer/ui/overlaySink";
 import {
@@ -135,6 +125,7 @@ import {
 	type ObjectMask,
 	type Path,
 	type PathSegment,
+	type Point,
 	type RepeatGridParams,
 	type RepeatMirrorParams,
 	type RepeatMode,
@@ -217,6 +208,10 @@ import {
 	isDeformableElement,
 } from "./utils/geometry/reshape/pointDeform";
 import {
+	fitSegmentsWithProjection,
+	projectionErrorThreshold,
+} from "./utils/geometry/reshape/projectiveBezier";
+import {
 	type AxisFlip,
 	boundsRelativeMap,
 	createResizeAffine,
@@ -252,6 +247,11 @@ import {
 	solveChildTransform,
 	transformBounds,
 } from "./utils/geometry/space/coordinates";
+import {
+	projectViaH,
+	solveHomography,
+} from "./utils/geometry/space/homography";
+import { quadOfBounds } from "./utils/geometry/space/quadProjection";
 import {
 	frameSize,
 	type SelectionFrame,
@@ -3795,9 +3795,9 @@ export class PaplicoCommands {
 			} else if (element.type === "image") {
 				// Bake into the corner vertices: warp the current effective corners
 				// (re-warping composes on the previous corners, no filter stacking).
-				const current: Array<{ x: number; y: number }> =
+				const current: readonly Point[] =
 					element.corners?.map(([x, y]) => ({ x, y })) ??
-					cornersFromBounds(frame.localBounds);
+					quadOfBounds(frame.localBounds);
 				const newCorners = current.map((p) => {
 					const d = deformPoint(p);
 					return [d.x, d.y];

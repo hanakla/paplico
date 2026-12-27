@@ -1,4 +1,3 @@
-import { cornersFromBounds } from "../renderer/filters/shared/perspectiveWarp";
 import { buildPerspectiveWarpOverlay } from "../renderer/ui/builders/perspectiveWarp";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";
@@ -8,6 +7,7 @@ import {
 	composeTransforms,
 	screenToWorld,
 } from "../utils/geometry/space/coordinates";
+import { quadOfBounds } from "../utils/geometry/space/quadProjection";
 import { constrainAxis } from "./SelectTool";
 import type { PointerEventData, Tool } from "./Tool";
 import type { ToolContext } from "./ToolContext";
@@ -116,7 +116,7 @@ export class FreeTransformTool implements Tool {
 
 		const base =
 			restored ??
-			cornersFromBounds({ minX, minY, maxX, maxY }).map((p) => ({ ...p }));
+			quadOfBounds({ minX, minY, maxX, maxY }).map((p) => ({ ...p }));
 		this.sourceCorners = base.map((c) => ({ ...c }));
 		this.corners = base.map((c) => ({ ...c }));
 	}

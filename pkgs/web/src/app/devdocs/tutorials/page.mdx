@@ -79,7 +79,7 @@ flowchart LR
 - **[第11章：図形を動かす・回す・伸ばす — アフィン変換と選択枠](/devdocs/tutorials/11-affine-and-resize)**
   - 2Dアフィン変換の合成、連立方程式による逆変換、親子グループの変形解決、回転つき選択枠（OBB）、GPU Storage バッファでの一斉変形（`space/affine.ts`, `space/coordinates.ts`, `space/selectionFrame.ts`, `reshape/resize.ts`, `space/worldSegments.ts`, `transformCommon.wgsl.ts`）
 - **[第12章：4つのカドを自由にゆがめる — 奥行き変形](/devdocs/tutorials/12-perspective-warp)**
-  - 4隅の自由変形（ホモグラフィ）、三角形2枚の対角線で模様が折れ曲がる問題と奥行き重み `q` 割り算による解決（`filters/shared/perspectiveWarp.ts`, `space/quadProjection.ts`, `quadProjection.wgsl.ts`, `filters/shared/projectiveBezier.ts`, `reshape/pointDeform.ts`）
+  - 4隅の自由変形（ホモグラフィ）、三角形2枚の対角線で模様が折れ曲がる問題と奥行き重み `q` 割り算による解決（`space/homography.ts`, `space/quadProjection.ts`, `quadProjection.wgsl.ts`, `reshape/projectiveBezier.ts`, `reshape/pointDeform.ts`）
 
 ### Part 5 — 手書きの線から美しいブラシストロークへ
 

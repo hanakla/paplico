@@ -1,9 +1,9 @@
 /**
- * Shared geometry core for non-linear (projective) pre-filters.
+ * Deforms paths by a non-linear (projective) point map.
  *
- * A projective point map — perspective 3D rotation (Rotate3DFilterHandler) or
- * a full homography (perspectiveWarp.ts, used by the free-transform vertex
- * bake in PaplicoCommands) — bends straight cubic
+ * A projective point map — perspective 3D rotation (`rotate3d.ts`) or a full
+ * homography (`homography.ts`, for a warp that is baked into the document) —
+ * bends straight cubic
  * segments, so the segment must be adaptively subdivided (De Casteljau at
  * t=0.5) until the projected curve is within tolerance, then each leaf is
  * projected and re-emitted. This module owns that subdivision/emit machinery;
@@ -11,18 +11,13 @@
  * optional extra subdivision predicate (e.g. Rotate3D's rotated-z variance).
  */
 
-import type { BezierPoint, CubicBezierSegment } from "../../../schema";
+import type { BezierPoint, CubicBezierSegment, Point } from "../../../schema";
 import {
 	getStartAnchor,
 	resolveCP1,
 	resolveCP2,
 	splitIntoSubPaths,
-} from "../../../utils/geometry/primitives/segment";
-
-export interface Point {
-	x: number;
-	y: number;
-}
+} from "../primitives/segment";
 
 /** Projects a source-space point to its deformed position. */
 type ProjectFn = (x: number, y: number) => Point;
@@ -35,6 +30,11 @@ type ProjectFn = (x: number, y: number) => Point;
 type ExtraSubdivideFn = (p0: Point, p1: Point, p2: Point, p3: Point) => boolean;
 
 const MAX_SUBDIVISION_DEPTH = 8;
+// Bake tolerance: geometry written into the document should favour a stable
+// anchor count over sub-pixel projection accuracy (unlike the render-time
+// Rotate3D tolerance) — refitted control points absorb the difference.
+const PROJECTION_ERROR_THRESHOLD_RATIO = 0.005; // 0.5% of source diagonal
+const MIN_PROJECTION_ERROR_THRESHOLD = 0.1;
 
 interface ProjectedLeaf {
 	points: [Point, Point, Point, Point];
@@ -110,6 +110,21 @@ export function fitSegmentsWithProjection(
 			0,
 			out,
 		),
+	);
+}
+
+/**
+ * Adaptive-subdivision error tolerance for projecting geometry of the given
+ * source size (matches the Rotate3D pre-filter's tolerance scaling).
+ */
+export function projectionErrorThreshold(size: {
+	width: number;
+	height: number;
+}): number {
+	const halfDiag = Math.sqrt(size.width ** 2 + size.height ** 2) / 2;
+	return Math.max(
+		halfDiag * PROJECTION_ERROR_THRESHOLD_RATIO,
+		MIN_PROJECTION_ERROR_THRESHOLD,
 	);
 }
 

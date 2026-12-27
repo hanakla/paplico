@@ -105,7 +105,7 @@ Paplico（`quadProjection.ts`）では、連立8元方程式を毎回解かな�
 
 > [!NOTE]
 > **ベクター曲線（ベジェ曲線）自体を自由変形するときは？**
-> 画像ではなくベジェ曲線のパスそのものを確定変形するときは、直線の辺も曲線のハンドルも奥行きによって曲がり方が変わります。そこで Paplico の `perspectiveWarp.ts` と `projectiveBezier.ts` では、8個の未知数の連立方程式（`solveHomography`）を解き、曲線がズレすぎるところだけを半分に分割しながら滑らかな3次ベジェ曲線に当てはめ直しています。
+> 画像ではなくベジェ曲線のパスそのものを確定変形するときは、直線の辺も曲線のハンドルも奥行きによって曲がり方が変わります。そこで Paplico の `homography.ts` と `projectiveBezier.ts` では、8個の未知数の連立方程式（`solveHomography`）を解き、曲線がズレすぎるところだけを半分に分割しながら滑らかな3次ベジェ曲線に当てはめ直しています。
 
 ---
 
@@ -131,8 +131,8 @@ Paplico（`quadProjection.ts`）では、連立8元方程式を毎回解かな�
 | --- | --- | --- | --- |
 | 4隅の対角線比から奥行き重み `q` を算出 (CPU) | `pkgs/core/src/utils/geometry/space/quadProjection.ts` | `computeQuadProjectiveWeights`, `quadOfBounds` | 対角線が平行に近いときや、へこんだ四角形になったときは安全に `[1, 1, 1, 1]` へフォールバックします。 |
 | 折れ目のない四角形テクスチャ描画 (GPU) | `pkgs/core/src/renderer/shaders/quadProjection.wgsl.ts` | `quadCornerIndex`, `quadCornerUv`, `projectiveQuadUv` | `@vertex` で `uv * q` を渡し、`@fragment` の `projectiveQuadUv` で `uvTimesQ / q` を計算して折れ目を消しています。 |
-| 4点対から射影変換を解く (CPU) | `pkgs/core/src/renderer/filters/shared/perspectiveWarp.ts` | `solveHomography`, `projectViaH` | 8×8 の連立一次方程式を消去法で解き、`depthW` が `0` 付近になっても座標が飛ばないよう保護しています。 |
-| 奥行き変形されたベジェ曲線の再分割・再当てはめ | `pkgs/core/src/renderer/filters/shared/projectiveBezier.ts` | `transformSegmentsWithProjection`, `fitSegmentsWithProjection` | 奥行き変形で曲がった曲線のズレを測り、必要な場所だけ曲線を分割して頂点数が増えすぎないようにしています。 |
+| 4点対から射影変換を解く (CPU) | `pkgs/core/src/utils/geometry/space/homography.ts` | `solveHomography`, `projectViaH` | 8×8 の連立一次方程式を消去法で解き、`depthW` が `0` 付近になっても座標が飛ばないよう保護しています。 |
+| 奥行き変形されたベジェ曲線の再分割・再当てはめ | `pkgs/core/src/utils/geometry/reshape/projectiveBezier.ts` | `transformSegmentsWithProjection`, `fitSegmentsWithProjection` | 奥行き変形で曲がった曲線のズレを測り、必要な場所だけ曲線を分割して頂点数が増えすぎないようにしています。 |
 | 図形とグラデーションへの変形焼き込み | `pkgs/core/src/utils/geometry/reshape/pointDeform.ts` | `deformPathSegments`, `deformGradientFilters` | パスの頂点だけでなく、塗りのメッシュグラデーションやフリーグラデーションも一緒に変形させます。 |
 
 ---

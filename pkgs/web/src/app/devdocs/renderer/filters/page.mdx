@@ -177,7 +177,7 @@ flowchart TB
 
 ### 後から届く結果
 
-`io.dispatchDeferredTask` に渡したタスクの結果は、頼んだ描画より後に届く。`FilterRenderer` は、`TextureReadback` で入力のコピーを記録する。`DeferredFilterTasks` は、最後に届いた結果をその場で返し、submit の後にタスクを始める。待っているタスク、実行中のタスク、改訂番号は、すべて `DeferredFilterTasks` が持つ。
+`io.dispatchDeferredTask` に渡したタスクの結果は、頼んだ描画より後に届く。`FilterRenderer` は、`TextureReadback` で入力のコピーを記録する。`DeferredFilterTasks` は、最後に届いた結果をその場で返し、受け取ったコピーを使うタスクを submit の後に始める。待っているタスク、実行中のタスク、改訂番号は、すべて `DeferredFilterTasks` が持つ。
 
 結果は、キャンバスごとの `CanvasTargetCaches.filterTextures` に入る。キャンバスを持たない書き出しでは、`DocumentCaches.filterTextures` に入る。鍵には、要素とフィルターに加えて、入力の切り取り方が入る。キャンバスごとに見える範囲が違っても、結果を取り合わない。
 
@@ -236,7 +236,7 @@ Paplicoには以下のフィルターが組み込まれている。それぞれ�
 | `frost-glass` | `frostGlassFilter` | post/backdrop | すりガラスのようにぼかす効果。入力を散布（ランダム変位）＋ぼかしし、彩度調整・ティント適用。既定では要素自身のラスターにかかり、共通フラグ `applyToBackdrop` を立てると要素の背後にかかる |
 | `pixelate` | `pixelateFilter` | post/backdrop | 要素ラスターをブロックグリッドにダウンサンプリングしてモザイク化。共通フラグ `applyToBackdrop` を立てるとバックドロップにかかる |
 | `clip-to-shape` | `clipToShapeFilter` | post | チェーンの現在の結果を、ジオメトリフィルター適用後の要素形状（SourceAlpha）でクリップする。`svg:composite` の `in` / `out` 演算を固定パラメータで流す薄いフィルターで、SVG出力では同じパラメータから `feComposite` を出す |
-| `3d-rotate` | `rotate3DFilter` | pre | パースペクティブ付き3D回転。ベジェの各制御点をサブパスのバウンディングボックス中心まわりに回転し、透視投影する。適応分割とセグメントの再構築は `projectiveBezier.ts` を他の射影系プリフィルターと共有する |
+| `3d-rotate` | `rotate3DFilter` | pre | パースペクティブ付き3D回転。ベジェの各制御点をサブパスのバウンディングボックス中心まわりに回転し、透視投影する。計算は `utils/geometry/reshape/rotate3d.ts` にあり、適応分割とセグメントの再構築は、パース変形と同じ `projectiveBezier.ts` を使う |
 | `extrude3d` | `extrude3DFilter` | solid | 要素の輪郭を押し出した3Dソリッドを描く。要素自身のフラットな描画を置き換える。`postProcess` は持たず、`04_scene/bakeSolid3D.ts` が輪郭からメッシュを作って描く。ガラスのマテリアルではバックドロップを屈折させる |
 | `revolve3d` | `revolve3DFilter` | solid | 輪郭を左右どちらかの端の垂直軸まわりに回転させた回転体を描く。3Dソリッドの共通部分（`shared/solid3DParams.ts`）を `extrude3d` と共有する |
 | `zigzag` | `zigzagFilter` | pre | パスを弧長パラメータ化し、法線方向に三角波でオフセットしてジグザグ変形 |

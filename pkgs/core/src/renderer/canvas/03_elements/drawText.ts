@@ -3,6 +3,7 @@ import type { FilterCapabilityLookup } from "../../../document/elementGeometry/f
 import { createIdentityTransform } from "../../../document/factory";
 import {
 	type AnyArtObject,
+	type Appearance,
 	type BoundingBox,
 	type CubicBezierSegment,
 	type DocumentResource,
@@ -31,14 +32,14 @@ import {
 	brandLocalBBox,
 	brandWorldBBox,
 } from "../../../utils/geometry/primitives/box";
-import { appendSubpath } from "../../../utils/geometry/reshape/segment";
-import { transformBounds } from "../../../utils/geometry/space/coordinates";
 import {
 	applyRotate3DToSegments,
 	applyRotate3DWithContext,
 	createRotate3DProjectionContext,
-	type Rotate3DFilter,
-} from "../../filters/Rotate3DFilter/Rotate3DFilter";
+	type Rotate3DParams,
+} from "../../../utils/geometry/reshape/rotate3d";
+import { appendSubpath } from "../../../utils/geometry/reshape/segment";
+import { transformBounds } from "../../../utils/geometry/space/coordinates";
 import type { BufferArena } from "../00_gpu/BufferArena";
 import type { RenderPass } from "../00_gpu/RenderPass";
 import type { CanvasTargetCaches } from "../01_caches/CanvasTargetCaches";
@@ -434,7 +435,7 @@ function placeTextPaths(
 		({ processor }) => processor !== "3d-rotate",
 	);
 	const rotations = geometryFilters.filter(
-		(filter): filter is Rotate3DFilter =>
+		(filter): filter is Appearance<Rotate3DParams> =>
 			filter.processor === "3d-rotate" && filter.enabled !== false,
 	);
 
