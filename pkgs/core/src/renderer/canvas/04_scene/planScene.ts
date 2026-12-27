@@ -32,6 +32,7 @@ import {
 	isGroup,
 	isIdentityTransform,
 	isRepeat,
+	type Layer,
 	type RawRGBA,
 	type RepeatObject,
 	type StrokeAppearance,
@@ -144,6 +145,8 @@ export interface PlannedLayerSlice {
 	readonly blendMode: BlendMode;
 	readonly rootStartIndex: number;
 	readonly rootEndIndex: number;
+	/** Whether an element of the layer composites other than normally. */
+	readonly hasCompositionMode: boolean;
 	readonly requiresLayerIsolation: boolean;
 }
 
@@ -386,6 +389,8 @@ interface MutableStructureRecord extends DocumentPlanStructure {
 	layerTreeRef: Document["layerTree"];
 	layerNodesRef: Document["layerNodes"];
 	artboardsLen: number;
+	/** An update replaces the array, which others may still hold. */
+	layers: readonly PlannedLayerSlice[];
 	readonly rootNodes: StaticDrawNode[];
 	readonly nodesByIndex: StaticDrawNode[];
 	readonly elementsMap: Map<string, AnyArtObject>;
@@ -2042,9 +2047,8 @@ function canApplyDeltaUpdate(
 ): boolean {
 	if (!changedElements || changedElements.deleted.size > 0) return false;
 	if (
-		record.layerTreeRef !== document.layerTree ||
-		record.layerNodesRef !== document.layerNodes ||
-		record.artboardsLen !== document.artboards.length
+		record.artboardsLen !== document.artboards.length ||
+		!showsSameLayerContent(record, document)
 	) {
 		return false;
 	}
@@ -2084,19 +2088,30 @@ function canApplyDeltaUpdate(
 			// A clip path without a node gains one when it gets a stroke.
 			if (next.filters !== prev.filters) return false;
 			if (record.unionSourceIds.has(id)) return false;
-			continue;
-		}
-		// Group pre-filter changes affect descendant inherited geometry bounds;
-		// fall back to full rebuild when a group carries filters.
-		if (
-			isGroup(next) &&
-			((next.filters?.length ?? 0) > 0 || (prev.filters?.length ?? 0) > 0)
-		) {
-			return false;
 		}
 	}
 
 	return true;
+}
+
+/** Whether the document shows the layers that `record` was built from, with the
+ *  same elements in each. */
+function showsSameLayerContent(
+	{ layerTreeRef, layerNodesRef }: MutableStructureRecord,
+	document: Document,
+): boolean {
+	if (
+		layerTreeRef === document.layerTree &&
+		layerNodesRef === document.layerNodes
+	) {
+		return true;
+	}
+	const listContent = (list: Parameters<typeof collectShownLayers>[0]) =>
+		collectShownLayers(list).map(({ id, elementIds }) => ({ id, elementIds }));
+	return hasSameContent(
+		listContent({ layerTree: layerTreeRef, layerNodes: layerNodesRef }),
+		listContent(document),
+	);
 }
 
 /**
@@ -2190,6 +2205,19 @@ function applyDeltaUpdate(
 		inheritedPreFiltersByNode,
 		unculledDrawModeByNode,
 	} = record;
+
+	if (
+		record.layerTreeRef !== document.layerTree ||
+		record.layerNodesRef !== document.layerNodes
+	) {
+		const shownLayers = collectShownLayers(document);
+		record.layers = record.layers.map((slice, index) => ({
+			...slice,
+			...describeLayerCompositing(shownLayers[index], slice.hasCompositionMode),
+		}));
+		record.layerTreeRef = document.layerTree;
+		record.layerNodesRef = document.layerNodes;
+	}
 
 	for (const id of changedElements.upserted) {
 		const next = document.objects[id];
@@ -2557,15 +2585,11 @@ function buildStructureRecord(
 	for (const [index, layer] of shownLayers.entries()) {
 		const rootStartIndex = rootNodes.length;
 		for (const node of layerRoots[index].nodes) rootNodes.push(node);
-		const blendMode: BlendMode = layer.blendMode ?? "normal";
 		layers.push({
 			layerId: layer.id,
-			opacity: layer.opacity,
-			blendMode,
 			rootStartIndex,
 			rootEndIndex: rootNodes.length,
-			requiresLayerIsolation:
-				blendMode !== "normal" || layerRoots[index].hasCompositionMode,
+			...describeLayerCompositing(layer, layerRoots[index].hasCompositionMode),
 		});
 	}
 
@@ -2590,6 +2614,21 @@ function buildStructureRecord(
 	};
 	rememberTextBounds(record, localBoundsCache);
 	return record;
+}
+
+function describeLayerCompositing(
+	{ opacity, blendMode = "normal" }: Pick<Layer, "opacity" | "blendMode">,
+	hasCompositionMode: boolean,
+): Pick<
+	PlannedLayerSlice,
+	"opacity" | "blendMode" | "hasCompositionMode" | "requiresLayerIsolation"
+> {
+	return {
+		opacity,
+		blendMode,
+		hasCompositionMode,
+		requiresLayerIsolation: blendMode !== "normal" || hasCompositionMode,
+	};
 }
 
 function getEmptyTransientPlan(

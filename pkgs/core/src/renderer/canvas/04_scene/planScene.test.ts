@@ -10,6 +10,7 @@ import type {
 	Document,
 	Filter,
 	Group,
+	Layer,
 	Path,
 	PathSegment,
 	StrokeAppearance,
@@ -55,8 +56,13 @@ const testBlur = {
 	postProcess: () => undefined,
 	getExpansionMargin: () => 0,
 };
+/** A geometry filter, which a group passes down to its children. */
+const testWarp = {
+	preProcess: (segments: PathSegment[]) => segments,
+};
 const filterLookup: FilterCapabilityLookup = {
-	getHandler: (processor) => (processor === "test-blur" ? testBlur : undefined),
+	getHandler: (processor) =>
+		({ "test-blur": testBlur, "test-warp": testWarp })[processor],
 };
 
 beforeAll(() => {
@@ -878,6 +884,14 @@ describe("04_scene/planScene", () => {
 			blendMode: "normal",
 			paramData: { version: "1", params: {} },
 		} as Filter;
+		const effect = (processor: string, amount: number) =>
+			({
+				uid: processor,
+				processor,
+				opacity: 1,
+				blendMode: "normal",
+				paramData: { version: "1", params: { amount } },
+			}) as Filter;
 		const path = (id: string, changes: Partial<Path> = {}): Path => ({
 			...createRectPath(id, 0, 0, 40, 40),
 			...changes,
@@ -929,6 +943,19 @@ describe("04_scene/planScene", () => {
 				[group("g", ["p", "q"]), path("p"), path("q")],
 				group("g", ["p", "q"], { compositionMode: "knockout" }),
 			],
+			[
+				"the place of a group with a geometry filter",
+				[group("g", ["p"], { filters: [effect("test-warp", 1)] }), path("p")],
+				group("g", ["p"], {
+					filters: [effect("test-warp", 1)],
+					transform: { ...createIdentityTransform(), x: 50 },
+				}),
+			],
+			[
+				"a value of a group's blur",
+				[group("g", ["p"], { filters: [effect("test-blur", 1)] }), path("p")],
+				group("g", ["p"], { filters: [effect("test-blur", 2)] }),
+			],
 		])("should update the structure in place for %s", (_, elements, changed) => {
 			const { before, updated, rebuilt } = resolveChange(
 				[...elements, ...cells],
@@ -978,6 +1005,11 @@ describe("04_scene/planScene", () => {
 				path("p", { mask: { elementIds: ["cell-b"] } }),
 			],
 			[
+				"a value of a group's geometry filter",
+				[group("g", ["p"], { filters: [effect("test-warp", 1)] }), path("p")],
+				group("g", ["p"], { filters: [effect("test-warp", 2)] }),
+			],
+			[
 				"path-union",
 				[group("g", ["p"], { filters: [union] }), path("p")],
 				group("g", ["p"], { filters: [{ ...union, enabled: false }] }),
@@ -996,6 +1028,79 @@ describe("04_scene/planScene", () => {
 			expect(updated).not.toBe(before);
 			expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
 		});
+
+		describe("of a layer", () => {
+			const locked = path("locked", { compositionMode: "alpha-lock" });
+			const elements = [path("p"), locked];
+			const layer: Layer = {
+				...mockLayer("layer-1", ["p", "locked"]),
+				blendMode: "multiply",
+			};
+
+			it.each<[string, Partial<Layer>]>([
+				["the opacity", { opacity: 0.5 }],
+				[
+					"the blend mode of a layer that stays isolated",
+					{ blendMode: "normal" },
+				],
+			])("should replace the layers in place for %s", (_, changes) => {
+				const { before, layersBefore, updated, rebuilt } = resolveLayerChange(
+					elements,
+					layer,
+					changes,
+				);
+
+				expect(updated).toBe(before);
+				expect(updated.layers).not.toBe(layersBefore);
+				expect(layersBefore).toMatchObject([
+					{ opacity: 1, blendMode: "multiply" },
+				]);
+				expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+			});
+
+			it.each<[string, Partial<Layer>]>([
+				["the order of its elements", { elementIds: ["locked", "p"] }],
+				["whether it is visible", { visible: false }],
+			])("should build the structure anew for %s", (_, changes) => {
+				const { before, updated, rebuilt } = resolveLayerChange(
+					elements,
+					layer,
+					changes,
+				);
+
+				expect(updated).not.toBe(before);
+				expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+			});
+		});
+
+		function resolveLayerChange(
+			elements: AnyArtObject[],
+			layer: Layer,
+			changes: Partial<Layer>,
+		) {
+			const document = mockDocument(elements, [layer]);
+			const after = {
+				...mockDocument(elements, [{ ...layer, ...changes }]),
+				objects: document.objects,
+			};
+			const docCaches = new DocumentCaches(createStubDevice(), "doc-before");
+			const options = { filterLookup, localBoundsCache: new Map() };
+			const before = resolveDocumentPlanStructure(document, docCaches, options);
+			const layersBefore = before.layers;
+			return {
+				before,
+				layersBefore,
+				updated: resolveDocumentPlanStructure(after, docCaches, {
+					...options,
+					changedElements: { upserted: new Set(), deleted: new Set() },
+				}),
+				rebuilt: resolveDocumentPlanStructure(
+					after,
+					new DocumentCaches(createStubDevice(), "doc-after"),
+					{ filterLookup },
+				),
+			};
+		}
 
 		it("should not tell the parent of an isolated group about a blend inside it", () => {
 			const { rebuilt } = resolveChange(

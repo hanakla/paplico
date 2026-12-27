@@ -816,6 +816,9 @@ function collectMovedNodeIds(
 			moved.push(getNodeId(node));
 		}
 	};
+	if (drawn.layers !== current.layers && !hasSameLayers(drawn, current)) {
+		return null;
+	}
 	if (drawn.nodesByIndex === current.nodesByIndex) {
 		if (drawn.expandedWorldBoundsByNode === current.expandedWorldBoundsByNode)
 			return moved;
@@ -827,7 +830,6 @@ function collectMovedNodeIds(
 		return moved;
 	}
 
-	if (!hasSameLayers(drawn, current)) return null;
 	let lastDrawnIndex = -1;
 	for (let index = 0; index < current.layerContentCount; index++) {
 		const node = current.nodesByIndex[index];

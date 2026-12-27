@@ -3,6 +3,7 @@ import { createIdentityTransform } from "../../../document/factory";
 import type {
 	AnyArtObject,
 	Document,
+	FillAppearance,
 	Group,
 	Layer,
 	Path,
@@ -330,8 +331,82 @@ describe.runIf(process.env.PAPLICO_BENCH === "1")(
 
 			docCaches.destroy();
 		});
+
+		it("should plan a frame in which the paint of an element changes in <= 4.0 ms, and measure one in which its visibility changes", () => {
+			const { document, leafIds } = createDeterministicHierarchicalDocument(
+				TOTAL_TARGET_OBJECTS,
+				GROUP_COUNT,
+			);
+			const docCaches = new DocumentCaches(createStubDevice(), "bench-changes");
+			const options = {
+				targetSize: { width: 1920, height: 1080 },
+				localBoundsCache: new Map(),
+				drawModeBuffer: new Uint8Array(TOTAL_TARGET_OBJECTS + 16),
+				filterLookup: { getHandler: () => undefined },
+			};
+			const viewport: Viewport = { x: 2000, y: 1500, zoom: 0.45, rotation: 0 };
+			const { structure } = planTestScene(
+				document,
+				viewport,
+				docCaches,
+				options,
+			);
+			const id = leafIds[Math.floor(leafIds.length / 2)];
+			let current = document;
+			const measure = (change: (frame: number) => Partial<Path>) =>
+				measureFrames((frame) => {
+					const path = { ...(document.objects[id] as Path), ...change(frame) };
+					current = {
+						...current,
+						objects: { ...current.objects, [id]: path },
+					};
+					const start = performance.now();
+					const plan = planTestScene(current, viewport, docCaches, {
+						...options,
+						changedElements: { upserted: new Set([id]), deleted: new Set() },
+					});
+					return { ms: performance.now() - start, plan };
+				});
+
+			const paint = measure((frame) => ({ filters: [createFill(frame)] }));
+			expect(paint.plan.structure).toBe(structure);
+			const visibility = measure((frame) => ({ visible: frame % 2 === 1 }));
+
+			console.info(
+				`[planScene 71,413-object benchmark] paint=${paint.ms.toFixed(2)}ms (gate <=4.0ms) | visible=${visibility.ms.toFixed(2)}ms`,
+			);
+			expect(paint.ms).toBeLessThanOrEqual(4.0);
+			docCaches.destroy();
+		});
 	},
 );
+
+/** Run a frame until it is warm and return the one that took the median time. */
+function measureFrames<T extends { readonly ms: number }>(
+	run: (frame: number) => T,
+): T {
+	const frames = Array.from({ length: 21 }, (_, frame) => run(frame)).slice(4);
+	frames.sort((a, b) => a.ms - b.ms);
+	return frames[Math.floor(frames.length / 2)];
+}
+
+function createFill(frame: number): FillAppearance {
+	return {
+		uid: "fill",
+		processor: "fill",
+		opacity: 1,
+		blendMode: "normal",
+		paramData: {
+			version: "1",
+			params: {
+				fill: {
+					type: "solid",
+					color: { type: "rgb", r: frame / 21, g: 0, b: 0, a: 1 },
+				},
+			},
+		},
+	};
+}
 
 /**
  * Deterministic hierarchical document (`groupCount` groups + `totalObjects - groupCount`

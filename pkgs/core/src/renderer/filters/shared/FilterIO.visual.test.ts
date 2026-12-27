@@ -683,11 +683,14 @@ async function exportCenter(renderer: Renderer, document: Document) {
 async function drawLiveCenter(
 	renderer: Renderer,
 	document: Document,
-	/** Null when nothing tells what changed. */
+	/** Every element by default. Null when nothing tells what changed. */
 	changedElements: {
 		upserted: Set<string>;
 		deleted: Set<string>;
-	} | null = { upserted: new Set(), deleted: new Set() },
+	} | null = {
+		upserted: new Set(Object.keys(document.objects)),
+		deleted: new Set(),
+	},
 ) {
 	const texture = await renderer.renderViewportToTexture(
 		{ x: 0, y: 0, zoom: 1, rotation: 0 },

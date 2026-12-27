@@ -417,6 +417,26 @@ describe("05_canvas/planStoreRedraw", () => {
 
 			expect(plan.scissor).toBeNull();
 		});
+
+		it("should redraw everything when the opacity of a layer changed together with an element", () => {
+			const structure = buildStructure([{ id: "a", box: [0, 0, 10, 10] }]);
+
+			const plan = expectRedraw(
+				planTestRedraw(
+					drawStore(structure),
+					{
+						...structure,
+						layers: structure.layers.map((layer) => ({
+							...layer,
+							opacity: 0.5,
+						})),
+					},
+					buildRequest({ upserted: ["a"] }),
+				),
+			);
+
+			expect(plan.scissor).toBeNull();
+		});
 	});
 
 	it("should redraw everything when an image that was drawn from its preview arrived", () => {
@@ -669,6 +689,7 @@ function buildStructure(roots: readonly TestNode[]): DocumentPlanStructure {
 				blendMode: "normal",
 				rootStartIndex: 0,
 				rootEndIndex: rootNodes.length,
+				hasCompositionMode: false,
 				requiresLayerIsolation: false,
 			},
 		],
