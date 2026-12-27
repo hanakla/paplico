@@ -169,6 +169,28 @@ describe("CanvasTargetPresenter", () => {
 		await expectSingleRender(canvas, createDocument(60, 40), view(80, 0, 1));
 	}, 240_000);
 
+	it.each([
+		"blurred",
+		"blended",
+		"masked",
+		"clipped",
+		"copied",
+		"container",
+	])("should converge to a single full render after the %s element hides and shows", async (id) => {
+		const canvas = await openCanvas();
+		const shown = createVisibilityDocument();
+		const hidden = createVisibilityDocument(id);
+		await canvas.draw(shown, view(0, 0, 1), "full");
+
+		await canvas.draw(hidden, view(0, 0, 1), "full", [id]);
+		await canvas.settle(hidden, view(0, 0, 1));
+		await expectSingleRender(canvas, hidden, view(0, 0, 1));
+
+		await canvas.draw(shown, view(0, 0, 1), "full", [id]);
+		await canvas.settle(shown, view(0, 0, 1));
+		await expectSingleRender(canvas, shown, view(0, 0, 1));
+	}, 240_000);
+
 	it("should keep a change that was reported while renders were on hold", async () => {
 		const canvas = await openCanvas();
 		await canvas.draw(createDocument(), view(0, 0, 1), "full");
@@ -1184,6 +1206,78 @@ function createDocument(editedX = 0, groupX = 0): Document {
 		document.objects[element.id] = element;
 	}
 	layer.elementIds.push(back.id, edited.id, group.id, pane.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** A group of elements that need more than a draw into the open pass, over a
+ *  plain one. `hiddenId` is not visible. */
+function createVisibilityDocument(hiddenId?: string): Document {
+	const document = createDefaultDocument("presenter-visibility");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const back = rect("back", [-350, 350, -200, 200], {
+		r: 0.9,
+		g: 0.8,
+		b: 0.3,
+		a: 1,
+	});
+	const blue = { r: 0.1, g: 0.3, b: 0.8, a: 1 };
+	const green = { r: 0.1, g: 0.6, b: 0.2, a: 1 };
+	const shared = {
+		opacity: 1,
+		blendMode: "normal" as const,
+		transform: createDefaultTransform(),
+	};
+	const elements: Document["objects"][string][] = [
+		back,
+		rect("blurred", [-300, -200, 50, 150], blue, [
+			filter("blur", { radius: 12 }),
+		]),
+		{ ...rect("blended", [-220, -120, 20, 120], green), blendMode: "multiply" },
+		{
+			...rect("masked", [-60, 60, 20, 140], blue),
+			mask: { elementIds: ["mask"] },
+		},
+		rect("mask", [-30, 30, 40, 160], { r: 1, g: 1, b: 1, a: 1 }),
+		{
+			...shared,
+			id: "clip-group",
+			type: "group",
+			clipPathId: "clip",
+			childIds: ["clipped", "other-clipped", "clip"],
+		},
+		rect("clipped", [100, 220, 20, 140], blue),
+		rect("other-clipped", [160, 280, 60, 180], green),
+		rect("clip", [140, 240, 40, 160], blue),
+		{
+			...shared,
+			id: "repeat",
+			type: "repeat",
+			sourceIds: ["copied"],
+			mode: "grid",
+			grid: { width: 200, height: 100, spacingX: 60, spacingY: 60 },
+			radial: {
+				count: 1,
+				radius: 0,
+				startAngle: 0,
+				sweep: Math.PI * 2,
+				rotateInstances: true,
+			},
+			mirror: { axisAngle: 0, offset: 0 },
+		},
+		rect("copied", [-100, -60, -140, -100], green),
+		{
+			...shared,
+			id: "container",
+			type: "group",
+			childIds: ["blurred", "blended", "masked", "clip-group", "repeat"],
+		},
+	];
+	for (const element of elements) {
+		document.objects[element.id] =
+			element.id === hiddenId ? { ...element, visible: false } : element;
+	}
+	layer.elementIds.push("back", "container");
 	Object.assign(document, flatLayerList([layer]));
 	return document;
 }

@@ -114,12 +114,12 @@
 | `nodesByIndex` | ノードの配列 |
 | `nodeIndexById` | 要素 ID からノード番号を引く |
 | `elementsMap` | ノードが描く要素を ID で引く |
-| `boundsMinMaxByNode` | フィルターの広がりを含むワールド空間のバウンズ |
+| `expandedWorldBoundsByNode` | フィルターの広がりを含むワールド空間のバウンズ |
 | `parentNodeByNode` / `subtreeEndByNode` | 親のノード番号と、最後の子孫のノード番号 |
 | `transformSlotByNode` | 変換行列のスロット番号 |
 | `parentMatrixByNode` | 祖先の変換を合成した行列 |
 | `inheritedPreFiltersByNode` | 祖先のグループから受け継ぐジオメトリフィルター |
-| `baseDrawModeByNode` | カリング前の `DrawNodeMode` |
+| `unculledDrawModeByNode` | カリング前の `DrawNodeMode` |
 | `maskedNodes` / `maskContentByOwner` | マスクを持つノードと、マスクの中身のノード |
 | `defContentById` / `repeatSourcesById` | def の中身と、Repeat の元になる要素のノード |
 
@@ -140,13 +140,17 @@
 次の変更は階層か分類に影響するため、全体を作り直す。
 
 - 要素の追加、削除、型の変更
-- レイヤーの構成の変更
+- 表示するレイヤーの並び、レイヤーの持つ要素の並び、アートボードの数の変更
 - グループの子の並び、クリップパス、マスクの中身の変更
-- 表示・非表示、ガイド、compositionMode の変更
-- フィルターを持つグループの変更
-- def を持つドキュメントでの、フィルターやアピアランスの変更
+- ガイド、compositionMode の変更
+- グループが子に渡すジオメトリフィルターの変更
+- 要素が使う def の変更
+- compositionMode を持つ要素、またはそれを含むグループの、表示・非表示の変更
+- `path-union` を持つグループの中の要素と、複合パスなどの元になる要素の、表示・非表示の変更
 
-非表示の要素とガイドは、ノードにならない。テキストが沿うパスもノードにならない。そのパスのアピアランスは、テキストが描く。
+非表示の要素と、その中にある要素もノードになる。そのノードの `unculledDrawModeByNode` は `Hidden` で、バウンズは空である。表示・非表示が切り替わっても、ノードの番号は変わらない。
+
+ガイドはノードにならない。テキストが沿うパスもノードにならない。そのパスのアピアランスは、テキストが描く。
 
 ### 2. プレビュー要素の計画
 
@@ -201,7 +205,7 @@ graph TD
 
 `planScene()` は、描画のたびに次の2つを行う。
 
-まず、バウンズを `cullBounds` と比べ、見えるノードの `drawModeByNode` に `baseDrawModeByNode` の値を書く。見えないノードは `Hidden` になる。`cullBounds` は描き直す範囲である。バッファは使い回すので、要素ごとの確保は起きない。
+まず、バウンズを `cullBounds` と比べ、見えるノードの `drawModeByNode` に `unculledDrawModeByNode` の値を書く。見えないノードは `Hidden` になる。`cullBounds` は描き直す範囲である。バッファは使い回すので、要素ごとの確保は起きない。
 
 - グループが範囲の外にあれば、子孫をまとめて飛ばす
 - グループが範囲の中に収まっていれば、子孫をまとめて書き写す

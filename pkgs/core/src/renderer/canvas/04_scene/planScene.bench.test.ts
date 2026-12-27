@@ -332,7 +332,7 @@ describe.runIf(process.env.PAPLICO_BENCH === "1")(
 			docCaches.destroy();
 		});
 
-		it("should plan a frame in which the paint of an element changes in <= 4.0 ms, and measure one in which its visibility changes", () => {
+		it("should plan a frame in which the paint or the visibility of an element changes in <= 4.0 ms", () => {
 			const { document, leafIds } = createDeterministicHierarchicalDocument(
 				TOTAL_TARGET_OBJECTS,
 				GROUP_COUNT,
@@ -371,11 +371,13 @@ describe.runIf(process.env.PAPLICO_BENCH === "1")(
 			const paint = measure((frame) => ({ filters: [createFill(frame)] }));
 			expect(paint.plan.structure).toBe(structure);
 			const visibility = measure((frame) => ({ visible: frame % 2 === 1 }));
+			expect(visibility.plan.structure).toBe(structure);
 
 			console.info(
-				`[planScene 71,413-object benchmark] paint=${paint.ms.toFixed(2)}ms (gate <=4.0ms) | visible=${visibility.ms.toFixed(2)}ms`,
+				`[planScene 71,413-object benchmark] paint=${paint.ms.toFixed(2)}ms (gate <=4.0ms) | visible=${visibility.ms.toFixed(2)}ms (gate <=4.0ms)`,
 			);
 			expect(paint.ms).toBeLessThanOrEqual(4.0);
+			expect(visibility.ms).toBeLessThanOrEqual(4.0);
 			docCaches.destroy();
 		});
 	},

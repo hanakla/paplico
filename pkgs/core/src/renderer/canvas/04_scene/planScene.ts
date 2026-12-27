@@ -183,7 +183,8 @@ export interface DrawNodeTable {
 	readonly parentMatrixByNode: readonly (ElementTransform | null)[];
 	/** Geometry filters that the groups above each node pass down to it. */
 	readonly inheritedPreFiltersByNode: readonly (Filter[] | undefined)[];
-	/** `DrawNodeMode` of each node before anything is culled. */
+	/** `DrawNodeMode` of each node before anything is culled. A node whose element
+	 *  or something around it is not visible is `Hidden` and has no bounds. */
 	readonly unculledDrawModeByNode: Uint8Array;
 	/** 1 where drawing the node reads what lies beneath the surface it is in,
 	 *  because of a blend or composition mode. */
@@ -395,6 +396,8 @@ interface MutableStructureRecord extends DocumentPlanStructure {
 	readonly nodesByIndex: StaticDrawNode[];
 	readonly elementsMap: Map<string, AnyArtObject>;
 	readonly parentMatrixByNode: Array<ElementTransform | null>;
+	/** 1 where the group, mask owner or repeat that a node belongs to is hidden. */
+	readonly insideHiddenByNode: Uint8Array;
 	readonly maskContentByOwner: ReadonlyMap<string, MutableMaskContent>;
 	readonly defContentById: ReadonlyMap<string, StaticDrawNode[]>;
 	readonly repeatSourcesById: ReadonlyMap<string, StaticDrawNode[]>;
@@ -1633,7 +1636,7 @@ function addRepeatSource(
 	const nodes =
 		selectNodeTable(draft.plan, nodeIndex).repeatSourcesById.get(repeat.id) ??
 		[];
-	if (nodes.length === 0) return;
+	if (!hasVisiblePicture(draft.plan, nodes)) return;
 	const source = openConsumer(draft);
 	addNodes(draft, source, nodes);
 	pushNodeTask(draft, consumer, source, {
@@ -1867,17 +1870,25 @@ function planMasks(
 			isInsideBake(table, nodeIndex) ||
 			uncroppedContent.has(nodeIndex);
 
+		const clippedChild =
+			node.kind === "container" ? findOnlyVisibleChild(table, node) : null;
 		if (
 			node.kind === "container" &&
 			isGroup(element) &&
 			element.id !== editedGroupId &&
 			element.clipPathId != null &&
 			elementsMap.has(element.clipPathId) &&
-			drawsClippedChildInline(element, node, picture, filterLookup)
+			clippedChild &&
+			drawsClippedChildInline(
+				element,
+				node,
+				getNodeElement(picture, clippedChild),
+				filterLookup,
+			)
 		) {
 			drawModeByNode[nodeIndex] = DrawNodeMode.Inline;
 			addMask(
-				node.children[0].nodeIndex,
+				clippedChild.nodeIndex,
 				maskDepth,
 				{
 					maskKey: buildClipMaskKey(element.clipPathId),
@@ -2010,22 +2021,38 @@ function readsWholeSubtree(mode: number): boolean {
 	);
 }
 
-/** Whether clipping is all a clip group does and it holds a single draw. */
+/** The only child of the container that is visible, null when there are more or
+ *  none. A child outside the view counts too. */
+function findOnlyVisibleChild(
+	table: DrawNodeTable,
+	{ children }: Extract<StaticDrawNode, { kind: "container" }>,
+): StaticDrawNode | null {
+	const { unculledDrawModeByNode, baseNodeIndex } = table;
+	let only: StaticDrawNode | null = null;
+	for (const child of children) {
+		const mode = unculledDrawModeByNode[child.nodeIndex - baseNodeIndex];
+		if (mode === DrawNodeMode.Hidden) continue;
+		if (only) return null;
+		only = child;
+	}
+	return only;
+}
+
+/** Whether clipping is all a clip group does and `child`, the only one that is
+ *  visible, is a single draw. */
 function drawsClippedChildInline(
 	group: Group,
 	node: Extract<StaticDrawNode, { kind: "container" }>,
-	picture: PlannedPicture,
+	child: AnyArtObject | undefined,
 	filterLookup: FilterCapabilityLookup | null,
 ): boolean {
 	if (
-		node.children.length !== 1 ||
 		node.isolatesBeyondClip ||
 		hasGroupAppearances(group) ||
 		hasGroupPathUnion(group)
 	) {
 		return false;
 	}
-	const child = getNodeElement(picture, node.children[0]);
 	if (child?.type === "image") return true;
 	return (
 		child?.type === "path" &&
@@ -2082,8 +2109,19 @@ function canApplyDeltaUpdate(
 			}
 		}
 
+		if (
+			isShown(next) !== isShown(prev) &&
+			(nodeIndex === undefined ||
+				// A `path-union` group makes nodes only for some visible children.
+				record.unionSourceIds.has(id) ||
+				// The layer may have to be isolated for a composition mode or not.
+				hasCompositionModeWithin(record, nodeIndex))
+		) {
+			return false;
+		}
+
 		if (nodeIndex === undefined) {
-			// Off-layer / hidden object update that still doesn't exist in the drawn tree.
+			// Off-layer object update that still doesn't exist in the drawn tree.
 			if (getContainerChildIds(next)) return false;
 			// A clip path without a node gains one when it gets a stroke.
 			if (next.filters !== prev.filters) return false;
@@ -2092,6 +2130,23 @@ function canApplyDeltaUpdate(
 	}
 
 	return true;
+}
+
+function isShown(element: AnyArtObject): boolean {
+	return element.visible !== false;
+}
+
+/** Whether the node or a descendant of it has a composition mode. */
+function hasCompositionModeWithin(
+	record: MutableStructureRecord,
+	nodeIndex: number,
+): boolean {
+	const end = record.subtreeEndByNode[nodeIndex];
+	for (let index = nodeIndex; index <= end; index++) {
+		const element = getStoredElement(record, record.nodesByIndex[index]);
+		if (element && getOwnCompositionMode(element) !== "normal") return true;
+	}
+	return false;
 }
 
 /** Whether the document shows the layers that `record` was built from, with the
@@ -2120,7 +2175,6 @@ function showsSameLayerContent(
  */
 interface NodeRebuildValues {
 	readonly type: AnyArtObject["type"];
-	readonly visible: boolean;
 	readonly isGuide: boolean;
 	readonly compositionMode: CompositionMode;
 	readonly childIds: readonly string[];
@@ -2151,7 +2205,6 @@ function readNodeRebuildValues(
 	}
 	return {
 		type: element.type,
-		visible: element.visible !== false,
 		isGuide: element.isGuide === true,
 		compositionMode: getOwnCompositionMode(element),
 		childIds: getContainerChildIds(element) ?? NO_IDS,
@@ -2194,15 +2247,13 @@ function applyDeltaUpdate(
 	localBoundsCache: LocalBoundsCache,
 ): void {
 	// The store of a canvas tells by the array whether bounds may have changed.
-	const expandedWorldBoundsByNode = record.expandedWorldBoundsByNode.slice();
-	record.expandedWorldBoundsByNode = expandedWorldBoundsByNode;
+	record.expandedWorldBoundsByNode = record.expandedWorldBoundsByNode.slice();
 	const {
 		elementsMap,
 		nodeIndexById,
 		nodesByIndex,
 		parentNodeByNode,
 		parentMatrixByNode,
-		inheritedPreFiltersByNode,
 		unculledDrawModeByNode,
 	} = record;
 
@@ -2239,12 +2290,25 @@ function applyDeltaUpdate(
 		if (!rawElement) continue;
 
 		const parentMatrix = parentMatrixByNode[nodeIndex] ?? null;
-		const inheritedPre = inheritedPreFiltersByNode[nodeIndex];
-		const placedElement = withInheritedPreFilters(rawElement, inheritedPre);
 		const metrics = classifyNodeMetrics(rawElement, filterLookup);
 
 		const existingNode = nodesByIndex[nodeIndex];
-		const nextBaseMode = resolveBaseDrawMode(metrics);
+		const isHidden =
+			!isShown(rawElement) || record.insideHiddenByNode[nodeIndex] === 1;
+		const changesVisibility =
+			isHidden !== (unculledDrawModeByNode[nodeIndex] === DrawNodeMode.Hidden);
+		unculledDrawModeByNode[nodeIndex] = isHidden
+			? DrawNodeMode.Hidden
+			: resolveBaseDrawMode(metrics);
+		if (changesVisibility) {
+			updateContentVisibility(
+				record,
+				docCaches,
+				existingNode,
+				filterLookup,
+				localBoundsCache,
+			);
+		}
 
 		if (existingNode.kind === "container" && isGroup(rawElement)) {
 			const updatedContainer: StaticDrawNode = {
@@ -2260,7 +2324,6 @@ function applyDeltaUpdate(
 				children: existingNode.children,
 			};
 			replaceNodeReference(record, nodeIndex, updatedContainer);
-			unculledDrawModeByNode[nodeIndex] = nextBaseMode;
 			updateContainsBlend(record, updatedContainer);
 			// The transform of the group may have changed, which moves what is inside.
 			const groupMatrix = placeGroupContent(parentMatrix, rawElement);
@@ -2288,17 +2351,13 @@ function applyDeltaUpdate(
 				dependencyIds: metrics.dependencyIds,
 			};
 			replaceNodeReference(record, nodeIndex, updatedElement);
-			unculledDrawModeByNode[nodeIndex] = nextBaseMode;
 			updateContainsBlend(record, updatedElement);
-
-			const bbox = computeElementExpandedWorldBounds(
-				placedElement,
-				elementsMap,
+			updateElementBounds(
+				record,
+				updatedElement,
 				filterLookup,
 				localBoundsCache,
-				parentMatrix,
 			);
-			writeBoundsSlot(expandedWorldBoundsByNode, nodeIndex, bbox);
 		}
 
 		for (
@@ -2335,12 +2394,69 @@ function updateContainsBlend(
 	const element = getStoredElement(record, node);
 	if (!element) return;
 	record.containsBlendByNode[node.nodeIndex] = Number(
-		blendsWithBackdrop(element, record.elementsMap) ||
-			(node.kind === "container" &&
-				!(isGroup(element) && element.isolated) &&
-				node.children.some(
-					(child) => record.containsBlendByNode[child.nodeIndex] === 1,
-				)),
+		!isHiddenNode(record, node) &&
+			(blendsWithBackdrop(element, record.elementsMap) ||
+				(node.kind === "container" &&
+					!(isGroup(element) && element.isolated) &&
+					node.children.some(
+						(child) => record.containsBlendByNode[child.nodeIndex] === 1,
+					))),
+	);
+}
+
+function isHiddenNode(
+	{ unculledDrawModeByNode }: MutableStructureRecord,
+	{ nodeIndex }: StaticDrawNode,
+): boolean {
+	return unculledDrawModeByNode[nodeIndex] === DrawNodeMode.Hidden;
+}
+
+/**
+ * Hide or show what belongs to `node` after its own mode changed: its children,
+ * the content of its mask and the sources of a repeat. The bounds of the
+ * children and of the mask content are left to the caller.
+ */
+function updateContentVisibility(
+	record: MutableStructureRecord,
+	docCaches: DocumentCaches,
+	node: StaticDrawNode,
+	filterLookup: FilterCapabilityLookup | null,
+	localBoundsCache: LocalBoundsCache,
+): void {
+	const isHidden = isHiddenNode(record, node);
+	const updateNodes = (nodes: readonly StaticDrawNode[]): void => {
+		for (const child of nodes) {
+			const element = getStoredElement(record, child);
+			if (!element) continue;
+			record.insideHiddenByNode[child.nodeIndex] = Number(isHidden);
+			record.unculledDrawModeByNode[child.nodeIndex] =
+				isHidden || !isShown(element)
+					? DrawNodeMode.Hidden
+					: resolveBaseDrawMode(classifyNodeMetrics(element, filterLookup));
+			updateContentVisibility(
+				record,
+				docCaches,
+				child,
+				filterLookup,
+				localBoundsCache,
+			);
+			updateContainsBlend(record, child);
+		}
+	};
+
+	if (node.kind === "container") updateNodes(node.children);
+	const id = node.kind === "container" ? node.groupId : node.elementId;
+	updateNodes(record.maskContentByOwner.get(id)?.nodes ?? []);
+	const repeatSources = record.repeatSourcesById.get(id);
+	if (!repeatSources) return;
+	updateNodes(repeatSources);
+	updateSubtreeTransforms(
+		record,
+		docCaches,
+		repeatSources,
+		null,
+		filterLookup,
+		localBoundsCache,
 	);
 }
 
@@ -2446,22 +2562,37 @@ function updateSubtreeTransforms(
 			);
 			recomputeContainerBounds(record, child, filterLookup, localBoundsCache);
 		} else {
-			const rawEl = getStoredElement(record, child);
-			if (!rawEl) continue;
-			const placed = withInheritedPreFilters(
-				rawEl,
-				record.inheritedPreFiltersByNode[child.nodeIndex],
-			);
-			const bbox = computeElementExpandedWorldBounds(
-				placed,
-				record.elementsMap,
-				filterLookup,
-				localBoundsCache,
-				parentMatrix,
-			);
-			writeBoundsSlot(record.expandedWorldBoundsByNode, child.nodeIndex, bbox);
+			updateElementBounds(record, child, filterLookup, localBoundsCache);
 		}
 	}
+}
+
+/** Write the bounds of a leaf element under its current parent transform. */
+function updateElementBounds(
+	record: MutableStructureRecord,
+	node: StaticDrawNode,
+	filterLookup: FilterCapabilityLookup | null,
+	localBoundsCache: LocalBoundsCache | undefined,
+): void {
+	const { nodeIndex } = node;
+	const element = getStoredElement(record, node);
+	if (!element) return;
+	writeBoundsSlot(
+		record.expandedWorldBoundsByNode,
+		nodeIndex,
+		isHiddenNode(record, node)
+			? null
+			: computeElementExpandedWorldBounds(
+					withInheritedPreFilters(
+						element,
+						record.inheritedPreFiltersByNode[nodeIndex],
+					),
+					record.elementsMap,
+					filterLookup,
+					localBoundsCache,
+					record.parentMatrixByNode[nodeIndex],
+				),
+	);
 }
 
 /** The matrix of what is inside `group`, null when nothing places it. */
@@ -2480,6 +2611,14 @@ function recomputeContainerBounds(
 	filterLookup: FilterCapabilityLookup | null,
 	localBoundsCache: LocalBoundsCache | undefined,
 ): void {
+	if (isHiddenNode(record, container)) {
+		writeBoundsSlot(
+			record.expandedWorldBoundsByNode,
+			container.nodeIndex,
+			null,
+		);
+		return;
+	}
 	let minX = Number.POSITIVE_INFINITY;
 	let minY = Number.POSITIVE_INFINITY;
 	let maxX = Number.NEGATIVE_INFINITY;
@@ -2772,6 +2911,7 @@ function buildNodeTable(
 	const inheritedPreFiltersByNode: Array<Filter[] | undefined> = [];
 	let baseModeBuf = new Uint8Array(capacity);
 	let containsBlendBuf = new Uint8Array(capacity);
+	let insideHiddenBuf = new Uint8Array(capacity);
 	const repeatNodes: MaskedNode[] = [];
 	const clipStrokesByNode = new Map<number, AnyArtObject>();
 	const clipStrokeSourceIds = new Set<string>();
@@ -2820,6 +2960,10 @@ function buildNodeTable(
 		const nextBlends = new Uint8Array(nextCap);
 		nextBlends.set(containsBlendBuf);
 		containsBlendBuf = nextBlends;
+
+		const nextInsideHidden = new Uint8Array(nextCap);
+		nextInsideHidden.set(insideHiddenBuf);
+		insideHiddenBuf = nextInsideHidden;
 	};
 
 	const walkNode = (
@@ -2827,6 +2971,7 @@ function buildNodeTable(
 		parentNodeIndex: number,
 		parentMatrix: ElementTransform | null,
 		inheritedPre: Filter[] | undefined,
+		isInsideHidden: boolean,
 		slotOwnerId = rawElement.id,
 	): StaticDrawNode | null => {
 		const values = readNodeRebuildValues(
@@ -2834,11 +2979,7 @@ function buildNodeTable(
 			inheritedPre,
 			filterLookup,
 		);
-		if (
-			!values.visible ||
-			values.isGuide ||
-			textAxisPathIds.has(rawElement.id)
-		) {
+		if (values.isGuide || textAxisPathIds.has(rawElement.id)) {
 			return null;
 		}
 		// An object is drawn once: another table may hold it, and a damaged document
@@ -2853,7 +2994,8 @@ function buildNodeTable(
 		nodeIndexById.set(rawElement.id, nodeIndex);
 
 		const slot = docCaches.getOrAssignElementSlot(slotOwnerId);
-		if (values.compositionMode !== "normal") {
+		const isHidden = isInsideHidden || !isShown(rawElement);
+		if (values.compositionMode !== "normal" && !isHidden) {
 			hasCompositionMode = true;
 		}
 		if (values.maskElementIds.length > 0) {
@@ -2875,7 +3017,9 @@ function buildNodeTable(
 			});
 		}
 		const metrics = classifyNodeMetrics(rawElement, filterLookup);
-		const baseMode = resolveBaseDrawMode(metrics);
+		const baseMode = isHidden
+			? DrawNodeMode.Hidden
+			: resolveBaseDrawMode(metrics);
 
 		// Reserve slot at `nodeIndex` before recursing into children so pre-order
 		// indices make every container subtree a contiguous `[nodeIndex..subtreeEnd]` range.
@@ -2888,6 +3032,7 @@ function buildNodeTable(
 		parentMatrixByNode.push(parentMatrix);
 		inheritedPreFiltersByNode.push(inheritedPre);
 		baseModeBuf[row] = baseMode;
+		insideHiddenBuf[row] = Number(isInsideHidden);
 
 		if (isGroup(rawElement)) {
 			const nextMatrix = placeGroupContent(parentMatrix, rawElement);
@@ -2917,10 +3062,16 @@ function buildNodeTable(
 					nodeIndex,
 					nextMatrix,
 					values.passedPreFilters,
+					isHidden,
 				);
 				if (!childNode) continue;
 				children.push(childNode);
-				const strokeNode = walkClipStroke(childObj, nodeIndex, nextMatrix);
+				const strokeNode = walkClipStroke(
+					childObj,
+					nodeIndex,
+					nextMatrix,
+					isHidden,
+				);
 				if (strokeNode) children.push(strokeNode);
 			}
 			let childBlends = false;
@@ -2936,15 +3087,17 @@ function buildNodeTable(
 				maxY = Math.max(maxY, boundsBuf[cOff + 3]);
 			}
 
-			const ownBounds = computeGroupPaintBounds(
-				rawElement,
-				inheritedPre,
-				elementsMap,
-				filterLookup,
-				selectBoundsCache(rawElement.id),
-				parentMatrix,
-				preFilterAnswers,
-			);
+			const ownBounds = isHidden
+				? null
+				: computeGroupPaintBounds(
+						rawElement,
+						inheritedPre,
+						elementsMap,
+						filterLookup,
+						selectBoundsCache(rawElement.id),
+						parentMatrix,
+						preFilterAnswers,
+					);
 			if (ownBounds) {
 				minX = Math.min(minX, ownBounds.minX);
 				minY = Math.min(minY, ownBounds.minY);
@@ -2972,8 +3125,9 @@ function buildNodeTable(
 			}
 
 			containsBlendBuf[row] = Number(
-				blendsWithBackdrop(rawElement, elementsMap) ||
-					(!rawElement.isolated && childBlends),
+				!isHidden &&
+					(blendsWithBackdrop(rawElement, elementsMap) ||
+						(!rawElement.isolated && childBlends)),
 			);
 			subtreeEndBuf[row] = baseNodeIndex + nodesByIndex.length - 1;
 			const containerNode: StaticDrawNode = {
@@ -2998,14 +3152,16 @@ function buildNodeTable(
 		const placedElement = inheritedPre
 			? withInheritedPreFilters(rawElement, inheritedPre)
 			: rawElement;
-		const bbox = computeElementExpandedWorldBounds(
-			placedElement,
-			elementsMap,
-			filterLookup,
-			selectBoundsCache(rawElement.id),
-			parentMatrix,
-			preFilterAnswers,
-		);
+		const bbox = isHidden
+			? null
+			: computeElementExpandedWorldBounds(
+					placedElement,
+					elementsMap,
+					filterLookup,
+					selectBoundsCache(rawElement.id),
+					parentMatrix,
+					preFilterAnswers,
+				);
 		if (bbox) {
 			boundsBuf[bOff] = bbox.minX;
 			boundsBuf[bOff + 1] = bbox.minY;
@@ -3032,7 +3188,9 @@ function buildNodeTable(
 					: [...metrics.dependencyIds, slotOwnerId],
 		};
 		nodesByIndex[row] = elementNode;
-		containsBlendBuf[row] = Number(blendsWithBackdrop(rawElement, elementsMap));
+		containsBlendBuf[row] = Number(
+			!isHidden && blendsWithBackdrop(rawElement, elementsMap),
+		);
 		if (values.axisPathId !== null) axisTextNodes.push(nodeIndex);
 		if (values.type === "mesh") meshNodes.push(nodeIndex);
 		if (values.type === "repeat")
@@ -3052,6 +3210,7 @@ function buildNodeTable(
 		group: AnyArtObject,
 		parentNodeIndex: number,
 		parentMatrix: ElementTransform | null,
+		isInsideHidden: boolean,
 	): StaticDrawNode | null => {
 		if (!isGroup(group) || group.clipPathId == null) return null;
 		const stroke = docCaches.clipPathStrokes.getStrokeElement(group, (id) =>
@@ -3067,6 +3226,7 @@ function buildNodeTable(
 			parentNodeIndex,
 			placeElement(parentMatrix, group),
 			undefined,
+			isInsideHidden,
 			group.clipPathId,
 		);
 		if (node) clipStrokesByNode.set(node.nodeIndex, stroke);
@@ -3076,11 +3236,12 @@ function buildNodeTable(
 	/** Add objects that are drawn on their own, at the place they are stored. */
 	const walkStoredNodes = (
 		elements: readonly AnyArtObject[],
+		isInsideHidden = false,
 	): StaticDrawNode[] =>
 		elements.flatMap((element) => {
-			const node = walkNode(element, -1, null, undefined);
+			const node = walkNode(element, -1, null, undefined, isInsideHidden);
 			if (!node) return [];
-			const strokeNode = walkClipStroke(element, -1, null);
+			const strokeNode = walkClipStroke(element, -1, null, isInsideHidden);
 			return strokeNode ? [node, strokeNode] : [node];
 		});
 	const resolveElements = (ids: readonly string[]): AnyArtObject[] =>
@@ -3090,6 +3251,9 @@ function buildNodeTable(
 			{ elementsMap, clipStrokesByNode },
 			nodesByIndex[nodeIndex - baseNodeIndex],
 		);
+
+	const isHiddenOwner = (nodeIndex: number): boolean =>
+		baseModeBuf[nodeIndex - baseNodeIndex] === DrawNodeMode.Hidden;
 
 	const layerRoots = source.layerElements.map((elements) => {
 		hasCompositionMode = false;
@@ -3111,14 +3275,26 @@ function buildNodeTable(
 			parentMatrixByNode[ownerNodeIndex - baseNodeIndex],
 			owner,
 		);
+		const isInsideHidden = isHiddenOwner(ownerNodeIndex);
 		const nodes: StaticDrawNode[] = [];
 		for (const id of owner.mask.elementIds) {
 			const source = elementsMap.get(id);
 			if (!source) continue;
-			const node = walkNode(source, -1, contentMatrix, undefined);
+			const node = walkNode(
+				source,
+				-1,
+				contentMatrix,
+				undefined,
+				isInsideHidden,
+			);
 			if (!node) continue;
 			nodes.push(node);
-			const strokeNode = walkClipStroke(source, -1, contentMatrix);
+			const strokeNode = walkClipStroke(
+				source,
+				-1,
+				contentMatrix,
+				isInsideHidden,
+			);
 			if (strokeNode) nodes.push(strokeNode);
 		}
 		maskContentByOwner.set(owner.id, { ownerNodeIndex, nodes });
@@ -3162,7 +3338,10 @@ function buildNodeTable(
 		currentDefId = defId;
 		repeatSourcesById.set(
 			repeat.id,
-			walkStoredNodes(resolveElements(repeat.sourceIds)),
+			walkStoredNodes(
+				resolveElements(repeat.sourceIds),
+				isHiddenOwner(nodeIndex),
+			),
 		);
 	}
 
@@ -3184,6 +3363,7 @@ function buildNodeTable(
 		inheritedPreFiltersByNode,
 		unculledDrawModeByNode: baseModeBuf.subarray(0, finalCount),
 		containsBlendByNode: containsBlendBuf.subarray(0, finalCount),
+		insideHiddenByNode: insideHiddenBuf.subarray(0, finalCount),
 		axisTextNodes,
 		meshNodes,
 		maskedNodes,

@@ -88,6 +88,7 @@ import {
 	getParentMatrix,
 	getTransformSlot,
 	getUsedDefIds,
+	hasVisiblePicture,
 	isLayerContent,
 	type StaticDrawNode,
 	selectNodeTable,
@@ -416,7 +417,9 @@ export function encodeRepeat(
 			resources.device.limits.maxTextureDimension2D,
 			false,
 		);
-	if (!sourceBake || !area || sourceNodes.length === 0) return pass;
+	if (!sourceBake || !area || !hasVisiblePicture(plan, sourceNodes)) {
+		return pass;
+	}
 	suspendPass(render, pass);
 	const source = withoutBakedPictures(state, () =>
 		bakeRepeatSource(render, state, sourceNodes, {

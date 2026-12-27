@@ -3,6 +3,7 @@ import type { FilterCapabilityLookup } from "../../../document/elementGeometry/f
 import {
 	createDefaultBrushSettings,
 	createIdentityTransform,
+	createRepeatObject,
 } from "../../../document/factory";
 import type {
 	AnyArtObject,
@@ -238,6 +239,42 @@ describe("04_scene/planScene", () => {
 			expect(plan.inlineMaskKeysByNode.has(childIndex)).toBe(true);
 			expect(listMasks(plan).map(({ mode }) => mode)).toEqual(["silhouette"]);
 			expect(plan.drawModeByNode[childIndex]).toBe(DrawNodeMode.Inline);
+		});
+
+		it("should put the clip on the only visible child", () => {
+			const plan = planElements([
+				{ ...mockGroup("g", ["p", "q", "clip"]), clipPathId: "clip" },
+				{ ...createRectPath("p", 0, 0, 40, 40), visible: false },
+				createRectPath("q", 0, 0, 40, 40),
+				createRectPath("clip", 0, 0, 20, 20),
+			]);
+
+			expect([...plan.drawModeByNode]).toEqual([
+				DrawNodeMode.Inline,
+				DrawNodeMode.Hidden,
+				DrawNodeMode.Inline,
+			]);
+			expect([...plan.inlineMaskKeysByNode.keys()]).toEqual([2]);
+		});
+
+		it("should bake no mask inside a hidden group", () => {
+			const plan = planElements([
+				{ ...mockGroup("g", ["p"]), visible: false },
+				{
+					...createRectPath("p", 0, 0, 40, 40),
+					mask: { elementIds: ["m"] },
+				},
+				{
+					...createRectPath("m", 0, 0, 40, 40),
+					mask: { elementIds: ["m2"] },
+				},
+				createRectPath("m2", 0, 0, 40, 40),
+			]);
+
+			expect(listMasks(plan)).toEqual([]);
+			expect(new Set(plan.drawModeByNode)).toEqual(
+				new Set([DrawNodeMode.Hidden]),
+			);
 		});
 
 		it("should draw a clip group with several children to one surface", () => {
@@ -901,6 +938,20 @@ describe("04_scene/planScene", () => {
 			childIds: string[],
 			changes: Partial<Group> = {},
 		): Group => ({ ...mockGroup(id, childIds), ...changes });
+		/** A group whose children have a mask and copies. */
+		const nested = (visible: boolean): AnyArtObject[] => [
+			group("outer", ["inner"], {
+				transform: { ...createIdentityTransform(), x: 20 },
+			}),
+			group("inner", ["p", "q", "r"], { visible }),
+			path("p", { mask: { elementIds: ["m"] } }),
+			path("q", { visible: false }),
+			{ ...createRepeatObject(["source"]), id: "r" },
+			path("m", { mask: { elementIds: ["m2"] } }),
+			path("m2"),
+			group("source", ["s"]),
+			path("s", { blendMode: "multiply" }),
+		];
 		/** What the defs `a` and `b` hold. */
 		const cells = [path("cell-a"), path("cell-b")];
 
@@ -956,6 +1007,56 @@ describe("04_scene/planScene", () => {
 				[group("g", ["p"], { filters: [effect("test-blur", 1)] }), path("p")],
 				group("g", ["p"], { filters: [effect("test-blur", 2)] }),
 			],
+			[
+				"a path that hides",
+				[group("g", ["p", "q"]), path("p"), path("q")],
+				path("p", { visible: false }),
+			],
+			[
+				"a path that shows",
+				[group("g", ["p", "q"]), path("p", { visible: false }), path("q")],
+				path("p"),
+			],
+			[
+				"a group that hides",
+				nested(true),
+				group("inner", ["p", "q", "r"], { visible: false }),
+			],
+			["a group that shows", nested(false), group("inner", ["p", "q", "r"])],
+			[
+				"a path that shows inside a hidden group",
+				[group("g", ["p"], { visible: false }), path("p", { visible: false })],
+				path("p"),
+			],
+			[
+				"one of two children of a clip group that hides",
+				[
+					group("g", ["p", "q", "clip"], { clipPathId: "clip" }),
+					path("p"),
+					path("q"),
+					path("clip"),
+				],
+				path("p", { visible: false }),
+			],
+			[
+				"a blended path that hides",
+				[
+					group("outer", ["inner"]),
+					group("inner", ["p"]),
+					path("p", { blendMode: "multiply" }),
+				],
+				path("p", { blendMode: "multiply", visible: false }),
+			],
+			[
+				"a group around a clip group with a stroked clip path that shows",
+				[
+					group("outer", ["g"], { visible: false }),
+					group("g", ["p", "clip"], { clipPathId: "clip" }),
+					path("p"),
+					path("clip", { filters: [stroke("s")] }),
+				],
+				group("outer", ["g"]),
+			],
 		])("should update the structure in place for %s", (_, elements, changed) => {
 			const { before, updated, rebuilt } = resolveChange(
 				[...elements, ...cells],
@@ -964,6 +1065,42 @@ describe("04_scene/planScene", () => {
 
 			expect(updated).toBe(before);
 			expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+		});
+
+		it("should show and hide a group together with its child in either order", () => {
+			const { structure, change } = openStructure([...nested(true), ...cells]);
+			const inner = (visible: boolean) =>
+				group("inner", ["p", "q", "r"], { visible });
+
+			for (const changed of [
+				[inner(false), path("q")],
+				[path("q", { visible: false }), inner(true)],
+				[path("q"), inner(false)],
+				[inner(true), path("q", { visible: false })],
+			]) {
+				const { updated, rebuilt } = change(...changed);
+
+				expect(updated).toBe(structure);
+				expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+			}
+		});
+
+		it("should keep the content of a hidden group hidden while it is edited", () => {
+			const { structure, change } = openStructure([...nested(true), ...cells]);
+			const hidden = group("inner", ["p", "q", "r"], { visible: false });
+
+			for (const changed of [
+				hidden,
+				path("s", { opacity: 0.5 }),
+				path("m2", { opacity: 0.5 }),
+				path("q"),
+				group("inner", ["p", "q", "r"]),
+			]) {
+				const { updated, rebuilt } = change(changed);
+
+				expect(updated).toBe(structure);
+				expect(describeStructure(updated)).toEqual(describeStructure(rebuilt));
+			}
 		});
 
 		it.each<[string, AnyArtObject[], AnyArtObject]>([
@@ -982,7 +1119,29 @@ describe("04_scene/planScene", () => {
 				[path("p", { filters: [pattern("a")] })],
 				path("p", { filters: [] }),
 			],
-			["visible", [path("p")], path("p", { visible: false })],
+			[
+				"the visibility of a path with a composition mode",
+				[group("g", ["p"]), path("p", { compositionMode: "alpha-lock" })],
+				path("p", { compositionMode: "alpha-lock", visible: false }),
+			],
+			[
+				"the visibility of a group around a path with a composition mode",
+				[
+					group("g", ["p"], { visible: false }),
+					path("p", { compositionMode: "alpha-lock" }),
+				],
+				group("g", ["p"]),
+			],
+			[
+				"the visibility of a path in a path-union group",
+				[group("g", ["p"], { filters: [union] }), path("p")],
+				path("p", { visible: false }),
+			],
+			[
+				"the visibility of the source of a compound path",
+				[mockCompoundPath("c", ["p", "q"]), path("p"), path("q")],
+				path("p", { visible: false }),
+			],
 			["isGuide", [path("p")], path("p", { isGuide: true })],
 			[
 				"compositionMode",
@@ -1118,37 +1277,50 @@ describe("04_scene/planScene", () => {
 		/** Change an element of a planned document whose first element is its only
 		 *  top-level one, and plan the result without the former plan as well. */
 		function resolveChange(elements: AnyArtObject[], changed: AnyArtObject) {
+			const { structure, change } = openStructure(elements);
+			return { before: structure, ...change(changed) };
+		}
+
+		/** Plan a document whose elements `change` replaces one after the other. */
+		function openStructure(elements: AnyArtObject[]) {
 			const makeDef = (id: string): DefEntry => ({
 				id,
 				kind: "pattern",
 				tile: { width: 40, height: 40 },
 				rootElementIds: [`cell-${id}`],
 			});
-			const document: Document = {
+			let document: Document = {
 				...mockDocument(elements, [mockLayer("layer-1", [elements[0].id])]),
 				defs: { a: makeDef("a"), b: makeDef("b") },
 			};
-			const after: Document = {
-				...document,
-				objects: { ...document.objects, [changed.id]: changed },
-			};
 			const docCaches = new DocumentCaches(createStubDevice(), "doc-before");
 			const options = { filterLookup, localBoundsCache: new Map() };
-			const before = resolveDocumentPlanStructure(document, docCaches, options);
 			return {
-				before,
-				updated: resolveDocumentPlanStructure(after, docCaches, {
-					...options,
-					changedElements: {
-						upserted: new Set([changed.id]),
-						deleted: new Set(),
-					},
-				}),
-				rebuilt: resolveDocumentPlanStructure(
-					after,
-					new DocumentCaches(createStubDevice(), "doc-after"),
-					{ filterLookup },
-				),
+				structure: resolveDocumentPlanStructure(document, docCaches, options),
+				change: (...changed: AnyArtObject[]) => {
+					const changedById = changed.map((element) => [element.id, element]);
+					document = {
+						...document,
+						objects: {
+							...document.objects,
+							...Object.fromEntries(changedById),
+						},
+					};
+					return {
+						updated: resolveDocumentPlanStructure(document, docCaches, {
+							...options,
+							changedElements: {
+								upserted: new Set(changed.map(({ id }) => id)),
+								deleted: new Set(),
+							},
+						}),
+						rebuilt: resolveDocumentPlanStructure(
+							document,
+							new DocumentCaches(createStubDevice(), "doc-after"),
+							{ filterLookup },
+						),
+					};
+				},
 			};
 		}
 
@@ -1169,6 +1341,7 @@ describe("04_scene/planScene", () => {
 				defContent: structure.defContentById,
 				masks: structure.maskContentByOwner,
 				maskedNodes: structure.maskedNodes,
+				repeatSources: structure.repeatSourcesById,
 			};
 		}
 	});
