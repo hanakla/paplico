@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [26.12.8] - 2026-12-28
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Smoother editing in large documents / 描いたものが多いファイルの編集が軽く**
+
+  Editing objects, showing and hiding them, and changing the opacity or blend mode of a layer no longer stall in documents with tens of thousands of objects.
+
+  描いたものが数万個あるファイルでも、編集や表示の切り替え、レイヤーの不透明度や描画モードの変更で引っかかりにくくなりました。
+
+- ⚡️ **Faster Frost Glass / 「すりガラス」のあるファイルの表示が軽く**
+
+  Documents that use Frost Glass no longer stall when many objects are on screen.
+
+  効果「すりガラス」を使ったファイルで、たくさんのものが画面に映っていても表示が引っかかりにくくなりました。
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix the canvas not coming back after the graphics device was reset.
+  グラフィックス機能がリセットされたあと、キャンバスの表示が戻らないことがある問題を修正しました。
+
 ## [26.12.7] - 2026-12-25
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

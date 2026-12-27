@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
 ### Breaking API Changes
 
 - Remove `io.memoTexture`. Use `io.memo` instead.
