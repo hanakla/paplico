@@ -8,6 +8,8 @@
 
 ### Features
 
+- **Package**
+  - `applyTransformToPoint` and `placeLocalPoint` are exported from `@paplico/core/utils`.
 - **Filters**
   - `io.memo` keeps any value of a filter across renders, such as a texture of any size and format, or the buffers of a mesh with its vertex count. With `dependsOnSource`, the value is made again when the input of the filter changes.
 
