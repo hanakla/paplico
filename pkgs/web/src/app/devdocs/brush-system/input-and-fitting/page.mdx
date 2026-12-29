@@ -202,6 +202,8 @@ flowchart TD
 
 `smooth` の末尾には、Gaussian kernelとcorner判定に必要な未来の点がまだ存在しない。増分フィッターはこの範囲を未確定tailとして残す。Gaussian radius、24点のcorner lookahead、8点のcluster close windowを過ぎた点だけをstableとして扱う。
 
+`smooth` のtailを平滑化するときは、確定済みのcornerに加えて、最後の点でstrokeが終わる場合のcornerも区間の境界にする。cornerの確定を待つと、stroke末尾に近いcornerが平滑化で丸くなるためである。この未確定のcornerは保存しない。後の点によって位置が変わりうるため、freezeには確定済みのcornerだけを使う。プレビューと確定するPathは同じtailを読む。このため、ペンを離してもcornerの形は変わらない。
+
 `pulled-string` と `inertia` はcausalな処理である。追加済みの平滑化点は確定値として扱う。
 
 stableなtailが128点を超えた場合は、末尾16点を残して前方をprefixへ移す。cornerが確定した場合も、そのcornerまでをprefixへ移す。prefixへ移したsegmentは後続入力で再fitしない。

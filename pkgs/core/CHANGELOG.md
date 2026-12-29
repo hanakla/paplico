@@ -18,6 +18,8 @@
 
 ### Fixes
 
+- **Brushes**
+  - Fix a sharp corner near the end of a stroke being rounded when stabilization is on.
 - **Renderer**
   - Fix a glass 3D solid shrinking the backdrop sideways while magnifying it vertically.
 

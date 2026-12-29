@@ -182,6 +182,39 @@ describe("fitted anchors", () => {
 	// and every corner is a forced section boundary.
 	const wave = wavyLine(5, 3);
 
+	it("should keep a deliberate corner however short its legs", () => {
+		// Two straight legs meeting at `angle`, legs short enough that one
+		// cubic stays within tolerance of both — the tolerance test alone
+		// would merge them and round the corner away. 45° sits on the
+		// detection threshold itself.
+		for (const [leg, angle, stabilization] of [
+			[40, 45, 0.5],
+			[8, 60, 0.5],
+			[15, 75, 0.5],
+			[20, 90, 0.5],
+			[40, 75, 1.0],
+			[40, 90, 1.0],
+		] as const) {
+			const fitted = fitStroke(
+				corneredLegs(leg, angle),
+				stabilization,
+				"smooth",
+			);
+			const sharpest = anchorTurns(fitted).reduce(
+				(max, turn) => Math.max(max, turn.turnDeg),
+				0,
+			);
+			expect(
+				fitted.length,
+				`leg ${leg}px, ${angle}°, stabilization ${stabilization}`,
+			).toBeGreaterThanOrEqual(2);
+			expect(
+				sharpest,
+				`leg ${leg}px, ${angle}°, stabilization ${stabilization}`,
+			).toBeGreaterThanOrEqual(angle - 15);
+		}
+	});
+
 	it("should not leave two anchors within a few px of each other", () => {
 		const fitted = fitStroke(wave, 0.5, "smooth");
 		let px = fitted[0].start?.x ?? 0;
@@ -447,6 +480,31 @@ function wavyLine(crests: number, jitter: number): BezierPoint[] {
 			deltaTime: t * 1000,
 		};
 	});
+}
+
+/** Two straight legs of `legPx` in 2px steps, meeting at `angleDeg`. */
+function corneredLegs(legPx: number, angleDeg: number): BezierPoint[] {
+	const samples = Math.max(2, Math.round(legPx / 2));
+	const heading = ((180 - angleDeg) * Math.PI) / 180;
+	const points: BezierPoint[] = [];
+	for (let i = 0; i <= samples; i++) {
+		points.push({
+			x: (i / samples) * legPx,
+			y: 0,
+			pressure: 0.5,
+			deltaTime: i * 8,
+		});
+	}
+	for (let i = 1; i <= samples; i++) {
+		const along = (i / samples) * legPx;
+		points.push({
+			x: legPx + Math.cos(heading) * along,
+			y: Math.sin(heading) * along,
+			pressure: 0.5,
+			deltaTime: (samples + i) * 8,
+		});
+	}
+	return points;
 }
 
 /** Points along a fitted path, `per` per segment. */

@@ -37,6 +37,23 @@ function zigzagPoints(): BezierPoint[] {
 	return out;
 }
 
+/** Eight 40-unit legs, alternately right and up, turning 90° at each joint. */
+function staircasePoints(): BezierPoint[] {
+	const out: BezierPoint[] = [{ x: 0, y: 0, pressure: 0.5, deltaTime: 0 }];
+	for (let leg = 0; leg < 8; leg++) {
+		for (let i = 0; i < 20; i++) {
+			const prev = out[out.length - 1];
+			out.push({
+				x: prev.x + (leg % 2 === 0 ? 2 : 0),
+				y: prev.y + (leg % 2 === 0 ? 0 : 2),
+				pressure: 0.5,
+				deltaTime: out.length * 8,
+			});
+		}
+	}
+	return out;
+}
+
 function makeFitter(method: SmoothingMethod, stabilization = 0.5) {
 	return new IncrementalStrokeFitter({
 		stabilization,
@@ -187,6 +204,41 @@ describe("IncrementalStrokeFitter", () => {
 		}
 		expect(best).toBeLessThan(1.5);
 		expect(maxTurnNear(segments, 100, 0, 1.5)).toBeGreaterThanOrEqual(60);
+	});
+
+	it("should show a corner near the end while the stroke is still drawn", () => {
+		const fitter = makeFitter("smooth");
+		// zigzagPoints turns at index 50; stop 10 samples after it.
+		for (const p of zigzagPoints().slice(0, 61)) fitter.push(p);
+		expect(
+			maxTurnNear(fitter.getSegments(), 100, 0, 1.5),
+		).toBeGreaterThanOrEqual(60);
+	});
+
+	it("should keep a corner in place from its first appearance to the end", () => {
+		const fitter = makeFitter("smooth");
+		let shown = false;
+		for (const p of zigzagPoints()) {
+			fitter.push(p);
+			const segments = fitter.getSegments();
+			const sharp =
+				segments.length > 0 && maxTurnNear(segments, 100, 0, 1.5) >= 60;
+			if (shown) expect(sharp, `after ${p.deltaTime}ms`).toBe(true);
+			shown ||= sharp;
+		}
+		expect(shown).toBe(true);
+	});
+
+	it("should never mutate a frozen segment of a stroke with corners", () => {
+		const fitter = makeFitter("smooth");
+		let frozen: CubicBezierSegment[] = [];
+		for (const p of staircasePoints()) {
+			fitter.push(p);
+			const segments = fitter.getSegments();
+			expect(segments.slice(0, frozen.length)).toEqual(frozen);
+			frozen = segments.slice(0, fitter.frozenSegmentCount);
+		}
+		expect(frozen.length).toBeGreaterThan(0);
 	});
 
 	it("should work with stabilization 0 (no smoothing)", () => {

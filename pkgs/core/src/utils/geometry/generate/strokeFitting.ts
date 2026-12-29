@@ -1748,7 +1748,7 @@ export class IncrementalStrokeFitter {
 					CORNER_MAX_SPAN_POINTS -
 					CORNER_CLUSTER_CLOSE_POINTS;
 				for (let i = this.stableSmoothedCount; i < settleUpTo; i++) {
-					this.smoothed[i] = this.gaussianAt(i);
+					this.smoothed[i] = this.gaussianAt(i, this.rawCorners);
 					this.lastProcessedPoints += 1;
 				}
 				this.stableSmoothedCount = Math.max(
@@ -1760,22 +1760,24 @@ export class IncrementalStrokeFitter {
 		}
 	}
 
-	/** Gaussian-smoothed value of deduped[i] (index 0 passes through). */
-	private gaussianAt(i: number): BezierPoint {
+	/**
+	 * Gaussian-smoothed value of deduped[i], never averaged across one of
+	 * `corners` (index 0 passes through).
+	 */
+	private gaussianAt(i: number, corners: readonly number[]): BezierPoint {
 		const points = this.deduped;
 		const last = points.length - 1;
 		if (i === 0 || i === last) return points[i];
 
-		// The section between confirmed corners that holds i, and the corner
-		// before it.
+		// The section between corners that holds i, and the corner before it.
 		let sectionLo = 0;
 		let sectionHi = last;
 		let previousLo = 0;
-		for (let c = this.rawCorners.length - 1; c >= 0; c--) {
-			const cornerIdx = this.rawCorners[c];
+		for (let c = corners.length - 1; c >= 0; c--) {
+			const cornerIdx = corners[c];
 			if (cornerIdx <= i) {
 				sectionLo = cornerIdx;
-				previousLo = c > 0 ? this.rawCorners[c - 1] : 0;
+				previousLo = c > 0 ? corners[c - 1] : 0;
 				break;
 			}
 			sectionHi = cornerIdx;
@@ -1799,6 +1801,32 @@ export class IncrementalStrokeFitter {
 	/**
 	 * Advance raw-corner detection over indices whose bounded lookahead
 	 * window is fully available.
+	 */
+	private confirmRawCorners(): void {
+		const decidableUpTo =
+			this.deduped.length - 1 - this.rawCornerOptions.maxSpanPoints;
+		if (decidableUpTo <= this.rawCornerCheckedUpTo) return;
+		const { corners, openGroup } = this.scanRawCorners(decidableUpTo);
+		this.rawCorners.push(...corners);
+		this.pendingCornerGroup = openGroup;
+		this.rawCornerCheckedUpTo = decidableUpTo;
+	}
+
+	/**
+	 * The confirmed corners plus those the stroke has if it ends at the last
+	 * sample. The added ones are not stored: a later sample can still move one
+	 * to a sharper apex of its cluster, and nothing may freeze on it before.
+	 */
+	private findCornersUpToStrokeEnd(): number[] {
+		const { corners, openGroup } = this.scanRawCorners(this.deduped.length - 2);
+		const found = [...this.rawCorners, ...corners];
+		if (openGroup) found.push(openGroup.bestIdx);
+		return found;
+	}
+
+	/**
+	 * Scores the undecided indices up to `upTo` and returns the corners whose
+	 * cluster closed, with the cluster still open at `upTo`.
 	 *
 	 * detectCorners cannot run before smoothing (adjacent-triplet angles are
 	 * dominated by pointer jitter) nor after it (gaussian smoothing spreads a
@@ -1813,45 +1841,35 @@ export class IncrementalStrokeFitter {
 	 * 3. Non-max suppression keeps only the sharpest turn of each candidate
 	 *    cluster, which is also what locates the apex.
 	 */
-	private confirmRawCorners(): void {
+	private scanRawCorners(upTo: number): {
+		corners: number[];
+		openGroup: CornerCandidateGroup | null;
+	} {
 		const opts = this.rawCornerOptions;
-		const decidableUpTo = this.deduped.length - 1 - opts.maxSpanPoints;
-		for (
-			let i = Math.max(this.rawCornerCheckedUpTo + 1, 1);
-			i <= decidableUpTo;
-			i++
-		) {
-			if (
-				this.pendingCornerGroup &&
-				i - this.pendingCornerGroup.bestIdx > CORNER_CLUSTER_CLOSE_POINTS
-			) {
-				this.rawCorners.push(this.pendingCornerGroup.bestIdx);
-				this.pendingCornerGroup = null;
+		const corners: number[] = [];
+		let group = this.pendingCornerGroup;
+		for (let i = this.rawCornerCheckedUpTo + 1; i <= upTo; i++) {
+			this.lastProcessedPoints += 1;
+			if (group && i - group.bestIdx > CORNER_CLUSTER_CLOSE_POINTS) {
+				corners.push(group.bestIdx);
+				group = null;
 			}
 			const score = rawCornerScoreAt(this.deduped, i, opts);
-			const group = this.pendingCornerGroup;
-			if (score >= 0) {
-				if (
-					group &&
-					chordDistance(this.deduped, i, group.lastIdx) <= opts.spanDistance
-				) {
-					if (score > group.bestScore) {
-						group.bestIdx = i;
-						group.bestScore = score;
-					}
-					group.lastIdx = i;
-				} else {
-					if (group) this.rawCorners.push(group.bestIdx);
-					this.pendingCornerGroup = {
-						bestIdx: i,
-						bestScore: score,
-						lastIdx: i,
-					};
-				}
+			if (score < 0) continue;
+			if (
+				group &&
+				chordDistance(this.deduped, i, group.lastIdx) <= opts.spanDistance
+			) {
+				group =
+					score > group.bestScore
+						? { bestIdx: i, bestScore: score, lastIdx: i }
+						: { ...group, lastIdx: i };
+				continue;
 			}
-			this.rawCornerCheckedUpTo = i;
-			this.lastProcessedPoints += 1;
+			if (group) corners.push(group.bestIdx);
+			group = { bestIdx: i, bestScore: score, lastIdx: i };
 		}
+		return { corners, openGroup: group };
 	}
 
 	// --- freezing ----------------------------------------------------------
@@ -1910,11 +1928,14 @@ export class IncrementalStrokeFitter {
 
 		if (this.method === "smooth" && this.stabilization > 0) {
 			// Re-smooth the unsettled window; the raw endpoint stays exact.
+			// The preview and the commit both read this tail, so a corner near
+			// the end looks the same before and after the pen lifts.
+			const corners = this.findCornersUpToStrokeEnd();
 			const len = this.deduped.length;
 			for (let k = 0; k < tail.length; k++) {
 				const i = this.tailStart + k;
 				if (i < this.stableSmoothedCount) continue;
-				tail[k] = i === len - 1 ? this.deduped[i] : this.gaussianAt(i);
+				tail[k] = i === len - 1 ? this.deduped[i] : this.gaussianAt(i, corners);
 				this.lastProcessedPoints += 1;
 			}
 		} else if (this.method === "inertia" && tail.length > 0) {

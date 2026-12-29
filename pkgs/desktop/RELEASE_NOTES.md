@@ -35,6 +35,8 @@
   ガラスにした3Dの図形で、下の絵が縦に拡大され、横に縮んで見える問題を修正しました。
 - 🛠️ Fix a layer dragged onto a layer folder landing beside it or in another folder.
   レイヤーをレイヤーフォルダにドラッグしても、フォルダの隣や別のフォルダに入ってしまう問題を修正しました。
+- 🛠️ Fix a sharp corner near the end of a brush stroke being rounded when Stabilization is on.
+  「手ブレ補正」を使ってブラシで描いた線で、描き終わりに近い鋭い角が丸まってしまう問題を修正しました。
 
 ## [26.12.8] - 2026-12-28
 
