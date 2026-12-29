@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { FlatPipeline } from "./flat/FlatPipeline";
 import { LineartPipeline } from "./lineart/LineartPipeline";
 import { GLBMeshCache } from "./runtime/GLBMeshCache";
 import {
@@ -7,7 +8,6 @@ import {
 	buildShadowRig,
 	DEFAULT_SHADOW_LIGHT_DIR,
 	disposeObject3D,
-	SHADOW_CATCHER_LAYER,
 	type ShadowRig,
 	setShadowLightDir,
 } from "./runtime/primitives";
@@ -49,8 +49,7 @@ export class Scene3DService implements Scene3DServiceApi {
 	private contextEpoch = 0;
 	private assetsEpoch = 0;
 	private lineartPipeline: LineartPipeline | null = null;
-	private flatTarget: THREE.RenderTarget | null = null;
-	private flatLight: THREE.HemisphereLight | null = null;
+	private flatPipeline: FlatPipeline | null = null;
 	private shadowRig: ShadowRig | null = null;
 	private worldGuides: WorldGuides | null = null;
 	private readonly vrmManager = new VRMFigureManager({
@@ -119,17 +118,14 @@ export class Scene3DService implements Scene3DServiceApi {
 					cameraFar: CAMERA_FAR,
 				});
 			} else {
-				// Flat preview: Lambert materials + a hardcoded hemisphere light
-				// (light editing is out of scope for the atari use case). The
-				// camera additionally renders the shadow catcher's layer.
-				this.flatLight ??= new THREE.HemisphereLight(0xffffff, 0x665f55, 3);
-				scene.add(this.flatLight);
-				camera.layers.enable(SHADOW_CATCHER_LAYER);
-				target = this.ensureFlatTarget(request.width, request.height);
-				renderer.setRenderTarget(target);
-				renderer.render(scene, camera);
-				camera.layers.disable(SHADOW_CATCHER_LAYER);
-				scene.remove(this.flatLight);
+				this.flatPipeline ??= new FlatPipeline();
+				target = this.flatPipeline.render(
+					renderer,
+					scene,
+					camera,
+					request.width,
+					request.height,
+				);
 			}
 		} finally {
 			scene.remove(this.shadowRig.group);
@@ -228,8 +224,8 @@ export class Scene3DService implements Scene3DServiceApi {
 	private resetRenderer(): void {
 		this.lineartPipeline?.dispose();
 		this.lineartPipeline = null;
-		this.flatTarget?.dispose();
-		this.flatTarget = null;
+		this.flatPipeline?.dispose();
+		this.flatPipeline = null;
 		const prev = this.rendererPromise;
 		this.rendererPromise = null;
 		this.rendererDevice = undefined;
@@ -276,20 +272,6 @@ export class Scene3DService implements Scene3DServiceApi {
 		renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 		await renderer.init();
 		return renderer;
-	}
-
-	private ensureFlatTarget(width: number, height: number): THREE.RenderTarget {
-		if (this.flatTarget?.width === width && this.flatTarget.height === height) {
-			return this.flatTarget;
-		}
-		this.flatTarget?.dispose();
-		// sRGB target: the hardware applies the display transfer on write, the
-		// same as the canvas output of a screen-space render.
-		this.flatTarget = new THREE.RenderTarget(width, height, {
-			samples: 4,
-			colorSpace: THREE.SRGBColorSpace,
-		});
-		return this.flatTarget;
 	}
 }
 

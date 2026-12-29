@@ -207,7 +207,6 @@ export function ElementActions({
 						$size="md"
 						$variant="ghost"
 						$pressed={lineartEnabled}
-						className="text-foreground"
 						onClick={handleToggleLineart}
 					>
 						<PenLine size={18} />

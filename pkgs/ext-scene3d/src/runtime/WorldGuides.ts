@@ -84,8 +84,8 @@ export class WorldGuides {
 		this.fadeStart.value = unit * fade.start;
 		this.fadeEnd.value = reach;
 
-		// The target of the flat view converts to sRGB on write, that of the line
-		// art holds the colors as they are.
+		// The flat view is converted to sRGB once it is blended, the line art keeps
+		// the colors as they are.
 		const colorSpace =
 			displayMode === "flat"
 				? THREE.SRGBColorSpace

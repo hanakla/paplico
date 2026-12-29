@@ -110,7 +110,6 @@ export function createDefaultLineart3DParams(): Lineart3DParams {
 	return {
 		lineWidthPx: 1.5,
 		depthEdgeThreshold: 0.02,
-		normalEdgeThreshold: 0.4,
 		creaseAngleDeg: 40,
 		color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
 	};
@@ -159,7 +158,6 @@ function isLineartParams(value: unknown): value is Lineart3DParams {
 		isRecord(value) &&
 		Number.isFinite(value.lineWidthPx) &&
 		Number.isFinite(value.depthEdgeThreshold) &&
-		Number.isFinite(value.normalEdgeThreshold) &&
 		Number.isFinite(value.creaseAngleDeg)
 	);
 }

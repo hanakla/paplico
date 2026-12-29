@@ -14,3 +14,10 @@
   - `Scene3DTool` shows a view ball and buttons that pan, dolly and frame the scene.
   - A camera drag with a mouse goes on past the edge of the screen.
   - `Scene3DTool.setCameraPosition()` and `setCameraFov()` set the place and the field of view of the camera.
+
+### Fixes
+
+- **Elements**
+  - Fix a white fringe around the objects of the flat view.
+  - Fix shadows on the ground showing through the objects in front of them in the lineart view.
+  - Fix lines of the lineart view being jagged, and thicker along the sides of round objects.

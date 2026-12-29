@@ -73,11 +73,13 @@ export type Scene3DCamera = {
 	orthoHeight?: number;
 };
 
-/** Parameters for the depth/normal edge-detection lineart post-process. */
+/** How the lineart view draws its lines. */
 export type Lineart3DParams = {
+	/** Width of every line, in pixels of the canvas at 100%. */
 	lineWidthPx: number;
+	/** Step in depth that ends a surface, as a share of its distance. */
 	depthEdgeThreshold: number;
-	normalEdgeThreshold: number;
+	/** A surface that folds more sharply than this gets a line. */
 	creaseAngleDeg: number;
 	color?: Color;
 };

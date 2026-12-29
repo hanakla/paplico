@@ -57,8 +57,10 @@ Paths below are in `pkgs/ext-scene3d/src/` unless they start with `core/`.
 - `runtime/WorldGuides.ts` draws the world axes and the floor grid of the scene
   editor (`showsWorldGuides`). They are on the layer of the shadow catcher, so
   that the line art draws no outlines around them.
+- `flat/FlatPipeline.ts` draws the flat view. It blends in linear light and
+  converts to sRGB afterwards, on colors without their alpha.
 - `lineart/LineartPipeline.ts` — depth/normal edge-detection post-process
-  (`Lineart3DParams`: `lineWidthPx`, `depthEdgeThreshold`, `normalEdgeThreshold`,
+  (`Lineart3DParams`: `lineWidthPx`, `depthEdgeThreshold`,
   `creaseAngleDeg`, `color`). The atari deliverable; shading/material are not the
   point.
 - `vrm/` — `VRMFigureManager.ts` (load/pose figures), `ikSolver.ts` (CCD IK on

@@ -76,7 +76,8 @@ export function buildShadowRig(): ShadowRig {
 
 	const catcher = new THREE.Mesh(
 		new THREE.PlaneGeometry(SHADOW_CATCHER_SIZE, SHADOW_CATCHER_SIZE),
-		new THREE.ShadowMaterial({ opacity: SHADOW_OPACITY }),
+		// Its depth would pass for the end of a surface in the line art.
+		new THREE.ShadowMaterial({ opacity: SHADOW_OPACITY, depthWrite: false }),
 	);
 	catcher.rotation.x = -Math.PI / 2;
 	catcher.receiveShadow = true;

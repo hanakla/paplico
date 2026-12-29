@@ -12,10 +12,16 @@
 
 ### 🛠️ Fixes / 不具合修正
 
-- 🛠️ Fix a 3D scene turning against the direction you drag it in.<br/>
+- 🛠️ Fix the icon of the line drawing button of a 3D scene being hard to see while it is on.
+  3Dシーンの線画抽出がオンの時に、ボタンのアイコンが見えにくい問題を修正しました。
+- 🛠️ Fix a 3D scene turning against the direction you drag it in.
   3Dシーンをドラッグすると、ドラッグと逆の向きに回る問題を修正しました。
-- 🛠️ Fix a drag that starts on an object of a 3D scene not turning the camera.<br/>
+- 🛠️ Fix a drag that starts on an object of a 3D scene not turning the camera.
   3Dシーンの物体の上からドラッグすると、カメラが回らない問題を修正しました。
+- 🛠️ Fix shadows on the ground showing through the objects in front of them in the line drawing of a 3D scene.
+  3Dシーンの線画で、物体の裏にある影が透けて見える問題を修正しました。
+- 🛠️ Fix jagged and uneven outlines in the line drawing of a 3D scene.
+  3Dシーンの線画で、輪郭線がギザギザになったり、太さがばらついたりする問題を修正しました。
 
 ## [26.12.9] - 2026-12-30
 

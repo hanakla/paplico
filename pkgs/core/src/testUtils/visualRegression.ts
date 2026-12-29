@@ -388,7 +388,7 @@ export async function captureTexturePixels(
 	return pixels;
 }
 
-async function captureTextureToBuffer(
+export async function captureTextureToBuffer(
 	device: GPUDevice,
 	texture: GPUTexture,
 	width: number,
