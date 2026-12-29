@@ -32,6 +32,7 @@
 		"@monaco-editor/react": "^4.7.0",
 		"@next/mdx": "^16.4.6",
 		"@paplico/core": "workspace:*",
+		"@paplico/migrations": "workspace:*",
 		"@paplico/syrup": "workspace:^",
 		"@paplico/tauri-plugin-query-local-fonts": "workspace:*",
 		"@saurl/tauri-plugin-safe-area-insets-css-api": "^0.1.0",

@@ -12,7 +12,7 @@ export {
 	withTextureResourceUid,
 } from "./brushSource";
 export { evaluatePiecewiseLinear } from "./curves";
-export { BRUSH_INPUT_IDS } from "./inputs";
+export { BRUSH_INPUT_IDS, isBrushInputId } from "./inputs";
 export {
 	BUILTIN_PRESET_CATEGORY_ORDER,
 	createBuiltinBrushFiles,

@@ -19,17 +19,18 @@ import {
 } from "../document/resources";
 import type { LengthUnit } from "../document/units";
 import {
-	applyMigrations,
+	type DocumentMigrator,
 	LATEST_SCHEMA_VERSION,
+	type MigrationContext,
+	migrateDocument,
 	UNVERSIONED_SCHEMA_BASELINE,
-} from "../io/migrations";
+} from "../io/documentMigration";
 import {
+	LEGACY_FILES_KEY,
+	LEGACY_PATH_RANGE_KEYS,
 	LEGACY_SCENE3D_TYPE,
 	LEGACY_SCENES3D_KEY,
-} from "../io/migrations/20261122_mig_scene3d_rename";
-import { LEGACY_PATH_RANGE_KEYS } from "../io/migrations/20261125_mig_path_distance_range";
-import { LEGACY_FILES_KEY } from "../io/migrations/20261213_mig_document_resources";
-import type { MigrationContext } from "../io/migrations/context";
+} from "../io/legacyStorage";
 import {
 	type AnyArtObject,
 	type AppearancePreset,
@@ -267,6 +268,8 @@ const CONTAINER_CHILD_LIST_KEYS: ReadonlySet<string> = new Set([
 
 interface YjsProviderOptions {
 	callbacks: YjsProviderCallbacks;
+	/** Brings the document of a room at an older schema up to this client's. */
+	migrator?: DocumentMigrator;
 }
 
 type YjsProviderEventMap = {
@@ -329,6 +332,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	private yDefs!: Y.Map<Y.Map<unknown>>;
 	private yScenes3d!: Y.Map<Y.Map<unknown>>;
 	private callbacks: YjsProviderCallbacks;
+	private readonly migrator: DocumentMigrator | undefined;
 	/** Meta stash consumed by the next captured undo stack item. */
 	private pendingUndoMeta: UndoStackMeta | null = null;
 
@@ -365,6 +369,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	public constructor(options: YjsProviderOptions) {
 		super();
 		this.callbacks = options.callbacks;
+		this.migrator = options.migrator;
 		try {
 			this.ydoc = new Y.Doc();
 			this.bindSharedTypes();
@@ -2662,7 +2667,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	 * Bring a room's document up to this client's schema. A room stored
 	 * without a version is taken to be at UNVERSIONED_SCHEMA_BASELINE.
 	 * `prepareContext` measures on the room's document what the migrations
-	 * cannot read off it (see prepareMigrationContext). `keep` names objects
+	 * cannot read off it (see DocumentMigrator.prepareContext). `keep` names objects
 	 * already at this client's schema, the local document merged into the
 	 * room (see attachCollaboration): they are kept out of what the
 	 * migrations read, and nothing but a field stored under a former name
@@ -2705,7 +2710,17 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		// the rewrite reads it afresh.
 		const before = extractDocumentFromYDoc(this.ydoc);
 		const after = roomDocument();
-		applyMigrations(after, context);
+		// A room without a stamp that holds nothing but the kept objects is new:
+		// attachCollaboration dropped the stamp, and nothing in it is older. A
+		// host without a migrator can still publish it.
+		if (
+			!this.migrator &&
+			!this.yMeta.has("schemaVersion") &&
+			Object.keys(after.objects).length === 0
+		) {
+			after.schemaVersion = LATEST_SCHEMA_VERSION;
+		}
+		migrateDocument(after, this.migrator, context);
 
 		this.ydoc.transact(() => {
 			for (const [id, yObj] of this.yObjects.entries()) {

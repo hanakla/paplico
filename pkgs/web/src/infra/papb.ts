@@ -1,9 +1,7 @@
 import { withoutStoredBrushSize } from "@paplico/core/brush";
-import {
-	migrateBrushSettingsToV2,
-	normalizeBrushSettingsResourceUids,
-} from "@paplico/core/io";
+import { normalizeBrushSettingsResourceUids } from "@paplico/core/io";
 import type { BrushSettings } from "@paplico/core/schema";
+import { migrateBrushSettingsToV2 } from "@paplico/migrations";
 import { decode, encode } from "cbor-x";
 import {
 	type PersistedBrushPreset,

@@ -1,4 +1,4 @@
-import { migrateBrushSettingsToV2 } from "@paplico/core/io";
+import { migrateBrushSettingsToV2 } from "@paplico/migrations";
 import Dexie, { type EntityTable } from "dexie";
 import {
 	type BrushPresetsRepo,

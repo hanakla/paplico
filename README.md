@@ -49,6 +49,7 @@ This is a Yarn 4 monorepo:
 | ----------------------------- | -------------------------------------------------------------------------- |
 | `pkgs/web`                    | Main application (Next.js)                                                 |
 | `pkgs/core`                   | Drawing engine (`@paplico/core`)                                           |
+| `pkgs/migrations`             | Migrations of documents saved by older versions (`@paplico/migrations`)    |
 | `pkgs/desktop`                | Tauri v2 desktop app wrapper                                               |
 | `pkgs/syrup`                  | Syrup scripting language: parser, type checker, JS emitter, worker sandbox |
 | `pkgs/avif-hdr`               | AVIF HDR encode/decode                                                     |
@@ -138,6 +139,7 @@ Each package carries its own license. Read the license file of the package you u
 | Package                               | License           | License file                                                           |
 | ------------------------------------- | ----------------- | ---------------------------------------------------------------------- |
 | `pkgs/core`                           | AGPL-3.0-or-later | [LICENSE](./pkgs/core/LICENSE)                                         |
+| `pkgs/migrations`                     | AGPL-3.0-or-later | [LICENSE](./pkgs/migrations/LICENSE)                                   |
 | `pkgs/web`                            | AGPL-3.0-or-later | [LICENSE](./pkgs/web/LICENSE)                                          |
 | `pkgs/desktop`                        | AGPL-3.0-or-later | [LICENSE](./pkgs/desktop/LICENSE)                                      |
 | `pkgs/partyserver-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partyserver-collab-server/LICENSE)                       |

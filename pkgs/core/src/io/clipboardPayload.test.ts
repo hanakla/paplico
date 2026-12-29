@@ -1,3 +1,4 @@
+import { documentMigrator } from "@paplico/migrations";
 import { describe, expect, it } from "vitest";
 import { createIdentityTransform } from "../document/factory";
 import {
@@ -13,7 +14,7 @@ import {
 	PAPLICO_ELEMENTS_MIME,
 	readClipboardElements,
 } from "./clipboardPayload";
-import { LATEST_SCHEMA_VERSION } from "./migrations";
+import { LATEST_SCHEMA_VERSION } from "./documentMigration";
 
 const ROTATED = { ...createIdentityTransform(), rotation: 0.5, scaleX: 1.5 };
 
@@ -24,6 +25,7 @@ describe("clipboard elements payload", () => {
 		const decoded = decodeElementsPayload(
 			PAPLICO_ELEMENTS_MIME,
 			encodeElementsPayload([path]),
+			documentMigrator,
 		);
 
 		expect(decoded?.objects).toEqual([path]);
@@ -33,6 +35,7 @@ describe("clipboard elements payload", () => {
 		const decoded = decodeElementsPayload(
 			PAPLICO_ELEMENTS_MIME,
 			encodeElementsPayload([makePath("p")], { x: -50, y: 50 }),
+			documentMigrator,
 		);
 
 		expect(decoded?.artboardOrigin).toEqual({ x: -50, y: 50 });
@@ -49,6 +52,7 @@ describe("clipboard elements payload", () => {
 		const decoded = decodeElementsPayload(
 			PAPLICO_ELEMENTS_MIME,
 			encodeElementsPayload([makePath("p")], undefined, [ext]),
+			documentMigrator,
 		);
 
 		expect(decoded?.externalResources).toEqual([ext]);
@@ -74,7 +78,11 @@ describe("clipboard elements payload", () => {
 			],
 		});
 
-		const decoded = decodeElementsPayload(PAPLICO_ELEMENTS_MIME, json);
+		const decoded = decodeElementsPayload(
+			PAPLICO_ELEMENTS_MIME,
+			json,
+			documentMigrator,
+		);
 		expect(decoded?.externalResources).toBeUndefined();
 	});
 
@@ -85,6 +93,7 @@ describe("clipboard elements payload", () => {
 		const decoded = decodeElementsPayload(
 			LEGACY_PAPLICO_ELEMENTS_MIME,
 			JSON.stringify([group, path]),
+			documentMigrator,
 		);
 
 		// The transform origin migration keeps the turned group; its child,
@@ -102,7 +111,19 @@ describe("clipboard elements payload", () => {
 			objects: [makePath("p")],
 		});
 
-		expect(decodeElementsPayload(PAPLICO_ELEMENTS_MIME, json)).toBeNull();
+		expect(
+			decodeElementsPayload(PAPLICO_ELEMENTS_MIME, json, documentMigrator),
+		).toBeNull();
+	});
+
+	it("should not read elements of an older schema without a migrator", () => {
+		expect(
+			decodeElementsPayload(
+				LEGACY_PAPLICO_ELEMENTS_MIME,
+				JSON.stringify([makePath("p")]),
+				undefined,
+			),
+		).toBeNull();
 	});
 
 	describe("readClipboardElements", () => {
@@ -112,7 +133,7 @@ describe("clipboard elements payload", () => {
 				[PAPLICO_ELEMENTS_MIME]: encodeElementsPayload([makePath("current")]),
 			});
 
-			const elements = await readClipboardElements([item]);
+			const elements = await readClipboardElements([item], documentMigrator);
 
 			expect(elements?.objects.map((obj) => obj.id)).toEqual(["current"]);
 		});
@@ -120,7 +141,7 @@ describe("clipboard elements payload", () => {
 		it("should return null when no item carries elements", async () => {
 			const item = clipboardItem({ "text/plain": "hello" });
 
-			expect(await readClipboardElements([item])).toBeNull();
+			expect(await readClipboardElements([item], documentMigrator)).toBeNull();
 		});
 	});
 });

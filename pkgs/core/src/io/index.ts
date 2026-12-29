@@ -3,16 +3,21 @@ export {
 	encodeElementsPayload,
 	PAPLICO_ELEMENTS_MIME,
 } from "./clipboardPayload";
-export { applyMigrations, LATEST_SCHEMA_VERSION } from "./migrations";
 export {
+	type DocumentMigrator,
+	LATEST_SCHEMA_VERSION,
+	type MigrationContext,
+} from "./documentMigration";
+export {
+	distanceRangeFromLegacy,
+	LEGACY_SCENE3D_TYPE,
+	type LegacyPathRange,
 	normalizeBrushSettingsResourceUids,
 	normalizeFiltersResourceUids,
-} from "./migrations/20261213_mig_document_resources";
-export { migrateBrushSettingsToV2 } from "./migrations/brushV2/convert";
-export {
-	type MigrationContext,
-	prepareMigrationContext,
-} from "./migrations/context";
+	normalizeLegacyResourceEntry,
+	normalizeProofProfileResourceUid,
+	normalizeScene3DNodesResourceUids,
+} from "./legacyStorage";
 export { findUnusedResourceUids, gcDocument } from "./papf/gc";
 export { openPapfContainer, wrapPapfInPdf } from "./papf/pdfContainer";
 export { openPapf } from "./papf/reader";

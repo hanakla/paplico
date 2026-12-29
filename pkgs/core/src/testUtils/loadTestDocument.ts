@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { prepareMigrationContext } from "../io/migrations/context";
+import { documentMigrator } from "@paplico/migrations";
 import { openPapfContainer } from "../io/papf/pdfContainer";
 import type { Document } from "../schema";
 import { getTestFontManager } from "./fontSetup";
@@ -19,8 +19,10 @@ export async function loadPapfDocument(
 ): Promise<Document> {
 	const buffer = readFileSync(absolutePath);
 	const blob = new Blob([buffer]);
-	const papf = await openPapfContainer(blob);
+	const papf = await openPapfContainer(blob, {
+		migrator: documentMigrator,
+	});
 	return papf.toDocument(async (stored) =>
-		prepareMigrationContext(stored, await getTestFontManager()),
+		documentMigrator.prepareContext(stored, await getTestFontManager()),
 	);
 }

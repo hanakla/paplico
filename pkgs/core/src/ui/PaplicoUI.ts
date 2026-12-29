@@ -4,6 +4,7 @@ import {
 } from "../document/constants";
 import { Clipboard } from "../infra/Clipboard";
 import { readClipboardElements } from "../io/clipboardPayload";
+import type { DocumentMigrator } from "../io/documentMigration";
 import {
 	defaultShortcutCommands as Cmds,
 	type PaplicoShortcuts,
@@ -27,6 +28,8 @@ import {
 import { matchKey } from "../utils/keyboard";
 
 interface PaplicoUICallbacks {
+	/** Reads clipboard elements an older version of Paplico copied. */
+	migrator?: DocumentMigrator;
 	getViewport: () => Viewport;
 	setViewport: (viewport: Partial<Viewport>) => void;
 	getCanvasSize: () => { width: number; height: number };
@@ -1529,6 +1532,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		// navigator.clipboard.read() IPC and pasteboard image sanitization).
 		const inlineElements = await readClipboardElements(
 			Clipboard.fromDataTransfer(clipboardData),
+			this.callbacks.migrator,
 		);
 		if (inlineElements) {
 			return {
@@ -1543,7 +1547,10 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		// 2. Paplico elements / SVG via Async Clipboard API (single read)
 		try {
 			const items = await Clipboard.read();
-			const elements = await readClipboardElements(items);
+			const elements = await readClipboardElements(
+				items,
+				this.callbacks.migrator,
+			);
 			if (elements) {
 				return {
 					type: "artobject",

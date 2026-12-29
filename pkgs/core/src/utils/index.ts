@@ -17,12 +17,24 @@ export {
 } from "./elementQuery";
 export { createBrushTextureFile } from "./embeddedFile";
 export { Emitter } from "./emitter";
-export { calculateElementBounds } from "./geometry/elementBounds";
-export { calculateSegmentListBounds } from "./geometry/measure/pathBounds";
+export {
+	calculateElementBounds,
+	calculateLocalElementBounds,
+	calculateRepeatSourceUnion,
+} from "./geometry/elementBounds";
+export {
+	calculatePathBounds,
+	calculateSegmentListBounds,
+} from "./geometry/measure/pathBounds";
 export {
 	applyTransformToPoint,
+	invertLinearMatrix,
+	isTranslationOnly,
+	type LinearMatrix2x2,
 	linearMatrixToTransform,
+	multiplyLinearMatrix,
 	placeLocalPoint,
+	transformLinearMatrix,
 	worldToScreen,
 } from "./geometry/space/coordinates";
 export { sampleGradientColorAt } from "./gradientSampling";

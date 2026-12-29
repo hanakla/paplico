@@ -1,12 +1,11 @@
+import { documentMigrator } from "@paplico/migrations";
 import { encode } from "cbor-x";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { objectToStoredFields } from "../collaboration/YjsProvider";
 import { createIdentityTransform } from "../document/factory";
 import { compressDeflate } from "../io/binaryUtils";
-import { LATEST_SCHEMA_VERSION } from "../io/migrations";
-import { migSplitStrokeErasure } from "../io/migrations/20260925_mig_split_stroke_erasure";
-import { migTransformOrigin } from "../io/migrations/20260929_mig_transform_origin";
+import { LATEST_SCHEMA_VERSION } from "../io/documentMigration";
 import { decodeTimelapseBlock } from "../io/papf/reader";
 import { Codec } from "../io/papf/types";
 import {
@@ -43,6 +42,11 @@ vi.mock("../io/papf/reader", async (importOriginal) => {
 		decodeTimelapseBlock: vi.fn(actual.decodeTimelapseBlock),
 	};
 });
+
+/** Schema version that puts a transform on the local origin of its element. */
+const TRANSFORM_ORIGIN_VERSION = 20260929;
+/** Schema version that keeps the erased part of a stroke apart from its width. */
+const SPLIT_STROKE_ERASURE_VERSION = 20260925;
 
 describe("TimelapsePlayer", () => {
 	const artboard: Artboard = {
@@ -323,7 +327,7 @@ describe("TimelapsePlayer", () => {
 		it("should take as many steps on a recording made by an older build", async () => {
 			const data = {
 				...recordTwoPaths(),
-				schemaVersions: [{ at: 0, version: migTransformOrigin.version - 1 }],
+				schemaVersions: [{ at: 0, version: TRANSFORM_ORIGIN_VERSION - 1 }],
 			};
 
 			const played = await stepsToEnd(data, artboard, (player) =>
@@ -352,7 +356,7 @@ describe("TimelapsePlayer", () => {
 
 	describe("when the recording was made by an older build", () => {
 		const eraserCut = [{ t: 0.5, side1: 0, side2: 1 }];
-		const recordedBeforeSplit = migSplitStrokeErasure.version - 1;
+		const recordedBeforeSplit = SPLIT_STROKE_ERASURE_VERSION - 1;
 
 		function recordErasedPath(schemaVersion: number): TimelapseData {
 			const { data } = buildRecording([
@@ -428,7 +432,7 @@ describe("TimelapsePlayer", () => {
 			const { player, onFrame } = createPlayer(
 				{
 					...data,
-					schemaVersions: [{ at: 0, version: migTransformOrigin.version - 1 }],
+					schemaVersions: [{ at: 0, version: TRANSFORM_ORIGIN_VERSION - 1 }],
 				},
 				artboard,
 			);
@@ -466,7 +470,7 @@ describe("TimelapsePlayer", () => {
 			const { player, onFrame } = createPlayer(
 				{
 					...data,
-					schemaVersions: [{ at: 0, version: migTransformOrigin.version - 1 }],
+					schemaVersions: [{ at: 0, version: TRANSFORM_ORIGIN_VERSION - 1 }],
 				},
 				artboard,
 			);
@@ -582,6 +586,7 @@ describe("TimelapsePlayer", () => {
 					onIndexBuilt,
 				},
 				artboard,
+				documentMigrator,
 			);
 
 			await vi.waitFor(() => expect(onIndexBuilt).toHaveBeenCalled());
@@ -600,6 +605,7 @@ function createPlayer(data: TimelapseData, filterArtboard: Artboard) {
 			getCompletedDocument: () => ({}) as Document,
 		},
 		filterArtboard,
+		documentMigrator,
 	);
 	return { player, onFrame };
 }

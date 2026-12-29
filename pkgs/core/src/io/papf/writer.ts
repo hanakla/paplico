@@ -16,7 +16,7 @@ import type {
 } from "../../timelapse/types";
 import { createNullProtoRecord } from "../../utils/lang";
 import { compressDeflate, crc32 } from "../binaryUtils";
-import { LATEST_SCHEMA_VERSION } from "../migrations";
+import { LATEST_SCHEMA_VERSION } from "../documentMigration";
 import {
 	Codec,
 	FILE_HEADER_BYTES,

@@ -13,7 +13,7 @@ UI and passes in what the engine cannot know by itself.
 ## Install
 
 ```bash
-npm install @paplico/core
+npm install @paplico/core @paplico/migrations
 ```
 
 ## Usage
@@ -22,6 +22,7 @@ npm install @paplico/core
 import { Paplico } from "@paplico/core";
 import { DomLocalFontBackend } from "@paplico/core/infra";
 import { GoogleFontsLoader, LocalFontsLoader } from "@paplico/core/typography";
+import { documentMigrator } from "@paplico/migrations";
 
 const paplico = await Paplico.create(canvas, {
 	// Where text fonts come from; see "Fonts".
@@ -36,6 +37,8 @@ const paplico = await Paplico.create(canvas, {
 		return new Uint8Array(await res.arrayBuffer());
 	},
 	fallbackFontUrl: "/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
+	// Opens documents saved by older versions of Paplico.
+	migrator: documentMigrator,
 });
 
 paplico.startRendering();

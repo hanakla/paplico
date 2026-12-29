@@ -57,6 +57,7 @@ import {
 	PAPLICO_ELEMENTS_MIME,
 	readClipboardElements,
 } from "./io/clipboardPayload";
+import type { DocumentMigrator } from "./io/documentMigration";
 import { findUnusedResourceUids } from "./io/papf/gc";
 import type { PaplicoSelection } from "./PaplicoSelection";
 import type { FilterRenderer } from "./renderer/canvas/02_primitives/FilterRenderer";
@@ -291,6 +292,8 @@ type MeshWarpFromShapeResult =
 	| { ok: false; reason: MeshWarpFromShapeFailure };
 
 interface CommandContext {
+	/** Reads clipboard elements an older version of Paplico copied. */
+	migrator?: DocumentMigrator;
 	store: RendererState;
 	yjsProvider: YjsProvider;
 	spatial: SpatialIndex;
@@ -4609,7 +4612,7 @@ export class PaplicoCommands {
 
 			const items = await Clipboard.read();
 			// 1. PAPLICO elements (highest priority)
-			const elements = await readClipboardElements(items);
+			const elements = await readClipboardElements(items, this.ctx.migrator);
 			if (elements) {
 				return this.pasteElements(elements.objects, {
 					...opt,

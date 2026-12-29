@@ -150,18 +150,18 @@ Inside `renderer/`:
 
 Conversion between external formats and the document.
 
-- Holds: reading and writing papf, migration of old formats, image and SVG export, SVG import, the shape of clipboard data
+- Holds: reading and writing papf, the interface through which the app hands in the migrations of old documents, image and SVG export, SVG import, the shape of clipboard data
 - Does not hold:
   - Choosing, opening and saving files. The app does that.
   - Access to the clipboard of the OS. It goes into `infra/`.
+  - Migrations of old documents. They go into `pkgs/migrations`, which depends on core. Only tests of core import it.
 
 Inside `io/`:
 
 | Place         | Holds                                                                                    | Does not hold                                     |
 | ------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Root          | SVG import, the shape of clipboard data, helpers for binary data                         | Anything that only one format needs               |
+| Root          | SVG import, the shape of clipboard data, the schema version, former names in storage, helpers for binary data                         | Anything that only one format needs               |
 | `export/`     | One exporter per image format, with the encoders and the metadata that it needs          | Rendering of the pixels. It goes into `renderer/` |
-| `migrations/` | One dated file per change of the saved format, which turns the old form into the new one | Code that the current format uses                 |
 | `papf/`       | Reading and writing of papf files and their container                                    | Conversion of old formats                         |
 
 ### `collaboration/`

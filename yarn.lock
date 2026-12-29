@@ -3229,6 +3229,7 @@ __metadata:
     "@cantoo/pdf-lib": "npm:^2.11.1"
     "@napi-rs/canvas": "npm:^1.2.1"
     "@paplico/avif-hdr": "workspace:*"
+    "@paplico/migrations": "workspace:*"
     "@pixiv/three-vrm": "npm:^3.6.1"
     "@resvg/resvg-js": "npm:^2.6.2"
     "@types/earcut": "npm:3.2.4"
@@ -3280,6 +3281,21 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@paplico/migrations@workspace:*, @paplico/migrations@workspace:pkgs/migrations":
+  version: 0.0.0-use.local
+  resolution: "@paplico/migrations@workspace:pkgs/migrations"
+  dependencies:
+    "@paplico/core": "workspace:*"
+    "@types/node": "npm:26.6.11"
+    "@webgpu/types": "npm:^0.1.74"
+    happy-dom: "npm:^21.0.4"
+    nanoid: "npm:^6.0.2"
+    tsdown: "npm:^0.23.7"
+    typescript: "npm:7.0.2"
+    vitest: "npm:^4.1.12"
+  languageName: unknown
+  linkType: soft
+
 "@paplico/partyserver-collab-server@workspace:pkgs/partyserver-collab-server":
   version: 0.0.0-use.local
   resolution: "@paplico/partyserver-collab-server@workspace:pkgs/partyserver-collab-server"
@@ -3303,6 +3319,7 @@ __metadata:
     "@dnd-kit/core": "npm:^6.3.1"
     "@dnd-kit/sortable": "npm:^10.0.0"
     "@paplico/core": "workspace:*"
+    "@paplico/migrations": "workspace:*"
     "@supabase/supabase-js": "npm:^2.119.2"
     "@tailwindcss/postcss": "npm:^4.3.5"
     "@tanstack/react-virtual": "npm:^3.14.30"
@@ -13037,6 +13054,7 @@ __metadata:
     "@monaco-editor/react": "npm:^4.7.0"
     "@next/mdx": "npm:^16.4.6"
     "@paplico/core": "workspace:*"
+    "@paplico/migrations": "workspace:*"
     "@paplico/syrup": "workspace:^"
     "@paplico/tauri-plugin-query-local-fonts": "workspace:*"
     "@saurl/tauri-plugin-safe-area-insets-css-api": "npm:^0.1.0"

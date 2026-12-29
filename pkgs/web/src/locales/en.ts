@@ -1703,6 +1703,8 @@ export const en = {
 		papfInvalidFile: "The file is not a valid Paplico document",
 		papfUnsupportedVersion:
 			"This document was saved by a newer version of Paplico and cannot be opened",
+		migratorRequired:
+			"This document was saved by an older version of Paplico and cannot be opened",
 		papfCorrupted: "The document file is corrupted",
 		papfMissingFileEntry: "A file embedded in the document is missing",
 		papfNotFoundInPdf:

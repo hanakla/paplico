@@ -4,13 +4,15 @@ name: Publish Packages
 #
 # @paplico/core pins the @paplico/avif-hdr version from the workspace, so the
 # core job waits for the avif-hdr job. It still runs when avif-hdr had nothing
-# new to publish, and stops when avif-hdr failed to publish.
+# new to publish, and stops when avif-hdr failed to publish. The migrations job
+# waits for the core job in the same way.
 on:
   push:
     branches: [main]
     paths:
       - "pkgs/avif-hdr/**"
       - "pkgs/core/**"
+      - "pkgs/migrations/**"
   workflow_dispatch:
 
 env:
@@ -138,6 +140,60 @@ jobs:
           yarn workspace @paplico/core pack -o "$RUNNER_TEMP/core.tgz"
           mkdir -p "$RUNNER_TEMP/stage"
           tar -xzf "$RUNNER_TEMP/core.tgz" -C "$RUNNER_TEMP/stage"
+
+      - name: Publish
+        if: steps.version.outputs.should-publish == 'true'
+        working-directory: ${{ runner.temp }}/stage/package
+        run: npm publish --access public
+
+  migrations:
+    needs: core
+    if: github.repository == 'hanakla/paplico'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: publish
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - run: npm install -g npm@latest
+
+      - run: yarn install --immutable
+
+      - name: Check whether the version is already published
+        id: version
+        run: |
+          local_version="$(node -p "require('./pkgs/migrations/package.json').version")"
+          published_version="$(npm view @paplico/migrations version 2>/dev/null || true)"
+          if [ "$local_version" = "$published_version" ]; then
+            echo "should-publish=false" >> "$GITHUB_OUTPUT"
+            echo "@paplico/migrations@$local_version is already published; skipping."
+          else
+            echo "should-publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.should-publish == 'true'
+        run: yarn workspace @paplico/migrations test
+
+      - name: Build
+        if: steps.version.outputs.should-publish == 'true'
+        run: yarn workspace @paplico/migrations build
+
+      - name: Stage the package
+        if: steps.version.outputs.should-publish == 'true'
+        run: |
+          yarn workspace @paplico/migrations pack -o "$RUNNER_TEMP/migrations.tgz"
+          mkdir -p "$RUNNER_TEMP/stage"
+          tar -xzf "$RUNNER_TEMP/migrations.tgz" -C "$RUNNER_TEMP/stage"
 
       - name: Publish
         if: steps.version.outputs.should-publish == 'true'

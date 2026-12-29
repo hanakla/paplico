@@ -194,6 +194,7 @@
 	},
 	"devDependencies": {
 		"@napi-rs/canvas": "^1.2.1",
+		"@paplico/migrations": "workspace:*",
 		"@resvg/resvg-js": "^2.6.2",
 		"@types/earcut": "3.2.4",
 		"@types/node": "26.6.11",

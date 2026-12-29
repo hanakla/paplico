@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { createDefaultDocument } from "../document/factory";
-import { LATEST_SCHEMA_VERSION } from "../io/migrations";
+import { LATEST_SCHEMA_VERSION } from "../io/documentMigration";
 import { openPapfContainer } from "../io/papf/pdfContainer";
 import { Codec } from "../io/papf/types";
 import { serializeDocument } from "../io/papf/writer";

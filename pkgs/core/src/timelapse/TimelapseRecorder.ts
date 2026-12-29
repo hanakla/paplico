@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { LATEST_SCHEMA_VERSION } from "../io/migrations";
+import { LATEST_SCHEMA_VERSION } from "../io/documentMigration";
 import { packTimelapseEntries, TIMELAPSE_BLOCK_SIZE } from "../io/papf/writer";
 import type { BoundingBox } from "../schema";
 import {

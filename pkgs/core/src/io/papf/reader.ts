@@ -26,9 +26,13 @@ import type {
 } from "../../timelapse/types";
 import { createNullProtoRecord } from "../../utils/lang";
 import { crc32, decompressDeflate } from "../binaryUtils";
-import { applyMigrations, LATEST_SCHEMA_VERSION } from "../migrations";
-import { LEGACY_SCENES3D_KEY } from "../migrations/20261122_mig_scene3d_rename";
-import type { MigrationContext } from "../migrations/context";
+import {
+	type DocumentMigrator,
+	LATEST_SCHEMA_VERSION,
+	type MigrationContext,
+	migrateDocument,
+} from "../documentMigration";
+import { LEGACY_SCENES3D_KEY } from "../legacyStorage";
 import {
 	type Codec,
 	Codec as CodecEnum,
@@ -373,6 +377,7 @@ export class PapfFile {
 	private readonly _toc: ParsedToc;
 	private readonly _formatMajor: number;
 	private readonly _formatMinor: number;
+	private readonly migrator: DocumentMigrator | undefined;
 
 	public constructor(
 		source: Blob,
@@ -380,12 +385,14 @@ export class PapfFile {
 		toc: ParsedToc,
 		formatMajor: number,
 		formatMinor: number,
+		migrator?: DocumentMigrator,
 	) {
 		this.source = source;
 		this._meta = meta;
 		this._toc = toc;
 		this._formatMajor = formatMajor;
 		this._formatMinor = formatMinor;
+		this.migrator = migrator;
 	}
 
 	public get meta(): MetaPayload {
@@ -640,14 +647,16 @@ export class PapfFile {
 	/**
 	 * Load the complete Document, brought up to this build's schema.
 	 * `prepareContext` measures on the stored document what the migrations
-	 * cannot read off it (see prepareMigrationContext); without it those
-	 * migrations fall back to their estimates.
+	 * cannot read off it (see DocumentMigrator.prepareContext); without it
+	 * those migrations fall back to their estimates.
+	 * @throws PaplicoError for a document of an older schema when the file was
+	 * opened without a migrator.
 	 */
 	public async toDocument(
 		prepareContext?: (stored: Document) => Promise<MigrationContext>,
 	): Promise<Document> {
 		const doc = await this.readUnmigratedDocument();
-		applyMigrations(doc, await prepareContext?.(doc));
+		migrateDocument(doc, this.migrator, await prepareContext?.(doc));
 
 		// Normalize appearance fields (opacity, blendMode) that may be
 		// missing from documents saved before these fields were required.
@@ -671,8 +680,12 @@ export class PapfFile {
  *
  * Reads the header, footer, TOC, and META sections eagerly.
  * Embedded files and timelapse data are loaded on demand via the returned PapfFile handle.
+ * `migrator` is what `PapfFile.toDocument` brings an older document up with.
  */
-export async function openPapf(source: Blob): Promise<PapfFile> {
+export async function openPapf(
+	source: Blob,
+	{ migrator }: { migrator?: DocumentMigrator } = {},
+): Promise<PapfFile> {
 	const sourceSize = source.size;
 
 	if (sourceSize < FILE_HEADER_BYTES + FOOTER_BYTES) {
@@ -752,6 +765,7 @@ export async function openPapf(source: Blob): Promise<PapfFile> {
 		toc,
 		header.formatMajor,
 		header.formatMinor,
+		migrator,
 	);
 }
 

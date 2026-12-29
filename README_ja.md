@@ -49,6 +49,7 @@ Yarn 4のmonorepoです。
 | ----------------------------- | ------------------------------------------------------------------------- |
 | `pkgs/web`                    | メインアプリケーション (Next.js)                                          |
 | `pkgs/core`                   | 描画エンジン (`@paplico/core`)                                            |
+| `pkgs/migrations`             | 旧バージョンのドキュメントのマイグレーション (`@paplico/migrations`)      |
 | `pkgs/desktop`                | Tauri v2 デスクトップアプリラッパー                                       |
 | `pkgs/syrup`                  | Syrupスクリプト言語: パーサ・型検査器・JSエミッタ・ワーカーサンドボックス |
 | `pkgs/avif-hdr`               | AVIF HDRのエンコード/デコード                                             |
@@ -138,6 +139,7 @@ User Input → Tool → PaplicoCommands → YjsProvider → Yjs Doc
 | パッケージ                            | ライセンス        | ライセンスファイル                                                     |
 | ------------------------------------- | ----------------- | ---------------------------------------------------------------------- |
 | `pkgs/core`                           | AGPL-3.0-or-later | [LICENSE](./pkgs/core/LICENSE)                                         |
+| `pkgs/migrations`                     | AGPL-3.0-or-later | [LICENSE](./pkgs/migrations/LICENSE)                                   |
 | `pkgs/web`                            | AGPL-3.0-or-later | [LICENSE](./pkgs/web/LICENSE)                                          |
 | `pkgs/desktop`                        | AGPL-3.0-or-later | [LICENSE](./pkgs/desktop/LICENSE)                                      |
 | `pkgs/partyserver-collab-server`         | AGPL-3.0-or-later | [LICENSE](./pkgs/partyserver-collab-server/LICENSE)                       |

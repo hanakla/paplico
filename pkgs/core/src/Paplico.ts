@@ -50,10 +50,10 @@ import {
 	PaplicoPatternEdit,
 } from "./editSessions/PaplicoPatternEdit";
 import { PaplicoError } from "./errors";
+import type { DocumentMigrator } from "./io/documentMigration";
 import { renderPdfPreviewPages } from "./io/export/pdfPreviewPages";
 import { renderElementsToPNG } from "./io/export/renderElementsToPNG";
 import type { ExportContext, ExportResult, IExporter } from "./io/export/types";
-import { prepareMigrationContext } from "./io/migrations/context";
 import { gcDocument } from "./io/papf/gc";
 import { serializeDocument } from "./io/papf/writer";
 import { PaplicoCommands } from "./PaplicoCommands";
@@ -267,6 +267,13 @@ interface PaplicoOptions {
 	 * object it receives.
 	 */
 	serializeDocument?: typeof serializeDocument;
+	/**
+	 * Brings documents, rooms, recordings and clipboard contents written by an
+	 * older version of Paplico up to the current schema. Pass the
+	 * `documentMigrator` of `@paplico/migrations`. Without one, opening an
+	 * older document throws a `PaplicoError` with the code `MIGRATOR_REQUIRED`.
+	 */
+	migrator?: DocumentMigrator;
 	/**
 	 * Pull-based external pixel source providers keyed by `provider.id` (for
 	 * example video or procedural frame providers). Additional providers may be
@@ -487,6 +494,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	private readonly getBuiltinProfileBytes: (
 		id: BuiltinIccProfileId,
 	) => Promise<Uint8Array>;
+	private readonly migrator: DocumentMigrator | undefined;
 	private readonly serializeDocument: typeof serializeDocument;
 	private readonly gpuCacheBudgetBytes: number | undefined;
 	private readonly panMarginPx: number | undefined;
@@ -539,6 +547,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				isArtboardToolActive: () => this.tool?.name === "artboard",
 			},
 		);
+		this.migrator = options.migrator;
 		this.fonts = new FontManager({
 			loaders: options.fontLoaders,
 			fallbackFontUrl: options.fallbackFontUrl,
@@ -1061,6 +1070,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 		);
 		(this as { commands: PaplicoCommands }).commands = new PaplicoCommands({
+			migrator: this.migrator,
 			store: this.rendererStore,
 			yjsProvider: this.yjsProvider,
 			spatial: this.spatialIndex,
@@ -1748,6 +1758,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		);
 
 		const ui = new PaplicoUI(canvas, {
+			migrator: this.migrator,
 			getViewport: () => target.getViewport(),
 			setViewport: (viewport) => target.setViewport(viewport),
 			getCanvasSize: () => ({ width: target.width, height: target.height }),
@@ -2404,6 +2415,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 */
 	private initYjsProvider(): void {
 		this.yjsProvider = new YjsProvider({
+			migrator: this.migrator,
 			callbacks: {
 				onDocumentUpdate: (document) => {
 					const evaluated = cloneDocumentForRendererStore(
@@ -3008,9 +3020,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.collaborationAbort = new AbortController();
 		this.roomSchemaNewer = false;
 
+		const { migrator } = this;
 		const collab = attachCollaboration(this.yjsProvider, factory, document, {
-			prepareMigrationContext: (doc) =>
-				prepareMigrationContext(doc, this.fonts),
+			prepareMigrationContext:
+				migrator && ((doc) => migrator.prepareContext(doc, this.fonts)),
 			signal: this.collaborationAbort.signal,
 			onRoomSchemaNewer: () => {
 				this.roomSchemaNewer = true;
@@ -3137,8 +3150,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const { openPapfContainer, wrapPapfInPdf } = await import(
 			"./io/papf/pdfContainer"
 		);
-		const doc = await (await openPapfContainer(papf)).toDocument((stored) =>
-			prepareMigrationContext(stored, this.fonts),
+		const { migrator } = this;
+		const file = await openPapfContainer(papf, { migrator });
+		const doc = await file.toDocument(
+			migrator && ((stored) => migrator.prepareContext(stored, this.fonts)),
 		);
 
 		const target = new CanvasTarget(new OffscreenCanvas(300, 150));
@@ -3169,7 +3184,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		const { doc, appData } =
 			source instanceof Blob
-				? await readDocumentFile(source, this.fonts)
+				? await readDocumentFile(source, this.fonts, this.migrator)
 				: { doc: source, appData: null };
 
 		// The canvas would otherwise show the texts empty until their fonts load.
@@ -4916,6 +4931,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.timelapseRecorder.adoptRebuiltIndex(index),
 			},
 			filterArtboard ?? undefined,
+			this.migrator,
 		);
 	}
 
@@ -5223,14 +5239,15 @@ function watchDevicePixelRatio(onChange: () => void): () => void {
 async function readDocumentFile(
 	source: Blob,
 	fonts: FontManager,
+	migrator: DocumentMigrator | undefined,
 ): Promise<{ doc: Document; appData: Record<string, unknown> | null }> {
 	const { openPapfContainer } = await import("./io/papf/pdfContainer");
-	const file = await openPapfContainer(source);
+	const file = await openPapfContainer(source, { migrator });
 	const { appData } = file.meta;
 
 	return {
-		doc: await file.toDocument((stored) =>
-			prepareMigrationContext(stored, fonts),
+		doc: await file.toDocument(
+			migrator && ((stored) => migrator.prepareContext(stored, fonts)),
 		),
 		appData:
 			typeof appData === "object" && appData !== null && !Array.isArray(appData)

@@ -55,6 +55,8 @@ The canvas follows its CSS size, so size it with CSS and the engine keeps up.
 
 `exportDocument` returns the whole document as a papf `Blob`. `importDocument` replaces the current document with one.
 
+To open documents saved by an older version of Paplico, install `@paplico/migrations` and pass its `documentMigrator` to `Paplico.create` as `migrator`. Without it, `importDocument` throws a `PaplicoError` with the code `MIGRATOR_REQUIRED` for such a document.
+
 ```ts
 const blob = await paplico.exportDocument();
 await saveSomewhere(blob);

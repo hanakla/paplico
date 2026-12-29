@@ -7,6 +7,7 @@ export {
 	type FontMetadata,
 	type LoadedFont,
 } from "./fonts/FontLoader";
+export type { FontManager } from "./fonts/FontManager";
 export { GoogleFontsLoader } from "./fonts/GoogleFontsLoader";
 export {
 	type FontData,

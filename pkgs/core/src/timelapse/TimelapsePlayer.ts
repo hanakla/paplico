@@ -6,12 +6,11 @@ import {
 } from "../collaboration/extractDocumentFromYDoc";
 import { createDefaultDocument } from "../document/factory";
 import {
-	applyMigrations,
+	type DocumentMigrator,
 	LATEST_SCHEMA_VERSION,
-	needsWholeDocumentMigration,
-} from "../io/migrations";
-import { LEGACY_SCENES3D_KEY } from "../io/migrations/20261122_mig_scene3d_rename";
-import { LEGACY_FILES_KEY } from "../io/migrations/20261213_mig_document_resources";
+	migrateDocument,
+} from "../io/documentMigration";
+import { LEGACY_FILES_KEY, LEGACY_SCENES3D_KEY } from "../io/legacyStorage";
 import { decodeTimelapseBlock } from "../io/papf/reader";
 import {
 	type ChangedElementsAccumulator,
@@ -158,6 +157,8 @@ export class TimelapsePlayer {
 			onIndexBuilt?: (index: TimelapseIndex) => void;
 		},
 		private filterArtboard?: Artboard,
+		/** Brings the entries recorded at an older schema up to this build's. */
+		private readonly migrator?: DocumentMigrator,
 	) {
 		this.replayDoc = new Y.Doc();
 		this.packedBlocks = data.packedBlocks ?? [];
@@ -683,13 +684,13 @@ export class TimelapsePlayer {
 		if (
 			!this.currentDoc ||
 			touched.other ||
-			needsWholeDocumentMigration(this.replayedSchemaVersion())
+			this.migrator?.needsWholeDocumentMigration(this.replayedSchemaVersion())
 		) {
 			const document = extractDocumentFromYDoc(this.replayDoc, {
 				skipUnreadableObjects: true,
 			});
 			document.schemaVersion = this.replayedSchemaVersion();
-			applyMigrations(document);
+			migrateDocument(document, this.migrator);
 			document.id = TIMELAPSE_REPLAY_DOCUMENT_ID;
 			this.currentDoc = document;
 			return {
@@ -747,7 +748,7 @@ export class TimelapsePlayer {
 				objects: createNullProtoRecord({ [id]: element }),
 				schemaVersion,
 			};
-			applyMigrations(document);
+			migrateDocument(document, this.migrator);
 			return document.objects[id];
 		} catch {
 			return null;

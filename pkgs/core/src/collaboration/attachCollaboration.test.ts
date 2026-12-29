@@ -1,7 +1,10 @@
+import { documentMigrator } from "@paplico/migrations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
-import { LATEST_SCHEMA_VERSION } from "../io/migrations";
-import type { MigrationContext } from "../io/migrations/context";
+import {
+	LATEST_SCHEMA_VERSION,
+	type MigrationContext,
+} from "../io/documentMigration";
 import { type Document, type ElementTransform, getTransform } from "../schema";
 import {
 	InMemoryCollaboration,
@@ -24,8 +27,14 @@ describe("attachCollaboration", () => {
 
 	beforeEach(() => {
 		room = new InMemoryRoom();
-		remote = new YjsProvider({ callbacks: createMockCallbacks() });
-		local = new YjsProvider({ callbacks: createMockCallbacks() });
+		remote = new YjsProvider({
+			callbacks: createMockCallbacks(),
+			migrator: documentMigrator,
+		});
+		local = new YjsProvider({
+			callbacks: createMockCallbacks(),
+			migrator: documentMigrator,
+		});
 		new InMemoryCollaboration(remote.ydoc, { room, isOwner: true });
 		remote.addLayer(createLayer("shared-layer"));
 	});
@@ -210,6 +219,31 @@ describe("attachCollaboration", () => {
 			expect(extractDocumentFromYDoc(local.ydoc).schemaVersion).not.toBe(
 				LATEST_SCHEMA_VERSION,
 			);
+		});
+
+		it("should publish a new room without a migrator", async () => {
+			const provider = new YjsProvider({ callbacks: createMockCallbacks() });
+			provider.addLayer(createLayer("local-layer"));
+			provider.addElement(
+				"local-layer",
+				rectPath("p", { x: 0, y: 0 }, 20, 20, []),
+			);
+			const emptyRoom = new InMemoryRoom();
+			const onReady = vi.fn();
+
+			const collab = attachCollaboration(
+				provider,
+				(ydoc) => new InMemoryCollaboration(ydoc, { room: emptyRoom }),
+				"keepForRemote",
+				{ onReady },
+			);
+			collab.emit("synced", true);
+
+			await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
+			const doc = extractDocumentFromYDoc(provider.ydoc);
+			expect(doc.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+			expect(Object.keys(doc.objects)).toEqual(["p"]);
+			emptyRoom.destroy();
 		});
 
 		it("should report a room written by a newer client and leave it alone", async () => {

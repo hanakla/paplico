@@ -1,3 +1,4 @@
+import { documentMigrator } from "@paplico/migrations";
 import { proxy, snapshot } from "valtio";
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultLayer } from "../../document/factory";
@@ -22,7 +23,7 @@ import {
 import { flatLayerList } from "../../testUtils/mockElements";
 import { expandTimelapseEntries } from "../../testUtils/timelapse";
 import type { TimelapseData } from "../../timelapse/types";
-import { LATEST_SCHEMA_VERSION } from "../migrations";
+import { LATEST_SCHEMA_VERSION } from "../documentMigration";
 import { openPapf, PapfFile } from "./reader";
 import { Codec, FOOTER_BYTES, SECTION_HEADER_BYTES } from "./types";
 import { packTimelapseEntries, serializeDocument } from "./writer";
@@ -93,7 +94,7 @@ function makeTimelapse(count: number): TimelapseData {
 describe("PAPF format", () => {
 	/** A file as written before papf stored the document schema version. */
 	async function openUnversionedPapf(blob: Blob): Promise<PapfFile> {
-		const papf = await openPapf(blob);
+		const papf = await openPapf(blob, { migrator: documentMigrator });
 		delete papf.meta.document.schemaVersion;
 		return papf;
 	}
@@ -136,10 +137,21 @@ describe("PAPF format", () => {
 				return { textLayoutBounds: new Map() };
 			};
 
-			const restored = await (await openPapf(blob)).toDocument(prepareContext);
+			const restored = await (
+				await openPapf(blob, { migrator: documentMigrator })
+			).toDocument(prepareContext);
 
 			expect(seenVersion).toBe(storedVersion);
 			expect(restored.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+		});
+
+		it("should refuse a document of an older schema without a migrator", async () => {
+			const blob = await serializeDocument(
+				makeMinimalDoc({ schemaVersion: LATEST_SCHEMA_VERSION - 1 }),
+			);
+			const papf = await openPapf(blob);
+
+			await expectPapfErrorCode(papf.toDocument(), "MIGRATOR_REQUIRED");
 		});
 
 		it("should keep a stored version across a read without migration", async () => {
@@ -168,7 +180,9 @@ describe("PAPF format", () => {
 			const copy = await serializeDocument(
 				await (await openPapf(stored)).readUnmigratedDocument(),
 			);
-			const restored = await (await openPapf(copy)).toDocument();
+			const restored = await (
+				await openPapf(copy, { migrator: documentMigrator })
+			).toDocument();
 
 			expect(restored.layerNodes).toEqual({ "layer-1": layer });
 			expect(restored.layerTree).toEqual([{ id: "layer-1" }]);
@@ -483,6 +497,7 @@ describe("PAPF format", () => {
 				await serializeDocument(
 					makeMinimalDoc({ timelapse: makeTimelapse(3) }),
 				),
+				{ migrator: documentMigrator },
 			);
 			papf.meta.document.schemaVersion = 1;
 

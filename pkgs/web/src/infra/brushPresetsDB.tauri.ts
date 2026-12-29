@@ -1,7 +1,5 @@
-import {
-	migrateBrushSettingsToV2,
-	normalizeBrushSettingsResourceUids,
-} from "@paplico/core/io";
+import { normalizeBrushSettingsResourceUids } from "@paplico/core/io";
+import { migrateBrushSettingsToV2 } from "@paplico/migrations";
 import {
 	type BrushPresetsRepo,
 	type PersistedBrushPreset,

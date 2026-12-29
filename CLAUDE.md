@@ -33,6 +33,7 @@ This ensures continuity and prevents losing context between sessions.
 ## Packages
 
 - `pkgs/core` - Drawing engine (`@paplico/core`): document model, WebGPU renderer, tools, collaboration transports. Knows nothing about React or Next.js
+- `pkgs/migrations` - Migrations of documents saved by older versions (`@paplico/migrations`). Depends on `@paplico/core`; core never imports it outside tests, and the app passes its `documentMigrator` to `Paplico.create` and `openPapf`
 - `pkgs/web` - Next.js 16 frontend with React 19, Tailwind CSS 4. Consumes `@paplico/core`
 - `pkgs/desktop` - Tauri v2 desktop app wrapper (`@paplico/desktop`)
 - `pkgs/syrup` - Syrup scripting language (`@paplico/syrup`): parser, type checker, JS emitter, worker sandbox and Monaco integration. Knows nothing about Paplico — see "Syrup Automation Scripting"
@@ -489,7 +490,8 @@ pkgs/core/
     ├── io/                # External format boundary
     │   ├── papf/          # papf (CBOR) document format reader/writer
     │   ├── export/        # Image export (PNG/AVIF/PSD)
-    │   └── migrations/    # papf format migrations
+    │   ├── documentMigration.ts # LATEST_SCHEMA_VERSION and the DocumentMigrator interface that `@paplico/migrations` implements
+    │   └── legacyStorage.ts # Former names in Yjs and papf storage, read before any migration runs
     ├── assets/            # Brush texture assets (air-brush, pencil)
     ├── infra/             # Platform-dependent code the engine itself needs (clipboard, local font enumeration). Platform impls split via `.web.ts`/`.tauri.ts` suffixes or dynamic import; this is the ONLY place in the package allowed to touch `@tauri-apps/*` or branch on the runtime
     ├── stubs/             # three.js WebGPU compat stub, the target of the bundlers' `three` alias

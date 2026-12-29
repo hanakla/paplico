@@ -18,6 +18,7 @@ import {
 } from "@paplico/core/document";
 import type { Artboard } from "@paplico/core/schema";
 import { TextToolController } from "@paplico/core/tools";
+import { documentMigrator } from "@paplico/migrations";
 import dynamic from "next/dynamic";
 import {
 	type CSSProperties,
@@ -584,6 +585,7 @@ export default function Page() {
 					),
 					fallbackFontUrl: "/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
 					getBuiltinProfileBytes,
+					migrator: documentMigrator,
 					serializeDocument: serializeDocumentOnWorker,
 					filterShortcutEvents: ignoreShortcutsInOptedOutSubtree,
 					// A phone or tablet ends a page at far less memory than a

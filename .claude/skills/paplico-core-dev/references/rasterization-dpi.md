@@ -74,7 +74,7 @@ the display size.
 - **Read:** `extractDocumentFromYDoc` reads `yMeta.get("rasterizationDpi")` and
   falls back to 72 unless it's a finite, positive number.
 - **File io:** persisted through `io/papf/`. Migration
-  `io/migrations/20260705_mig_rasterization_dpi.ts` backfills 72 for documents
+  `pkgs/migrations/src/migrations/20260705_mig_rasterization_dpi.ts` backfills 72 for documents
   saved before the field existed (meta-schema minor bump; the field is optional
   so serialization is otherwise automatic).
 

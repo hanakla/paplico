@@ -49,6 +49,7 @@ jobs:
         run: yarn install --immutable
       - run: yarn workspace pap typecheck
       - run: yarn workspace @paplico/core typecheck
+      - run: yarn workspace @paplico/migrations typecheck
 
   test:
     needs: setup
@@ -71,6 +72,7 @@ jobs:
         run: yarn install --immutable
       - run: yarn workspace pap test run
       - run: yarn workspace @paplico/core test
+      - run: yarn workspace @paplico/migrations test
 
   lint:
     needs: setup

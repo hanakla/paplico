@@ -1,0 +1,10 @@
+# Changelog
+
+## [Unreleased]
+
+### Features
+
+- **Documents**
+  - `documentMigrator` brings documents saved by any older version of Paplico up to the schema of `@paplico/core`.
+- **Brush settings**
+  - `migrateBrushSettingsToV2` converts brush settings stored outside a document.

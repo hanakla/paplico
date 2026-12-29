@@ -20,7 +20,7 @@ Files:
 
 | Concern | Path (under `core/`) |
 | --- | --- |
-| v1 -> v2 migration | `io/migrations/brushV2/` |
+| v1 -> v2 migration | `pkgs/migrations/src/brushV2/` |
 | Property registry, domains | `brush/properties.ts` |
 | Curve baking / evaluation | `brush/curves.ts`, `brush/evaluateProperties.ts` |
 | Dab generation | `renderer/canvas/02_primitives/brush/DabEvaluator.ts` |

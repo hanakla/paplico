@@ -109,6 +109,7 @@ const ERROR_TEXTS: Record<
 	PAPF_CORRUPTED: { titleKey: "errors.papfCorrupted" },
 	PAPF_MISSING_FILE_ENTRY: { titleKey: "errors.papfMissingFileEntry" },
 	PAPF_NOT_FOUND_IN_PDF: { titleKey: "errors.papfNotFoundInPdf" },
+	MIGRATOR_REQUIRED: { titleKey: "errors.migratorRequired" },
 	DOCUMENT_OPEN_WHILE_CONNECTED: {
 		titleKey: "errors.documentOpenWhileConnected",
 	},

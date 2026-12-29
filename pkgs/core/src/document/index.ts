@@ -34,6 +34,7 @@ export {
 	listLayerTreeChildren,
 	placementBesideLayerNode,
 } from "./layerTree";
+export { normalizeDocumentMaps } from "./resources";
 export {
 	BASE_DPI,
 	DEFAULT_LENGTH_UNIT,

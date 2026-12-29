@@ -1,3 +1,4 @@
+import { documentMigrator } from "@paplico/migrations";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -9,9 +10,9 @@ import {
 } from "../document/factory";
 import {
 	LATEST_SCHEMA_VERSION,
+	type MigrationContext,
 	UNVERSIONED_SCHEMA_BASELINE,
-} from "../io/migrations";
-import type { MigrationContext } from "../io/migrations/context";
+} from "../io/documentMigration";
 import {
 	type BrushSettings,
 	type Document,
@@ -3400,7 +3401,10 @@ describe("YjsProvider", () => {
 
 		/** A room stored before rooms carried a version: a turned group of two paths. */
 		function createLegacyRoom() {
-			const provider = new YjsProvider({ callbacks });
+			const provider = new YjsProvider({
+				callbacks,
+				migrator: documentMigrator,
+			});
 			addLayerWithPaths(provider, ["a", "b"]);
 			const groupId = provider.groupElements("layer-1", ["a", "b"]);
 			if (!groupId) throw new Error("group should be created");
@@ -3655,7 +3659,10 @@ describe("YjsProvider", () => {
 
 	describe("undo groups", () => {
 		it("should keep an edit after an undo inside a group out of the older steps", () => {
-			const provider = new YjsProvider({ callbacks });
+			const provider = new YjsProvider({
+				callbacks,
+				migrator: documentMigrator,
+			});
 			provider.addLayer(layer("first"));
 			provider.stopUndoCapture();
 
@@ -3675,7 +3682,10 @@ describe("YjsProvider", () => {
 
 	describe("ExternalProvidedFile and legacy resources migration", () => {
 		it("should sync ExternalProvidedFile entries across peers via Yjs", () => {
-			const provider = new YjsProvider({ callbacks });
+			const provider = new YjsProvider({
+				callbacks,
+				migrator: documentMigrator,
+			});
 			const uid = provider.addResource({
 				uid: "ext-video-1",
 				type: "external",
@@ -3705,7 +3715,10 @@ describe("YjsProvider", () => {
 		});
 
 		it("should migrate a legacy room's files map and fileUid references to resources and resourceUid", async () => {
-			const provider = new YjsProvider({ callbacks });
+			const provider = new YjsProvider({
+				callbacks,
+				migrator: documentMigrator,
+			});
 			provider.ydoc.transact(() => {
 				provider.ydoc.getMap("meta").set("schemaVersion", 20261202);
 				provider.ydoc.getMap("files").set("legacy-file-1", {
@@ -3755,7 +3768,10 @@ describe("YjsProvider", () => {
 		});
 
 		it("should not conflate unserializable external resource data with null data in addResource", () => {
-			const provider = new YjsProvider({ callbacks });
+			const provider = new YjsProvider({
+				callbacks,
+				migrator: documentMigrator,
+			});
 			provider.addResource({
 				uid: "ext-1",
 				type: "external",

@@ -1,6 +1,7 @@
 import { extractDocumentFromYDoc } from "@paplico/core/collaboration";
-import { applyMigrations, serializeDocument } from "@paplico/core/io";
+import { serializeDocument } from "@paplico/core/io";
 import type { Document } from "@paplico/core/schema";
+import { documentMigrator } from "@paplico/migrations";
 import type Dexie from "dexie";
 import * as Y from "yjs";
 import type { IndexedDBMigration } from ".";
@@ -56,7 +57,7 @@ export const migYjsStateToPapf: IndexedDBMigration = {
 				viewport: legacy.viewport ?? { x: 0, y: 0, zoom: 1, rotation: 0 },
 			} as Document;
 			ydoc.destroy();
-			applyMigrations(doc);
+			documentMigrator.applyMigrations(doc);
 
 			const blob = await serializeDocument(doc);
 

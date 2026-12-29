@@ -3,10 +3,11 @@ import { DEFAULT_LENGTH_UNIT } from "../document/units";
 import type { AnyArtObject, Document, ExternalProvidedFile } from "../schema";
 import { createNullProtoRecord } from "../utils/lang";
 import {
-	applyMigrations,
+	type DocumentMigrator,
 	LATEST_SCHEMA_VERSION,
+	migrateDocument,
 	UNVERSIONED_SCHEMA_BASELINE,
-} from "./migrations";
+} from "./documentMigration";
 
 // The "web " prefix marks a custom type for the Chromium Clipboard API; on
 // other browsers infra/Clipboard tucks the same bytes into text/html.
@@ -53,12 +54,13 @@ export function encodeElementsPayload(
 /**
  * The contents of a Paplico clipboard entry, with its elements brought up to
  * this client's schema. A legacy entry is taken to be at
- * UNVERSIONED_SCHEMA_BASELINE. Returns null for an entry written by a newer
- * client, which this one cannot read.
+ * UNVERSIONED_SCHEMA_BASELINE. Returns null for an entry this client cannot
+ * read: one written by a newer client, or by an older one without a `migrator`.
  */
 export function decodeElementsPayload(
 	mime: string,
 	json: string,
+	migrator: DocumentMigrator | undefined,
 ): ClipboardElements | null {
 	const payload: ElementsPayload =
 		mime === LEGACY_PAPLICO_ELEMENTS_MIME
@@ -77,6 +79,8 @@ export function decodeElementsPayload(
 		};
 	}
 
+	if (!migrator) return null;
+
 	// Migrations walk a document, so the elements travel through one holding
 	// only them. An element a migration drops leaves the paste with it.
 	const doc: Document = {
@@ -93,7 +97,7 @@ export function decodeElementsPayload(
 		units: DEFAULT_LENGTH_UNIT,
 		schemaVersion: payload.version,
 	};
-	applyMigrations(doc);
+	migrateDocument(doc, migrator);
 	const migratedObjects = payload.objects.flatMap(
 		(obj) => doc.objects[obj.id] ?? [],
 	);
@@ -122,6 +126,7 @@ function sanitizeExternalResources(
  */
 export async function readClipboardElements(
 	items: readonly ClipboardItem[],
+	migrator: DocumentMigrator | undefined,
 ): Promise<ClipboardElements | null> {
 	for (const item of items) {
 		const mime = [PAPLICO_ELEMENTS_MIME, LEGACY_PAPLICO_ELEMENTS_MIME].find(
@@ -129,7 +134,7 @@ export async function readClipboardElements(
 		);
 		if (!mime) continue;
 		const blob = await item.getType(mime);
-		const elements = decodeElementsPayload(mime, await blob.text());
+		const elements = decodeElementsPayload(mime, await blob.text(), migrator);
 		if (elements?.objects.length) return elements;
 	}
 	return null;

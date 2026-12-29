@@ -4,21 +4,17 @@ import { createIdentityTransform } from "../document/factory";
 import { resolveLayerTree } from "../document/layerTree";
 import { DEFAULT_LENGTH_UNIT, isLengthUnit } from "../document/units";
 import {
+	distanceRangeFromLegacy,
+	LEGACY_FILES_KEY,
+	LEGACY_PATH_RANGE_KEYS,
 	LEGACY_SCENE3D_TYPE,
 	LEGACY_SCENES3D_KEY,
-} from "../io/migrations/20261122_mig_scene3d_rename";
-import {
-	distanceRangeFromLegacy,
-	LEGACY_PATH_RANGE_KEYS,
-} from "../io/migrations/20261125_mig_path_distance_range";
-import {
-	LEGACY_FILES_KEY,
 	normalizeBrushSettingsResourceUids,
 	normalizeFiltersResourceUids,
 	normalizeLegacyResourceEntry,
 	normalizeProofProfileResourceUid,
 	normalizeScene3DNodesResourceUids,
-} from "../io/migrations/20261213_mig_document_resources";
+} from "../io/legacyStorage";
 import {
 	type AnyArtObject,
 	type AppearancePreset,

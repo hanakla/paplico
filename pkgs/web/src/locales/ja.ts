@@ -1701,6 +1701,8 @@ export const ja = {
 		papfInvalidFile: "有効なPaplicoドキュメントではありません",
 		papfUnsupportedVersion:
 			"このドキュメントは新しいバージョンのPaplicoで保存されているため開けません",
+		migratorRequired:
+			"このドキュメントは古いバージョンのPaplicoで保存されているため開けません",
 		papfCorrupted: "ドキュメントファイルが破損しています",
 		papfMissingFileEntry: "ドキュメントに埋め込まれたファイルが見つかりません",
 		papfNotFoundInPdf:

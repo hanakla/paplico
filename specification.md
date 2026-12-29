@@ -1402,7 +1402,7 @@ PAPF は、Paplico Packed Format v1 の略である。リトルエンディア�
 
 実装場所：
 
-- `pkgs/core/src/io/migrations/`
+- `pkgs/migrations/src/`
 
 ```typescript
 interface Migration {

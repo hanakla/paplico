@@ -19,6 +19,7 @@ import {
 	PDFString,
 } from "@cantoo/pdf-lib";
 import { PaplicoError } from "../../errors";
+import type { DocumentMigrator } from "../documentMigration";
 import { openPapf, type PapfFile } from "./reader";
 import { MAGIC_HEADER } from "./types";
 
@@ -73,11 +74,14 @@ export async function wrapPapfInPdf(
 }
 
 /** Opens a document saved either as a raw papf or as a PDF container. */
-export async function openPapfContainer(source: Blob): Promise<PapfFile> {
+export async function openPapfContainer(
+	source: Blob,
+	options?: { migrator?: DocumentMigrator },
+): Promise<PapfFile> {
 	const head = new Uint8Array(
 		await source.slice(0, PDF_MAGIC.length).arrayBuffer(),
 	);
-	if (startsWith(head, MAGIC_HEADER)) return openPapf(source);
+	if (startsWith(head, MAGIC_HEADER)) return openPapf(source, options);
 	if (!startsWith(head, PDF_MAGIC)) {
 		throw new PaplicoError(
 			"PAPF_INVALID_FILE",
@@ -85,7 +89,7 @@ export async function openPapfContainer(source: Blob): Promise<PapfFile> {
 		);
 	}
 	const papf = await extractPapfFromPdf(source);
-	return openPapf(new Blob([papf as Uint8Array<ArrayBuffer>]));
+	return openPapf(new Blob([papf as Uint8Array<ArrayBuffer>]), options);
 }
 
 async function extractPapfFromPdf(source: Blob): Promise<Uint8Array> {

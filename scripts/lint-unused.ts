@@ -18,12 +18,14 @@ const __dir = import.meta.dirname ?? dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
 const WEB = resolve(REPO_ROOT, "pkgs/web");
 const CORE = resolve(REPO_ROOT, "pkgs/core");
+const MIGRATIONS = resolve(REPO_ROOT, "pkgs/migrations");
 /** Not linted itself, but its use of core counts. */
 const POLKA_WEB = resolve(REPO_ROOT, "pkgs/polka-web");
 /** Workspaces analyzed together, so usage across the package boundary counts. */
 const PACKAGES = [
 	{ dir: WEB, workspace: "pap" },
 	{ dir: CORE, workspace: "@paplico/core" },
+	{ dir: MIGRATIONS, workspace: "@paplico/migrations" },
 ];
 const APPLY_MODE = process.argv.includes("--apply");
 
@@ -407,6 +409,7 @@ async function main() {
 	project.addSourceFilesAtPaths([
 		`${CORE}/src/**/*.ts`,
 		`!${CORE}/src/assets/_update.deno.ts`,
+		`${MIGRATIONS}/src/**/*.ts`,
 		`${POLKA_WEB}/src/**/*.{ts,tsx}`,
 	]);
 

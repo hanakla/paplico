@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import type { MigrationContext } from "../io/migrations/context";
+import type { MigrationContext } from "../io/documentMigration";
 import type { Document } from "../schema";
 import type { ICollaboration } from "./ICollaboration";
 import type { YjsProvider } from "./YjsProvider";
@@ -14,7 +14,7 @@ export type CollaborationDocumentMode = "fromRemote" | "keepForRemote";
 export interface AttachCollaborationOptions {
 	/**
 	 * Measures for the room migration what it cannot read off the document
-	 * (see prepareMigrationContext).
+	 * (see DocumentMigrator.prepareContext).
 	 */
 	prepareMigrationContext?: (doc: Document) => Promise<MigrationContext>;
 	/**

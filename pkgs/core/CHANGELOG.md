@@ -9,6 +9,10 @@
 - Remove `YjsProvider.deleteScene3D`.
 - Remove `SpatialIndex.createLayerIndex`. `SpatialIndex.insertElement` creates the index of a layer.
 - Remove `PapfFile.getEmbeddedFile`.
+- Remove `applyMigrations` from `@paplico/core/io`. Use `documentMigrator.applyMigrations` of `@paplico/migrations` instead.
+- Remove `prepareMigrationContext` from `@paplico/core/io`. Use `documentMigrator.prepareContext` of `@paplico/migrations` instead.
+- Remove `migrateBrushSettingsToV2` from `@paplico/core/io`. Use the one of `@paplico/migrations` instead.
+- `Paplico.create`, `openPapf` and `openPapfContainer` need the `migrator` option to open a document saved by an older version. Without it they throw a `PaplicoError` with the code `MIGRATOR_REQUIRED`.
 
 ### Features
 
@@ -22,6 +26,11 @@
   - Fix a sharp corner near the end of a stroke being rounded when stabilization is on.
 - **Renderer**
   - Fix a glass 3D solid shrinking the backdrop sideways while magnifying it vertically.
+
+### Refactoring
+
+- **Package**
+  - The migrations of documents saved by older versions moved to the `@paplico/migrations` package.
 
 ## [0.25.0] - 2026-12-28
 
