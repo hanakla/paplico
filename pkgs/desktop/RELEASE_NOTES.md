@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+## [26.12.10] - 2026-12-30
+
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
 ### ✨ Highlights / ハイライト
+
+- ⚡️ **Progress while connecting devices / 「他の端末とつなぐ」の受信状況を表示**
+  `Connect Other Devices` now shows how much of the canvas has arrived, its size and the transfer speed.
+
+  「他の端末とつなぐ」で、キャンバスの受信の割合・容量・速度が表示されるようになりました。
 
 - ⚡️ **Improved the experience of the 3D scene tool / 3Dシーンツールの体験を改善しました**
   Turn the camera with the new view ball, or set it with numbers in the panel. Double-click a 3D scene to edit the objects inside without changing how the scene appears on the canvas.
@@ -22,6 +31,8 @@
   3Dシーンの線画で、物体の裏にある影が透けて見える問題を修正しました。
 - 🛠️ Fix jagged and uneven outlines in the line drawing of a 3D scene.
   3Dシーンの線画で、輪郭線がギザギザになったり、太さがばらついたりする問題を修正しました。
+- 🛠️ Fix `Connect Other Devices` giving up on a large canvas while it was still arriving.
+  「他の端末とつなぐ」で、大きいキャンバスの受信中に接続が打ち切られる不具合を修正しました。
 
 ## [26.12.9] - 2026-12-30
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-30
+
 ### Breaking API Changes
 
 - Remove 3D scenes and their types from the package. Use `createScene3DElement` of `@paplico/ext-scene3d` in the `customElements` option instead.
@@ -29,6 +31,8 @@
   - `PaplicoCommands.removeUnusedFiles` also removes the shared data that no custom element points to.
   - `resolve` of a custom element or an `ExternalSourceProvider` can return a `GPUTexture`.
   - `barChartElement` of `@paplico/core/custom-element/samples` is a bar chart to try custom elements with. Its bars are dragged on the canvas.
+- **Document**
+  - A collaboration transport reports how much of the awaited document has arrived with the `receiveProgress` event. `CollaborationEventMap` is exported from `@paplico/core/collaboration`.
 - **Package**
   - `PaplicoOptions` is exported from `@paplico/core`.
   - The package needs no bundler alias, and no longer installs three.js.
