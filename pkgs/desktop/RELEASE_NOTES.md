@@ -2,24 +2,28 @@
 
 ## [Unreleased]
 
+## [26.12.9] - 2026-12-30
+
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
 ### ✨ Highlights / ハイライト
 
-- 🎉 **GGX shading for 3D shapes / 3Dのシェーディングに「GGX」を追加**
-
+- 🎉 **GGX shading for 3D shapes / 3Dのシェーディングに「GGX」を追加**<br/>
   The highlight of a 3D shape now spreads with Roughness and takes on the color of the material with Metalness.
 
   3Dの図形で、「粗さ」に合わせてハイライトが広がり、「金属度」に合わせて素材の色が付く「GGX」を選べるようになりました。
 
-- ⚡️ **Faster document history / ドキュメントの履歴の表示を高速化**
-
+- ⚡️ **Faster document history / ドキュメントの履歴の表示を高速化**<br/>
   The history of a document now shows up sooner in the in-app document list.
 
   「アプリ内のドキュメント」で、ドキュメントの履歴が早く表示されるようになりました。
 
-- ⚡️ **More glass-like refraction / 3Dのガラスの屈折を本物らしく**
+- ⚡️ **A grip on the Split View divider / 「分割ビュー」の境目につまみを追加**<br/>
+  The divider between the two canvases now shows the same grip as the panels.
 
+  2つのキャンバスの境目に、パネルと同じつまみが表示されるようになりました。
+
+- ⚡️ **More glass-like refraction / 3Dのガラスの屈折を本物らしく**<br/>
   The rim of a glass 3D shape now bends what lies beneath it more strongly. Glass in existing documents will look different.
 
   ガラスにした3Dの図形で、縁に近いほど下の絵が強く歪むようになりました。<br />
@@ -27,15 +31,15 @@
 
 ### 🛠️ Fixes / 不具合修正
 
-- 🛠️ Fix a dialog closing when you click outside it to come back from another app.
+- 🛠️ Fix a dialog closing when you click outside it to come back from another app.<br/>
   別のアプリから戻るときにダイアログの外側をクリックすると、ダイアログが閉じてしまう問題を修正しました。
-- 🛠️ Fix the in-app document list saying that a document has no history while the history was still loading.
+- 🛠️ Fix the in-app document list saying that a document has no history while the history was still loading.<br/>
   「アプリ内のドキュメント」で、ドキュメントの履歴の読み込みが終わる前に、履歴がないと表示される問題を修正しました。
-- 🛠️ Fix glass 3D shapes shrinking what lies beneath them sideways while magnifying it vertically.
+- 🛠️ Fix glass 3D shapes shrinking what lies beneath them sideways while magnifying it vertically.<br/>
   ガラスにした3Dの図形で、下の絵が縦に拡大され、横に縮んで見える問題を修正しました。
-- 🛠️ Fix a layer dragged onto a layer folder landing beside it or in another folder.
+- 🛠️ Fix a layer dragged onto a layer folder landing beside it or in another folder.<br/>
   レイヤーをレイヤーフォルダにドラッグしても、フォルダの隣や別のフォルダに入ってしまう問題を修正しました。
-- 🛠️ Fix a sharp corner near the end of a brush stroke being rounded when Stabilization is on.
+- 🛠️ Fix a sharp corner near the end of a brush stroke being rounded when Stabilization is on.<br/>
   「手ブレ補正」を使ってブラシで描いた線で、描き終わりに近い鋭い角が丸まってしまう問題を修正しました。
 
 ## [26.12.8] - 2026-12-28

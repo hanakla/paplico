@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-30
+
 ### Breaking API Changes
 
 - Remove `TextTool.changeSelectionFontFamily` and `TextTool.changeSelectionFontSize`. Use `TextTool.applyStyleToSelection` instead.
