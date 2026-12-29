@@ -28,6 +28,7 @@ import {
 	LayerPanel,
 	type LayerPanelFilter,
 	resolveDragEndAction,
+	resolveDropIndicator,
 } from "@/organisms/LayerPanel";
 
 // -- Helpers --
@@ -138,6 +139,131 @@ function createBlend(
 }
 
 // -- Tests --
+
+describe("resolveDropIndicator", () => {
+	const document = createDocument(
+		[
+			{ id: "bottom", elementIds: ["elem-a", "elem-b"] },
+			{ id: "inner", elementIds: [], parentId: "folder" },
+			{ id: "top", elementIds: ["elem-c"] },
+		],
+		{
+			"elem-a": createPath("elem-a"),
+			"elem-b": createPath("elem-b"),
+			"elem-c": createPath("elem-c"),
+		},
+		[{ id: "folder" }],
+	);
+	const createElementData = (
+		layerId: string,
+		arrayIndex: number,
+		rowIndex: number,
+	) => ({
+		type: "element",
+		layerId,
+		index: arrayIndex,
+		sortable: { containerId: layerId, index: rowIndex, items: [] },
+	});
+
+	it.each([
+		{ top: 96, position: "before" },
+		{ top: 105, position: "inside" },
+		{ top: 114, position: "after" },
+	])("should mark $position for a layer whose row sits at $top on a folder row", ({
+		top,
+		position,
+	}) => {
+		const event = createDragEndEvent({
+			activeId: "layer-sort-bottom",
+			activeData: { type: "layer", layerId: "bottom" },
+			overId: "layer-sort-folder",
+			overData: { type: "layer", layerId: "folder" },
+			activeRect: { top, height: 10 },
+			overRect: { top: 100, height: 20 },
+		});
+
+		expect(resolveDropIndicator(event, document)).toEqual({
+			overId: "layer-sort-folder",
+			position,
+		});
+	});
+
+	it("should mark nothing for a folder over a row inside itself", () => {
+		const event = createDragEndEvent({
+			activeId: "layer-sort-folder",
+			activeData: { type: "layer", layerId: "folder" },
+			overId: "layer-sort-inner",
+			overData: { type: "layer", layerId: "inner" },
+			activeRect: { top: 105, height: 10 },
+			overRect: { top: 100, height: 20 },
+		});
+
+		expect(resolveDragEndAction(event, document)).toBeNull();
+		expect(resolveDropIndicator(event, document)).toBeNull();
+	});
+
+	it("should mark the layer holding the element row a layer is over", () => {
+		const event = createDragEndEvent({
+			activeId: "layer-sort-bottom",
+			activeData: { type: "layer", layerId: "bottom" },
+			overId: "elem-c",
+			overData: createElementData("top", 0, 0),
+		});
+
+		expect(resolveDropIndicator(event, document)).toEqual({
+			overId: "layer-sort-top",
+			position: "before",
+		});
+	});
+
+	it("should mark over the target for an element dragged up its list and under it for one dragged down", () => {
+		const elementA = {
+			id: "elem-a",
+			data: createElementData("bottom", 0, 1),
+		};
+		const elementB = {
+			id: "elem-b",
+			data: createElementData("bottom", 1, 0),
+		};
+
+		expect(
+			resolveDropIndicator(
+				createDragEndEvent({
+					activeId: elementA.id,
+					activeData: elementA.data,
+					overId: elementB.id,
+					overData: elementB.data,
+				}),
+				document,
+			),
+		).toEqual({ overId: "elem-b", position: "before" });
+		expect(
+			resolveDropIndicator(
+				createDragEndEvent({
+					activeId: elementB.id,
+					activeData: elementB.data,
+					overId: elementA.id,
+					overData: elementA.data,
+				}),
+				document,
+			),
+		).toEqual({ overId: "elem-a", position: "after" });
+	});
+
+	it("should mark under the target for an element dragged in from another layer", () => {
+		const event = createDragEndEvent({
+			activeId: "elem-a",
+			activeData: createElementData("bottom", 0, 1),
+			overId: "elem-c",
+			overData: createElementData("top", 0, 0),
+		});
+
+		expect(resolveDropIndicator(event, document)).toEqual({
+			overId: "elem-c",
+			position: "after",
+		});
+	});
+});
 
 describe("resolveDragEndAction", () => {
 	it("returns null when over target is null", () => {

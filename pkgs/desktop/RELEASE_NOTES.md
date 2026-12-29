@@ -25,6 +25,8 @@
   別のアプリから戻るときにダイアログの外側をクリックすると、ダイアログが閉じてしまう問題を修正しました。
 - 🛠️ Fix glass 3D shapes shrinking what lies beneath them sideways while magnifying it vertically.
   ガラスにした3Dの図形で、下の絵が縦に拡大され、横に縮んで見える問題を修正しました。
+- 🛠️ Fix a layer dragged onto a layer folder landing beside it or in another folder.
+  レイヤーをレイヤーフォルダにドラッグしても、フォルダの隣や別のフォルダに入ってしまう問題を修正しました。
 
 ## [26.12.8] - 2026-12-28
 

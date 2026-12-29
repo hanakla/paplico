@@ -3,6 +3,7 @@ import {
 	closestCenter,
 	DndContext,
 	type DragEndEvent,
+	type DragMoveEvent,
 	type DragOverEvent,
 	KeyboardSensor,
 	type Modifier,
@@ -12,10 +13,11 @@ import {
 	useSensors,
 } from "@dnd-kit/core";
 import {
+	hasSortableData,
 	SortableContext,
+	type SortingStrategy,
 	sortableKeyboardCoordinates,
 	useSortable,
-	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { PaplicoSelection } from "@paplico/core";
@@ -102,6 +104,13 @@ import { type LocalizeKeys, useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
 
+/**
+ * Keeps every row still during a drag, the dragged row's own space included.
+ * A drop is judged by where the rows were measured, so a row that slid away
+ * to preview the new order could not be dropped into where it is seen.
+ */
+const keepRowsStill: SortingStrategy = () => null;
+
 export function LayerPanel() {
 	const paplico = usePaplico();
 	const { uiState: store, commands } = paplico;
@@ -112,15 +121,19 @@ export function LayerPanel() {
 	const appSnap = useAppConfig();
 	const isSimpleMode = appSnap.layerPanelMode === "simple";
 
-	const { handleDragOver, handleDragEnd, dropIndicator, clearDropIndicator } =
-		useLayerPanelDragDrop({
-			commands,
-			document: {
-				layerNodes: snap.document.layerNodes,
-				layerTree: snap.document.layerTree,
-				objects: snap.document.objects as Record<string, AnyArtObject>,
-			},
-		});
+	const {
+		updateDropIndicator,
+		handleDragEnd,
+		dropIndicator,
+		clearDropIndicator,
+	} = useLayerPanelDragDrop({
+		commands,
+		document: {
+			layerNodes: snap.document.layerNodes,
+			layerTree: snap.document.layerTree,
+			objects: snap.document.objects as Record<string, AnyArtObject>,
+		},
+	});
 
 	const {
 		handleAddLayer,
@@ -491,7 +504,7 @@ export function LayerPanel() {
 						<div className="ml-3 space-y-0.5">
 							<SortableContext
 								items={reversedTopLevel.map((el) => el.id)}
-								strategy={verticalListSortingStrategy}
+								strategy={keepRowsStill}
 							>
 								{reversedTopLevel.map((element) => {
 									const originalIndex = topLevelElements.findIndex(
@@ -557,7 +570,7 @@ export function LayerPanel() {
 			<SortableContext
 				key={`layers-${parentId ?? "root"}`}
 				items={nodes.map((node) => `layer-sort-${node.id}`)}
-				strategy={verticalListSortingStrategy}
+				strategy={keepRowsStill}
 			>
 				{nodes.map((node) =>
 					node.type === "layer"
@@ -573,7 +586,9 @@ export function LayerPanel() {
 			sensors={sensors}
 			collisionDetection={closestCenter}
 			modifiers={DND_MODIFIERS}
-			onDragOver={handleDragOver}
+			// The position within a row changes without the row under the drag changing.
+			onDragMove={updateDropIndicator}
+			onDragOver={updateDropIndicator}
 			onDragEnd={handleDragEnd}
 			onDragCancel={clearDropIndicator}
 		>
@@ -862,7 +877,7 @@ type ElementSortData = {
 type SortData = LayerSortData | ElementSortData;
 
 export function resolveDragEndAction(
-	event: DragEndEvent,
+	event: Pick<DragEndEvent, "active" | "over">,
 	document: {
 		layerNodes: PanelLayerList;
 		layerTree: LayerTreeView;
@@ -883,7 +898,13 @@ export function resolveDragEndAction(
 			overData?.type === "layer" || overData?.type === "element"
 				? overData.layerId
 				: null;
-		if (!targetId || nodeId === targetId) return null;
+		if (
+			!targetId ||
+			nodeId === targetId ||
+			collectLayerDescendantIds(document.layerTree, nodeId).has(targetId)
+		) {
+			return null;
+		}
 
 		const position =
 			overData?.type === "layer"
@@ -903,21 +924,9 @@ export function resolveDragEndAction(
 			};
 		}
 
-		// Without a measured position the move follows the list order, so a
-		// row dragged down the list lands under its target and one dragged up
-		// lands over it.
-		const drawOrder = listLayerTreeIds(document.layerTree);
-		const oldIndex = drawOrder.indexOf(nodeId);
-		const newIndex = drawOrder.indexOf(targetId);
-		if (oldIndex === -1 || newIndex === -1) return null;
 		const side =
-			position == null
-				? oldIndex < newIndex
-					? "above"
-					: "below"
-				: position === "before"
-					? "above"
-					: "below";
+			position ??
+			resolvePositionByListOrder(document.layerTree, nodeId, targetId);
 		return {
 			type: "moveLayerNode",
 			nodeId,
@@ -925,7 +934,7 @@ export function resolveDragEndAction(
 				document.layerTree,
 				nodeId,
 				targetId,
-				side,
+				side === "before" ? "above" : "below",
 			),
 		};
 	}
@@ -1145,6 +1154,66 @@ export function resolveDragEndAction(
 	}
 
 	return null;
+}
+
+/**
+ * Where the panel marks the landing place of the row being dragged, matching
+ * what resolveDragEndAction does with a drop there. Null when the drop would
+ * do nothing, and for an element over a layer row, which that row marks itself.
+ */
+export function resolveDropIndicator(
+	event: Pick<DragEndEvent, "active" | "over">,
+	document: Parameters<typeof resolveDragEndAction>[1],
+): DropIndicator {
+	const { active, over } = event;
+	if (!over || !resolveDragEndAction(event, document)) return null;
+
+	const activeData = active.data.current as SortData;
+	const overData = over.data.current as SortData;
+	const overId = String(over.id);
+
+	if (activeData.type === "layer") {
+		// A layer dropped on an element row lands beside the layer holding it.
+		if (overData.type === "element") {
+			return {
+				overId: `layer-sort-${overData.layerId}`,
+				position: resolvePositionByListOrder(
+					document.layerTree,
+					activeData.layerId,
+					overData.layerId,
+				),
+			};
+		}
+		const position = resolveDropPosition(
+			event,
+			isPanelFolder(document.layerNodes, overData.layerId),
+		);
+		return position && { overId, position };
+	}
+
+	if (overData.type === "layer") return null;
+
+	// An element takes the place of the row it is over. That row moves down for
+	// one dragged up its own list, and up for any other.
+	const isDraggedUp =
+		hasSortableData(active) &&
+		hasSortableData(over) &&
+		active.data.current.sortable.containerId ===
+			over.data.current.sortable.containerId &&
+		active.data.current.sortable.index > over.data.current.sortable.index;
+	return { overId, position: isDraggedUp ? "before" : "after" };
+}
+
+/** The side of `targetId` a layer or folder lands on without a measured position: over it when dragged up the list, under it when dragged down. */
+function resolvePositionByListOrder(
+	tree: LayerTreeView,
+	nodeId: string,
+	targetId: string,
+): "before" | "after" {
+	const drawOrder = listLayerTreeIds(tree);
+	return drawOrder.indexOf(nodeId) < drawOrder.indexOf(targetId)
+		? "before"
+		: "after";
 }
 
 /**
@@ -1736,10 +1805,7 @@ const ElementChildRows = memo(function ElementChildRows({
 		: childIds;
 
 	return (
-		<SortableContext
-			items={shownChildElementIds}
-			strategy={verticalListSortingStrategy}
-		>
+		<SortableContext items={shownChildElementIds} strategy={keepRowsStill}>
 			<div className="space-y-0.5">
 				{shownChildElementIds.map((childId, childIndex) => (
 					<SortableElementItem
@@ -1949,6 +2015,7 @@ const SortableLayerSection = memo(function SortableLayerSection({
 		transition,
 		isDragging,
 		isOver,
+		active,
 	} = useSortable({
 		id: `layer-sort-${layerId}`,
 		data: {
@@ -1968,6 +2035,12 @@ const SortableLayerSection = memo(function SortableLayerSection({
 		dropIndicator?.overId === sortId && dropIndicator.position === "before";
 	const showIndicatorAfter =
 		dropIndicator?.overId === sortId && dropIndicator.position === "after";
+	// A dragged layer lands in a folder only at the middle of its row, while a
+	// dragged element lands in a layer anywhere on its row and never in a folder.
+	const isDropTarget =
+		active?.data.current?.type === "layer"
+			? dropIndicator?.overId === sortId && dropIndicator.position === "inside"
+			: isOver && !headerProps.isFolder;
 
 	const handleToggleExpansion = useEventCallback(() =>
 		onToggleExpansion(layerId),
@@ -1997,11 +2070,11 @@ const SortableLayerSection = memo(function SortableLayerSection({
 						onToggleVisibility={handleToggleVisibility}
 						onToggleLock={handleToggleLock}
 						onRename={handleRename}
-						isOver={isOver}
+						isOver={isDropTarget}
 						disableRename={isDragging}
 					/>
 				</div>
-				{!isDragging && children}
+				{children}
 			</div>
 			{showIndicatorAfter && (
 				<div className="h-0.5 bg-accent rounded-full mx-1" />
@@ -2153,22 +2226,17 @@ function useLayerPanelDragDrop(deps: {
 }) {
 	const [dropIndicator, setDropIndicator] = useState<DropIndicator>(null);
 
-	const handleDragOver = useEventCallback((event: DragOverEvent) => {
-		const { over, active } = event;
-		if (!over || active.id === over.id) {
-			setDropIndicator(null);
-			return;
-		}
-
-		const overData = over.data.current as SortData | undefined;
-		const position = resolveDropPosition(
-			event,
-			active.data.current?.type === "layer" &&
-				overData?.type === "layer" &&
-				isPanelFolder(deps.document.layerNodes, overData.layerId),
-		);
-		setDropIndicator(position ? { overId: String(over.id), position } : null);
-	});
+	const updateDropIndicator = useEventCallback(
+		(event: DragMoveEvent | DragOverEvent) => {
+			const next = resolveDropIndicator(event, deps.document);
+			// Returning the same object skips rendering the panel on every move.
+			setDropIndicator((prev) =>
+				prev?.overId === next?.overId && prev?.position === next?.position
+					? prev
+					: next,
+			);
+		},
+	);
 
 	const handleDragEnd = useEventCallback((event: DragEndEvent) => {
 		setDropIndicator(null);
@@ -2246,7 +2314,12 @@ function useLayerPanelDragDrop(deps: {
 
 	const clearDropIndicator = useEventCallback(() => setDropIndicator(null));
 
-	return { handleDragOver, handleDragEnd, dropIndicator, clearDropIndicator };
+	return {
+		updateDropIndicator,
+		handleDragEnd,
+		dropIndicator,
+		clearDropIndicator,
+	};
 }
 
 function useLayerPanelOperations(deps: {
