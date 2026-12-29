@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix a dialog closing when you click outside it to come back from another app.
+  別のアプリから戻るときにダイアログの外側をクリックすると、ダイアログが閉じてしまう問題を修正しました。
+
 ## [26.12.8] - 2026-12-28
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

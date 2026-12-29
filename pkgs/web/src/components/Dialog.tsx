@@ -1,5 +1,6 @@
 import { Dialog as BUIDialog } from "@base-ui/react/dialog";
 import { memo, type ReactNode } from "react";
+import { useIgnoreWindowActivatingPress } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
 import type { PropsWithNativeClassName } from "./types";
 
@@ -21,8 +22,10 @@ function DialogRoot({
 	open?: boolean;
 	onOpenChange?: (open: boolean) => void;
 }) {
+	const handleOpenChange = useIgnoreWindowActivatingPress(onOpenChange);
+
 	return (
-		<BUIDialog.Root open={open} onOpenChange={onOpenChange}>
+		<BUIDialog.Root open={open} onOpenChange={handleOpenChange}>
 			{children}
 		</BUIDialog.Root>
 	);

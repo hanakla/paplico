@@ -1,5 +1,6 @@
 import { Drawer as BUIDrawer } from "@base-ui/react/drawer";
 import { memo, type ReactNode } from "react";
+import { useIgnoreWindowActivatingPress } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
 
 export namespace Drawer {
@@ -16,9 +17,16 @@ export const Drawer = {
 
 function DrawerRoot({
 	children,
+	onOpenChange,
 	...props
 }: BUIDrawer.Root.Props & { children: ReactNode }) {
-	return <BUIDrawer.Root {...props}>{children}</BUIDrawer.Root>;
+	const handleOpenChange = useIgnoreWindowActivatingPress(onOpenChange);
+
+	return (
+		<BUIDrawer.Root {...props} onOpenChange={handleOpenChange}>
+			{children}
+		</BUIDrawer.Root>
+	);
 }
 
 function DrawerContent({

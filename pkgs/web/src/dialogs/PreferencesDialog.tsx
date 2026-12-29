@@ -19,6 +19,7 @@ import {
 import { memo, useState } from "react";
 import { Button } from "@/components/Button";
 import { CurveEditor } from "@/components/CurveEditor";
+import { Dialog } from "@/components/Dialog";
 import { Input } from "@/components/Input";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { Slider } from "@/components/Slider";
@@ -96,7 +97,7 @@ export const PreferencesDialog = memo(function PreferencesDialog({
 	});
 
 	return (
-		<BUIDialog.Root open={open} onOpenChange={handleOpenChange}>
+		<Dialog.Root open={open} onOpenChange={handleOpenChange}>
 			<BUIDialog.Portal>
 				<BUIDialog.Backdrop
 					className={twm(
@@ -208,7 +209,7 @@ export const PreferencesDialog = memo(function PreferencesDialog({
 					</div>
 				</BUIDialog.Popup>
 			</BUIDialog.Portal>
-		</BUIDialog.Root>
+		</Dialog.Root>
 	);
 });
 
