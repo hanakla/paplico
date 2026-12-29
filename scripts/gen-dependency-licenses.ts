@@ -38,6 +38,12 @@ const OUTPUT_FILE = resolve(
 
 const CHECK_MODE = process.argv.includes("--check");
 
+/**
+ * devDependencies of workspace packages that their build copies into `dist`.
+ * They reach the user like a runtime dependency does.
+ */
+const BUNDLED_DEPENDENCIES = new Set(["jscolorengine"]);
+
 /** Titles trusted to identify a licence when the manifest declares none. */
 const LICENSE_FILE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
 	[/\bMIT License\b/i, "MIT"],
@@ -94,7 +100,13 @@ function collectLicenses(): DependencyLicense[] {
 		// A workspace package is Paplico's own code. Step through it so the
 		// libraries it pulls in are credited at the same level as the rest.
 		if (isWorkspacePackage(manifestPath)) {
-			for (const child of Object.keys(manifest.dependencies ?? {})) {
+			const bundled = Object.keys(manifest.devDependencies ?? {}).filter(
+				(child) => BUNDLED_DEPENDENCIES.has(child),
+			);
+			for (const child of [
+				...Object.keys(manifest.dependencies ?? {}),
+				...bundled,
+			]) {
 				pending.push({ name: child, fromDir: packageDir });
 			}
 			continue;

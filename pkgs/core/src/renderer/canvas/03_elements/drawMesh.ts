@@ -25,7 +25,6 @@ import { buildClipMaskKey, buildMeshWarpKey } from "../01_caches/cacheKeys";
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import type { ImageTextures } from "../01_caches/ImageTextureStore";
 import type { MaskAtlas, MaskAtlasEntry } from "../01_caches/MaskAtlas";
-import type { Scene3DTextureCache } from "../01_caches/Scene3DTextureCache";
 import type { StripCacheVariant } from "../01_caches/StripCache";
 import type { TransformTable } from "../01_caches/TransformTable";
 import type { BlitPipelines } from "../02_primitives/blit";
@@ -35,7 +34,6 @@ import { drawBlend } from "./drawBlend";
 import { drawCustomElement } from "./drawCustomElement";
 import { drawImage, drawImageWarped } from "./drawImage";
 import { drawPath } from "./drawPath";
-import { drawScene3D } from "./drawScene3D";
 import { isTextLoading, resolveWarpGlyphPaths } from "./drawText";
 import type { PaintResources } from "./paintBindGroup";
 
@@ -80,9 +78,11 @@ export function drawMesh(
 	docCaches: DocumentCaches,
 	canvasTargetCaches: CanvasTargetCaches | null,
 	masks: Pick<MaskAtlas, "get"> | null,
-	sceneTextures: Scene3DTextureCache | null,
 	transforms: TransformTable,
-	document: Pick<Document, "resources" | "scenes3d" | "rasterizationDpi">,
+	document: Pick<
+		Document,
+		"resources" | "customElementSharedData" | "rasterizationDpi"
+	>,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	pass: RenderPass,
 	mesh: MeshArtObject,
@@ -192,24 +192,6 @@ export function drawMesh(
 					imageTextures,
 					transforms,
 					document,
-					pass,
-					transient,
-					meshAlpha,
-				);
-				break;
-			case "scene3d":
-				if (!sceneTextures) break;
-				if (excludeDrafts && transient.includeInExport !== true) break;
-				isPending = drawScene3D(
-					blitPipelines,
-					arena,
-					bindGroupCache,
-					brushRenderer,
-					sceneTextures,
-					transforms,
-					document.scenes3d,
-					document.rasterizationDpi,
-					resources,
 					pass,
 					transient,
 					meshAlpha,

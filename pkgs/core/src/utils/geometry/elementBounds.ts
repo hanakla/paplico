@@ -11,7 +11,6 @@ import {
 	type ImageObject,
 	type MeshArtObject,
 	type RepeatObject,
-	type Scene3DElement,
 	type TextElement,
 } from "../../schema";
 import { bakeCompoundPathSegments } from "./generate/compoundBake";
@@ -102,9 +101,7 @@ function calculateGroupBounds(
 /**
  * Calculate bounding box for an image element
  */
-function calculateImageBounds(
-	image: ImageObject | Scene3DElement | CustomElement,
-): BoundingBox {
+function calculateImageBounds(image: ImageObject | CustomElement): BoundingBox {
 	// Free-transformed image: bounds enclose the warped corner vertices.
 	if (image.type === "image" && image.corners) {
 		let minX = Infinity;
@@ -413,7 +410,6 @@ export function calculateLocalElementBounds(
 		case "image":
 			result = calculateImageBounds(element);
 			break;
-		case "scene3d":
 		case "custom":
 			// Same center-rect placement model as ImageObject.
 			result = calculateImageBounds(element);

@@ -32,6 +32,7 @@ import {
 	listLayerTreeChildren,
 	placementBesideLayerNode,
 } from "@paplico/core/document";
+import type { CustomElement } from "@paplico/core/schema";
 import {
 	type AnyArtObject,
 	type BlendMode,
@@ -47,6 +48,7 @@ import {
 	TRANSIENT_LAYER_KIND,
 } from "@paplico/core/schema";
 import { calculateElementBounds } from "@paplico/core/utils";
+import { isScene3DElement, SCENE3D_TYPE } from "@paplico/ext-scene3d";
 import {
 	ArrowLeft,
 	Blend,
@@ -2497,10 +2499,8 @@ function getElementTypeIcon(element: AnyArtObject): LucideIcon {
 			return Blend;
 		case "mesh":
 			return Grid3x3;
-		case "scene3d":
-			return Box;
 		case "custom":
-			return Puzzle;
+			return isScene3DElement(element) ? Box : Puzzle;
 		case "repeat":
 			return Repeat2;
 	}
@@ -2526,10 +2526,10 @@ export function getElementTypeLabel(
 			return t("common.blend");
 		case "mesh":
 			return t("common.meshWarp");
-		case "scene3d":
-			return t("common.scene3d");
 		case "custom":
-			return t("common.customElement");
+			return (element as Partial<CustomElement>).customType === SCENE3D_TYPE
+				? t("common.scene3d")
+				: t("common.customElement");
 		default:
 			return t("common.element");
 	}

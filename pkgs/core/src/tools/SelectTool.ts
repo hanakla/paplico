@@ -25,7 +25,6 @@ import {
 	isContainer,
 	isCustomElement,
 	isRepeat,
-	isScene3D,
 	isText,
 	type RepeatObject,
 	type Solid3DBaseParams,
@@ -1655,11 +1654,6 @@ export class SelectTool implements Tool {
 				return;
 			}
 
-			if (isScene3D(element)) {
-				this.context.scene3dOpenEditor(element);
-				return;
-			}
-
 			if (isCustomElement(element)) {
 				if (this.context.openCustomElementTool(element)) return;
 			}
@@ -1673,10 +1667,6 @@ export class SelectTool implements Tool {
 		if (element) {
 			if (isText(element)) {
 				this.context.textEdit(element);
-				return;
-			}
-			if (isScene3D(element)) {
-				this.context.scene3dOpenEditor(element);
 				return;
 			}
 			if (isCustomElement(element)) {

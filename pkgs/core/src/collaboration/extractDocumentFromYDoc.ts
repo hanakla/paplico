@@ -4,16 +4,17 @@ import { createIdentityTransform } from "../document/factory";
 import { resolveLayerTree } from "../document/layerTree";
 import { DEFAULT_LENGTH_UNIT, isLengthUnit } from "../document/units";
 import {
+	type DocumentWithLegacyScenes3D,
 	distanceRangeFromLegacy,
 	LEGACY_FILES_KEY,
 	LEGACY_PATH_RANGE_KEYS,
-	LEGACY_SCENE3D_TYPE,
-	LEGACY_SCENES3D_KEY,
+	LEGACY_SCENES3D_KEYS,
+	type LegacyScene3DDef,
+	type LegacyScene3DElement,
 	normalizeBrushSettingsResourceUids,
 	normalizeFiltersResourceUids,
 	normalizeLegacyResourceEntry,
 	normalizeProofProfileResourceUid,
-	normalizeScene3DNodesResourceUids,
 } from "../io/legacyStorage";
 import {
 	type AnyArtObject,
@@ -27,6 +28,7 @@ import {
 	type CompoundPath,
 	type CubicBezierSegment,
 	type CustomElement,
+	type CustomElementSharedData,
 	type DefEntry,
 	type DefKind,
 	type Document,
@@ -44,8 +46,6 @@ import {
 	type ObjectMask,
 	type Path,
 	type RepeatObject,
-	type Scene3DDef,
-	type Scene3DElement,
 	type TextElement,
 } from "../schema";
 import { createNullProtoRecord, safeJSONParse } from "../utils/lang";
@@ -81,8 +81,9 @@ type SerializedResourceEntry =
 			bin: Uint8Array | number[];
 	  };
 
-/** Prefix of the Y.Map keys that hold the top-level keys of `CustomElement.data`. */
-export const CUSTOM_DATA_KEY_PREFIX = "data.";
+/** Prefix of the Y.Map keys that hold the top-level keys of the `data` of a
+ *  custom element and of `CustomElementSharedData`. */
+export const CUSTOM_ELEMENT_DATA_KEY_PREFIX = "data.";
 
 /**
  * Convert a Y.Map<unknown> to an AnyArtObject, deserializing by its `type`.
@@ -217,18 +218,19 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 			} satisfies BlendObject;
 		}
 
-		// A room or a timelapse recorded before the rename stores the former type.
-		case LEGACY_SCENE3D_TYPE:
+		// A room or a timelapse recorded before 3D scenes became custom elements.
+		// A migration turns it into one.
+		case "reference3d":
 		case "scene3d":
 			return {
 				...base,
-				type: "scene3d",
+				type,
 				sceneId: yMap.get("sceneId") as string,
 				x: yMap.get("x") as number,
 				y: yMap.get("y") as number,
 				width: yMap.get("width") as number,
 				height: yMap.get("height") as number,
-				displayMode: yMap.get("displayMode") as Scene3DElement["displayMode"],
+				displayMode: yMap.get("displayMode") as string,
 				camera: JSON.parse(yMap.get("camera") as string),
 				lineart: yMap.has("lineart")
 					? JSON.parse(yMap.get("lineart") as string)
@@ -237,7 +239,7 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 					? JSON.parse(yMap.get("lightDir") as string)
 					: undefined,
 				includeInExport: yMap.get("includeInExport") as boolean | undefined,
-			} satisfies Scene3DElement;
+			} satisfies LegacyScene3DElement as unknown as AnyArtObject;
 
 		case "custom":
 			return {
@@ -248,10 +250,11 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 				y: yMap.get("y") as number,
 				width: yMap.get("width") as number,
 				height: yMap.get("height") as number,
-				data: readCustomData(yMap),
+				data: readCustomElementData(yMap),
 				resourceUids: yMap.has("resourceUids")
 					? JSON.parse(yMap.get("resourceUids") as string)
 					: undefined,
+				sharedDataId: yMap.get("sharedDataId") as string | undefined,
 				excludeFromExport: yMap.get("excludeFromExport") as boolean | undefined,
 			} satisfies CustomElement;
 
@@ -271,12 +274,13 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 	}
 }
 
-function readCustomData(yMap: Y.Map<unknown>): CustomElement["data"] {
+/** Read the data of a custom element, or data that custom elements share. */
+function readCustomElementData(yMap: Y.Map<unknown>): CustomElement["data"] {
 	return Object.fromEntries(
 		[...yMap.entries()]
-			.filter(([key]) => key.startsWith(CUSTOM_DATA_KEY_PREFIX))
+			.filter(([key]) => key.startsWith(CUSTOM_ELEMENT_DATA_KEY_PREFIX))
 			.map(([key, json]) => [
-				key.slice(CUSTOM_DATA_KEY_PREFIX.length),
+				key.slice(CUSTOM_ELEMENT_DATA_KEY_PREFIX.length),
 				JSON.parse(json as string),
 			]),
 	);
@@ -311,7 +315,7 @@ export function extractDocumentFromYDoc(
 		skipUnreadableObjects?: boolean;
 		sourcePaths?: ReadonlyMap<string, string>;
 	} = {},
-): Omit<Document, "timelapse"> {
+): Omit<DocumentWithLegacyScenes3D, "timelapse"> {
 	const yObjects = ydoc.getMap<Y.Map<unknown>>("objects");
 	const yMeta = ydoc.getMap("meta");
 	const yArtboards = ydoc.getArray<Artboard>("artboards");
@@ -320,7 +324,9 @@ export function extractDocumentFromYDoc(
 	const yBrushPresets = ydoc.getMap<Y.Map<unknown>>("brushPresets");
 	const yAppearancePresets = ydoc.getMap<Y.Map<unknown>>("appearancePresets");
 	const yDefs = ydoc.getMap<Y.Map<unknown>>("defs");
-	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
+	const yCustomElementSharedData = ydoc.getMap<Y.Map<unknown>>(
+		"customElementSharedData",
+	);
 
 	// objects: Y.Map<Y.Map<unknown>> → Record<string, AnyArtObject>
 	const objects = createNullProtoRecord<AnyArtObject>();
@@ -383,18 +389,14 @@ export function extractDocumentFromYDoc(
 		if (entry) defs[defId] = entry;
 	}
 
-	// scenes3d: Y.Map<Y.Map<unknown>> → Record<string, Scene3DDef>
-	const scenes3d = createNullProtoRecord<Scene3DDef>();
-	// A room or a timelapse recorded before the rename keeps its scenes under
-	// the former root map.
-	const yLegacyScenes3d = ydoc.getMap<Y.Map<unknown>>(LEGACY_SCENES3D_KEY);
-	for (const [sceneId, yScene] of [
-		...yLegacyScenes3d.entries(),
-		...yScenes3d.entries(),
-	]) {
-		const def = yMapToScene3DDef(yScene);
-		if (def) scenes3d[sceneId] = def;
+	// customElementSharedData: Y.Map<Y.Map<unknown>> → Record<string, CustomElementSharedData>
+	const customElementSharedData =
+		createNullProtoRecord<CustomElementSharedData>();
+	for (const [id, yShared] of yCustomElementSharedData.entries()) {
+		const shared = yMapToCustomElementSharedData(id, yShared);
+		if (shared) customElementSharedData[id] = shared;
 	}
+	const scenes3d = readLegacyScenes3D(ydoc);
 
 	const hdr = yMeta.has("hdr")
 		? (() => {
@@ -471,7 +473,8 @@ export function extractDocumentFromYDoc(
 		units,
 		...(bleed != null && { bleed }),
 		defs,
-		scenes3d,
+		customElementSharedData,
+		...(scenes3d && { scenes3d }),
 	};
 }
 
@@ -634,22 +637,47 @@ function isValidDefKind(value: unknown): value is DefKind {
 	return value === "pattern" || value === "vector-brush";
 }
 
-/**
- * Deserialize a Yjs scene3d entry (nodes stored as a JSON string). Returns
- * null if required fields are missing or the nodes JSON is malformed.
- */
-function yMapToScene3DDef(yScene: Y.Map<unknown>): Scene3DDef | null {
-	const id = yScene.get("id");
-	const nodesRaw = yScene.get("nodes");
-	if (typeof id !== "string" || typeof nodesRaw !== "string") return null;
-	const parsed = safeJSONParse(nodesRaw);
-	if (!parsed.ok || !Array.isArray(parsed.result)) return null;
-	const name = yScene.get("name");
-	const nodes = parsed.result as Scene3DDef["nodes"];
-	normalizeScene3DNodesResourceUids(nodes);
-	return {
-		id,
-		nodes,
-		...(typeof name === "string" ? { name } : {}),
-	};
+/** Returns null when the entry is malformed. */
+function yMapToCustomElementSharedData(
+	id: string,
+	yShared: Y.Map<unknown>,
+): CustomElementSharedData | null {
+	const customType = yShared.get("customType");
+	if (typeof customType !== "string") return null;
+	const name = yShared.get("name");
+	const resourceUids = yShared.get("resourceUids");
+	try {
+		return {
+			id,
+			customType,
+			...(typeof name === "string" && { name }),
+			data: readCustomElementData(yShared),
+			...(typeof resourceUids === "string" && {
+				resourceUids: JSON.parse(resourceUids),
+			}),
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** The 3D scenes of a room or a timelapse from before `Document.customElementSharedData`.
+ *  Undefined when there are none. */
+function readLegacyScenes3D(
+	ydoc: Y.Doc,
+): Record<string, LegacyScene3DDef> | undefined {
+	const scenes = createNullProtoRecord<LegacyScene3DDef>();
+	for (const key of LEGACY_SCENES3D_KEYS) {
+		for (const [id, yScene] of ydoc.getMap<Y.Map<unknown>>(key).entries()) {
+			const nodes = safeJSONParse(String(yScene.get("nodes") ?? ""));
+			if (!nodes.ok || !Array.isArray(nodes.result)) continue;
+			const name = yScene.get("name");
+			scenes[id] = {
+				id,
+				nodes: nodes.result,
+				...(typeof name === "string" && { name }),
+			};
+		}
+	}
+	return Object.keys(scenes).length > 0 ? scenes : undefined;
 }

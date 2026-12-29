@@ -1,10 +1,14 @@
 import type { BlurFilter } from "@paplico/core/filters";
-import { LATEST_SCHEMA_VERSION } from "@paplico/core/io";
+import {
+	type DocumentWithLegacyScenes3D,
+	LATEST_SCHEMA_VERSION,
+} from "@paplico/core/io";
 import {
 	type BlendObject,
 	type BrushPreset,
 	type BrushSettings,
 	type CompoundPath,
+	type CustomElement,
 	type Document,
 	type ElementTransform,
 	type FillAppearance,
@@ -16,7 +20,6 @@ import {
 	type MeshArtObject,
 	type Path,
 	type RepeatObject,
-	type Scene3DElement,
 	type StrokeAppearance,
 	type TextElement,
 	type Viewport,
@@ -59,10 +62,10 @@ import { migTransformOrigin } from "./migrations/20260929_mig_transform_origin";
 import { migCornerRadiusArc } from "./migrations/20261012_mig_corner_radius_arc";
 import { migGuideOnAnyElement } from "./migrations/20261112_mig_guide_on_any_element";
 import { migDropFontStyle } from "./migrations/20261115_mig_drop_font_style";
-import { migScene3DRename } from "./migrations/20261122_mig_scene3d_rename";
 import { migPathDistanceRange } from "./migrations/20261125_mig_path_distance_range";
 import { migLayerTree } from "./migrations/20261210_mig_layer_tree";
 import { migDocumentResources } from "./migrations/20261213_mig_document_resources";
+import { migScene3DCustomElement } from "./migrations/20261230_mig_scene3d_custom_element";
 
 const defaultViewport: Viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
 
@@ -1932,22 +1935,16 @@ describe("migTransformOrigin (20260929)", () => {
 		);
 	});
 
-	it("should turn a 3D reference around its rect centre", () => {
-		const reference: Scene3DElement = {
-			type: "scene3d",
+	it("should turn a custom element around its rect centre", () => {
+		const reference: CustomElement = {
+			type: "custom",
+			customType: "example/chart",
+			data: {},
 			id: "r",
-			sceneId: "scene",
-			camera: {
-				projection: "perspective",
-				position: [0, 0, 5],
-				target: [0, 0, 0],
-				fovDeg: 45,
-			},
 			x: 10,
 			y: 10,
 			width: 200,
 			height: 100,
-			displayMode: "flat",
 			opacity: 1,
 			blendMode: "normal",
 			transform: turned,
@@ -2479,50 +2476,6 @@ describe("migDropFontStyle (20261115)", () => {
 	});
 });
 
-describe("migScene3DRename (20261122)", () => {
-	const legacyScene = () => ({
-		id: "s1",
-		type: "reference3d",
-		sceneId: "scene",
-		x: 10,
-		y: 10,
-		width: 200,
-		height: 100,
-		transform: { ...IDENTITY_TRANSFORM, rotation: 0.5 },
-	});
-
-	it("should store a 3D scene element under the scene3d type", () => {
-		const scene = legacyScene();
-		const path = makeLegacyPath({ filters: [] });
-		const doc = makeDoc({ s1: scene, p1: path }, 20261115);
-
-		applyMigration(doc, migScene3DRename);
-
-		expect(doc.schemaVersion).toBe(20261122);
-		expect(scene.type).toBe("scene3d");
-		expect(path.type).toBe("path");
-	});
-
-	it("should rename the element before the migrations that measure it run", () => {
-		const stored = makeDoc(
-			{ s1: legacyScene() },
-			migTransformOrigin.version - 1,
-		);
-		const renamed = makeDoc(
-			{ s1: { ...legacyScene(), type: "scene3d" } },
-			migTransformOrigin.version - 1,
-		);
-
-		applyMigrations(stored);
-		applyMigrations(renamed);
-
-		// The transform origin migration turns the scene around its rect
-		// centre, which it can only find on an element it knows the type of.
-		expect(stored.objects.s1).toEqual(renamed.objects.s1);
-		expect(stored.objects.s1.transform).not.toEqual(legacyScene().transform);
-	});
-});
-
 describe("migPathDistanceRange (20261125)", () => {
 	// 100 units along y=0.
 	const line = [
@@ -2795,35 +2748,6 @@ describe("20261213_mig_document_resources", () => {
 				],
 			},
 		];
-		doc.scenes3d = {
-			"scene-1": {
-				id: "scene-1",
-				name: "Scene",
-				nodes: [
-					{
-						id: "fig-1",
-						kind: "figure",
-						fileUid: "file-vrm",
-						transform: {
-							position: [0, 0, 0],
-							rotation: [0, 0, 0, 1],
-							scale: [1, 1, 1],
-						},
-						pose: { bones: {} },
-					},
-					{
-						id: "mesh-1",
-						kind: "mesh",
-						fileUid: "file-glb",
-						transform: {
-							position: [0, 0, 0],
-							rotation: [0, 0, 0, 1],
-							scale: [1, 1, 1],
-						},
-					},
-				],
-			} as unknown as NonNullable<Document["scenes3d"]>[string],
-		};
 		doc.colorProfile = {
 			workingSpace: "display-p3",
 			proofProfile: {
@@ -2888,18 +2812,6 @@ describe("20261213_mig_document_resources", () => {
 			resourceUid: "file-ap",
 		});
 
-		const nodes = doc.scenes3d?.["scene-1"]?.nodes ?? [];
-		expect(nodes[0]).toMatchObject({
-			kind: "figure",
-			resourceUid: "file-vrm",
-		});
-		expect("fileUid" in (nodes[0] ?? {})).toBe(false);
-		expect(nodes[1]).toMatchObject({
-			kind: "mesh",
-			resourceUid: "file-glb",
-		});
-		expect("fileUid" in (nodes[1] ?? {})).toBe(false);
-
 		expect(doc.colorProfile?.proofProfile).toEqual({
 			kind: "embedded",
 			resourceUid: "file-icc",
@@ -2910,7 +2822,7 @@ describe("20261213_mig_document_resources", () => {
 	it("should normalize Document ID-keyed maps to null-prototype objects in applyMigrations", () => {
 		const doc = makeDoc({ p1: makeLegacyPath() }, 20261210);
 		doc.defs = {};
-		doc.scenes3d = {};
+		doc.customElementSharedData = {};
 
 		applyMigrations(doc);
 
@@ -2918,7 +2830,7 @@ describe("20261213_mig_document_resources", () => {
 		expect(Object.getPrototypeOf(doc.layerNodes)).toBeNull();
 		expect(Object.getPrototypeOf(doc.resources)).toBeNull();
 		expect(Object.getPrototypeOf(doc.defs)).toBeNull();
-		expect(Object.getPrototypeOf(doc.scenes3d)).toBeNull();
+		expect(Object.getPrototypeOf(doc.customElementSharedData)).toBeNull();
 	});
 
 	it("should drop malformed external resource entries instead of falling through to zero-byte embedded files", () => {
@@ -3162,3 +3074,124 @@ function makeCornerPath(turnAngle: number, cornerRadius: number): Path {
 		transform: createIdentityTransform(),
 	};
 }
+
+describe("migScene3DCustomElement (20261230)", () => {
+	const camera = {
+		projection: "perspective",
+		position: [0, 0, 5],
+		target: [0, 0, 0],
+		fovDeg: 45,
+	};
+	const legacyScene = (type = "scene3d", overrides = {}) => ({
+		id: "s1",
+		type,
+		sceneId: "scene",
+		camera,
+		displayMode: "flat",
+		x: 10,
+		y: 10,
+		width: 200,
+		height: 100,
+		transform: { ...IDENTITY_TRANSFORM, rotation: 0.5 },
+		...overrides,
+	});
+	const nodeTransform = {
+		position: [0, 0, 0],
+		rotation: [0, 0, 0, 1],
+		scale: [1, 1, 1],
+	};
+	const withScenes = (doc: Document): DocumentWithLegacyScenes3D =>
+		Object.assign(doc, {
+			scenes3d: {
+				scene: {
+					id: "scene",
+					name: "Room",
+					nodes: [
+						{ id: "box", kind: "primitive", transform: nodeTransform },
+						{
+							id: "a",
+							kind: "figure",
+							fileUid: "vrm",
+							transform: nodeTransform,
+						},
+						{
+							id: "b",
+							kind: "mesh",
+							resourceUid: "glb",
+							transform: nodeTransform,
+						},
+					],
+				},
+			},
+		});
+
+	it("should turn a 3D scene and what it shows into custom data", () => {
+		const doc = withScenes(makeDoc({ s1: legacyScene() }, 20261213));
+
+		applyMigration(doc, migScene3DCustomElement);
+
+		expect(doc.objects.s1).toEqual({
+			id: "s1",
+			type: "custom",
+			customType: "paplico/scene3d",
+			sharedDataId: "scene",
+			data: { camera, displayMode: "flat" },
+			excludeFromExport: true,
+			x: 10,
+			y: 10,
+			width: 200,
+			height: 100,
+			transform: { ...IDENTITY_TRANSFORM, rotation: 0.5 },
+		});
+		expect("scenes3d" in doc).toBe(false);
+		expect(doc.customElementSharedData?.scene).toEqual({
+			id: "scene",
+			customType: "paplico/scene3d",
+			name: "Room",
+			data: {
+				nodes: [
+					{ id: "box", kind: "primitive", transform: nodeTransform },
+					{
+						id: "a",
+						kind: "figure",
+						resourceUid: "vrm",
+						transform: nodeTransform,
+					},
+					{
+						id: "b",
+						kind: "mesh",
+						resourceUid: "glb",
+						transform: nodeTransform,
+					},
+				],
+			},
+			resourceUids: ["vrm", "glb"],
+		});
+	});
+
+	it("should keep a scene in exports that showed it before", () => {
+		const doc = makeDoc(
+			{ s1: legacyScene("scene3d", { includeInExport: true }) },
+			20261213,
+		);
+
+		applyMigration(doc, migScene3DCustomElement);
+
+		expect(doc.objects.s1).not.toHaveProperty("excludeFromExport");
+		expect(doc.objects.s1).not.toHaveProperty("includeInExport");
+	});
+
+	it("should convert the element before the migrations that measure it run", () => {
+		const stored = makeDoc(
+			{ s1: legacyScene("reference3d") },
+			migTransformOrigin.version - 1,
+		);
+
+		applyMigrations(stored);
+
+		// The transform origin migration turns the scene around its rect centre,
+		// which it can only find on an element it knows the type of.
+		expect(stored.objects.s1.type).toBe("custom");
+		expect(stored.objects.s1.transform).not.toEqual(legacyScene().transform);
+	});
+});

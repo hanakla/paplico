@@ -1,4 +1,4 @@
-import { subscribeKey } from "valtio/utils";
+import { subscribeKey } from "valtio/vanilla/utils";
 import {
 	type AnyArtObject,
 	type Artboard,

@@ -28,7 +28,6 @@ graph TD
     CTC --> FEC[FilteredElementCache]
     CTC --> GRC[GradientCache]
     CTC --> MA[MaskAtlas]
-    CTC --> S3D[Scene3DTextureCache]
     CTC --> MSR["mixStrokes\n混色ストロークの絵"]
     SR["SceneRenderer\nキャンバスごと"] --> TP[TexturePool]
     SR --> BGC[BindGroupCache]
@@ -87,7 +86,6 @@ graph TD
 | `gradient` | `GradientCache` | グラデーションのGPUリソース |
 | `masks` | `MaskAtlas` | クリップパスとオブジェクトマスクのテクスチャ |
 | `mixStrokes` | `MixStrokeResults` | 混色ストロークの絵と、描いている途中のストロークの状態 |
-| `scene3d` | `Scene3DTextureCache` | 3Dシーンの絵 |
 | `filterTextures` | `Map` | フィルターが `io.memo` と `io.dispatchDeferredTask` で残すもの。`MAX_KEPT_FILTER_TEXTURE_BYTES` を超えると、直前の描画で使わなかった古いものから捨てる |
 
 キャンバスが別のドキュメントを表示すると、`bindDocument()` が全キャッシュを空にする。
@@ -233,12 +231,6 @@ def の中に読み込み待ちの画像などがあるときは、そのテク�
 - **`clear()`**: 変更要素 ID が追跡できないフレームで、全マスクを捨てる
 
 プレビュー中の要素や読み込み待ちの要素から描いたマスクは、その描画のあとに捨てる。
-
-## Scene3DTextureCache
-
-3Dシーンの絵を持つ。絵は three.js を使うサービスが非同期に描く。`requestTexture()` が描画を始め、`get()` は最後に届いた絵を返す。新しい絵が届くまで、前の絵を表示し続ける。テクスチャの一辺は2048が上限である。
-
-キャンバスは1つずつ持つ。書き出しは、書き出しごとに新しく作り、終わったら捨てる。書き出しは同時に走ることがあり、同じ要素 ID で違うシーンを描くことがあるためである。
 
 ## ImageTextureStore
 

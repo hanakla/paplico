@@ -3,25 +3,21 @@ import { findGuideOwner } from "../../../document/elementGeometry/guideOutlines"
 import { findLayer } from "../../../document/layerTree";
 import {
 	type AnyArtObject,
+	type CustomElement,
+	getTransform,
 	isBlend,
 	isCompoundPath,
 	isContainer,
 	isGroup,
-	isScene3D,
 	type RawRGBA,
-	type Scene3DCamera,
 	TRANSIENT_LAYER_KIND,
 	type Viewport,
 } from "../../../schema";
-import { screenToWorld } from "../../../utils/geometry/space/coordinates";
 import type { FrameRequest } from "../../types";
 import { bindRenderPass, type RenderPass } from "../00_gpu/RenderPass";
-import {
-	SCENE3D_EDITOR_VIEW_ID,
-	type Scene3DTextureCache,
-} from "../01_caches/Scene3DTextureCache";
+import { findImageSource } from "../01_caches/ImageTextureStore";
 import { blitTexture } from "../02_primitives/blit";
-import { drawScene3DEditorView } from "../03_elements/drawScene3D";
+import { blitElementRect } from "../03_elements/blitElementRect";
 import { encodeDrawNodes } from "./encodeDrawNodes";
 import {
 	beginOffscreenPass,
@@ -58,10 +54,7 @@ interface IsolationRedraw {
 /** The parts of a frame request that tell what is being edited. */
 export type IsolationRequest = Pick<
 	FrameRequest,
-	| "editingScopeStack"
-	| "isolatedElementId"
-	| "scene3dEditorCamera"
-	| "transientElements"
+	"editingScopeStack" | "isolatedEdit" | "transientElements"
 >;
 
 const DIM_OPACITY = 0.3;
@@ -76,7 +69,8 @@ export function resolveIsolationDim(
 ): IsolationDim | null {
 	const { plan, document } = render;
 	const { elementsMap } = plan.transient;
-	const { isolatedElementId } = request;
+	const { elementId: isolatedElementId, editorView } =
+		request.isolatedEdit ?? {};
 	const scopeId = request.editingScopeStack?.at(-1)?.id;
 	const layer = findLayer(document.layerNodes, scopeId);
 	const scopeElement = scopeId ? elementsMap.get(scopeId) : undefined;
@@ -126,9 +120,9 @@ export function resolveIsolationDim(
 	const scopeOpacity = computeOuterScopeOpacity(render, request);
 	const redraws: IsolationRedraw[] = [];
 	if (isolatedElement) {
-		// The scene editor draws the scene over the canvas itself, so the
-		// element stays dimmed while that editor is open.
-		if (!request.scene3dEditorCamera) {
+		// An editor view covers the canvas and shows the element itself, so the
+		// element stays dimmed beneath it.
+		if (!editorView) {
 			redraws.push({
 				nodes: collectNodes(render, [isolatedElement.id]),
 				opacity: computeAncestorOpacity(render, isolatedElement.id),
@@ -230,83 +224,70 @@ export function encodeIsolationDim(
 }
 
 /**
- * Draw the view of the open scene editor over the finished canvas, or free its
- * picture when no editor is open. `viewport`, `documentWidth` and
- * `documentHeight` are those of the canvas, in document pixels. Returns `true`
- * while a picture is on its way.
+ * Draw the view that a tool shows over the finished canvas. `viewport`,
+ * `documentWidth` and `documentHeight` are those of the canvas, in document
+ * pixels.
  */
-export function encodeScene3DEditorView(
+export function encodeEditorView(
 	{
 		resources,
 		encoder,
 		document,
-		transforms,
-		sceneTextures,
+		transforms: { transformsBindGroup },
 	}: Pick<
 		OngoingSceneRender,
 		"resources" | "encoder" | "document" | "transforms"
-	> & { readonly sceneTextures: Scene3DTextureCache },
+	>,
 	canvasTexture: GPUTexture,
 	viewport: Viewport,
 	documentWidth: number,
 	documentHeight: number,
-	isolatedElementId: string | null | undefined,
-	camera: Scene3DCamera | null | undefined,
-): boolean {
-	const element = isolatedElementId
-		? document.objects[isolatedElementId]
-		: undefined;
-	if (!camera || !element || !isScene3D(element)) {
-		sceneTextures.release(SCENE3D_EDITOR_VIEW_ID);
-		return false;
-	}
-	const { transformsBindGroup } = transforms;
+	editorView: CustomElement,
+): void {
 	if (!transformsBindGroup) {
-		throw new Error(
-			"encodeScene3DEditorView: TransformTable has no GPU bind group",
-		);
+		throw new Error("encodeEditorView: TransformTable has no GPU bind group");
 	}
+	const source = findImageSource(
+		editorView,
+		document,
+		(viewport.zoom * canvasTexture.width) / documentWidth,
+	);
+	const texture =
+		source &&
+		resources.elementPipelines.imageTextures.get(
+			source,
+			undefined,
+			editorView.id,
+		);
+	if (!texture) return;
 
 	const passEncoder = encoder.beginRenderPass({
-		label: "Scene3D Editor View",
+		label: "Editor View",
 		colorAttachments: [
 			{ view: canvasTexture.createView(), loadOp: "load", storeOp: "store" },
 		],
 	});
-	const pass = bindRenderPass({
-		encoder: passEncoder,
-		viewportUniform: resources.bufferArena.acquireViewportUniform(
-			viewport,
-			documentWidth,
-			documentHeight,
-		),
-		transformsBindGroup,
-		targetFormat: canvasTexture.format,
-		cullBounds: null,
-	});
-	const corner = (x: number, y: number) =>
-		screenToWorld(x, y, viewport, documentWidth, documentHeight);
-	const isPending = drawScene3DEditorView(
+	blitElementRect(
 		resources.blitPipelines,
+		bindRenderPass({
+			encoder: passEncoder,
+			viewportUniform: resources.bufferArena.acquireViewportUniform(
+				viewport,
+				documentWidth,
+				documentHeight,
+			),
+			transformsBindGroup,
+			targetFormat: canvasTexture.format,
+			cullBounds: null,
+		}),
 		resources.bufferArena,
 		resources.bindGroupCache,
-		sceneTextures,
-		transforms,
-		document.scenes3d,
-		document.resources,
-		pass,
-		element,
-		camera,
-		[
-			corner(0, 0),
-			corner(documentWidth, 0),
-			corner(documentWidth, documentHeight),
-			corner(0, documentHeight),
-		],
-		(viewport.zoom * canvasTexture.width) / documentWidth,
+		texture,
+		editorView,
+		getTransform(editorView),
+		editorView.opacity,
 	);
 	passEncoder.end();
-	return isPending;
 }
 
 /** The render that draws what `ScenePlan.isolatedRedraw` is about. */

@@ -7,7 +7,6 @@ import type {
 	CubicBezierSegment,
 	Filter,
 	Path,
-	Scene3DDef,
 	Solid3DBaseParams,
 } from "../../../schema";
 import {
@@ -30,7 +29,6 @@ import {
 	buildMixStrokeResultKey,
 	buildObjectMaskKey,
 	buildOutlineViewGlyphKey,
-	buildScene3DTextureKey,
 	buildStrokeOutlineKey,
 	buildWashResultKey,
 	computeDabPathGeometryHash,
@@ -149,21 +147,6 @@ describe("cacheKeys", () => {
 				buildBlendIntermediatesKey("owner-a"),
 				buildBlendIntermediatesKey("owner-a", 0, 2),
 				buildMeshWarpKey("owner-a", "child1"),
-				buildScene3DTextureKey("owner-a", {
-					nodes: [],
-					camera: {
-						projection: "perspective",
-						position: [0, 0, 5],
-						target: [0, 0, 0],
-						fovDeg: 45,
-					},
-					displayMode: "flat",
-					textureWidth: 256,
-					textureHeight: 256,
-					rasterScale: 1,
-					contextEpoch: 1,
-					assetsEpoch: 0,
-				}),
 			];
 
 			for (const key of keys) {
@@ -310,25 +293,6 @@ describe("cacheKeys", () => {
 			expect(hashRev1).not.toBe(hashRev2);
 			expect(hashRev2).not.toBe(hashTextLoaded);
 			expect(hashTextLoaded).not.toBe(hashImageWhole);
-		});
-
-		it("should change the paint hash of a 3D view when a node of its scene moves", () => {
-			const view = {
-				id: "view",
-				type: "scene3d",
-				sceneId: "scene",
-				displayMode: "flat",
-			} as AnyArtObject;
-			const hashWithNodes = (nodes: Scene3DDef["nodes"]) =>
-				computeElementPaintHash(view, new Map([["view", view]]), {
-					filterCapabilities: makeCapabilities([]),
-					scenes3d: { scene: { id: "scene", nodes } },
-				});
-
-			expect(hashWithNodes([])).toBe(hashWithNodes([]));
-			expect(hashWithNodes([])).not.toBe(
-				hashWithNodes([{ id: "box" } as Scene3DDef["nodes"][number]]),
-			);
 		});
 	});
 

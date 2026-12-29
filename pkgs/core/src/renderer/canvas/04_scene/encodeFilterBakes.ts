@@ -697,26 +697,24 @@ function computeSourceKey(
 			options?.excludeDrafts,
 			options?.editing?.editingScopeStack,
 			render.canvasTargetCaches?.bakeEpoch,
-			listLoadedPictureRevisions(render, drawnIds),
+			listLoadedTextRevisions(render, drawnIds),
 		],
 	);
 }
 
-/** Revisions of the text outlines and the 3D pictures that `ids` are drawn with
- *  now. A load that failed leaves an old one, or none, and is tried again. */
-function listLoadedPictureRevisions(
-	{ plan, docCaches, sceneTextures, resources }: OngoingSceneRender,
+/** Revisions of the text outlines that `ids` are drawn with now. A load that
+ *  failed leaves an old one, or none, and is tried again. */
+function listLoadedTextRevisions(
+	{ plan, docCaches, resources }: OngoingSceneRender,
 	ids: ReadonlySet<string>,
 ): number[] {
 	const { textRenderer } = resources.elementPipelines;
 	return [...ids].flatMap((id) => {
 		const element = plan.transient.elementsMap.get(id);
-		if (element?.type !== "text" && element?.type !== "scene3d") return [];
-		const picture =
-			element.type === "scene3d"
-				? sceneTextures?.get(id)
-				: textRenderer && findTextPaths(textRenderer, docCaches, element);
-		return picture ? resolveObjectRevision(picture) : 0;
+		if (element?.type !== "text") return [];
+		const paths =
+			textRenderer && findTextPaths(textRenderer, docCaches, element);
+		return paths ? resolveObjectRevision(paths) : 0;
 	});
 }
 
@@ -1295,7 +1293,6 @@ export function createPaintHashLookups({
 	const { elementsMap } = plan.transient;
 	return {
 		filterCapabilities: resources.filterCapabilities,
-		scenes3d: document.scenes3d,
 		textAxisPainters,
 		patternRevisions: {
 			get: (defId) => docCaches.defs.contentRevisions.get(defId),

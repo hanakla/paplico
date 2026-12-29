@@ -126,9 +126,6 @@ function classifyElementInner(
 		return "skip";
 	}
 	if (element.isGuide) return "skip";
-	if (element.type === "scene3d") {
-		return element.includeInExport === true ? "raster" : "skip";
-	}
 	if (element.type === "custom") {
 		return element.excludeFromExport ? "skip" : "raster";
 	}

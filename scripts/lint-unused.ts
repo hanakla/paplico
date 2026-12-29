@@ -19,6 +19,7 @@ const REPO_ROOT = resolve(__dir, "..");
 const WEB = resolve(REPO_ROOT, "pkgs/web");
 const CORE = resolve(REPO_ROOT, "pkgs/core");
 const MIGRATIONS = resolve(REPO_ROOT, "pkgs/migrations");
+const EXT_SCENE3D = resolve(REPO_ROOT, "pkgs/ext-scene3d");
 /** Not linted itself, but its use of core counts. */
 const POLKA_WEB = resolve(REPO_ROOT, "pkgs/polka-web");
 /** Workspaces analyzed together, so usage across the package boundary counts. */
@@ -26,6 +27,7 @@ const PACKAGES = [
 	{ dir: WEB, workspace: "pap" },
 	{ dir: CORE, workspace: "@paplico/core" },
 	{ dir: MIGRATIONS, workspace: "@paplico/migrations" },
+	{ dir: EXT_SCENE3D, workspace: "@paplico/ext-scene3d" },
 ];
 const APPLY_MODE = process.argv.includes("--apply");
 
@@ -410,6 +412,7 @@ async function main() {
 		`${CORE}/src/**/*.ts`,
 		`!${CORE}/src/assets/_update.deno.ts`,
 		`${MIGRATIONS}/src/**/*.ts`,
+		`${EXT_SCENE3D}/src/**/*.ts`,
 		`${POLKA_WEB}/src/**/*.{ts,tsx}`,
 	]);
 

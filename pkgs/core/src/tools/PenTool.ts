@@ -6,7 +6,7 @@ import { StrokeWidthProfileBuilder } from "../renderer/canvas/02_primitives/brus
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";
-import type { PerspectiveGuideData } from "../scene3d/perspective/vanishingPoints";
+import type { PerspectiveGuideData } from "../renderer/ui/types";
 import {
 	type BezierPoint,
 	type CubicBezierSegment,

@@ -1,4 +1,4 @@
-import { proxy, snapshot } from "valtio";
+import { proxy, snapshot } from "valtio/vanilla";
 import { describe, expect, it } from "vitest";
 import { createCustomElement } from "../../document/factory";
 import {

@@ -160,7 +160,7 @@ function legacyPivot(
 		case "path":
 			return centerOf(calculatePathBounds(element));
 		case "image":
-		case "scene3d":
+		case "custom":
 			return { x: element.x, y: element.y };
 		case "text": {
 			// A bound text pivoted on its estimate even once laid out.

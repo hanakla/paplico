@@ -187,7 +187,7 @@ interface Document {
 	units: LengthUnit;           // "px" | "pt" | "mm" | "cm" | "in"。表示と入力だけに使う。座標は常にワールド単位
 	bleed?: BleedMargins;        // { top, right, bottom, left }。各アートボードの裁ち落とし幅。Artboard.bleed があればそちらを使う
 	defs?: Record<string, DefEntry>;       // キャンバスの外に置く定義。pattern と vector-brush
-	scenes3d?: Record<string, Scene3DDef>; // 3D リファレンスのシーン。ノードは primitive、figure、mesh
+	customElementSharedData?: Record<string, CustomElementSharedData>; // 複数のCustomElementで共有するデータ。3Dシーンのノードもここに入る
 }
 
 interface Layer {
@@ -241,8 +241,7 @@ interface DefEntry {
 | `MeshArtObject` | `"mesh"` | ケージで中身を非破壊にゆがめるコンテナ。 |
 | `BlendObject` | `"blend"` | オブジェクトの間を補間した形を描く。 |
 | `RepeatObject` | `"repeat"` | ソース要素を繰り返し並べる。 |
-| `Scene3DElement` | `"scene3d"` | 3D シーンを参照して下絵にする。 |
-| `CustomElement` | `"custom"` | ホストが `defineCustomElement` で定義した絵を矩形に貼る。 |
+| `CustomElement` | `"custom"` | ホストが`defineCustomElement`で定義した絵を矩形に貼る。 |
 
 各型の主なフィールドは次のとおり。
 
@@ -315,15 +314,16 @@ interface DefEntry {
 - `mode`：`"grid"`、`"radial"`、`"mirror"` のどれか。
 - `grid` / `radial` / `mirror`：各モードのパラメータ。モードを切り替えても、3つとも常に保持する。
 
-**Scene3DElement**
+**3Dシーン**
 
-- `sceneId`
-- `camera`
-- 中心座標とサイズ。
-- `displayMode`：`"lineart"` か `"flat"`。
-- `lineart?`：線を抽出するパラメータ。
-- `lightDir?`：影を落とすキーライトの方向。
-- `includeInExport?`
+`@paplico/ext-scene3d`が`customType: "paplico/scene3d"`の`CustomElement`で表す。`@paplico/core`はthree.jsに依存しない。
+
+- `sharedDataId`：シーンのID。`Document.customElementSharedData[id].data.nodes`がノードを持つ。ノードはprimitive、figure、meshである。
+- `data.camera`
+- `data.displayMode`：`"lineart"`か`"flat"`。
+- `data.lineart?`：線を抽出するパラメータ。
+- `data.lightDir?`：影を落とすキーライトの方向。
+- `excludeFromExport?`：`true`なら書き出しに入れない。
 
 ### ArtObject 共通基底
 
@@ -934,7 +934,6 @@ outline は、要素ごとに最大6つの variant を持つ。variant は、同
 | `gradient` | CanvasTargetCaches | グラデーションの GPU バッファ。 |
 | `filteredElement` | CanvasTargetCaches | post-filter を適用済みの要素テクスチャと、wash の結果。LRU で退避する。上限は最低256MiB で、他のキャッシュが使わない分だけ増える。 |
 | `masks` | CanvasTargetCaches | `MaskAtlas`。 |
-| `scene3d` | CanvasTargetCaches | 3D シーンの絵。 |
 | `mixStrokes` | CanvasTargetCaches | 混色ストロークの絵。上限は最大384MiB。 |
 
 1つのキャンバスが使う GPU キャッシュの予算は、既定で1600MiB である。`splitGpuCacheBudget` が、この予算をキャッシュごとに分ける。画像テクスチャは、この予算とは別に持つ。
@@ -1002,9 +1001,11 @@ interface Tool {
 - timeStamp
 - `coalesced`：`getCoalescedEvents()` のサンプル列。古い順に入る。
 
-**ツール一覧：17種**
+**ツール一覧：16種**
 
-> `pen` / `path` / `path-edit` / `select` / `eraser` / `shape` / `text` / `gradient` / `mesh-deform` / `free-transform` / `skew` / `reflect` / `artboard` / `bucket-fill` / `eyedropper` / `stroke-width-edit` / `scene3d`
+> `pen` / `path` / `path-edit` / `select` / `eraser` / `shape` / `text` / `gradient` / `mesh-deform` / `free-transform` / `skew` / `reflect` / `artboard` / `bucket-fill` / `eyedropper` / `stroke-width-edit`
+
+カスタム要素のツールはこの一覧の外にある。名前は要素の`customType`と同じである。3Dシーンのツールは`@paplico/ext-scene3d`の`"paplico/scene3d"`である。
 
 ツールは、エンジンを直接参照しない。操作は、すべて `ToolContext` を通す。`ToolContext` は、ツールがエンジンに頼むことをコールバックとしてまとめたものである。対象は、ドキュメントの変更、選択、ヒットテスト、スナップ、オーバーレイ、テキスト編集、ビューポートなどである。
 
@@ -1151,7 +1152,7 @@ CtrlOrMeta は、mac では Cmd、Windows では Ctrl である。
 - StrokeWidthEditTool：`Delete` か `Backspace` で、選択した幅ポイントを削除する。
 - MeshDeformTool：`Enter` で適用する。`Delete` か `Backspace` で、選択したハンドルを削除する。
 - SkewTool：`Enter` で適用する。
-- Scene3DTool：
+- `@paplico/ext-scene3d`のScene3DTool：
   - 編集の入り方は2つある。3D ツールで要素をクリックすると、要素の枠の中で編集する。カメラ操作は要素のカメラに書き込む。選択ツールで要素をダブルクリックすると、シーンエディターが開く。シーンエディターは、要素の枠の視界を枠の外まで広げて、キャンバス全体に描く。開いた直後のシーンは、枠内に見えていた位置にそのまま重なる。カメラは要素のカメラの写しから始まり、要素には書き込まない。ノードの編集は、どちらの入り方でも共有のシーン定義に書き込む。
   - カメラの回転は、選択中のノードを中心にする。ノードを選んでいない時は、カメラの注視点を中心にする。空いた場所のクリックは、ドラッグせずに離した時にノードの選択を外す。
   - シーンエディターでは、回転の途中で `Shift` を押すと、正面、背面、左右、上、下のうち近い向きに吸着する。押しながらドラッグを始めた場合は平行移動になる。
@@ -1248,7 +1249,7 @@ Y.Doc
 ├─ "brushPresets" (Y.Map<Y.Map>)
 ├─ "appearancePresets" (Y.Map<Y.Map>)
 ├─ "defs"         (Y.Map<Y.Map>)
-└─ "scenes3d" (Y.Map<Y.Map>)
+└─ "customElementSharedData" (Y.Map<Y.Map>)    CustomElementSharedData。dataは1段目のキーごとに "data.<key>" へJSON文字列で書く
 ```
 
 - local サーバーは、新しいルームを作るときだけ、meta に `id`、`name`、`ownerId` を書く。

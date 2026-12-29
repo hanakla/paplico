@@ -24,10 +24,10 @@ import { migTransformOrigin } from "./migrations/20260929_mig_transform_origin";
 import { migCornerRadiusArc } from "./migrations/20261012_mig_corner_radius_arc";
 import { migGuideOnAnyElement } from "./migrations/20261112_mig_guide_on_any_element";
 import { migDropFontStyle } from "./migrations/20261115_mig_drop_font_style";
-import { migScene3DRename } from "./migrations/20261122_mig_scene3d_rename";
 import { migPathDistanceRange } from "./migrations/20261125_mig_path_distance_range";
 import { migLayerTree } from "./migrations/20261210_mig_layer_tree";
 import { migDocumentResources } from "./migrations/20261213_mig_document_resources";
+import { migScene3DCustomElement } from "./migrations/20261230_mig_scene3d_custom_element";
 
 export interface Migration {
 	/** Schema version date (YYYYMMDD) this migration upgrades TO */
@@ -71,10 +71,10 @@ const migrations: Migration[] = [
 	migCornerRadiusArc,
 	migGuideOnAnyElement,
 	migDropFontStyle,
-	migScene3DRename,
 	migPathDistanceRange,
 	migLayerTree,
 	migDocumentResources,
+	migScene3DCustomElement,
 ];
 
 /** Whether bringing a document up from `fromVersion` runs a whole-document migration. */
@@ -93,10 +93,10 @@ export function applyMigrations(
 	context?: MigrationContext,
 ): void {
 	normalizeDocumentMaps(doc);
-	// The earlier migrations measure elements with helpers that know a 3D
-	// scene only by its current type, so the rename has to land before them.
-	if ((doc.schemaVersion ?? 0) < migScene3DRename.version) {
-		migScene3DRename.migrate(doc);
+	// The earlier migrations measure elements with helpers that do not know the
+	// former type of a 3D scene, so it has to become a custom element first.
+	if ((doc.schemaVersion ?? 0) < migScene3DCustomElement.version) {
+		migScene3DCustomElement.migrate(doc);
 	}
 	for (const mig of migrations) applyMigration(doc, mig, context);
 	normalizeDocumentMaps(doc);

@@ -4,7 +4,6 @@ import { getBytesPerTexel } from "./canvas/00_gpu/TexturePool";
 import type { CanvasTargetCaches } from "./canvas/01_caches/CanvasTargetCaches";
 import type { DocumentCaches } from "./canvas/01_caches/DocumentCaches";
 import { settleFilterTextures } from "./canvas/01_caches/filterTextures";
-import type { Scene3DTextureCache } from "./canvas/01_caches/Scene3DTextureCache";
 import type { SceneRenderOptions } from "./canvas/04_scene/ongoingSceneRender";
 import {
 	type PlacedScenePlan,
@@ -73,7 +72,6 @@ export function submitOffscreenRender({
 	sceneRenderer,
 	docCaches,
 	targetCaches,
-	sceneTextures,
 	exposurePipelines,
 	presentTexture,
 	width,
@@ -85,7 +83,6 @@ export function submitOffscreenRender({
 	sceneRenderer: SceneRenderer;
 	docCaches: DocumentCaches;
 	targetCaches: CanvasTargetCaches | null;
-	sceneTextures: Scene3DTextureCache | null;
 	/** Applies the HDR exposure of the document. Null to leave it out. */
 	exposurePipelines: StoreOutputPipelines | null;
 	presentTexture: GPUTexture | null;
@@ -167,7 +164,6 @@ export function submitOffscreenRender({
 		transientElementIds: collectLiveGeometryIds(transientElements),
 		previewedElementIds,
 		hidesFilteredElements: opts.elementFilter !== undefined,
-		sceneTextures,
 	};
 	// No later export can use the bakes of one that does not tell what changed.
 	const keepsPictures = !isExport || changedElements !== undefined;

@@ -143,10 +143,9 @@ export function cloneElementsWithIdRemap(
 			}
 			case "path":
 			case "image":
-			case "scene3d":
 			case "custom":
-				// Scene3DElement.sceneId points at a shared scene, not at an
-				// element, so it stays as-is; the rest hold no nested ids at all.
+				// They hold no ids of other elements. A custom element keeps pointing at
+				// the same files and the same shared data.
 				return { ...deepClone(element), id: newId };
 			default:
 				return neverReached(

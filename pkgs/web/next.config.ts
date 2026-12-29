@@ -33,7 +33,7 @@ const nextConfig = {
 		root: path.resolve(__dirname, "../.."),
 		resolveAlias: {
 			http: { browser: "./src/stubs/empty.ts" },
-			three: "@paplico/core/three-webgpu-compat",
+			three: "@paplico/ext-scene3d/three-webgpu-compat",
 			"#document-importers": documentImporters,
 		},
 	},
@@ -43,7 +43,7 @@ const nextConfig = {
 		}
 		config.resolve.alias = {
 			...config.resolve.alias,
-			three$: "@paplico/core/three-webgpu-compat",
+			three$: "@paplico/ext-scene3d/three-webgpu-compat",
 			"#document-importers$": path.resolve(__dirname, documentImporters),
 		};
 		return config;

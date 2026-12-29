@@ -151,11 +151,10 @@ function draw(
 		createDocCaches(),
 		null,
 		masks as DrawMeshArgs[12],
-		null,
 		{
 			getSlot: () => 42,
 			getComposedTransform: () => undefined,
-		} as unknown as DrawMeshArgs[14],
+		} as unknown as DrawMeshArgs[13],
 		{ resources: {} },
 		new Map(children.map((child) => [child.id, child])),
 		unused,

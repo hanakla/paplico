@@ -9,16 +9,18 @@ export {
 	type MigrationContext,
 } from "./documentMigration";
 export {
+	type DocumentWithLegacyScenes3D,
 	distanceRangeFromLegacy,
-	LEGACY_SCENE3D_TYPE,
+	LEGACY_SCENE3D_TYPES,
 	type LegacyPathRange,
+	type LegacyScene3DDef,
+	type LegacyScene3DElement,
 	normalizeBrushSettingsResourceUids,
 	normalizeFiltersResourceUids,
 	normalizeLegacyResourceEntry,
 	normalizeProofProfileResourceUid,
-	normalizeScene3DNodesResourceUids,
 } from "./legacyStorage";
-export { findUnusedResourceUids, gcDocument } from "./papf/gc";
+export { findUnusedContent, gcDocument } from "./papf/gc";
 export { openPapfContainer, wrapPapfInPdf } from "./papf/pdfContainer";
 export { openPapf } from "./papf/reader";
 export { serializeDocument } from "./papf/writer";

@@ -1,4 +1,3 @@
-import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 const BASE_EXCLUDE = ["**/node_modules/**", "**/dist/**"];
@@ -55,19 +54,6 @@ export default defineConfig({
 							},
 						},
 					]),
-		],
-	},
-	resolve: {
-		alias: [
-			// three-vrm and three/addons import "three"; route them to the WebGPU
-			// build so only one three.js build is ever loaded.
-			{
-				find: /^three$/,
-				replacement: path.resolve(
-					__dirname,
-					"./src/stubs/three-webgpu-compat.ts",
-				),
-			},
 		],
 	},
 });

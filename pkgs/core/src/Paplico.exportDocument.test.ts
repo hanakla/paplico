@@ -281,7 +281,6 @@ interface TestPaplicoInternals {
 	stopRendering: ReturnType<typeof vi.fn>;
 	setupBrushSettingsSubscription: ReturnType<typeof vi.fn>;
 	syncSoftProofToDocument: ReturnType<typeof vi.fn>;
-	requestScene3DServiceIfDocumentNeedsIt: ReturnType<typeof vi.fn>;
 	refreshGuideOverlay: ReturnType<typeof vi.fn>;
 }
 
@@ -323,7 +322,6 @@ function createTestPaplico(overrides: Partial<PaplicoOptions> = {}): Paplico {
 	internals.stopRendering = vi.fn();
 	internals.setupBrushSettingsSubscription = vi.fn();
 	internals.syncSoftProofToDocument = vi.fn();
-	internals.requestScene3DServiceIfDocumentNeedsIt = vi.fn();
 	internals.refreshGuideOverlay = vi.fn();
 	internals.initYjsProvider();
 	return paplico;

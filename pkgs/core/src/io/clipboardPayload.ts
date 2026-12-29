@@ -1,6 +1,11 @@
 import { parseExternalProvidedResource } from "../document/resources";
 import { DEFAULT_LENGTH_UNIT } from "../document/units";
-import type { AnyArtObject, Document, ExternalProvidedFile } from "../schema";
+import type {
+	AnyArtObject,
+	CustomElementSharedData,
+	Document,
+	ExternalProvidedFile,
+} from "../schema";
 import { createNullProtoRecord } from "../utils/lang";
 import {
 	type DocumentMigrator,
@@ -25,6 +30,10 @@ export interface ClipboardElements {
 	 * so cross-document paste preserves external image sources.
 	 */
 	externalResources?: ExternalProvidedFile[];
+	/** Id of the document the elements were copied from. */
+	documentId?: string;
+	/** The shared data that the custom elements among `objects` point to. */
+	customElementSharedData?: CustomElementSharedData[];
 	/** World-space top-left corner of the artboard the copied elements ride
 	 *  on. Paste in front / back keeps the elements at the same spot relative
 	 *  to the focused artboard's corner. Absent when they ride on none. */
@@ -40,6 +49,7 @@ export function encodeElementsPayload(
 	objects: AnyArtObject[],
 	artboardOrigin?: ClipboardElements["artboardOrigin"],
 	externalResources?: ExternalProvidedFile[],
+	shared?: Pick<ClipboardElements, "documentId" | "customElementSharedData">,
 ): string {
 	return JSON.stringify({
 		version: LATEST_SCHEMA_VERSION,
@@ -47,6 +57,7 @@ export function encodeElementsPayload(
 		...(externalResources && externalResources.length > 0
 			? { externalResources }
 			: {}),
+		...(shared?.customElementSharedData?.length ? shared : {}),
 		artboardOrigin,
 	} satisfies ElementsPayload);
 }
@@ -71,12 +82,19 @@ export function decodeElementsPayload(
 	const externalResources = sanitizeExternalResources(
 		payload.externalResources,
 	);
+	const customElementSharedData = sanitizeSharedData(
+		payload.customElementSharedData,
+	);
+	const carried = {
+		...(externalResources && { externalResources }),
+		...(customElementSharedData && { customElementSharedData }),
+		...(typeof payload.documentId === "string" && {
+			documentId: payload.documentId,
+		}),
+		artboardOrigin,
+	};
 	if (payload.version === LATEST_SCHEMA_VERSION) {
-		return {
-			objects: payload.objects,
-			...(externalResources ? { externalResources } : {}),
-			artboardOrigin,
-		};
+		return { objects: payload.objects, ...carried };
 	}
 
 	if (!migrator) return null;
@@ -101,11 +119,32 @@ export function decodeElementsPayload(
 	const migratedObjects = payload.objects.flatMap(
 		(obj) => doc.objects[obj.id] ?? [],
 	);
-	return {
-		objects: migratedObjects,
-		...(externalResources ? { externalResources } : {}),
-		artboardOrigin,
-	};
+	return { objects: migratedObjects, ...carried };
+}
+
+function sanitizeSharedData(
+	raw: unknown,
+): CustomElementSharedData[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const valid = raw.flatMap((item): CustomElementSharedData[] => {
+		const { id, customType, name, data, resourceUids } = item ?? {};
+		if (typeof id !== "string" || typeof customType !== "string") return [];
+		if (typeof data !== "object" || data === null || Array.isArray(data)) {
+			return [];
+		}
+		return [
+			{
+				id,
+				customType,
+				data,
+				...(typeof name === "string" && { name }),
+				...(Array.isArray(resourceUids) && {
+					resourceUids: resourceUids.filter((uid) => typeof uid === "string"),
+				}),
+			},
+		];
+	});
+	return valid.length > 0 ? valid : undefined;
 }
 
 function sanitizeExternalResources(

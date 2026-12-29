@@ -183,7 +183,7 @@ Canvas要素のラッパー。ResizeObserverとビューポート状態を保持
 
 ### CanvasTargetCaches
 
-1つのキャンバスに属するキャッシュの束。`TransformTable`、`StripCache`、`FilteredElementCache`、`GradientCache`、`MaskAtlas`、`Scene3DTextureCache` を持つ。
+1つのキャンバスに属するキャッシュの束。`TransformTable`、`StripCache`、`FilteredElementCache`、`GradientCache`、`MaskAtlas`を持つ。
 
 → [キャッシュと無効化](/devdocs/renderer/caches)
 
@@ -231,7 +231,7 @@ Canvas要素のラッパー。ResizeObserverとビューポート状態を保持
 
 ### drawElement
 
-要素種別に応じた描画処理のエントリポイント。`03_elements/drawElement.ts` にある関数で、要素の `type` フィールドに基づいて `drawPath`、`drawText`、`drawImage`、`drawMesh`、`drawBlend`、`drawScene3D` などへ振り分ける。
+要素種別に応じた描画処理のエントリポイント。`03_elements/drawElement.ts`にある関数で、要素の`type`フィールドに基づいて`drawPath`、`drawText`、`drawImage`、`drawMesh`、`drawBlend`、`drawCustomElement`などへ振り分ける。
 
 → [エレメントレンダリング](/devdocs/renderer/elements)
 
@@ -439,7 +439,7 @@ GPUに送信済みだがまだ実行完了していないコマンド。
 
 ### 要素 (Element)
 
-ドキュメントを構成する描画オブジェクト。`path`, `group`, `image`, `compound-path`, `text`, `mesh`, `blend`, `repeat`, `scene3d` の9型があり、すべて `ArtObject` 基底インターフェースを継承する。`drawElement` が型ごとに描画処理を振り分ける。
+ドキュメントを構成する描画オブジェクト。`path`, `group`, `image`, `compound-path`, `text`, `mesh`, `blend`, `repeat`, `custom`の9型があり、すべて`ArtObject`基底インターフェースを継承する。`drawElement`が型ごとに描画処理を振り分ける。
 
 → [エレメントレンダリング](/devdocs/renderer/elements)
 

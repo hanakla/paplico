@@ -553,7 +553,7 @@ const TOOL_TYPES_UNDER_TEST = Object.keys({
 	"bucket-fill": true,
 	"stroke-width-edit": true,
 	eyedropper: true,
-	scene3d: true,
+	"paplico/scene3d": true,
 } satisfies Record<ToolType, true>) as ToolType[];
 
 const SAMPLE_STATE: CompanionState = {

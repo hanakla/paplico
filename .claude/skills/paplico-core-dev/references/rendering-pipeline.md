@@ -46,7 +46,7 @@ A strategy is a hint, not a decision. `planStoreRedraw` compares the frame with 
 1. **`syncDocument`** brings `DocumentCaches` and `CanvasTargetCaches` up to date with the change list, and resolves the `DocumentPlanStructure` and the `TransientPlan`.
 2. **`planStoreRedraw`** returns `viewport-blit` or `redraw`.
 3. **`drawStore`** acquires a new store texture, calls `planScene` and `planKeptPictures`, and records with `SceneRenderer.render`. Texels that stay are copied from the previous store. The outline view uses `beginRender` / `drawOutlineView` / `finishRender` instead.
-4. **`drawStoreToCanvas`** puts the store onto the canvas with exposure, soft proof, pixel preview, or the dot grid. `encodeScene3DEditorView` draws an open 3D scene editor over it.
+4. **`drawStoreToCanvas`** puts the store onto the canvas with exposure, soft proof, pixel preview, or the dot grid. `encodeEditorView` draws `isolatedEdit.editorView` over it, the editor of a custom element.
 5. **`afterSubmit`** keeps the new store, commits staged cache entries, destroys retired resources, and rewinds the arenas. When recording failed, **`abort`** keeps the previous store and drops the staged entries.
 
 ### What `planStoreRedraw` decides
@@ -127,10 +127,10 @@ Masks lie in `MaskAtlas`. `computeMaskCoverage` draws them at the zoom of the ta
 - Image → `drawImage`: a blit
 - Mesh → `drawMesh`: warped children
 - Blend → `drawBlend`: interpolated paths
-- 3D scene → `drawScene3D`: a blit of the picture that three.js rendered
+- Custom element → `drawCustomElement`: a blit of the picture that its definition returned
 - Repeat → nothing here. `encodeRepeat` bakes the sources once and blits every copy
 
-The function returns `true` when the element lacks an image, a brush texture, a text layout, or a scene picture that is still loading. The frame then asks for another one after the load.
+The function returns `true` when the element lacks an image, a brush texture, a text layout, or the picture of a custom element that is still loading. The frame then asks for another one after the load.
 
 `paintBindGroup.ts` supplies the paint of textured fills and strokes.
 

@@ -33,7 +33,6 @@ import {
 	type Path,
 	type Point,
 	type RepeatObject,
-	type Scene3DElement,
 	type TextElement,
 	type Vec2,
 } from "../../../schema";
@@ -555,13 +554,8 @@ function srcParameterOnEdge(src: Point, from: Point, to: Point): number | null {
  */
 export function isMeshWarpPassthrough(
 	el: AnyArtObject,
-): el is BlendObject | RepeatObject | Scene3DElement | CustomElement {
-	return (
-		el.type === "blend" ||
-		el.type === "repeat" ||
-		el.type === "scene3d" ||
-		el.type === "custom"
-	);
+): el is BlendObject | RepeatObject | CustomElement {
+	return el.type === "blend" || el.type === "repeat" || el.type === "custom";
 }
 
 /** Dependencies for warping a mesh container's children into transients. */
@@ -629,7 +623,7 @@ const IMAGE_WARP_GRID_MAX_SEGMENTS = 64;
  * glyphs) is baked through composed child transforms and mapped point-by-point
  * through the cage's Coons warp; images tessellate into a warped texture grid
  * (see MeshWarpResolution.imageWarpGrids); nested mesh containers compose
- * (inner warp first, then the outer one). Blend / Repeat / Scene3D
+ * (inner warp first, then the outer one). Blend / Repeat / custom elements
  * children pass through unwarped.
  *
  * Transient ids are `${mesh.id}::warp::…` so per-element GPU caches never

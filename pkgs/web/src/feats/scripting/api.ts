@@ -5,6 +5,7 @@ import type {
 	BlendObject,
 	BoundingBox,
 	CompoundPath,
+	CustomElement,
 	Document,
 	ElementTransform,
 	Group,
@@ -12,7 +13,6 @@ import type {
 	Layer,
 	MeshArtObject,
 	Path,
-	Scene3DElement,
 	TextElement,
 } from "@paplico/core/schema";
 import type { ScriptHost } from "@paplico/syrup";
@@ -161,22 +161,6 @@ declare type MeshFace {
 	let verts: [Number]
 }
 
-declare type Scene3DCamera {
-	let projection: String
-	let position: [Number]
-	let target: [Number]
-	let up: [Number]?
-	let fovDeg: Number
-	let orthoHeight: Number?
-}
-
-declare type Lineart3DParams {
-	let lineWidthPx: Number
-	let depthEdgeThreshold: Number
-	let normalEdgeThreshold: Number
-	let creaseAngleDeg: Number
-}
-
 declare type ArtObject {
 	let uid: String
 	let type: String
@@ -216,12 +200,6 @@ declare type ArtObject {
 	let flow: TextFlow?
 	let vertices: [MeshVertex]?
 	let faces: [MeshFace]?
-	let sceneId: String?
-	let camera: Scene3DCamera?
-	let displayMode: String?
-	let lineart: Lineart3DParams?
-	let lightDir: [Number]?
-	let includeInExport: Bool?
 }
 
 declare type Layer {
@@ -345,8 +323,8 @@ export interface ScriptArtObject
 	readonly spineSourceId?: BlendObject["spineSourceId"];
 	readonly tiltToSpine?: BlendObject["tiltToSpine"];
 	readonly resourceUid?: ImageObject["resourceUid"];
-	readonly x?: ImageObject["x"] | TextElement["x"] | Scene3DElement["x"];
-	readonly y?: ImageObject["y"] | TextElement["y"] | Scene3DElement["y"];
+	readonly x?: ImageObject["x"] | TextElement["x"] | CustomElement["x"];
+	readonly y?: ImageObject["y"] | TextElement["y"] | CustomElement["y"];
 	readonly width?: ImageObject["width"];
 	readonly height?: ImageObject["height"];
 	readonly content?: TextElement["content"];
@@ -356,12 +334,6 @@ export interface ScriptArtObject
 	readonly flow?: TextElement["flow"];
 	readonly vertices?: MeshArtObject["vertices"];
 	readonly faces?: MeshArtObject["faces"];
-	readonly sceneId?: Scene3DElement["sceneId"];
-	readonly camera?: Scene3DElement["camera"];
-	readonly displayMode?: Scene3DElement["displayMode"];
-	readonly lineart?: Scene3DElement["lineart"];
-	readonly lightDir?: Scene3DElement["lightDir"];
-	readonly includeInExport?: Scene3DElement["includeInExport"];
 }
 
 type ScriptTransform = ElementTransform;

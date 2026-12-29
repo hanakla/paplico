@@ -1,4 +1,4 @@
-import { isScene3D } from "@paplico/core/schema";
+import { isScene3DElement, SCENE3D_TYPE } from "@paplico/ext-scene3d";
 import { useDeferredValue, useMemo } from "react";
 import { useSnapshot } from "valtio";
 import { usePaplico } from "@/contexts/PaplicoContext";
@@ -50,7 +50,7 @@ export function ActionsPanel() {
 	const isSelectTool = toolSnap.currentTool === "select";
 	const isTextTool = toolSnap.currentTool === "text";
 	const isCharTouchMode = isTextTool && toolSnap.textCharTouchMode;
-	const isScene3DTool = toolSnap.currentTool === "scene3d";
+	const isScene3DTool = toolSnap.currentTool === SCENE3D_TYPE;
 	const isArtboardTool = toolSnap.currentTool === "artboard";
 	const isShapeTool = toolSnap.currentTool === "shape";
 
@@ -76,9 +76,9 @@ export function ActionsPanel() {
 	const showPathOperations = hasMultipleSelection && allSelectedArePaths;
 	const showElementControls = hasSelection && uniformType && !isTextEditing;
 	// Lone scene3d element selected: offer its scene picker without
-	// requiring the scene3d tool's edit mode.
+	// requiring the 3D tool's edit mode.
 	const selectedScene3d =
-		selectedElements.length === 1 && isScene3D(selectedElements[0])
+		selectedElements.length === 1 && isScene3DElement(selectedElements[0])
 			? selectedElements[0]
 			: null;
 

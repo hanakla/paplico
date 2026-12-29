@@ -53,8 +53,13 @@ export function normalizeDocumentMaps(doc: Document): Document {
 	if (doc.defs && Object.getPrototypeOf(doc.defs) !== null) {
 		doc.defs = createNullProtoRecord(doc.defs);
 	}
-	if (doc.scenes3d && Object.getPrototypeOf(doc.scenes3d) !== null) {
-		doc.scenes3d = createNullProtoRecord(doc.scenes3d);
+	if (
+		doc.customElementSharedData &&
+		Object.getPrototypeOf(doc.customElementSharedData) !== null
+	) {
+		doc.customElementSharedData = createNullProtoRecord(
+			doc.customElementSharedData,
+		);
 	}
 	return doc;
 }

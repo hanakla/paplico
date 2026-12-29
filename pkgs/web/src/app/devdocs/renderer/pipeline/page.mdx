@@ -74,7 +74,7 @@ graph TD
 2. `planStoreRedraw()` が、ストアをそのまま使えるかを判定する
 3. 描き直しが要るなら、`drawStore()` が新しいストアのテクスチャを確保する。`planScene()` の結果を `SceneRenderer.render()` に渡し、描き直さない範囲を前のストアからコピーする
 4. `drawStoreToCanvas()` がストアをキャンバスへ転写する
-5. 3Dシーンのエディタが開いていれば、`encodeScene3DEditorView()` がその画面を重ねる
+5. カスタム要素の編集画面が開いていれば、`encodeEditorView()`がその画面を重ねる
 
 `render()` は submit しない。呼び出し側が submit したあとに `afterSubmit()` を呼ぶ。ここで新しいストアが確定する。submit できなかったときは `abort()` を呼ぶ。新しいストアを捨て、前のストアを残す。
 
@@ -85,7 +85,7 @@ graph TD
 
 どちらも通常の要素と同じ経路で描く。違いはキャッシュの扱いにある。これらの要素を含むベイク結果は、保存もせず、保存済みのものも使わない。
 
-テキスト、ブラシのテクスチャ、3Dシーンの絵が読み込み中だったフレームは、届いた時点で再描画を要求する。読み込みに失敗したものは待たない。待つと同じフレームを描き続けることになるからである。
+テキスト、ブラシのテクスチャ、カスタム要素の絵が読み込み中だったフレームは、届いた時点で再描画を要求する。読み込みに失敗したものは待たない。待つと同じフレームを描き続けることになるからである。
 
 ## ストア
 
@@ -115,7 +115,7 @@ graph TD
 
 `ScenePlan` を受け取り、1枚のテクスチャへドキュメントを描くクラスである。submit はしない。
 
-`DocumentCaches` と `CanvasTargetCaches` はフィールドに持たず、`render()` の引数で受け取る。エクスポートのようにキャンバスを持たない描画では、`canvasTargetCaches` に `null` を渡す。このときは、`SceneRenderer` が持つ使い捨ての `TransformTable` と `MaskAtlas` を使う。3Dシーンの絵は、`RenderOrchestrator` が書き出しごとに `Scene3DTextureCache` を作って渡す。
+`DocumentCaches`と`CanvasTargetCaches`はフィールドに持たず、`render()`の引数で受け取る。エクスポートのようにキャンバスを持たない描画では、`canvasTargetCaches`に`null`を渡す。このときは`SceneRenderer`が持つ使い捨ての`TransformTable`と`MaskAtlas`を使う。
 
 `render()` は次の順にコマンドを記録する。
 

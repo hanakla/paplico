@@ -1,5 +1,5 @@
-import { proxy, ref, snapshot, subscribe } from "valtio";
-import { subscribeKey } from "valtio/utils";
+import { proxy, ref, snapshot, subscribe } from "valtio/vanilla";
+import { subscribeKey } from "valtio/vanilla/utils";
 import * as Y from "yjs";
 import { readStoredBrushSize } from "./brush/access";
 import {
@@ -32,7 +32,6 @@ import { collectEditablePaths } from "./document/editablePaths";
 import { isUsableAsSubFilter } from "./document/elementGeometry/filterCapabilities";
 import {
 	createDefaultColor,
-	createEmbeddedFileFromBytes,
 	createIdentityTransform,
 } from "./document/factory";
 import {
@@ -41,7 +40,6 @@ import {
 	findLayer,
 	isLayerNodeLocked,
 	type LayerListView,
-	listLayers,
 } from "./document/layerTree";
 import { normalizeDocumentMaps } from "./document/resources";
 import { SpatialIndex } from "./document/SpatialIndex";
@@ -86,6 +84,7 @@ import {
 import { createRendererState } from "./renderer/rendererState";
 import type {
 	ChangedElements,
+	IsolatedEdit,
 	RendererState,
 	UIOverlayState,
 } from "./renderer/types";
@@ -109,19 +108,16 @@ import type { UIOverlay } from "./renderer/ui/primitives";
 import { OVERLAY_Z, UI_THEME } from "./renderer/ui/theme";
 import type {
 	ArtboardSelectionUIData,
+	PerspectiveGuideData,
 	SelectionUIData,
 } from "./renderer/ui/types";
-import { getScene3DServiceSync, loadScene3DService } from "./scene3d";
-import {
-	computePerspectiveGuides,
-	guideSourceAffectedByDelta,
-	type PerspectiveGuideData,
-} from "./scene3d/perspective/vanishingPoints";
 import {
 	type AnyArtObject,
 	type Artboard,
 	type BoundingBox,
 	type Color,
+	type CustomElementDataUpdate,
+	type CustomElementSharedData,
 	cloneAppearance,
 	colorToRawRGBA,
 	type Document,
@@ -135,13 +131,10 @@ import {
 	getTransform,
 	isAppearancePresetRef,
 	isBinaryResource,
-	isScene3D,
 	isText,
 	type Layer,
 	type Path,
 	type RawRGBA,
-	type Scene3DDef,
-	type Scene3DElement,
 	type StrokeAppearance,
 	type StrokeColor,
 	type TextElement,
@@ -166,8 +159,6 @@ import { PathTool } from "./tools/PathTool";
 import { type PenStrokeRecord, PenTool } from "./tools/PenTool";
 import { ReflectTool } from "./tools/ReflectTool";
 import { createSelectionUIData } from "./tools/resizeHandleHelper";
-import { Scene3DController } from "./tools/Scene3DController";
-import { Scene3DTool } from "./tools/Scene3DTool";
 import { SelectTool } from "./tools/SelectTool";
 import { ShapeTool } from "./tools/ShapeTool";
 import { SkewTool } from "./tools/SkewTool";
@@ -364,9 +355,7 @@ export type PublicUIState = Readonly<
 		| "patternEditSession"
 		| "maskEditSession"
 		| "toolSession"
-		| "scene3dEditingElementId"
-		| "scene3dSelectedNodeId"
-		| "scene3dEditorCamera"
+		| "isolatedEdit"
 		| "editingScopeStack"
 		| "hdrSupported"
 	>
@@ -401,8 +390,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	>();
 	private readonly pendingInvalidatedProviderIds = new Set<string>();
 	private isExternalPictureFlushQueued = false;
-	private readonly customElements = new CustomElementRegistry((customType) =>
-		this.invalidateCustomElements(customType),
+	private readonly customElements = new CustomElementRegistry(
+		(customType) => this.invalidateCustomElements(customType),
+		(customType, elementId) =>
+			this.renderer.releaseCustomElement(customType, elementId),
 	);
 	private readonly pendingInvalidatedCustomTypes = new Set<string>();
 	private canvasTargets = new Map<string, CanvasTargetEntry>();
@@ -472,17 +463,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public readonly fonts: FontManager;
 	private currentToolType: ToolType;
 
-	// --- Scene3D subsystem (lazy three.js runtime) ---
-	private readonly scene3dController = new Scene3DController();
-	/** Set once loadScene3DService has been kicked (dedupe guard). */
-	private scene3dLoadRequested = false;
-	/** Per-scene node previews for gizmo drags (Yjs-bypassing). */
-	private readonly scene3dDefPreviews = new Map<string, Scene3DDef>();
-	/** Element whose scene editor opens once the scene3d tool is created. */
-	private pendingScene3DEditorElementId: string | null = null;
-	/** Scene3d element the perspective ruler derives guides from. */
-	private perspectiveGuideSourceId: string | null = null;
-	/** Cached guide data for tools (recomputed on source changes). */
+	/** Shared data that a tool shows with other values, by its id. */
+	private readonly sharedDataPreviews = new Map<
+		string,
+		CustomElementDataUpdate
+	>();
+	/** Element whose double click asked for the tool that is not created yet. */
+	private openedElementId: string | null = null;
+	/** Guides that pen strokes snap to. */
 	private perspectiveGuides: PerspectiveGuideData | null = null;
 	private readonly guideOverlay = new GuideOverlay({
 		outlineText: async (text) => {
@@ -574,21 +562,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.documentResolutionScale,
 		);
 		this.wireTextDocumentResolver();
-		// Scene3D edit isolation dims the whole composite — entering/leaving
-		// the session needs a document-level re-render, not just overlays.
-		this.scene3dController.onEditingChange = (elementId) => {
-			this.rendererStore.scene3dEditingElementId = elementId;
-			this.markDirty("editingScope");
-		};
-		this.scene3dController.onNodeSelectionChange = (nodeId) => {
-			this.rendererStore.scene3dSelectedNodeId = nodeId;
-		};
-		// The scene editor's view is drawn over the finished frame, so a camera
-		// move leaves the document pixels as they are.
-		this.scene3dController.onEditorCameraChange = (camera) => {
-			this.rendererStore.scene3dEditorCamera = camera;
-			this.markDirty("selection");
-		};
 		this.renderer.callbacks.getExternalSourceProvider = (id) =>
 			this.externalSourceProviders.get(id)?.provider;
 		this.renderer.callbacks.customElementPictures = this.customElements;
@@ -1038,7 +1011,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			// Null until the lazily loaded three.js runtime is there. Resolving that
 			// load requests a render.
-			getScene3DService: getScene3DServiceSync,
 		} satisfies RenderOrchestrator["callbacks"]);
 
 		// Re-evaluate font-missing outlines and the selection's axis values once a
@@ -1281,7 +1253,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.valtioUnsubscribes.push(
 			subscribeKey(this.rendererStore, "selectedElementIds", () => {
 				this.syncToolAppearanceFromSelection();
-				this.syncPerspectiveGuideSourceToSelection();
 				// A frame shown under a tool with its own selection UI follows the
 				// selection, so it never stays on an element no longer selected.
 				if (TOOLS_WITH_OWN_SELECTION_UI.has(this.currentToolType)) {
@@ -1440,160 +1411,38 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.clearLocalStrokePreview(strokeMode);
 	}
 
-	// ===== Scene3D subsystem =====
+	// ===== Custom element editing =====
 
-	/** `document` with the scene definitions of an active node drag in place. */
-	private applyScene3DDefPreviews(document: Document): Document {
-		if (this.scene3dDefPreviews.size === 0) return document;
-		return {
-			...document,
-			scenes3d: {
-				...document.scenes3d,
-				...Object.fromEntries(this.scene3dDefPreviews),
-			},
-		};
-	}
-
-	/** Committed scene definition with any active drag preview applied. */
-	private getScene3DDefWithPreview(sceneId: string): Scene3DDef | null {
-		return (
-			this.scene3dDefPreviews.get(sceneId) ??
-			this.rendererStore.document.scenes3d?.[sceneId] ??
-			null
-		);
-	}
-
-	/** Kick the lazy three.js runtime load once; re-render when it lands. */
-	private requestScene3DService(): void {
-		if (this.scene3dLoadRequested) return;
-		this.scene3dLoadRequested = true;
-		loadScene3DService()
-			.then(() => {
-				// Scene3d elements were skipped while the runtime was absent —
-				// invalidate the document cache so they render now.
-				this.renderer.invalidateDocumentCache();
-				this.markDirty("document");
-			})
-			.catch((error) => {
-				this.scene3dLoadRequested = false;
-				console.error("Failed to load Scene3D runtime:", error);
-			});
-	}
-
-	/** Load the 3D runtime as soon as a document brings scene3d elements in. */
-	private requestScene3DServiceIfDocumentNeedsIt(): void {
-		if (this.scene3dLoadRequested) return;
-		const objects = this.rendererStore.document.objects;
-		for (const id in objects) {
-			if (objects[id].type === "scene3d") {
-				this.requestScene3DService();
-				return;
-			}
+	/** `document` with the shared data that a tool previews. */
+	private applySharedDataPreviews(document: Document): Document {
+		if (this.sharedDataPreviews.size === 0) return document;
+		const customElementSharedData = { ...document.customElementSharedData };
+		for (const [id, updates] of this.sharedDataPreviews) {
+			const shared = customElementSharedData[id];
+			if (!shared) continue;
+			customElementSharedData[id] = {
+				...shared,
+				data: mergeCustomElementData(shared.data, updates),
+			};
 		}
+		return { ...document, customElementSharedData };
 	}
 
-	/**
-	 * Add a 3D model to the scene currently being edited with the Scene3D
-	 * tool: .vrm files become poseable figure nodes, other glTF binaries
-	 * (.glb) become static mesh nodes. Bytes come from the app layer (core
-	 * never reads files itself); the binary is stored as an EmbeddedFile
-	 * (hash-deduplicated) and the node is appended in one undo step.
-	 */
-	public async scene3dAddModelFromBytes(
-		bytes: Uint8Array<ArrayBuffer>,
-		fileName: string,
-	): Promise<boolean> {
-		const elementId = this.scene3dController.getEditingElementId();
-		const element = elementId
-			? this.rendererStore.document.objects[elementId]
-			: undefined;
-		if (!element || !isScene3D(element)) return false;
-
-		const file = await createEmbeddedFileFromBytes(
-			bytes,
-			fileName,
-			"model/gltf-binary",
-		);
-		const node = fileName.toLowerCase().endsWith(".vrm")
-			? this.commands.scene3dAddFigure(element.sceneId, file)
-			: this.commands.scene3dAddMesh(element.sceneId, file);
-		if (!node) return false;
-
-		this.requestScene3DService();
-		this.markDirty("document");
-		return true;
-	}
-
-	/**
-	 * Patch a scene3d element (light direction, export inclusion, scene
-	 * reference, …) regardless of whether it is being edited.
-	 */
-	public scene3dUpdateElement(
-		elementId: string,
-		patch: Partial<Scene3DElement>,
-	): void {
-		const layerId = listLayers(this.rendererStore.document.layerNodes).find(
-			(l) => l.elementIds.includes(elementId),
-		)?.id;
-		if (!layerId) return;
-		// Switching the edited element's referenced scene invalidates the node
-		// selection.
-		if (
-			patch.sceneId !== undefined &&
-			this.scene3dController.getEditingElementId() === elementId
-		) {
-			this.scene3dController.selectNode(null);
+	private setIsolatedEdit(edit: IsolatedEdit | null): void {
+		const previous = this.rendererStore.isolatedEdit;
+		this.rendererStore.isolatedEdit = edit && ref(edit);
+		if (previous?.editorView?.id !== edit?.editorView?.id) {
+			this.customElements.releaseMissingElements(
+				this.rendererStore.document.objects,
+				edit?.editorView,
+			);
 		}
-		this.commands.updateElement(layerId, elementId, patch);
-		// Overlay geometry (gizmo) may depend on the patched fields.
-		this.tool?.refreshUI?.();
-	}
-
-	/**
-	 * Patch the scene3d element currently being edited. No-op when no
-	 * scene is being edited.
-	 */
-	public scene3dUpdateEditingElement(patch: Partial<Scene3DElement>): void {
-		const id = this.scene3dController.getEditingElementId();
-		if (!id) return;
-		this.scene3dUpdateElement(id, patch);
-	}
-
-	/**
-	 * Duplicate the node selected inside the edited scene (small position
-	 * offset, one undo step) and select the copy. No-op without a selection.
-	 */
-	public scene3dDuplicateSelectedNode(): void {
-		const elementId = this.scene3dController.getEditingElementId();
-		const nodeId = this.scene3dController.getSelectedNodeId();
-		const element = elementId
-			? this.rendererStore.document.objects[elementId]
-			: undefined;
-		if (!element || !isScene3D(element) || !nodeId) return;
-
-		const duplicate = this.commands.scene3dDuplicateNode(
-			element.sceneId,
-			nodeId,
-		);
-		if (!duplicate) return;
-		this.scene3dController.selectNode(duplicate.id);
-		this.tool?.refreshUI?.();
-		this.markDirty("document");
-	}
-
-	/** Delete the node selected inside the edited scene (one undo step). */
-	public scene3dDeleteSelectedNode(): void {
-		const elementId = this.scene3dController.getEditingElementId();
-		const nodeId = this.scene3dController.getSelectedNodeId();
-		const element = elementId
-			? this.rendererStore.document.objects[elementId]
-			: undefined;
-		if (!element || !isScene3D(element) || !nodeId) return;
-
-		this.commands.scene3dRemoveNode(element.sceneId, nodeId);
-		this.scene3dController.selectNode(null);
-		this.tool?.refreshUI?.();
-		this.markDirty("document");
+		// An editor view is drawn over the finished frame, so a change of it leaves
+		// the document pixels as they are.
+		const keepsDimming =
+			previous?.elementId === edit?.elementId &&
+			!previous?.editorView === !edit?.editorView;
+		this.markDirty(keepsDimming ? "selection" : "editingScope");
 	}
 
 	/** Apply one of the element candidates listed in the tool session. */
@@ -1684,61 +1533,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	// ===== Perspective ruler =====
 
-	/**
-	 * Set (or clear) the scene3d element the perspective ruler derives its
-	 * vanishing points from. Guides recompute on every camera / transform
-	 * change of the source element and clear automatically when it vanishes.
-	 */
-	private setPerspectiveGuideSource(elementId: string | null): void {
-		this.perspectiveGuideSourceId = elementId;
-		this.refreshPerspectiveGuides();
-	}
-
-	/**
-	 * Horizon / vanishing-point guides follow the selected scene3d element
-	 * (first one in the selection). An active scene edit session owns the
-	 * source instead — the tool sets it explicitly on enter.
-	 */
-	private syncPerspectiveGuideSourceToSelection(): void {
-		if (this.scene3dController.getEditingElementId()) return;
-		const objects = this.rendererStore.document.objects;
-		const selectedSceneId =
-			this.rendererStore.selectedElementIds.find((id) => {
-				const element = objects[id];
-				return element != null && isScene3D(element);
-			}) ?? null;
-		if (selectedSceneId !== this.perspectiveGuideSourceId) {
-			this.setPerspectiveGuideSource(selectedSceneId);
-		}
-	}
-
-	/** Recompute guide data + the "sys/perspective-guides" overlay. */
-	private refreshPerspectiveGuides(): void {
-		const id = this.perspectiveGuideSourceId;
-		let guides: PerspectiveGuideData | null = null;
-
-		if (id) {
-			const element = this.rendererStore.document.objects[id];
-			if (element && isScene3D(element)) {
-				const ancestor = this.spatialIndex.getAncestorTransform(id);
-				guides = computePerspectiveGuides({
-					elementId: id,
-					camera: element.camera,
-					localRect: {
-						cx: element.x,
-						cy: element.y,
-						width: element.width,
-						height: element.height,
-					},
-					transform: ancestor
-						? composeTransforms(ancestor, element.transform)
-						: element.transform,
-				});
-			} else {
-				this.perspectiveGuideSourceId = null;
-			}
-		}
-
+	/** Show perspective guides, which pen strokes snap to. Null removes them. */
+	public setPerspectiveGuides(guides: PerspectiveGuideData | null): void {
 		this.perspectiveGuides = guides;
 		this.setUIOverlay(
 			OVERLAY_KEYS.sysPerspectiveGuides,
@@ -1866,6 +1662,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.commands.pasteElements(data.elements, {
 						viewport,
 						externalResources: data.externalResources,
+						customElementSharedData: data.customElementSharedData,
+						sourceDocumentId: data.documentId,
 					});
 					this.tool?.onSelectionHandedOver?.();
 					break;
@@ -1898,6 +1696,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		const resize = () => {
 			target.updateSize();
 			scheduler.markDirty("resize");
+			this.tool?.refreshUI?.();
 		};
 		const resizeObserver = new ResizeObserver(resize);
 		resizeObserver.observe(canvas);
@@ -1975,9 +1774,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 *  share the region's aspect ratio and stay within the GPU's texture limit.
 	 * @param options.backgroundColor Fill for pixels nothing is drawn on:
 	 *  opaque, or alpha 0. Transparent when omitted.
-	 * @param options.includeDrafts Draw 3D scenes not flagged
-	 *  `includeInExport` and custom elements flagged `excludeFromExport`. They
-	 *  stay out when omitted, as in exports.
+	 * @param options.includeDrafts Draw custom elements flagged
+	 *  `excludeFromExport`. They stay out when omitted, as in exports.
 	 * @throws RangeError when the size does not fit the region or the GPU, or
 	 *  the background is translucent.
 	 */
@@ -2293,10 +2091,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.renderer.invalidateDocumentCache();
 		}
 
-		const doc = this.applyScene3DDefPreviews(
+		const doc = this.applySharedDataPreviews(
 			snapshot(this.rendererStore.document) as Document,
 		);
 		const isActiveTarget = target === this.getActiveTarget();
+		const { isolatedEdit } = this.rendererStore;
 		const uiState = isActiveTarget
 			? this.rendererStore.uiOverlayState
 			: INACTIVE_TARGET_UI_OVERLAY_STATE;
@@ -2317,10 +2116,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				editingScopeStack: isActiveTarget
 					? this.rendererStore.editingScopeStack
 					: undefined,
-				isolatedElementId: this.scene3dController.getEditingElementId(),
-				scene3dEditorCamera: isActiveTarget
-					? this.scene3dController.getEditorCamera()
-					: null,
+				isolatedEdit: isActiveTarget
+					? isolatedEdit
+					: isolatedEdit && { elementId: isolatedEdit.elementId },
 				volatileElementIds: volatileIds.size > 0 ? volatileIds : undefined,
 				transientElements:
 					transientElements.size > 0 ? transientElements : undefined,
@@ -2443,7 +2241,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.textDepIndex.rebuild(evaluated);
 					this.guideOverlay.trackDocument(evaluated);
 					this.rendererStore.document = evaluated;
-					this.customElements.releaseMissingElements(evaluated.objects);
+					this.customElements.releaseMissingElements(
+						evaluated.objects,
+						this.rendererStore.isolatedEdit?.editorView,
+					);
 					this.patternEdit.refreshSessionVisuals();
 					this.renderChangeSubscriber.syncFullDocument();
 					this.renderer.setColorSpace(
@@ -2453,8 +2254,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						.setHdrEnabled(!!evaluated.hdr?.enabled)
 						.catch((e) => console.error("Failed to switch HDR mode:", e));
 					this.syncSoftProofToDocument(evaluated);
-					this.requestScene3DServiceIfDocumentNeedsIt();
-					if (this.perspectiveGuideSourceId) this.refreshPerspectiveGuides();
 					this.refreshGuideOverlay();
 				},
 				onArtboardsUpdate: (artboards) => {
@@ -2660,27 +2459,10 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		if (delta.deleted.size > 0) {
 			this.customElements.releaseMissingElements(
 				this.rendererStore.document.objects,
+				this.rendererStore.isolatedEdit?.editorView,
 			);
 		}
 
-		if (!this.scene3dLoadRequested) {
-			for (const [, obj] of delta.added) {
-				if (obj.type === "scene3d") {
-					this.requestScene3DService();
-					break;
-				}
-			}
-		}
-
-		const guideSourceId = this.perspectiveGuideSourceId;
-		if (
-			guideSourceId &&
-			guideSourceAffectedByDelta(guideSourceId, delta, (id) =>
-				this.spatialIndex.getParentGroupId(id),
-			)
-		) {
-			this.refreshPerspectiveGuides();
-		}
 		this.refreshGuideOverlay();
 	}
 
@@ -3264,7 +3046,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.selection.clear();
 		this.clearAllOverrides();
 		this.rendererStore.editingScopeStack = [];
-		this.scene3dController.endEdit();
+		this.sharedDataPreviews.clear();
+		this.setIsolatedEdit(null);
 		this.rendererStore.selectedArtboardId = null;
 		this.rendererStore.uiOverlayState.overlays = {};
 		this.rendererStore.toolSession = null;
@@ -3416,7 +3199,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		return new ToolContext({
 			textToolController: this.textToolController,
-			scene3dController: this.scene3dController,
 
 			strokeComplete: (path) => {
 				this.commands.addPath(path);
@@ -3649,6 +3431,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (!this.rendererStore.selectedElementIds.includes(element.id)) {
 					this.selection.selectElement(element.id);
 				}
+				// The tool exists only once the change of the settings is delivered.
+				this.openedElementId = element.id;
 				this.updateToolState({
 					currentTool: element.customType as CustomToolType,
 				});
@@ -3664,63 +3448,21 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (element?.type !== "custom") return;
 				this.setElementOverride({
 					...element,
-					data: Object.fromEntries(
-						Object.entries({ ...element.data, ...updates.data }).filter(
-							([, value]) => value !== undefined,
-						),
-					),
+					data: mergeCustomElementData(element.data, updates.data),
 				});
 			},
 			getResource: (uid) => this.rendererStore.document.resources[uid] ?? null,
-			scene3dOpenEditor: (element) => {
-				if (!isScene3D(element)) return;
-				// The scene3d tool exists only once the tool change is delivered
-				// (see setupBrushSettingsSubscription), which opens the editor.
-				this.pendingScene3DEditorElementId = element.id;
-				this.updateToolState({ currentTool: "scene3d" });
-			},
-			scene3dExitEdit: () => {
-				this.tools.setCurrentTool("select");
-			},
-			scene3dCreate: (x, y, width, height) =>
-				this.commands.createScene3D(x, y, width, height),
-			scene3dGetDef: (sceneId) => this.getScene3DDefWithPreview(sceneId),
-			scene3dAddNode: (sceneId, node) =>
-				this.commands.scene3dAddNode(sceneId, node),
-			scene3dCommitNode: (sceneId, nodeId, patch) =>
-				this.commands.scene3dCommitNode(sceneId, nodeId, patch),
-			scene3dPreviewCamera: (elementId, camera) => {
-				if (!camera) {
-					this.clearElementOverride(elementId);
-				} else {
-					const element =
-						this.evaluatorStack.getPreOverrideDocument().objects[elementId];
-					if (element && isScene3D(element)) {
-						this.setElementOverride({ ...element, camera });
-					}
-				}
-			},
-			scene3dPreviewNodes: (sceneId, nodes) => {
-				if (!nodes) {
-					if (this.scene3dDefPreviews.delete(sceneId)) {
-						this.markDirty("preview");
-					}
-					return;
-				}
-				const def = this.rendererStore.document.scenes3d?.[sceneId];
-				if (!def) return;
-				this.scene3dDefPreviews.set(sceneId, { ...def, nodes: [...nodes] });
+			getCustomElementSharedData: (id) =>
+				this.applySharedDataPreviews(this.rendererStore.document as Document)
+					.customElementSharedData?.[id] ?? null,
+			previewCustomElementSharedData: (id, data) => {
+				if (data) this.sharedDataPreviews.set(id, data);
+				else if (!this.sharedDataPreviews.delete(id)) return;
 				this.markDirty("preview");
 			},
-			scene3dRaycastNode: (request) =>
-				getScene3DServiceSync()?.raycastNode(request) ?? null,
-			scene3dGetNodeBounds: (request) =>
-				getScene3DServiceSync()?.getNodeBounds(request) ?? null,
-			scene3dSetGuideSource: (elementId) =>
-				this.setPerspectiveGuideSource(elementId),
+			getIsolatedEdit: () => this.rendererStore.isolatedEdit,
+			setIsolatedEdit: (edit) => this.setIsolatedEdit(edit),
 			getPerspectiveGuides: () => this.perspectiveGuides,
-			scene3dGetFigureRig: (resourceUid) =>
-				getScene3DServiceSync()?.getFigureRig(resourceUid) ?? null,
 			snapElements: (movingIds, originalBounds, dx, dy, zoom) =>
 				this.spatialIndex.snapElements(movingIds, originalBounds, dx, dy, zoom),
 
@@ -4340,7 +4082,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				// holds the scene without that dim, so the pixel is rendered again.
 				if (
 					this.rendererStore.editingScopeStack.length > 0 ||
-					this.scene3dController.getEditingElementId() ||
+					this.rendererStore.isolatedEdit ||
 					this.renderer.displaySettings.outlineView
 				) {
 					return pickWithScopeOpen(world, viewport.zoom);
@@ -4407,7 +4149,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 						previousState.currentTool,
 					);
 					this.tool?.onSelectionHandedOver?.();
-					this.openPendingScene3DEditor();
+					this.openElementInTool();
 					previousState = currentSnapshot;
 					return;
 				}
@@ -4448,15 +4190,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		);
 	}
 
-	/** Open the scene editor a double-click asked for (see scene3dOpenEditor). */
-	private openPendingScene3DEditor(): void {
-		const elementId = this.pendingScene3DEditorElementId;
-		this.pendingScene3DEditorElementId = null;
-		const element = elementId
-			? this.rendererStore.document.objects[elementId]
-			: undefined;
-		if (element && isScene3D(element) && this.tool instanceof Scene3DTool) {
-			this.tool.enterEditorForElement(element);
+	/** Hand the element whose double click switched the tool to that tool. */
+	private openElementInTool(): void {
+		const element =
+			this.openedElementId !== null &&
+			this.rendererStore.document.objects[this.openedElementId];
+		this.openedElementId = null;
+		if (element && element.type === "custom") {
+			this.tool?.onElementOpened?.(element);
 		}
 	}
 
@@ -4679,11 +4420,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.tools.setCurrentTool("select");
 				return;
 			}
-		} else if (toolType === "scene3d") {
-			// The tool works without the runtime until it resolves (renderer
-			// skips scene3d elements; raycast returns null meanwhile).
-			this.requestScene3DService();
-			this.tool = new Scene3DTool(this.toolContext);
 		} else if (toolType === "eyedropper") {
 			this.tool = new EyedropperTool(this.toolContext, {
 				onPickForSelection: (target, selectedIds) => {
@@ -5154,7 +4890,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		this.selection.clear();
 		this.clearAllOverrides();
 		this.rendererStore.editingScopeStack = [];
-		this.scene3dController.endEdit();
+		this.sharedDataPreviews.clear();
+		this.setIsolatedEdit(null);
 		this.rendererStore.selectedArtboardId = null;
 		this.rendererStore.uiOverlayState.overlays = {};
 		this.rendererStore.toolSession = null;
@@ -5374,8 +5111,12 @@ function cloneDocumentForRendererStore(doc: Document): Document {
 		...(clonedRest.defs
 			? { defs: createNullProtoRecord(clonedRest.defs) }
 			: {}),
-		...(clonedRest.scenes3d
-			? { scenes3d: createNullProtoRecord(clonedRest.scenes3d) }
+		...(clonedRest.customElementSharedData
+			? {
+					customElementSharedData: createNullProtoRecord(
+						clonedRest.customElementSharedData,
+					),
+				}
 			: {}),
 		objects: ref(createNullProtoRecord(objects)),
 		resources: createNullProtoRecord<DocumentResource>(
@@ -5433,4 +5174,17 @@ function pickTextEditUpdates(text: TextElement): Partial<TextElement> {
 		flow: text.flow,
 		transform: text.transform,
 	};
+}
+
+/** Apply `updates` to the top-level keys of `data`. A key set to `undefined` is
+ *  removed. */
+function mergeCustomElementData(
+	data: CustomElementSharedData["data"],
+	updates: CustomElementDataUpdate,
+): CustomElementSharedData["data"] {
+	return Object.fromEntries(
+		Object.entries({ ...data, ...updates }).flatMap(([key, value]) =>
+			value === undefined ? [] : [[key, value]],
+		),
+	);
 }

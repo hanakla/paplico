@@ -21,7 +21,7 @@ import type {
 import type { ImageTextureStore } from "../01_caches/ImageTextureStore";
 import { SoftProofPass } from "../02_primitives/SoftProofPass";
 import { loadTextPaths } from "../03_elements/drawText";
-import { encodeScene3DEditorView } from "../04_scene/encodeIsolationDim";
+import { encodeEditorView } from "../04_scene/encodeIsolationDim";
 import type { SceneRenderOptions } from "../04_scene/ongoingSceneRender";
 import { TRANSPARENT_CLEAR } from "../04_scene/ongoingSceneRender";
 import {
@@ -257,7 +257,7 @@ export class CanvasTargetPresenter {
 			!isOutlineView &&
 			request.clearColorOverride === undefined;
 		const rasterScale = (document.rasterizationDpi ?? 72) / 72;
-		const { editingScopeStack = [], isolatedElementId = null } = request;
+		const { editingScopeStack = [], isolatedEdit } = request;
 
 		const store = this.store?.state ?? null;
 		const plan = planStoreRedraw(store, structure, transient, docCaches, {
@@ -279,8 +279,8 @@ export class CanvasTargetPresenter {
 				request.excludeDrafts,
 				isOutlineView && this.pixelRatio,
 				editingScopeStack.map(({ id }) => id),
-				isolatedElementId,
-				request.scene3dEditorCamera != null,
+				isolatedEdit?.elementId,
+				isolatedEdit?.editorView !== undefined,
 			]),
 		});
 
@@ -329,28 +329,25 @@ export class CanvasTargetPresenter {
 				targetCaches,
 			);
 		}
-		const { transforms, scene3d } = targetCaches;
-		const isEditorViewPending = encodeScene3DEditorView(
-			{
-				resources: this.sceneRenderer.resources,
-				encoder,
-				document,
-				transforms,
-				sceneTextures: scene3d,
-			},
-			canvasTexture,
-			this.deviceViewport,
-			this.documentWidth,
-			this.documentHeight,
-			isolatedElementId,
-			request.scene3dEditorCamera,
-		);
+		if (isolatedEdit?.editorView) {
+			encodeEditorView(
+				{
+					resources: this.sceneRenderer.resources,
+					encoder,
+					document,
+					transforms: targetCaches.transforms,
+				},
+				canvasTexture,
+				this.deviceViewport,
+				this.documentWidth,
+				this.documentHeight,
+				isolatedEdit.editorView,
+			);
+		}
 
 		const isPending =
-			isEditorViewPending ||
 			this.uncommittedDraw?.result.hasPendingAsyncResources === true;
-		const isAwaitingLoads =
-			isPending && this.renderAfterNextLoad(docCaches, targetCaches);
+		const isAwaitingLoads = isPending && this.renderAfterNextLoad(docCaches);
 		if (this.uncommittedDraw) {
 			this.uncommittedDraw = { ...this.uncommittedDraw, isAwaitingLoads };
 		}
@@ -409,8 +406,8 @@ export class CanvasTargetPresenter {
 		this.sceneRenderer.abortUncommittedStaged();
 	}
 
-	/** Whether the last frame lacked a text, a brush texture, or the picture of a
-	 *  3D scene that is still on its way. */
+	/** Whether the last frame lacked a text or a brush texture that is still on
+	 *  its way. */
 	public get isLoadingResources(): boolean {
 		return this.awaitedLoads.size > 0;
 	}
@@ -562,7 +559,7 @@ export class CanvasTargetPresenter {
 				),
 				previewedElementIds,
 				editedGroupId: request.editingScopeStack?.at(-1)?.id,
-				isolatedElementId: request.isolatedElementId,
+				isolatedElementId: request.isolatedEdit?.elementId,
 				redrawnScopeId: getRedrawnScopeId(request),
 			});
 			const options: SceneRenderOptions = {
@@ -619,7 +616,7 @@ export class CanvasTargetPresenter {
 			const showsPlainDocument =
 				!isOutlineView &&
 				!request.editingScopeStack?.length &&
-				request.isolatedElementId == null;
+				!request.isolatedEdit;
 			this.uncommittedDraw = {
 				plan,
 				result,
@@ -757,13 +754,9 @@ export class CanvasTargetPresenter {
 	 * whether anything is on its way. What failed to load never arrives, and
 	 * waiting for it would draw the same frame over and over.
 	 */
-	private renderAfterNextLoad(
-		{ pendingTextLoads }: DocumentCaches,
-		{ scene3d }: CanvasTargetCaches,
-	): boolean {
+	private renderAfterNextLoad({ pendingTextLoads }: DocumentCaches): boolean {
 		const loads = [
 			...[...pendingTextLoads.values()].map(({ done }) => done),
-			...scene3d.pendingLoads,
 			...this.sceneRenderer.resources.brushTextures.listPendingLoads(),
 		];
 		if (loads.length === 0) {

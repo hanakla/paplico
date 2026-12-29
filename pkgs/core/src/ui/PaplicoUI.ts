@@ -3,7 +3,10 @@ import {
 	PAPLICO_MIN_ZOOM_SCALE,
 } from "../document/constants";
 import { Clipboard } from "../infra/Clipboard";
-import { readClipboardElements } from "../io/clipboardPayload";
+import {
+	type ClipboardElements,
+	readClipboardElements,
+} from "../io/clipboardPayload";
 import type { DocumentMigrator } from "../io/documentMigration";
 import {
 	defaultShortcutCommands as Cmds,
@@ -11,13 +14,7 @@ import {
 } from "../PaplicoShortcuts";
 import { UI_THEME } from "../renderer/ui/theme";
 import type { EraserToolUIData, ToolCursorUIData } from "../renderer/ui/types";
-import type {
-	AnyArtObject,
-	BoundingBox,
-	ExternalProvidedFile,
-	RawRGBA,
-	Viewport,
-} from "../schema";
+import type { AnyArtObject, BoundingBox, RawRGBA, Viewport } from "../schema";
 import { PenTool } from "../tools/PenTool";
 import type { PointerEventData, Tool } from "../tools/Tool";
 import { Emitter } from "../utils/emitter";
@@ -98,11 +95,13 @@ type PaplicoUIEvents = {
 			| { type: "text"; text: string }
 			| { type: "imagefile"; file: File }
 			| { type: "svg"; svg: string; fallbackImageFile?: File }
-			| {
+			| ({
 					type: "artobject";
 					elements: AnyArtObject[];
-					externalResources?: ExternalProvidedFile[];
-			  };
+			  } & Pick<
+					ClipboardElements,
+					"externalResources" | "customElementSharedData" | "documentId"
+			  >);
 	};
 };
 
@@ -850,7 +849,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			tool.name === "path" ||
 			tool.name === "text" ||
 			tool.name === "gradient" ||
-			tool.name === "scene3d" ||
+			tool.name.includes("/") ||
 			tool.name === "artboard" ||
 			tool.name === "shape";
 
@@ -1186,7 +1185,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			rect.height,
 		);
 
-		// Tools get first shot at the two-finger gesture (e.g. Scene3D camera
+		// Tools get first shot at the two-finger gesture (e.g. a camera
 		// pan/dolly inside the edited scene) — mirrors the onWheel priority.
 		const tool = this.callbacks.getTool();
 		if (
@@ -1306,7 +1305,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 
 		const viewport = this.callbacks.getViewport();
 
-		// Tools may consume wheel input first (e.g. Scene3D camera dolly),
+		// Tools may consume wheel input first (e.g. a camera dolly),
 		// but only in the active view; elsewhere the wheel only moves the view.
 		const tool = this.callbacks.getTool();
 		if (
@@ -1538,9 +1537,9 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			return {
 				type: "artobject",
 				elements: inlineElements.objects,
-				...(inlineElements.externalResources
-					? { externalResources: inlineElements.externalResources }
-					: {}),
+				externalResources: inlineElements.externalResources,
+				customElementSharedData: inlineElements.customElementSharedData,
+				documentId: inlineElements.documentId,
 			};
 		}
 
@@ -1555,9 +1554,9 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 				return {
 					type: "artobject",
 					elements: elements.objects,
-					...(elements.externalResources
-						? { externalResources: elements.externalResources }
-						: {}),
+					externalResources: elements.externalResources,
+					customElementSharedData: elements.customElementSharedData,
+					documentId: elements.documentId,
 				};
 			}
 

@@ -202,7 +202,6 @@ describe("registerPaplicoScriptingApi", () => {
 				"content",
 				"vertices",
 				"objectIds",
-				"sceneId",
 			]),
 		);
 	});

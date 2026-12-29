@@ -11,7 +11,7 @@
  *  - Orphaned resources: `doc.resources` entries whose `uid` is not
  *    referenced by any `resourceUid` field reachable from the surviving
  *    objects, `doc.brushPresets`, `doc.appearancePresets`, `doc.colorProfile`,
- *    or `doc.scenes3d`.
+ *    or listed in the `resourceUids` of a custom element or of `doc.customElementSharedData`.
  *
  * Never reads or writes `doc.timelapse` — timelapse entries are raw Yjs CRDT
  * updates that don't reference `doc.objects`, so they pass through untouched.
@@ -70,13 +70,34 @@ export function gcDocument(doc: Document): GcResult {
 }
 
 /**
- * Uids of the resources a save leaves out, except the built-in textures
- * every document holds.
+ * What nothing in the document shows: the shared data that no custom element
+ * points to, and the resources that only such data or nothing uses. The
+ * built-in textures every document holds are left out. A save keeps the shared
+ * data and its files, so that an element can still be pointed to them.
  */
-export function findUnusedResourceUids(doc: Document): string[] {
-	return gcDocument(doc).deletedResourceUids.filter(
-		(uid) => !BUILTIN_TEXTURE_RESOURCE_UIDS.includes(uid),
-	);
+export function findUnusedContent(doc: Document): {
+	resourceUids: string[];
+	sharedDataIds: string[];
+} {
+	const usedIds = new Set<string>();
+	for (const id of collectReachableObjectIds(doc)) {
+		const element = doc.objects[id];
+		if (element?.type === "custom" && element.sharedDataId !== undefined) {
+			usedIds.add(element.sharedDataId);
+		}
+	}
+	const shared = Object.entries(doc.customElementSharedData ?? {});
+	return {
+		resourceUids: gcDocument({
+			...doc,
+			customElementSharedData: createNullProtoRecord(
+				shared.filter(([id]) => usedIds.has(id)),
+			),
+		}).deletedResourceUids.filter(
+			(uid) => !BUILTIN_TEXTURE_RESOURCE_UIDS.includes(uid),
+		),
+		sharedDataIds: shared.map(([id]) => id).filter((id) => !usedIds.has(id)),
+	};
 }
 
 /**
@@ -135,7 +156,6 @@ function getObjectEdges(obj: AnyArtObject): string[] {
 			break;
 		case "path":
 		case "image":
-		case "scene3d":
 		case "custom":
 			// No references of their own beyond the mask handled above.
 			break;
@@ -148,7 +168,8 @@ function getObjectEdges(obj: AnyArtObject): string[] {
 
 /**
  * Recursively collects every string value stored under a `resourceUid` key and
- * the `resourceUids` of custom elements, scanning the surviving objects plus brushPresets/appearancePresets/colorProfile/scenes3d.
+ * the `resourceUids` of custom elements and of the data they share, scanning the
+ * surviving objects plus brushPresets/appearancePresets/colorProfile/customElementSharedData.
  * Binary payloads (typed arrays / ArrayBuffers) are not descended into.
  */
 function collectUsedResourceUids(
@@ -161,6 +182,11 @@ function collectUsedResourceUids(
 		if (element.type !== "custom") continue;
 		for (const uid of element.resourceUids ?? []) used.add(uid);
 	}
+	for (const { resourceUids } of Object.values(
+		doc.customElementSharedData ?? {},
+	)) {
+		for (const uid of resourceUids ?? []) used.add(uid);
+	}
 	for (const source of [
 		// The engine does not read what a definition keeps in `data`.
 		objects.map((element) =>
@@ -169,7 +195,6 @@ function collectUsedResourceUids(
 		doc.brushPresets,
 		doc.appearancePresets,
 		doc.colorProfile,
-		doc.scenes3d,
 	]) {
 		collectResourceUids(source, used);
 	}

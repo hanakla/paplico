@@ -1,4 +1,4 @@
-import { ref } from "valtio";
+import { ref } from "valtio/vanilla";
 import type { UIOverlayState } from "../types";
 import { buildArtboardOverlay } from "./builders/artboard";
 import { buildHoverOverlay } from "./builders/hover";

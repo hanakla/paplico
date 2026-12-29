@@ -3,7 +3,6 @@ import {
 	normalizeFiltersResourceUids,
 	normalizeLegacyResourceEntry,
 	normalizeProofProfileResourceUid,
-	normalizeScene3DNodesResourceUids,
 } from "@paplico/core/io";
 import type { Document, DocumentResource } from "@paplico/core/schema";
 import { createNullProtoRecord } from "@paplico/core/utils";
@@ -12,7 +11,7 @@ import type { Migration } from "../migrations";
 /**
  * Migrates `Document.files` to `Document.resources` (`type: "file" | "linked" | "external"`,
  * `mimeType`) and renames `fileUid` references across `ImageObject`, `BrushArtSource`,
- * `Scene3DNode`, and `ProofProfileRef` to `resourceUid`.
+ * and `ProofProfileRef` to `resourceUid`.
  */
 export const migDocumentResources: Migration = {
 	version: 20261213,
@@ -68,10 +67,6 @@ export const migDocumentResources: Migration = {
 
 		for (const preset of doc.appearancePresets ?? []) {
 			normalizeFiltersResourceUids(preset.filters);
-		}
-
-		for (const scene of Object.values(doc.scenes3d ?? {})) {
-			normalizeScene3DNodesResourceUids(scene.nodes);
 		}
 
 		if (doc.colorProfile && "proofProfile" in doc.colorProfile) {

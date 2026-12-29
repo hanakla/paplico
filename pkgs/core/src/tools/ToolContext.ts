@@ -3,21 +3,15 @@ import type { LayerListView } from "../document/layerTree";
 import type { ElementHit, SnapResult } from "../document/SpatialIndex";
 import type { PaplicoCommands } from "../PaplicoCommands";
 import type { DirtyReason } from "../renderer/RenderScheduler";
-import type { ToolSession } from "../renderer/types";
+import type { IsolatedEdit, ToolSession } from "../renderer/types";
 import type { OverlayHit } from "../renderer/ui/hitTest";
 import type { OverlayKey } from "../renderer/ui/overlayKeys";
 import type { UIOverlay } from "../renderer/ui/primitives";
 import type {
 	ArtboardSelectionUIData,
+	PerspectiveGuideData,
 	SelectionUIData,
 } from "../renderer/ui/types";
-import type {
-	Scene3DBounds,
-	Scene3DBoundsRequest,
-	Scene3DRaycastRequest,
-} from "../scene3d";
-import type { PerspectiveGuideData } from "../scene3d/perspective/vanishingPoints";
-import type { IKRigData } from "../scene3d/vrm/ikSolver";
 import type {
 	AnyArtObject,
 	Artboard,
@@ -25,6 +19,8 @@ import type {
 	Color,
 	CubicBezierSegment,
 	CustomElement,
+	CustomElementDataUpdate,
+	CustomElementSharedData,
 	DocumentResource,
 	ElementTransform,
 	FillAppearance,
@@ -33,9 +29,6 @@ import type {
 	Layer,
 	Path,
 	Point,
-	Scene3DCamera,
-	Scene3DDef,
-	Scene3DNode,
 	StrokeAppearance,
 	StrokeColor,
 	TextElement,
@@ -53,7 +46,6 @@ import type { AxisFlip } from "../utils/geometry/reshape/resize";
 import type { WorldBezierSegment } from "../utils/geometry/space/coordinates";
 import type { SelectionFrame } from "../utils/geometry/space/selectionFrame";
 import type { PathEditMode } from "./PathEditTool";
-import type { Scene3DController } from "./Scene3DController";
 import type { SelectionStyleSummary } from "./TextTool";
 import type { TextToolController } from "./TextToolController";
 import type { BucketFillLeakState } from "./toolSettings";
@@ -70,7 +62,6 @@ type ToolRenderRequestReason = Extract<
 
 export type ToolContextOptions = {
 	textToolController: TextToolController | null;
-	scene3dController: Scene3DController | null;
 
 	strokeComplete: (path: Path) => void;
 	previewUpdate: (
@@ -215,52 +206,26 @@ export type ToolContextOptions = {
 	 */
 	previewCustomElement: (
 		elementId: string,
-		updates: Pick<CustomElement, "data"> | null,
+		updates: { data: CustomElementDataUpdate } | null,
 	) => void;
 	/** The file with this uid in `Document.resources`, or null. */
 	getResource: (uid: string) => DocumentResource | null;
+	/** The data in `Document.customElementSharedData` with a running preview, or null. */
+	getCustomElementSharedData: (id: string) => CustomElementSharedData | null;
+	/** Like `previewCustomElement`, for data that elements share. */
+	previewCustomElementSharedData: (
+		id: string,
+		data: CustomElementDataUpdate | null,
+	) => void;
+	getIsolatedEdit: () => IsolatedEdit | null;
+	/**
+	 * Dim everything around an element, and optionally show an editor view in its
+	 * place. Null ends it. Pass a fresh object on every update.
+	 */
+	setIsolatedEdit: (edit: IsolatedEdit | null) => void;
 
-	// scene3d tool
-	/** Switch to the scene3d tool and open the scene editor on the element. */
-	scene3dOpenEditor: (element: AnyArtObject) => void;
-	/** Leave scene3d editing (switches back to the select tool). */
-	scene3dExitEdit: () => void;
-	/** Create a shared scene (floor + box) + a viewing element centered at
-	 *  world (x, y), optionally with an explicit element size. */
-	scene3dCreate: (
-		x: number,
-		y: number,
-		width?: number,
-		height?: number,
-	) => AnyArtObject | null;
-	/** Scene definition lookup — returns the drag-preview state when active. */
-	scene3dGetDef: (sceneId: string) => Scene3DDef | null;
-	scene3dAddNode: (sceneId: string, node: Scene3DNode) => void;
-	scene3dCommitNode: (
-		sceneId: string,
-		nodeId: string,
-		patch: Partial<Scene3DNode>,
-	) => void;
-	/** Yjs-bypassing camera preview for drags (null = clear). */
-	scene3dPreviewCamera: (
-		elementId: string,
-		camera: Scene3DCamera | null,
-	) => void;
-	/** Yjs-bypassing scene-node preview for gizmo drags (null = clear). */
-	scene3dPreviewNodes: (
-		sceneId: string,
-		nodes: readonly Scene3DNode[] | null,
-	) => void;
-	/** Pick a scene node through the camera; null until the 3D runtime loads. */
-	scene3dRaycastNode: (request: Scene3DRaycastRequest) => string | null;
-	/** Box around the requested scene nodes, or null while none has geometry. */
-	scene3dGetNodeBounds: (request: Scene3DBoundsRequest) => Scene3DBounds | null;
-	/** Set (or clear) the perspective-ruler guide source element. */
-	scene3dSetGuideSource: (elementId: string | null) => void;
-	/** Perspective ruler guides derived from the active guide source, if any. */
+	/** Perspective ruler guides that are shown, if any. */
 	getPerspectiveGuides: () => PerspectiveGuideData | null;
-	/** Normalized rest rig of a loaded VRM figure; null until it has loaded. */
-	scene3dGetFigureRig: (resourceUid: string) => IKRigData | null;
 
 	snapElements: (
 		movingElementIds: string[],

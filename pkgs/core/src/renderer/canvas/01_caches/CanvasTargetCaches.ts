@@ -28,7 +28,6 @@ import {
 	flushMixStrokeResults,
 	pruneMixStrokeResults,
 } from "./mixStrokeResults";
-import { Scene3DTextureCache } from "./Scene3DTextureCache";
 import { StripCache } from "./StripCache";
 import { TransformTable } from "./TransformTable";
 
@@ -56,7 +55,6 @@ export class CanvasTargetCaches {
 	public readonly filteredElement: FilteredElementCache;
 	public readonly gradient: GradientCache;
 	public readonly masks: MaskAtlas;
-	public readonly scene3d: Scene3DTextureCache;
 	/** Pictures of the strokes that mix with what lies beneath them. */
 	public readonly mixStrokes = createMixStrokeResults();
 
@@ -93,7 +91,6 @@ export class CanvasTargetCaches {
 			options.sharedLayouts,
 			options.canvasFormat,
 		);
-		this.scene3d = new Scene3DTextureCache(options.device);
 	}
 
 	// lint-unused-ignore: lets tests read the state
@@ -105,7 +102,6 @@ export class CanvasTargetCaches {
 		let total =
 			this.transforms.residentGpuBytes +
 			this.masks.residentGpuBytes +
-			this.scene3d.residentGpuBytes +
 			this.mixStrokes.bytes +
 			countFilterTextureBytes(this.filterTextures);
 
@@ -179,7 +175,6 @@ export class CanvasTargetCaches {
 
 		this.abortStaged(true);
 		this.masks.clear();
-		this.scene3d.clear();
 		clearMixStrokeResults(this.mixStrokes);
 		this.filteredElement.clear();
 		this.committedFilteredBytes.clear();
@@ -258,7 +253,6 @@ export class CanvasTargetCaches {
 			this.clearFilteredElements();
 			pruneTargetCacheByOwner(this.strip, liveObjects);
 			pruneTargetCacheByOwner(this.gradient, liveObjects);
-			this.scene3d.pruneOwners(liveObjects);
 			pruneMixStrokeResults(this.mixStrokes, liveObjects);
 			return;
 		}
@@ -288,7 +282,6 @@ export class CanvasTargetCaches {
 			pruneTargetCacheByOwner(this.strip, liveObjects);
 			pruneTargetCacheByOwner(this.filteredElement, liveObjects);
 			pruneTargetCacheByOwner(this.gradient, liveObjects);
-			this.scene3d.pruneOwners(liveObjects);
 			this.pruneStagedFilteredByOwner(liveObjects);
 			pruneFilterTextures(this.filterTextures, liveObjects);
 			pruneMixStrokeResults(this.mixStrokes, liveObjects);
@@ -340,7 +333,6 @@ export class CanvasTargetCaches {
 		this.filteredElement.flushPendingDestroy();
 		this.gradient.flushPendingDestroy();
 		this.masks.flushDeferredDestroys();
-		this.scene3d.flushDeferredDestroys();
 		settleFilterTextures(this.filterTextures);
 		flushMixStrokeResults(this.mixStrokes);
 		for (const texture of this.deferredTextures) {
@@ -359,7 +351,6 @@ export class CanvasTargetCaches {
 		this.committedFilteredBytes.clear();
 		this.gradient.clear();
 		this.masks.destroy();
-		this.scene3d.destroy();
 		this.flushDeferredDestroys();
 		this.drawModeScratch = new Uint8Array(0);
 	}

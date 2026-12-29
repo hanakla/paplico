@@ -1,37 +1,59 @@
-# Scene3D (atari / reference scenes)
+# 3D scenes (atari / reference scenes)
 
-**Scene3D is unrelated to the extrude3d appearance.** extrude3d is a 2D element's
-own appearance (self-built WebGPU, no three.js). Scene3D is a distinct **element
-type + document-level shared scenes** for building rough 3D layouts ("atari") a
-comic artist traces over — primitives, poseable VRM figures, and camera-derived
-perspective guides. It is a reference aid, deliberately **not** a full 3D editor.
-It is the engine's only three.js user.
+**3D scenes are unrelated to the extrude3d appearance.** extrude3d is a 2D
+element's own appearance (self-built WebGPU, no three.js). A 3D scene is a
+**custom element of `@paplico/ext-scene3d`** (`pkgs/ext-scene3d`) for building
+rough 3D layouts ("atari") a comic artist traces over — primitives, poseable VRM
+figures, and camera-derived perspective guides. It is a reference aid,
+deliberately **not** a full 3D editor. The extension is the only three.js user.
+
+Paths below are in `pkgs/ext-scene3d/src/` unless they start with `core/`.
+
+## Boundary to core
+
+- Core knows nothing of 3D scenes. It sees a `CustomElement` with the
+  `customType` `"paplico/scene3d"` (`SCENE3D_TYPE`). Never add a branch on that
+  type to core.
+- Core still reads the former `scene3d` elements and `scenes3d` of old documents
+  (`core/io/legacyStorage.ts`). The migration `20261230_mig_scene3d_custom_element`
+  turns them into custom elements.
+- The extension imports core through its public entries only.
+- The host registers `createScene3DElement()` in the `customElements` option and
+  calls `connectScene3DPerspectiveGuides(paplico)`.
+- The React panels belong to the app (`Scene3DToolControls`,
+  `Scene3DNodeActions`, `useScene3DTool`). The extension never touches them.
 
 ## Data model (`schema.ts`)
 
-- `Scene3DElement extends ArtObject` (`type: "scene3d"`): a 2D placement rectangle
-  (`x/y/width/height`) that shows a rendered view of a shared scene. Carries
-  `sceneId`, its **own** `camera` (`Scene3DCamera`), `displayMode: "lineart" |
-  "flat"`, optional `lineart` (`Lineart3DParams`), `lightDir`, export inclusion.
-  From the 2D pipeline it behaves like an `ImageObject`.
-- `Document.scenes3d?: Record<string, Scene3DDef>` — shared scene definitions.
-  One scene, many `Scene3DElement`s → the same scene appears in multiple panels
-  from different camera angles. `Scene3DDef = { id, name?, nodes: Scene3DNode[] }`.
-- `Scene3DNode` union: `primitive` (shape + `Transform3D` + params), `figure`
-  (VRM `resourceUid` + `Transform3D` + `VRMPoseData`), `mesh` (static glTF `resourceUid` +
-  `Transform3D`). VRM/glTF binaries live in `Document.resources` (`EmbeddedFile` / `LinkedFile`).
-- Guard: `isScene3D`. Units are meters (VRM/glTF convention).
+- `schema.ts` holds every type that a document stores, and nothing else.
+  `scene3dData.ts` checks such data and gives its default values.
+- `Scene3DElement` is a `CustomElement` whose `data` is `Scene3DElementData`: its
+  **own** `camera`, `displayMode: "lineart" | "flat"`, optional `lineart`
+  (`Lineart3DParams`) and `lightDir`. `Scene3DPictureData` adds `view`,
+  which only an editor view has and no document stores.
+- The scene itself is an entry of `Document.customElementSharedData`, named by
+  `sharedDataId`. Its `data.nodes` is a `Scene3DNode[]`. One scene, many elements
+  → the same scene appears in several frames from different camera angles.
+- `Scene3DNode` union: `primitive` (shape + `Transform3D`), `figure`
+  (VRM `resourceUid` + `Transform3D` + `VRMPoseData`), `mesh` (static glTF
+  `resourceUid` + `Transform3D`). The files live in `Document.resources`, and
+  `CustomElementSharedData.resourceUids` has to name them.
+- Guard: `isScene3DElement`. Units are meters (VRM/glTF convention).
+- Data read from the document is a Valtio proxy, and `structuredClone` throws on
+  it. Copy it with `deepClone` of `valtio/vanilla/utils`.
 
-## three.js boundary (`core/scene3d/`)
+## three.js boundary
 
 - three.js is a **lazy-loaded chunk** reached only through `loadScene3DService()`
-  (`scene3d/index.ts`); `scene3d/types.ts` keeps three's types out of the
-  `Scene3DServiceApi` signatures. `core/` must not statically import `three` —
-  there is a guard test on the module graph.
-- `Scene3DService.ts` renders scenes off the main pipeline (its own three.js
-  renderer / offscreen canvas). `runtime/SceneInstanceStore.ts` diffs node JSON to
-  apply changes; `runtime/primitives.ts` builds primitive meshes;
-  `runtime/GLBMeshCache.ts` caches static-mesh geometry.
+  (`loadScene3DService.ts`). `types.ts` keeps three's types out of the
+  `Scene3DServiceApi` signatures. The entry must not statically import `three`;
+  `importBoundary.test.ts` guards the module graph.
+- A bundler has to route `three` to `@paplico/ext-scene3d/three-webgpu-compat`,
+  so that only the WebGPU build of three.js is loaded.
+- `Scene3DService.ts` draws with the `GPUDevice` of core and returns a
+  `GPUTexture`. `runtime/SceneInstanceStore.ts` diffs node JSON to apply changes;
+  `runtime/primitives.ts` builds primitive meshes; `runtime/GLBMeshCache.ts`
+  caches static-mesh geometry.
 - `lineart/LineartPipeline.ts` — depth/normal edge-detection post-process
   (`Lineart3DParams`: `lineWidthPx`, `depthEdgeThreshold`, `normalEdgeThreshold`,
   `creaseAngleDeg`, `color`). The atari deliverable; shading/material are not the
@@ -39,25 +61,32 @@ It is the engine's only three.js user.
 - `vrm/` — `VRMFigureManager.ts` (load/pose figures), `ikSolver.ts` (CCD IK on
   normalized bones), `pose.ts`, `presetPoses.ts`.
 - `perspective/vanishingPoints.ts` + `projection.ts` — pure, three-free; derive
-  vanishing points from a scene camera so a pen tool can snap strokes to
-  perspective (the "3D → 2D tool" leak is limited to world-space 2D guide data).
+  vanishing points from a scene camera so the pen tool can snap strokes to
+  perspective. Core only gets world-space 2D guide data
+  (`Paplico.setPerspectiveGuides`).
 
-## Rendering & tools
+## Rendering
 
-- `drawScene3D` (`renderer/canvas/03_elements/drawScene3D.ts`) blits the scene
-  texture. `Scene3DTextureCache` (`01_caches/`) starts the render of a missing
-  picture and returns the last one that landed, so an edited scene keeps its old
-  picture until the new one is there. Exports wait for scene textures up front
-  (`SceneRenderer.loadTextsAndScenes`).
-- `tools/Scene3DTool.ts` + `tools/Scene3DController.ts` — enter-to-edit session
-  (TextToolController pattern; owned by Paplico so it survives tool re-creation).
-  Two ways in: clicking the element with the scene3d tool edits inside its
-  frame and writes camera moves to `element.camera`; double-clicking it with
-  the select tool opens the scene editor (`enterEditorForElement`), which
-  draws the frame's view widened to the whole canvas
-  (`encodeScene3DEditorView`, a `Scene3DViewWindow` render, so the
-  scene first lands on its picture in the frame) through
-  `Scene3DController.editorCamera` and never writes the element's camera.
-  Mode ladder object → pose; Escape climbs back down. Camera orbit/pan/dolly,
+- `Scene3DPictures.resolve` starts the render of a missing picture and returns the
+  last one that landed, so an edited scene keeps its old picture until the new
+  one is there. `prepareForExport` waits for the picture and its models.
+- `core/renderer/canvas/01_caches/ImageTextureStore.ts` copies the returned
+  texture, and `drawCustomElement` blits the copy.
+
+## Tool (`Scene3DTool.ts`)
+
+- Enter-to-edit session with two ways in:
+  - A click on the element with the 3D tool edits inside its frame and writes
+    camera moves to `element.data.camera`.
+  - A double click with the select tool opens the scene editor
+    (`onElementOpened` → `enterEditorForElement`). Its camera is
+    `state.editorCamera`, and it never writes the camera of the element.
+- The scene editor is `isolatedEdit.editorView`, a `CustomElement` outside the
+  document that `buildEditorView` (`editorView.ts`) widens to the whole canvas.
+  Its rect follows the picture that landed. Moving the rect first would stretch
+  the old picture.
+- Mode ladder object → pose; Escape climbs back down. Camera orbit/pan/dolly,
   object gizmos, and pose bone handles are UILayer overlays hit-tested via
   `uiHitTest` (hitId), not hand-written distance math.
+- Drags preview with `previewCustomElement` and `previewCustomElementSharedData`, and write to
+  the document on release.

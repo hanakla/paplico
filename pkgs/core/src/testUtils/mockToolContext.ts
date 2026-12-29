@@ -1,10 +1,10 @@
 import { type Mock, vi } from "vitest";
 import { PAPLICO_MAX_ZOOM_SCALE } from "../document/constants";
 import type { PaplicoCommands } from "../PaplicoCommands";
+import type { IsolatedEdit } from "../renderer/types";
 import { hitTestOverlays } from "../renderer/ui/hitTest";
 import type { OverlayKey } from "../renderer/ui/overlayKeys";
 import type { UIOverlay } from "../renderer/ui/primitives";
-import type { Scene3DBounds } from "../scene3d";
 import type { PathEditMode } from "../tools/PathEditTool";
 import { createDefaultTextStyle } from "../tools/TextTool";
 import { ToolContext, type ToolContextOptions } from "../tools/ToolContext";
@@ -48,10 +48,10 @@ export function createMockToolContext(
 	// runs the real hit test against it (testViewport / 800×600 coordinates),
 	// so tools that hit-test their own overlays behave as in production.
 	const overlays: Record<string, UIOverlay> = {};
+	let isolatedEdit: IsolatedEdit | null = null;
 
 	const base: ToolContextOptions = {
 		textToolController: null,
-		scene3dController: null,
 
 		strokeComplete: vi.fn(),
 		previewUpdate: vi.fn(),
@@ -118,19 +118,13 @@ export function createMockToolContext(
 		openCustomElementTool: vi.fn(() => false),
 		previewCustomElement: vi.fn(),
 		getResource: vi.fn(() => null),
-		scene3dOpenEditor: vi.fn(),
-		scene3dExitEdit: vi.fn(),
-		scene3dCreate: vi.fn(() => null),
-		scene3dGetDef: vi.fn(() => null),
-		scene3dAddNode: vi.fn(),
-		scene3dCommitNode: vi.fn(),
-		scene3dPreviewCamera: vi.fn(),
-		scene3dPreviewNodes: vi.fn(),
-		scene3dRaycastNode: vi.fn(() => null),
-		scene3dGetNodeBounds: vi.fn((): Scene3DBounds | null => null),
-		scene3dSetGuideSource: vi.fn(),
+		getCustomElementSharedData: vi.fn(() => null),
+		previewCustomElementSharedData: vi.fn(),
+		getIsolatedEdit: vi.fn(() => isolatedEdit),
+		setIsolatedEdit: vi.fn((edit) => {
+			isolatedEdit = edit;
+		}),
 		getPerspectiveGuides: vi.fn(() => null),
-		scene3dGetFigureRig: vi.fn(() => null),
 		snapElements: vi.fn(
 			(
 				_movingElementIds,

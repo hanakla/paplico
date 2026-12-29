@@ -50,6 +50,7 @@ jobs:
       - run: yarn workspace pap typecheck
       - run: yarn workspace @paplico/core typecheck
       - run: yarn workspace @paplico/migrations typecheck
+      - run: yarn workspace @paplico/ext-scene3d typecheck
 
   test:
     needs: setup
@@ -73,6 +74,29 @@ jobs:
       - run: yarn workspace pap test run
       - run: yarn workspace @paplico/core test
       - run: yarn workspace @paplico/migrations test
+      - run: yarn workspace @paplico/ext-scene3d test
+
+  # An app has to be able to bundle the published core without any alias.
+  bundle-core:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            pkgs/*/node_modules
+          key: nm-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: yarn install --immutable
+      - run: yarn check:core-bundle
 
   lint:
     needs: setup

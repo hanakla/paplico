@@ -207,7 +207,6 @@ export function drawClipSilhouette(
 		case "image":
 		case "blend":
 		case "repeat":
-		case "scene3d":
 		case "custom":
 			return false;
 		default:

@@ -1,3 +1,4 @@
+import type { LegacyScene3DDef } from "../legacyStorage";
 /**
  * PAPF (Paplico Packed Format) v1 - Binary format type definitions.
  *
@@ -13,6 +14,7 @@ import type {
 	BleedMargins,
 	BrushPreset,
 	ColorProfileSettings,
+	CustomElementSharedData,
 	DefEntry,
 	EmbeddedFile,
 	ExternalProvidedFile,
@@ -20,7 +22,6 @@ import type {
 	LayerNode,
 	LayerTreeNode,
 	LinkedFile,
-	Scene3DDef,
 	Viewport,
 } from "../../schema";
 import type { TimelapseData, TimelapseDirtyRect } from "../../timelapse/types";
@@ -194,13 +195,12 @@ export type MetaPayload = {
 		 * absent (same lenient pattern used for colorProfile).
 		 */
 		defs?: Record<string, DefEntry>;
-		/**
-		 * Shared 3D scene definitions. Optional — readers should default to
-		 * `{}` when absent (same lenient pattern used for defs).
-		 */
-		scenes3d?: Record<string, Scene3DDef>;
-		/** Former name of `scenes3d`, found in files older than the rename. */
-		references3d?: Record<string, Scene3DDef>;
+		/** Data that custom elements share. Readers default to `{}`. */
+		customElementSharedData?: Record<string, CustomElementSharedData>;
+		/** The 3D scenes of files older than `customElementSharedData`. */
+		scenes3d?: Record<string, LegacyScene3DDef>;
+		/** Former name of `scenes3d`. */
+		references3d?: Record<string, LegacyScene3DDef>;
 	};
 	resourceManifest?: ResourceManifestEntry[];
 	/** Former binary-only manifest, found in files written before Document.resources. */

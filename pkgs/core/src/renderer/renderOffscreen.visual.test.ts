@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Scene3DRenderRequest, Scene3DServiceApi } from "../scene3d/types";
 import type { AnyArtObject, Document, Path } from "../schema";
 import {
 	BLUE,
@@ -8,8 +7,6 @@ import {
 	documentOf,
 	exportPixels,
 	GREEN,
-	HEIGHT,
-	isColor,
 	mixingStroke,
 	ORIGIN,
 	openView,
@@ -20,8 +17,6 @@ import {
 	stubBitmapUploads,
 	textElement,
 	WHITE,
-	WIDTH,
-	wrapPixels,
 } from "../testUtils/canvasView";
 
 describe("exports beside a live canvas", () => {
@@ -213,76 +208,5 @@ describe("exports of one renderer", () => {
 		const pixels = await exportPixels(renderer, createDocument(BLUE));
 
 		expect(pixels.at(250, 300)).toEqual([0, 0, 255]);
-	});
-
-	it("should keep the 3D scene of an export while another one ends", async () => {
-		const { renderer } = await openView();
-		const scene = (id: string) =>
-			({
-				...rect(id, ORIGIN, 0, 0, RED),
-				type: "scene3d",
-				sceneId: "scene",
-				camera: {
-					projection: "perspective",
-					position: [0, 0, 5],
-					target: [0, 0, 0],
-					fovDeg: 45,
-				},
-				x: 0,
-				y: 0,
-				width: 100,
-				height: 100,
-				displayMode: "flat",
-				includeInExport: true,
-			}) as unknown as AnyArtObject;
-		const createDocument = (element: AnyArtObject): Document => ({
-			...documentOf([element]),
-			scenes3d: { scene: { id: "scene", nodes: [] } },
-		});
-		renderer.callbacks.getScene3DService = () =>
-			({
-				renderScene: async ({ width, height }: Scene3DRenderRequest) => ({
-					width,
-					height,
-					data: new Uint8Array(width * height * 4).map((_, i) =>
-						i % 4 === 0 || i % 4 === 3 ? 255 : 0,
-					),
-				}),
-				getContextEpoch: () => 0,
-				getAssetsEpoch: () => 0,
-				listPendingLoads: () => [],
-			}) as unknown as Scene3DServiceApi;
-		const image: AnyArtObject = {
-			...rect("image", { x: -300, y: 0 }, 0, 0, RED),
-			type: "image",
-			resourceUid: "file",
-			x: -300,
-			y: 0,
-			width: 10,
-			height: 10,
-		} as unknown as AnyArtObject;
-		const slowDocument = createDocument(scene("slow"));
-		slowDocument.objects.image = image;
-		slowDocument.resources = { file: createImageFile() };
-		const artboard = {
-			id: "artboard",
-			name: "Artboard",
-			x: 0,
-			y: 0,
-			width: WIDTH,
-			height: HEIGHT,
-		};
-
-		const [slow, fast] = await Promise.all(
-			[slowDocument, createDocument(scene("fast"))].map((document) =>
-				renderer.renderArtboardToImageData(artboard, document),
-			),
-		);
-
-		for (const exported of [slow, fast]) {
-			if (!exported) throw new Error("Expected an image");
-			const pixels = wrapPixels(new Uint8Array(exported.data));
-			expect(pixels.count(isColor(RED))).toBeGreaterThanOrEqual(10_000);
-		}
 	});
 });

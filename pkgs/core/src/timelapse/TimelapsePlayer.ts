@@ -10,7 +10,7 @@ import {
 	LATEST_SCHEMA_VERSION,
 	migrateDocument,
 } from "../io/documentMigration";
-import { LEGACY_FILES_KEY, LEGACY_SCENES3D_KEY } from "../io/legacyStorage";
+import { LEGACY_FILES_KEY, LEGACY_SCENES3D_KEYS } from "../io/legacyStorage";
 import { decodeTimelapseBlock } from "../io/papf/reader";
 import {
 	type ChangedElementsAccumulator,
@@ -356,8 +356,10 @@ export class TimelapsePlayer {
 		doc.getMap("brushPresets").observe(markOther);
 		doc.getMap("appearancePresets").observe(markOther);
 		doc.getMap("defs").observeDeep(markOther);
-		doc.getMap("scenes3d").observeDeep(markOther);
-		doc.getMap(LEGACY_SCENES3D_KEY).observeDeep(markOther);
+		doc.getMap("customElementSharedData").observeDeep(markOther);
+		for (const key of LEGACY_SCENES3D_KEYS) {
+			doc.getMap(key).observeDeep(markOther);
+		}
 	}
 
 	private tick = async (): Promise<void> => {

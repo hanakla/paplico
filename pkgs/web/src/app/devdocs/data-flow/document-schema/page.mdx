@@ -25,7 +25,7 @@ Paplico のドキュメント構造は `core/schema.ts` の `Document` を基準
 | `units` | `LengthUnit` | 表示と入力に使う長さの単位。座標はワールド単位のまま持つ |
 | `bleed` | `BleedMargins?` | 各アートボードの外側に取る裁ち落としの幅。上下左右を別々に持つ。`Artboard.bleed` があるアートボードはそちらを使う |
 | `defs` | `Record<string, DefEntry>?` | パターンとベクターブラシが参照するキャンバス外の定義 |
-| `scenes3d` | `Record<string, Scene3DDef>?` | `Scene3DElement.sceneId` が参照する 3D シーン定義 |
+| `customElementSharedData` | `Record<string, CustomElementSharedData>?` | `CustomElement.sharedDataId`が参照する、複数のカスタム要素で共有するデータ |
 
 ## 正規化の基本ルール
 
@@ -41,7 +41,7 @@ graph TD
     D --> B["brushPresets"]
     D --> P["appearancePresets"]
     D --> DF["defs"]
-    D --> S3["scenes3d"]
+    D --> S3["customElementSharedData"]
     O --> R["filters[].presetUid"]
     R --> P
     L --> E["elementIds"]
@@ -54,7 +54,7 @@ graph TD
     M --> O
     DF --> DR["rootElementIds"]
     DR --> O
-    O --> SC["Scene3DElement.sceneId"]
+    O --> SC["CustomElement.sharedDataId"]
     SC --> S3
     O --> C["CompoundPath.sources[].id"]
     C --> O
@@ -85,13 +85,13 @@ graph TD
 | `TextElement.axisBinding.pathObjectId` | `document.objects[id]` | テキストの軸となる対象パス |
 | `TextElement.flow.nextTextElementId` | `document.objects[id]` | 溢れたテキストの流し込み先リージョン |
 | `TextElement.clipPathId` | `document.objects[id]` | テキストのクリッピングパス |
-| `Scene3DElement.sceneId` | `scenes3d` のキー | 要素が描画する 3D シーン |
+| `CustomElement.sharedDataId` | `customElementSharedData`のキー | 要素が使う共有データ |
 | `defs[id].rootElementIds[]` | `document.objects[id]` | 定義の中身になる要素 |
 | `PatternFill.defId` | `defs` のキー | パターン塗りのタイル定義 |
 | `ImageObject.resourceUid` | `resources[uid]` | 埋め込み・リンク・外部提供画像リソース |
 | `BrushSettings` 内の `BrushArtSource`（`kind: "file"` の `resourceUid`） | `resources[uid]` | ブラシ先端・リボン・紙目のテクスチャ |
 | `BrushSettings` 内の `BrushArtSource`（`kind: "def"` の `defId`） | `defs` のキー | ベクター先端の定義 |
-| `Scene3DNode.resourceUid` | `resources[uid]` | 3D シーンの VRM / glTF バイナリ |
+| `CustomElement.resourceUids[]` / `CustomElementSharedData.resourceUids[]` | `resources[uid]` | カスタム要素と共有データが使うファイル |
 | `ProofProfileRef`（`kind: "embedded"` の `resourceUid`） | `resources[uid]` | ソフトプルーフ用の埋め込み ICC プロファイル |
 
 ## 要素の共通部分
@@ -126,7 +126,7 @@ graph TD
 | `MeshArtObject` | `childIds`, `vertices`, `faces` | 子要素を Coons パッチのケージで非破壊に変形するコンテナ |
 | `BlendObject` | `objectIds`, `spacing`, `spineSourceId` | 複数パス間の非破壊ブレンド |
 | `RepeatObject` | `sourceIds`, `mode`, `grid`, `radial`, `mirror` | 元要素のグリッド / 放射 / ミラー配置 |
-| `Scene3DElement` | `sceneId`, `camera`, `x`, `y`, `width`, `height`, `displayMode` | 3D シーンの参照表示 |
+| `CustomElement` | `customType`, `data`, `sharedDataId`, `resourceUids`, `x`, `y`, `width`, `height` | ホストが絵を描く要素。3Dシーンも`@paplico/ext-scene3d`がこの型で置く |
 
 ## `Layer` と `Viewport`
 

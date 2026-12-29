@@ -209,7 +209,6 @@ function buildElementOutline(
 			return { segments, flatSegments: segments, worldSpace: true };
 		}
 		case "mesh":
-		case "scene3d":
 		case "custom":
 		case "repeat":
 			return null;
@@ -509,7 +508,6 @@ function collectGroupExtrudeOutline(
 					break;
 				}
 				case "mesh":
-				case "scene3d":
 				case "custom":
 				case "repeat":
 					// Not extrudable — no outline.

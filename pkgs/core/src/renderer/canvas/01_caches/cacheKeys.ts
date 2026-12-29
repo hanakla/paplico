@@ -4,7 +4,6 @@ import {
 	type FilterCapabilityLookup,
 	isGeometryFilter,
 } from "../../../document/elementGeometry/filterCapabilities";
-import type { Scene3DViewWindow } from "../../../scene3d/types";
 import {
 	type AnyArtObject,
 	type BlendObject,
@@ -19,8 +18,6 @@ import {
 	isFilterEnabled,
 	type Path,
 	type PathSegment,
-	type Scene3DDef,
-	type Scene3DElement,
 	type Solid3DBaseParams,
 	type StrokeAppearance,
 	type Viewport,
@@ -73,7 +70,6 @@ export interface ElementPaintHashLookups {
 	/** Text that each axis path is drawn beneath, by the id of the path. */
 	readonly textAxisPainters?: ReadonlyMap<string, string | null>;
 	readonly imageStates?: ImageStateLookup;
-	readonly scenes3d?: Readonly<Record<string, Scene3DDef>>;
 }
 
 export interface FilteredElementKeyParams {
@@ -149,20 +145,6 @@ export interface ExtrudeBakeKeyParams {
 	readonly patternRevision?: number | string | null;
 	readonly outputMargin?: number;
 	readonly paintHash: string;
-}
-
-export interface Scene3DTextureKeyParams {
-	readonly nodes: Scene3DDef["nodes"];
-	readonly camera: Scene3DElement["camera"];
-	readonly displayMode: Scene3DElement["displayMode"];
-	readonly lineart?: Scene3DElement["lineart"];
-	readonly lightDir?: Scene3DElement["lightDir"];
-	readonly textureWidth: number;
-	readonly textureHeight: number;
-	readonly rasterScale: number;
-	readonly window?: Scene3DViewWindow;
-	readonly contextEpoch: number;
-	readonly assetsEpoch: number;
 }
 
 /** Build a cache key from which `parseKeyOwnerId` reads the id of the element or
@@ -551,25 +533,6 @@ export function buildMeshWarpKey(meshId: string, childId?: string): string {
 		: scopedKey(meshId, "mesh-warp");
 }
 
-export function buildScene3DTextureKey(
-	ownerId: string,
-	params: Scene3DTextureKeyParams,
-): string {
-	const payload = [
-		JSON.stringify(params.nodes),
-		JSON.stringify(params.camera),
-		params.displayMode,
-		JSON.stringify(params.lineart ?? null),
-		JSON.stringify(params.lightDir ?? null),
-		`${params.textureWidth}x${params.textureHeight}`,
-		String(params.rasterScale),
-		JSON.stringify(params.window ?? null),
-		String(params.contextEpoch),
-		String(params.assetsEpoch),
-	].join("\n");
-	return scopedKey(ownerId, "scene3d", fnv1aUint32(payload).toString(36));
-}
-
 // Helpers
 
 function formatFilteredContentSummary(
@@ -677,16 +640,7 @@ function hashElementPaintContent(
 					element.customType,
 					element.data,
 					element.resourceUids,
-				]),
-			).toString(36)}`;
-		case "scene3d":
-			return `scene3d:${fnv1aUint32(
-				JSON.stringify([
-					lookups.scenes3d?.[element.sceneId]?.nodes,
-					element.camera,
-					element.displayMode,
-					element.lineart,
-					element.lightDir,
+					element.sharedDataId,
 				]),
 			).toString(36)}`;
 		case "mesh": {

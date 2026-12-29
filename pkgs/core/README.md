@@ -69,33 +69,7 @@ The Paplico app ships them under `pkgs/web/public/assets/` in the
 
 ## Bundler setup
 
-Alias the bare `three` import to the package's WebGPU compatibility module,
-so three.js and `@pixiv/three-vrm` share one WebGPU build:
-
-```typescript
-// vite.config.ts
-export default defineConfig({
-	resolve: {
-		alias: [{ find: /^three$/, replacement: "@paplico/core/three-webgpu-compat" }],
-	},
-});
-```
-
-```typescript
-// next.config.ts
-export default {
-	turbopack: { resolveAlias: { three: "@paplico/core/three-webgpu-compat" } },
-	webpack: (config) => {
-		config.resolve.alias = {
-			...config.resolve.alias,
-			three$: "@paplico/core/three-webgpu-compat",
-		};
-		return config;
-	},
-};
-```
-
-`pngjs` is an optional peer dependency. Install it only when running the
+No aliases are needed. `pngjs` is an optional peer dependency. Install it only when running the
 engine on Node with a WebGPU implementation such as `webgpu` (Dawn); browsers
 never load it.
 
@@ -117,7 +91,7 @@ never load it.
 | `@paplico/core/filters` | Filter types and the filter catalog |
 | `@paplico/core/utils` | Geometry, color and easing helpers |
 | `@paplico/core/infra` | Clipboard, browser local font backend |
-| `@paplico/core/three-webgpu-compat` | Target of the `three` bundler alias |
+| `@paplico/core/custom-element` | Elements and tools that your app defines |
 
 Collaboration transports take the collab server host from
 `CollaborationConfig.relayHost`; the engine reads no environment variables.

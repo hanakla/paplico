@@ -1,4 +1,4 @@
-import { deepClone } from "valtio/utils";
+import { deepClone } from "valtio/vanilla/utils";
 import { buildSkewBarsOverlay } from "../renderer/ui/builders/skewBars";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";

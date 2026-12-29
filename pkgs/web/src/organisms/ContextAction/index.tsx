@@ -5,6 +5,7 @@ import {
 } from "@paplico/core/document";
 import { getArtboardBounds } from "@paplico/core/schema";
 import { worldToScreen } from "@paplico/core/utils";
+import { isScene3DElement } from "@paplico/ext-scene3d";
 import { Copy, SquareDashed, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useRef } from "react";
 import { useSnapshot } from "valtio";
@@ -21,6 +22,7 @@ import {
 } from "@/contexts/PaplicoContext";
 import { useTargetViewport } from "@/contexts/ViewIdContext";
 import { useSelectedElements } from "@/hooks/paplico/useSelectedElements";
+import { useSelectedScene3DNodeId } from "@/hooks/useScene3DTool";
 import { useTranslation } from "@/locales";
 import { PathEditCutModeToggle } from "@/organisms/PathEditCutModeToggle";
 import { PathEditSculptModeToggle } from "@/organisms/PathEditSculptModeToggle";
@@ -78,19 +80,19 @@ function ContextActionsOverlayInner({
 	const elementBounds = snap.selectionBounds;
 	// Node selected inside an edited 3D scene: the bar anchors to the scene
 	// element and shows node actions only.
+	const scene3dSelectedNodeId = useSelectedScene3DNodeId();
 	const scene3dNode =
-		snap.scene3dEditingElementId != null && snap.scene3dSelectedNodeId != null
-			? snap.document.objects[snap.scene3dEditingElementId]
+		snap.isolatedEdit && scene3dSelectedNodeId != null
+			? snap.document.objects[snap.isolatedEdit.elementId]
 			: null;
-	const scene3dNodeBounds =
-		scene3dNode?.type === "scene3d"
-			? {
-					minX: scene3dNode.x - scene3dNode.width / 2,
-					minY: scene3dNode.y - scene3dNode.height / 2,
-					maxX: scene3dNode.x + scene3dNode.width / 2,
-					maxY: scene3dNode.y + scene3dNode.height / 2,
-				}
-			: null;
+	const scene3dNodeBounds = isScene3DElement(scene3dNode)
+		? {
+				minX: scene3dNode.x - scene3dNode.width / 2,
+				minY: scene3dNode.y - scene3dNode.height / 2,
+				maxX: scene3dNode.x + scene3dNode.width / 2,
+				maxY: scene3dNode.y + scene3dNode.height / 2,
+			}
+		: null;
 	const selectedArtboardId = snap.selectedArtboardId;
 	const selectedArtboard = selectedArtboardId
 		? (snap.document.artboards.find((a) => a.id === selectedArtboardId) ?? null)

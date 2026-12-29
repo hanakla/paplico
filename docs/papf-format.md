@@ -230,7 +230,8 @@ type MetaPayload = {
     colorProfile?: ColorProfileSettings;
     rasterizationDpi?: number;
     defs?: Record<string, DefEntry>;
-    scenes3d?: Record<string, Scene3DDef>;
+    customElementSharedData?: Record<string, CustomElementSharedData>;
+    scenes3d?: Record<string, LegacyScene3DDef>; // `customElementSharedData`より前のファイルだけが持つ
   };
 
   // 埋め込みファイルのメタ情報 (バイナリは FILE セクションに分離)
@@ -256,9 +257,9 @@ type MetaPayload = {
 
 `document.files` のバイナリは FILE セクションへ、`document.timelapse` は TMLH/TMLB セクションへ分離されるため、META には含まれない。
 
-スキーマバージョン 20261122 より前のファイルは、`scenes3d` を `references3d` という名前で持つ。3D シーン要素の `type` は `"reference3d"` である。`toDocument()` はどちらも現在の名前に読み替える。
+スキーマバージョン 20261122 より前のファイルは、`scenes3d` を `references3d` という名前で持つ。3D シーン要素の `type` は `"reference3d"` である。`toDocument()`は`scenes3d`も`references3d`も`customElementSharedData`に変換する。`readUnmigratedDocument()`で読んだドキュメントを書くと`scenes3d`のまま残る。
 
-`hdr`、`colorProfile`、`rasterizationDpi`、`defs`、`scenes3d`、`appearancePresets` は後方互換性のため任意フィールドである。`toDocument()` は `defs` と `scenes3d` が存在しない場合に空オブジェクトを、`appearancePresets` が存在しない場合に空配列を補う。
+`hdr`、`colorProfile`、`rasterizationDpi`、`defs`、`customElementSharedData`、`appearancePresets` は後方互換性のため任意フィールドである。`toDocument()` は `defs` と `customElementSharedData` が存在しない場合に空オブジェクトを、`appearancePresets` が存在しない場合に空配列を補う。
 
 `appData` は、`exportDocument` の `appData` を渡したときだけ書く。キーはアプリの名前にする。Paplico のアプリは `appData.paplico` に `schema` と `saveOptions` を書く。`schema` は `appData.paplico` の中身のスキーマバージョンである。
 

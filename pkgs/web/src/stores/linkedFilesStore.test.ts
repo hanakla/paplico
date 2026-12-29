@@ -26,7 +26,7 @@ describe("collectAssetResourceUids", () => {
 		const document = {
 			objects: {
 				image: { id: "image", type: "image", resourceUid: "file-image" },
-				view: { id: "view", type: "scene3d", sceneId: "scene" },
+				view: { id: "view", type: "custom", sharedDataId: "scene" },
 				stroke: {
 					id: "stroke",
 					type: "path",
@@ -35,14 +35,10 @@ describe("collectAssetResourceUids", () => {
 					},
 				},
 			},
-			scenes3d: {
+			customElementSharedData: {
 				scene: {
 					id: "scene",
-					nodes: [
-						{ id: "box", kind: "primitive", shape: "box" },
-						{ id: "figure", kind: "figure", resourceUid: "file-vrm" },
-						{ id: "mesh", kind: "mesh", resourceUid: "file-glb" },
-					],
+					resourceUids: ["file-vrm", "file-glb"],
 				},
 			},
 		} as unknown as Document;
@@ -57,10 +53,10 @@ describe("collectAssetResourceUids", () => {
 	it("should leave out the models of a 3D scene no element shows", () => {
 		const document = {
 			objects: {},
-			scenes3d: {
+			customElementSharedData: {
 				scene: {
 					id: "scene",
-					nodes: [{ id: "figure", kind: "figure", resourceUid: "file-vrm" }],
+					resourceUids: ["file-vrm"],
 				},
 			},
 		} as unknown as Document;
@@ -75,12 +71,12 @@ describe("collectAssetElementIds", () => {
 			a: { id: "a", type: "image", resourceUid: "file-image" },
 			b: { id: "b", type: "image", resourceUid: "file-other" },
 			c: { id: "c", type: "image", resourceUid: "file-image" },
-			view: { id: "view", type: "scene3d", sceneId: "scene" },
+			view: { id: "view", type: "custom", sharedDataId: "scene" },
 		},
-		scenes3d: {
+		customElementSharedData: {
 			scene: {
 				id: "scene",
-				nodes: [{ id: "figure", kind: "figure", resourceUid: "file-vrm" }],
+				resourceUids: ["file-vrm"],
 			},
 		},
 	} as unknown as Document;

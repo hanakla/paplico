@@ -17,6 +17,7 @@ import {
 	localAppearances,
 	mapLocalAppearances,
 } from "./document/appearancePresets";
+import { hasSameContent } from "./document/compareElements";
 import {
 	type DocumentEvaluator,
 	type DocumentEvaluatorHandle,
@@ -37,7 +38,6 @@ import {
 	createMeshWarpObject,
 	createMeshWarpObjectFromGeometry,
 	createRepeatObject,
-	createScene3DElement,
 } from "./document/factory";
 import {
 	collectLayerDescendantIds,
@@ -59,7 +59,7 @@ import {
 	readClipboardElements,
 } from "./io/clipboardPayload";
 import type { DocumentMigrator } from "./io/documentMigration";
-import { findUnusedResourceUids } from "./io/papf/gc";
+import { findUnusedContent } from "./io/papf/gc";
 import type { PaplicoSelection } from "./PaplicoSelection";
 import type { FilterRenderer } from "./renderer/canvas/02_primitives/FilterRenderer";
 import type { RendererState } from "./renderer/types";
@@ -85,13 +85,15 @@ import {
 	type CompoundPath,
 	type CubicBezierSegment,
 	type CustomElement,
+	type CustomElementDataUpdate,
+	type CustomElementSharedData,
+	type CustomElementSharedDataUpdate,
 	cloneAppearance,
 	type DefEntry,
 	type DefKind,
 	type Document,
 	type DocumentResource,
 	type ElementTransform,
-	type EmbeddedFile,
 	type ExternalProvidedFile,
 	type FillAppearance,
 	type FillColor,
@@ -121,7 +123,6 @@ import {
 	isPath,
 	isRadialGradient,
 	isRepeat,
-	isScene3D,
 	type Layer,
 	type LayerNode,
 	type MeshArtObject,
@@ -135,9 +136,6 @@ import {
 	type RepeatMode,
 	type RepeatObject,
 	type RepeatRadialParams,
-	type Scene3DDef,
-	type Scene3DElement,
-	type Scene3DNode,
 	type StrokeAppearance,
 	type StrokeColor,
 	type TextContent,
@@ -470,11 +468,12 @@ export class PaplicoCommands {
 	public updateCustomElement(
 		elementId: string,
 		updates: Partial<
-			Pick<CustomElement, "data" | "resourceUids" | "excludeFromExport">
-		>,
+			Pick<CustomElement, "resourceUids" | "sharedDataId" | "excludeFromExport">
+		> & { data?: CustomElementDataUpdate },
 	): void {
 		if (this.ctx.store.document.objects[elementId]?.type !== "custom") return;
-		this.updateElement("", elementId, updates);
+		// `data` is written key by key, so it can also name the keys to remove.
+		this.updateElement("", elementId, updates as Partial<CustomElement>);
 	}
 
 	public addText(text: TextElement): void {
@@ -3281,7 +3280,6 @@ export class PaplicoCommands {
 		const contentMap: Affine2D = pathTurn
 			? composeAffine(invertAffine(pathTurn), map)
 			: element.type === "image" ||
-					isScene3D(element) ||
 					isCustomElement(element) ||
 					element.type === "text"
 				? { a: axisScale.x, b: 0, c: 0, d: axisScale.y, e: 0, f: 0 }
@@ -3383,11 +3381,7 @@ export class PaplicoCommands {
 			if (Object.keys(geometryUpdates).length > 0) update(geometryUpdates);
 		} else if (element.type === "group") {
 			for (const childId of element.childIds) handDown(childId);
-		} else if (
-			element.type === "image" ||
-			isScene3D(element) ||
-			isCustomElement(element)
-		) {
+		} else if (element.type === "image" || isCustomElement(element)) {
 			update({
 				x: element.x * axisScale.x,
 				y: element.y * axisScale.y,
@@ -4164,7 +4158,6 @@ export class PaplicoCommands {
 					break;
 				case "path":
 				case "image":
-				case "scene3d":
 				case "custom":
 					// Reference no other elements beyond the mask handled above.
 					break;
@@ -4270,21 +4263,23 @@ export class PaplicoCommands {
 	}
 
 	/**
-	 * Removes the resources `findUnusedResourceUids` names, and returns how many
-	 * it removed. The undo history goes with them: undoing back to an element
-	 * that showed one of them would restore the element without its resource.
+	 * Removes what `findUnusedContent` names, and returns how many resources and
+	 * shared data that were. The undo history goes with them: undoing back to an
+	 * element that showed one of them would restore the element without it.
 	 */
 	public removeUnusedFiles(): number {
 		if (this.cannotMutate()) return 0;
 
 		const authoringDoc =
 			this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
-		const uids = findUnusedResourceUids(authoringDoc);
-		if (uids.length === 0) return 0;
+		const { resourceUids, sharedDataIds } = findUnusedContent(authoringDoc);
+		const count = resourceUids.length + sharedDataIds.length;
+		if (count === 0) return 0;
 
-		this.ctx.yjsProvider.removeFiles(uids);
+		this.ctx.yjsProvider.removeCustomElementSharedData(sharedDataIds);
+		this.ctx.yjsProvider.removeFiles(resourceUids);
 		this.ctx.yjsProvider.clearUndoHistory();
-		return uids.length;
+		return count;
 	}
 
 	/**
@@ -4664,6 +4659,8 @@ export class PaplicoCommands {
 				return this.pasteElements(elements.objects, {
 					...opt,
 					externalResources: elements.externalResources,
+					customElementSharedData: elements.customElementSharedData,
+					sourceDocumentId: elements.documentId,
 					offset: viewport
 						? undefined
 						: this.focusedArtboardOffset(elements.artboardOrigin),
@@ -5083,6 +5080,10 @@ export class PaplicoCommands {
 			if (artObjects.length > 0) {
 				const authoringDoc =
 					this.ctx.getAuthoringDocument?.() ?? this.ctx.store.document;
+				const customElementSharedData = collectSharedDataForElements(
+					artObjects,
+					authoringDoc.customElementSharedData,
+				);
 				itemData[PAPLICO_ELEMENTS_MIME] = new Blob(
 					[
 						encodeElementsPayload(
@@ -5090,8 +5091,10 @@ export class PaplicoCommands {
 							this.findArtboardOriginOf(elementIds),
 							collectExternalResourcesForElements(
 								artObjects,
+								customElementSharedData,
 								authoringDoc.resources,
 							),
+							{ documentId: authoringDoc.id, customElementSharedData },
 						),
 					],
 					{ type: PAPLICO_ELEMENTS_MIME },
@@ -5125,6 +5128,10 @@ export class PaplicoCommands {
 	 *   instead of the selection.
 	 * @param opt.layerRoot - Layer whose root the paste lands in, outside any
 	 *   editing scope, instead of the current layer and scope.
+	 * @param opt.customElementSharedData - Shared data the elements point to. It is added when
+	 *   this document has none of that id, or other data under it.
+	 * @param opt.sourceDocumentId - Document the elements were copied from. Its
+	 *   own shared data stays shared, also when it changed after the copy.
 	 * @param opt.select - Whether the pasted elements become the selection.
 	 *   Defaults to true.
 	 * @returns IDs of the newly created elements.
@@ -5139,6 +5146,8 @@ export class PaplicoCommands {
 			layerRoot?: string;
 			select?: boolean;
 			externalResources?: readonly ExternalProvidedFile[];
+			customElementSharedData?: readonly CustomElementSharedData[];
+			sourceDocumentId?: string;
 		},
 	): string[] {
 		if (this.cannotMutate()) return [];
@@ -5211,6 +5220,12 @@ export class PaplicoCommands {
 			opt?.externalResources,
 			cloned,
 		);
+		const sharedDataToAdd = preparePastedSharedData(
+			authoringDoc,
+			opt?.customElementSharedData,
+			opt?.sourceDocumentId,
+			cloned,
+		);
 		const clonedById = new Map<string, AnyArtObject>();
 		for (let i = 0; i < elements.length; i++) {
 			clonedById.set(elements[i]!.id, cloned[i]!);
@@ -5243,6 +5258,9 @@ export class PaplicoCommands {
 		this.ctx.yjsProvider.transact(() => {
 			for (const ext of resourcesToRegister) {
 				this.ctx.yjsProvider.addResource(ext);
+			}
+			for (const { id, ...shared } of sharedDataToAdd) {
+				this.ctx.yjsProvider.setCustomElementSharedData(id, shared, origin);
 			}
 			if (maskContentIds.size > 0) {
 				for (const element of elements) {
@@ -5583,211 +5601,23 @@ export class PaplicoCommands {
 		this.ctx.yjsProvider.addObjectOnly(element, this.getMutationOrigin());
 	}
 
-	// --- Scene3D (shared 3D scene definitions + viewing elements) ---
-
 	/**
-	 * Create a fresh shared 3D scene (floor + one box as a starting point) and
-	 * a Scene3DElement viewing it, centered at world (x, y). One transaction =
-	 * one undo step removing both.
+	 * Create or change data that several custom elements share. `data` holds only
+	 * the keys to change: the others keep their values, and a key set to
+	 * `undefined` is removed. An empty `name` clears the name.
 	 */
-	public createScene3D(
-		x: number,
-		y: number,
-		width = 400,
-		height = 300,
-	): Scene3DElement | null {
-		const layerId = this.ctx.store.currentLayerId;
-		if (this.cannotMutate() || !layerId || this.isLayerLocked(layerId)) {
-			return null;
-		}
-
-		const def: Scene3DDef = {
-			id: generateUid("scene"),
-			nodes: [
-				{
-					id: generateUid("node"),
-					kind: "primitive",
-					shape: "box",
-					transform: {
-						position: [0, 0.5, 0],
-						rotation: [0, 0, 0, 1],
-						scale: [1, 1, 1],
-					},
-				},
-			],
-		};
-		const element = createScene3DElement({
-			sceneId: def.id,
-			x,
-			y,
-			width,
-			height,
-		});
-
-		this.ctx.yjsProvider.transact(() => {
-			this.ctx.yjsProvider.setScene3D(def, this.getMutationOrigin());
-			this.ctx.yjsProvider.addElement(
-				layerId,
-				element,
-				this.getMutationOrigin(),
-			);
-		}, this.getMutationOrigin());
-
-		return element;
-	}
-
-	/** Append a node to a shared scene definition. */
-	/** Rename a shared 3D scene definition (empty name clears it). */
-	public renameScene3D(sceneId: string, name: string): void {
-		if (this.cannotMutate()) return;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		if (!def) return;
-		const trimmed = name.trim();
-		if ((def.name ?? "") === trimmed) return;
-		this.ctx.yjsProvider.setScene3D(
-			{ ...def, name: trimmed || undefined },
-			this.getMutationOrigin(),
-		);
-	}
-
-	public scene3dAddNode(sceneId: string, node: Scene3DNode): void {
-		if (this.cannotMutate()) return;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		if (!def) return;
-		this.ctx.yjsProvider.updateScene3DNodes(
-			sceneId,
-			[...def.nodes, node],
-			this.getMutationOrigin(),
-		);
-	}
-
-	/** Remove a node from a shared scene definition (one undo step). */
-	public scene3dRemoveNode(sceneId: string, nodeId: string): void {
-		if (this.cannotMutate()) return;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		if (!def) return;
-		const nodes = def.nodes.filter((node) => node.id !== nodeId);
-		if (nodes.length === def.nodes.length) return;
-		this.ctx.yjsProvider.updateScene3DNodes(
-			sceneId,
-			nodes,
-			this.getMutationOrigin(),
-		);
-	}
-
-	/**
-	 * Duplicate a node in a shared scene definition with a small position
-	 * offset (one undo step). Returns the new node, or null when missing.
-	 */
-	public scene3dDuplicateNode(
-		sceneId: string,
-		nodeId: string,
-	): Scene3DNode | null {
-		if (this.cannotMutate()) return null;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		const source = def?.nodes.find((node) => node.id === nodeId);
-		if (!def || !source) return null;
-
-		const duplicate: Scene3DNode = {
-			...structuredClone(source),
-			id: generateUid("node"),
-		};
-		duplicate.transform = {
-			...duplicate.transform,
-			position: [
-				duplicate.transform.position[0] + 0.3,
-				duplicate.transform.position[1],
-				duplicate.transform.position[2] + 0.3,
-			],
-		};
-		this.ctx.yjsProvider.updateScene3DNodes(
-			sceneId,
-			[...def.nodes, duplicate],
-			this.getMutationOrigin(),
-		);
-		return duplicate;
-	}
-
-	/** Patch a single node of a shared scene definition (one undo step). */
-	public scene3dCommitNode(
-		sceneId: string,
-		nodeId: string,
-		patch: Partial<Scene3DNode>,
+	public setCustomElementSharedData(
+		id: string,
+		{ customType, ...updates }: CustomElementSharedDataUpdate,
 	): void {
 		if (this.cannotMutate()) return;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		if (!def) return;
-		const nodes = def.nodes.map((node) =>
-			node.id === nodeId ? ({ ...node, ...patch } as Scene3DNode) : node,
-		);
-		this.ctx.yjsProvider.updateScene3DNodes(
-			sceneId,
-			nodes,
+		const current = this.ctx.store.document.customElementSharedData?.[id];
+		if (current && current.customType !== customType) return;
+		this.ctx.yjsProvider.setCustomElementSharedData(
+			id,
+			{ customType, ...updates },
 			this.getMutationOrigin(),
 		);
-	}
-
-	/**
-	 * Store a VRM binary as an EmbeddedFile (hash-deduplicated) and append a
-	 * figure node referencing it, in one transaction (= one undo step).
-	 */
-	public scene3dAddFigure(
-		sceneId: string,
-		file: EmbeddedFile,
-	): Scene3DNode | null {
-		return this.scene3dAppendFileNode(sceneId, file, (resourceUid) => ({
-			id: generateUid("node"),
-			kind: "figure",
-			resourceUid,
-			transform: {
-				position: [0, 0, 0],
-				rotation: [0, 0, 0, 1],
-				scale: [1, 1, 1],
-			},
-			pose: { bones: {} },
-		}));
-	}
-
-	/**
-	 * Store a glTF binary (.glb) as an EmbeddedFile (hash-deduplicated) and
-	 * append a static mesh node referencing it, in one transaction.
-	 */
-	public scene3dAddMesh(
-		sceneId: string,
-		file: EmbeddedFile,
-	): Scene3DNode | null {
-		return this.scene3dAppendFileNode(sceneId, file, (resourceUid) => ({
-			id: generateUid("node"),
-			kind: "mesh",
-			resourceUid,
-			transform: {
-				position: [0, 0, 0],
-				rotation: [0, 0, 0, 1],
-				scale: [1, 1, 1],
-			},
-		}));
-	}
-
-	private scene3dAppendFileNode(
-		sceneId: string,
-		file: EmbeddedFile,
-		buildNode: (resourceUid: string) => Scene3DNode,
-	): Scene3DNode | null {
-		if (this.cannotMutate()) return null;
-		const def = this.ctx.store.document.scenes3d?.[sceneId];
-		if (!def) return null;
-
-		let node: Scene3DNode | null = null;
-		this.ctx.yjsProvider.transact(() => {
-			node = buildNode(this.ctx.yjsProvider.addResource(file));
-			this.ctx.yjsProvider.updateScene3DNodes(
-				sceneId,
-				[...def.nodes, node],
-				this.getMutationOrigin(),
-			);
-		}, this.getMutationOrigin());
-
-		return node;
 	}
 
 	/** Replace a path with several paths built from the given segment runs. */
@@ -6432,8 +6262,23 @@ function scaledExtent(
 		: (extent * nextWorldExtent) / worldExtent;
 }
 
+function collectSharedDataForElements(
+	elements: readonly AnyArtObject[],
+	customElementSharedData: Document["customElementSharedData"],
+): CustomElementSharedData[] {
+	const ids = new Set(
+		elements.flatMap((el) =>
+			el.type === "custom" && el.sharedDataId !== undefined
+				? [el.sharedDataId]
+				: [],
+		),
+	);
+	return [...ids].flatMap((id) => customElementSharedData?.[id] ?? []);
+}
+
 function collectExternalResourcesForElements(
 	elements: readonly AnyArtObject[],
+	customElementSharedData: readonly CustomElementSharedData[],
 	resources: Readonly<Record<string, DocumentResource>>,
 ): ExternalProvidedFile[] {
 	const neededUids = new Set<string>();
@@ -6443,6 +6288,9 @@ function collectExternalResourcesForElements(
 			for (const uid of el.resourceUids ?? []) neededUids.add(uid);
 		}
 	}
+	for (const { resourceUids } of customElementSharedData) {
+		for (const uid of resourceUids ?? []) neededUids.add(uid);
+	}
 	if (neededUids.size === 0) return [];
 	const out: ExternalProvidedFile[] = [];
 	for (const uid of neededUids) {
@@ -6450,6 +6298,32 @@ function collectExternalResourcesForElements(
 		if (resource?.type === "external") out.push(resource);
 	}
 	return out;
+}
+
+/**
+ * The shared data to add for `cloned`, which are pointed to a new id where the
+ * document holds other data under theirs.
+ */
+function preparePastedSharedData(
+	document: Document,
+	pasted: readonly CustomElementSharedData[] | undefined,
+	sourceDocumentId: string | undefined,
+	cloned: readonly AnyArtObject[],
+): CustomElementSharedData[] {
+	return (pasted ?? []).flatMap((shared) => {
+		const existing = document.customElementSharedData?.[shared.id];
+		if (!existing) return shared;
+		if (sourceDocumentId === document.id || hasSameContent(existing, shared)) {
+			return [];
+		}
+		const id = generateUid("shared-data");
+		for (const clone of cloned) {
+			if (clone.type === "custom" && clone.sharedDataId === shared.id) {
+				clone.sharedDataId = id;
+			}
+		}
+		return { ...shared, id };
+	});
 }
 
 function preparePastedExternalResources(

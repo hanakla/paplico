@@ -12,11 +12,8 @@ import {
 	type ImageObject,
 	type Layer,
 	type LayerFolder,
-	type Lineart3DParams,
 	type MeshArtObject,
 	type RepeatObject,
-	type Scene3DCamera,
-	type Scene3DElement,
 	type Viewport,
 } from "../schema";
 import type { WarpGeometry } from "../utils/geometry/generate/meshWarpShape";
@@ -220,33 +217,6 @@ export function createImageObject(
 	};
 }
 
-export function createScene3DElement(
-	params: {
-		sceneId: string;
-		x: number;
-		y: number;
-		width: number;
-		height: number;
-	} & Partial<
-		Omit<
-			Scene3DElement,
-			"type" | "id" | "sceneId" | "x" | "y" | "width" | "height"
-		>
-	>,
-): Scene3DElement {
-	return {
-		id: generateUid("scene3d"),
-		type: "scene3d",
-		opacity: 1,
-		blendMode: "normal",
-		transform: createIdentityTransform(),
-		camera: createDefaultScene3DCamera(),
-		displayMode: "lineart",
-		lineart: createDefaultLineart3DParams(),
-		...params,
-	};
-}
-
 export function createCustomElement(
 	params: Pick<
 		CustomElement,
@@ -261,17 +231,6 @@ export function createCustomElement(
 		blendMode: "normal",
 		transform: createIdentityTransform(),
 		...params,
-	};
-}
-
-/** Visually tuned starting values for the lineart edge-detection pass. */
-export function createDefaultLineart3DParams(): Lineart3DParams {
-	return {
-		lineWidthPx: 1.5,
-		depthEdgeThreshold: 0.02,
-		normalEdgeThreshold: 0.4,
-		creaseAngleDeg: 40,
-		color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
 	};
 }
 
@@ -321,17 +280,5 @@ export function createStrokeBrushSettings(
 		properties: { size: { base: width }, flow: { base: 1 } },
 		stroking,
 		randomSeed: (Math.random() * 0xffff_ffff) >>> 0,
-	};
-}
-
-// Helpers
-
-/** Oblique overhead view framed for human-scale scenes (1 unit = 1 m). */
-function createDefaultScene3DCamera(): Scene3DCamera {
-	return {
-		projection: "perspective",
-		position: [4, 3, 6],
-		target: [0, 1, 0],
-		fovDeg: 50,
 	};
 }

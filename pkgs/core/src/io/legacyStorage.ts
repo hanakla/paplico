@@ -4,26 +4,64 @@ import {
 	parseExternalProvidedResource,
 } from "../document/resources";
 import type {
+	ArtObject,
 	BrushSettings,
 	CubicBezierSegment,
+	Document,
 	DocumentResource,
 	FilterEntry,
+	JsonValue,
 	Path,
-	Scene3DNode,
 } from "../schema";
 import { measureSegmentsLength } from "../utils/geometry/primitives/strokeRange";
 
 // Former names and shapes that Yjs rooms, papf files and recordings still
 // hold. They are read where the storage is read, before any migration runs.
 
-/** The `type` a 3D scene element was stored under before it became "scene3d". */
-export const LEGACY_SCENE3D_TYPE = "reference3d";
+/** The types a 3D scene element was stored under before it became a custom
+ *  element, the oldest first. */
+export const LEGACY_SCENE3D_TYPES = ["reference3d", "scene3d"] as const;
 
 /**
- * The document field, papf metadata field and Yjs root map that held the
- * shared 3D scene definitions before they became `scenes3d`.
+ * The papf metadata fields and Yjs root maps that held the shared 3D scenes
+ * before `Document.customElementSharedData`, the oldest first.
  */
-export const LEGACY_SCENES3D_KEY = "references3d";
+export const LEGACY_SCENES3D_KEYS = ["references3d", "scenes3d"] as const;
+
+/** A 3D scene element as it was stored before it became a custom element. */
+export interface LegacyScene3DElement extends ArtObject {
+	type: (typeof LEGACY_SCENE3D_TYPES)[number];
+	sceneId: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	camera: JsonValue;
+	displayMode: JsonValue;
+	lineart?: JsonValue;
+	lightDir?: JsonValue;
+	/** Absent means that exports leave the element out. */
+	includeInExport?: boolean;
+}
+
+export interface LegacyScene3DDef {
+	id: string;
+	name?: string;
+	nodes: LegacyScene3DNode[];
+}
+
+export interface LegacyScene3DNode {
+	kind: string;
+	/** Set on the nodes that show a file. */
+	resourceUid?: string;
+	/** Former name of `resourceUid`. */
+	fileUid?: string;
+}
+
+/** A document read from storage that may still hold 3D scenes of its own. */
+export type DocumentWithLegacyScenes3D = Document & {
+	scenes3d?: Record<string, LegacyScene3DDef>;
+};
 
 /**
  * The former document field and Yjs root map that held embedded/linked binary
@@ -101,28 +139,6 @@ export function normalizeFiltersResourceUids<T extends FilterEntry>(
 ): T[] {
 	rewriteFileUidsInPlace(filters);
 	return filters;
-}
-
-/**
- * Rewrites legacy `fileUid` fields on `figure` / `mesh` `Scene3DNode` entries
- * into `resourceUid` in place and removes leftover `fileUid` keys.
- */
-export function normalizeScene3DNodesResourceUids(nodes: Scene3DNode[]): void {
-	for (const node of nodes) {
-		if (node.kind === "figure" || node.kind === "mesh") {
-			const rawNode = node as unknown as {
-				fileUid?: string;
-				resourceUid?: string;
-			};
-			if (
-				typeof rawNode.resourceUid !== "string" &&
-				typeof rawNode.fileUid === "string"
-			) {
-				rawNode.resourceUid = rawNode.fileUid;
-			}
-			delete rawNode.fileUid;
-		}
-	}
 }
 
 /**

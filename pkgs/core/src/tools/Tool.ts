@@ -1,6 +1,6 @@
 import type { ElementHit } from "../document/SpatialIndex";
 import type { ToolSession } from "../renderer/types";
-import type { Viewport } from "../schema";
+import type { CustomElement, Viewport } from "../schema";
 
 /**
  * Screen-px the pointer must travel past before a press becomes a drag.
@@ -248,6 +248,12 @@ export interface Tool {
 	 * selection carried over on tool switch, or the elements a paste selected.
 	 */
 	onSelectionHandedOver?(): void;
+
+	/**
+	 * Called after `onSelectionHandedOver` when a double click on a custom
+	 * element switched to its tool.
+	 */
+	onElementOpened?(element: CustomElement): void;
 
 	/**
 	 * Called by Deselect All after the element selection is cleared, so a tool

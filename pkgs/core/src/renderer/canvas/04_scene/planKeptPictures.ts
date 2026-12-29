@@ -1003,11 +1003,9 @@ function planUsedDefs({
 
 /** The element whose content is drawn over a dimmed picture without it. */
 function findEditedScopeId({ plan, options }: ScenePlanning): string | null {
-	const { editingScopeStack, isolatedElementId } = options?.editing ?? {};
+	const { editingScopeStack, isolatedEdit } = options?.editing ?? {};
 	const scopeId = editingScopeStack?.at(-1)?.id;
-	return scopeId &&
-		!isolatedElementId &&
-		plan.transient.elementsMap.has(scopeId)
+	return scopeId && !isolatedEdit && plan.transient.elementsMap.has(scopeId)
 		? scopeId
 		: null;
 }

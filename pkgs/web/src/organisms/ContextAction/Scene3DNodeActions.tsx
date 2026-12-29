@@ -1,21 +1,21 @@
 import { Copy, Trash2 } from "lucide-react";
 import { IconButton } from "@/components/IconButton";
 import { Tooltip } from "@/components/Tooltip";
-import { usePaplico } from "@/contexts/PaplicoContext";
+import { useScene3DTool } from "@/hooks/useScene3DTool";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 
 /** Actions for the node selected inside an edited 3D scene. */
 export function Scene3DNodeActions() {
 	const t = useTranslation();
-	const paplico = usePaplico();
+	const tool = useScene3DTool();
 
 	const handleDuplicateScene3DNode = useEventCallback(() => {
-		paplico.scene3dDuplicateSelectedNode();
+		tool?.duplicateSelectedNode();
 	});
 
 	const handleDeleteScene3DNode = useEventCallback(() => {
-		paplico.scene3dDeleteSelectedNode();
+		tool?.deleteSelectedNode();
 	});
 
 	return (

@@ -26,7 +26,7 @@ Paplicoのドキュメントは、パス・画像・テキスト・グループ�
 | canvas/03_elements/ | `drawImage` | 画像のテクスチャを転写する |
 | canvas/03_elements/ | `drawMesh` | メッシュワープのコンテナ。ワープした子を描く |
 | canvas/03_elements/ | `drawBlend` | ブレンドの元の要素と、その間の形を描く |
-| canvas/03_elements/ | `drawScene3D` | 3Dシーンの絵を転写する |
+| canvas/03_elements/ | `drawCustomElement` | ホストが描いたカスタム要素の絵を転写する |
 | canvas/03_elements/ | `drawClipSilhouette` | 要素の形を1色で塗る。クリップマスクと、背面を読む要素の切り抜きに使う |
 | canvas/03_elements/ | `paintBindGroup` | グラデーションとパターンのバインドグループを組み立てる |
 | document/elementGeometry/ | `appearancePasses` | パスの `filters` を、アピアランスごとの描画ジオメトリに解決する唯一の場所 |
@@ -38,7 +38,7 @@ Paplicoのドキュメントは、パス・画像・テキスト・グループ�
 
 要素の描画の入口である。`element.type` による `switch` 文で、描画関数を選ぶ。`default` では `neverReached()` を呼ぶ。新しい要素型を追加して分岐を書き忘れると、型検査でエラーになる。
 
-戻り値は、読み込み待ちのものがあったかどうかである。画像、ブラシのテクスチャ、テキストのレイアウト、3Dシーンの絵のどれかが届いていなければ `true` を返す。呼び出し側は、このフレームの絵を仕上がりとして扱わず、届いたあとに描き直す。
+戻り値は、読み込み待ちのものがあったかどうかである。画像、ブラシのテクスチャ、テキストのレイアウト、カスタム要素の絵のどれかが届いていなければ`true`を返す。呼び出し側は、このフレームの絵を仕上がりとして扱わず、届いたあとに描き直す。
 
 ### ディスパッチテーブル
 
@@ -50,12 +50,12 @@ Paplicoのドキュメントは、パス・画像・テキスト・グループ�
 | `text` | `drawText()` |
 | `mesh` | `drawMesh()` |
 | `blend` | `drawBlend()` |
-| `scene3d` | `drawScene3D()` |
+| `custom` | `drawCustomElement()` |
 | `repeat` | 何も描かない |
 
 `repeat` のコピーは `04_scene` の `encodeRepeat()` が描く。元になる要素を1回だけテクスチャに描き、コピーの数だけ転写する。
 
-`scene3d` は、下書きを除く描画では `includeInExport` が `true` のものだけを描く。エクスポートがこれに当たる。
+`custom`は、下書きを除く描画では`excludeFromExport`が`true`のものを描かない。エクスポートがこれに当たる。
 
 `group` はこの関数に渡せない。引数の型が `group` を除いている。グループの描画には、クリップ、マスク、1つの絵としての合成、グループ自身の塗りと線、子へ受け継ぐジオメトリフィルターの判断が要る。これらは `encodeDrawNodes()` が扱い、子を1つずつ `drawElement()` に渡す。
 
@@ -221,11 +221,11 @@ flowchart TD
 
 元の要素が3Dの押し出しを持つときは、計画の段階でブレンド自身に移す。ブレンドのすべての形が、同じ押し出しを通して描かれる。
 
-## drawScene3D
+## drawCustomElement
 
-3Dシーンの絵を、要素の矩形へ転写する。絵は `Scene3DTextureCache` が非同期に用意する。新しい絵が届くまでは、前の絵を描く。
+カスタム要素の絵を要素の矩形へ転写する。絵は`ImageTextureStore`が`CustomElementInstance.resolve()`から受け取る。`resolve()`が`GPUTexture`を返したときは`copyTextureToTexture`で写す。
 
-シーンのエディタを開いている間は、`drawScene3DEditorView()` がエディタのカメラから見た絵をキャンバス全体に描く。
+`isolatedEdit.editorView`があるカスタム要素を編集している間は、`encodeEditorView()`が編集画面の絵をキャンバス全体に描く。3Dシーンのエディタはこの仕組みを使う。
 
 ## ブラシレンダリング
 

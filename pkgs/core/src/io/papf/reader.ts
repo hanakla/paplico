@@ -32,7 +32,7 @@ import {
 	type MigrationContext,
 	migrateDocument,
 } from "../documentMigration";
-import { LEGACY_SCENES3D_KEY } from "../legacyStorage";
+import type { DocumentWithLegacyScenes3D } from "../legacyStorage";
 import {
 	type Codec,
 	Codec as CodecEnum,
@@ -590,7 +590,7 @@ export class PapfFile {
 	 * memory spikes for documents with many or large files. The timelapse stays
 	 * packed as getTimelapseData leaves it.
 	 */
-	public async readUnmigratedDocument(): Promise<Document> {
+	public async readUnmigratedDocument(): Promise<DocumentWithLegacyScenes3D> {
 		const { document: docMeta } = this._meta;
 
 		// A newer build may have changed what the stored values mean; reading
@@ -618,6 +618,8 @@ export class PapfFile {
 					)
 		) as Document["layerNodes"];
 
+		const scenes3d = docMeta.scenes3d ?? docMeta.references3d;
+
 		return {
 			id: docMeta.id,
 			schemaVersion: docMeta.schemaVersion ?? 0,
@@ -638,9 +640,10 @@ export class PapfFile {
 			units: docMeta.units ?? DEFAULT_LENGTH_UNIT,
 			...(isBleedMargins(docMeta.bleed) && { bleed: docMeta.bleed }),
 			defs: createNullProtoRecord(docMeta.defs),
-			scenes3d: createNullProtoRecord(
-				docMeta.scenes3d ?? docMeta[LEGACY_SCENES3D_KEY],
+			customElementSharedData: createNullProtoRecord(
+				docMeta.customElementSharedData,
 			),
+			...(scenes3d && { scenes3d: createNullProtoRecord(scenes3d) }),
 		};
 	}
 

@@ -17,8 +17,8 @@ Paplico.ts (facade — public API boundary)
   ├── SpatialIndex          (hit testing via Quadtree — document/SpatialIndex.ts)
   ├── collaboration/        (Collaboration | PartyServerCollaboration | E2EECollaboration; the app picks one)
   │   └── YjsProvider       (owns the Y.Doc + UndoManager; single source of truth)
-  ├── scene3d/          (three.js runtime, lazy-loaded chunk — VRM figures,
-  │                          primitives, lineart, vanishing points)
+  ├── customElement/        (elements that the host defines: defineCustomElement,
+  │                          defineTool, CustomElementRegistry)
   └── RenderOrchestrator (renderer/)
       ├── CanvasTarget           (DOM canvas wrapper, resize, viewport state)
       ├── RenderScheduler        (rAF scheduling, dirty → full/fullTransformOnly/
@@ -38,7 +38,7 @@ renderer/canvas/ (six layers; a module imports only from its own or a lower one)
   │                     DrawNodeMode per node, SceneRenderer records the plan,
   │                     encode*.ts / bake*.ts / surfaces.ts draw the parts
   ├── 03_elements/    — functions only: drawElement → drawPath, drawText, drawImage,
-  │                     drawMesh, drawBlend, drawScene3D; drawClipSilhouette
+  │                     drawMesh, drawBlend, drawCustomElement; drawClipSilhouette
   ├── 02_primitives/  — drawing without knowledge of element types
   │   ├── blit.ts (every blit and blend), FilterRenderer (filter registry and chains),
   │   │     BackdropSnapshot (backdrop capture/pyramid), ColorBakeAtlas,
@@ -447,9 +447,9 @@ Paplico has two independent 3D features — **do not conflate them**:
   picture beneath them at their z-order. Flat fill/stroke is suppressed by the
   processor-agnostic `isElementRenderReplaced`.
   Detail → `references/extrude-3d-appearance.md`.
-- **Scene3D (atari / reference scenes)** — a *distinct element type* (`scene3d`) +
-  document-level shared scenes (`Document.scenes3d`), built on three.js
-  (lazy-loaded, blitted like an image): primitives, poseable VRM figures + IK,
+- **3D scenes (atari / reference scenes)** — a *custom element* of the package
+  `@paplico/ext-scene3d`, built on three.js. Core knows it only as a
+  `CustomElement` and blits its picture. Primitives, poseable VRM figures + IK,
   lineart extraction, camera-derived perspective guides. A tracing aid, not a 3D
   editor. Detail → `references/scene3d.md`.
 

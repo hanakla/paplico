@@ -6,7 +6,6 @@ import {
 	type DestroyedTextureRelease,
 	releaseDestroyedTexturesPromptly,
 } from "../infra/webkitTextureRelease";
-import type { Scene3DServiceApi } from "../scene3d/types";
 import {
 	type Artboard,
 	type Document,
@@ -48,7 +47,6 @@ import {
 	flushMixStrokeResults,
 	trimIdleMixStrokeResults,
 } from "./canvas/01_caches/mixStrokeResults";
-import { Scene3DTextureCache } from "./canvas/01_caches/Scene3DTextureCache";
 import { createBlitPipelines } from "./canvas/02_primitives/blit";
 import { BrushTextureStore } from "./canvas/02_primitives/brush/BrushTextureStore";
 import { FilterRenderer } from "./canvas/02_primitives/FilterRenderer";
@@ -158,8 +156,6 @@ interface RenderOrchestratorCallbacks {
 	onDeviceLost?: () => void;
 	onDeviceRestored?: () => void;
 	onDeviceRecoveryFailed?: () => void;
-	/** The service that renders 3D scenes, or null until it is loaded. */
-	getScene3DService?: () => Scene3DServiceApi | null;
 	getExternalSourceProvider?: (
 		providerId: string,
 	) => ExternalSourceProvider | undefined;
@@ -583,10 +579,6 @@ export class RenderOrchestrator {
 		}
 
 		const { presenter, caches, sceneRenderer } = td;
-		caches.scene3d.setService(
-			this.callbacks.getScene3DService?.() ?? null,
-			this.callbacks.onPumpFrame,
-		);
 		presenter.pixelRatio = documentPixelRatio;
 		presenter.canvasPixelsPerDocumentPixel = 1 / resolutionScale;
 		presenter.updateViewport(
@@ -717,6 +709,11 @@ export class RenderOrchestrator {
 		this.resources?.imageTextures.evictCustomElements(customType);
 	}
 
+	/** Free the GPU textures that only this custom element was drawn with. */
+	public releaseCustomElement(customType: string, elementId: string): void {
+		this.resources?.imageTextures.releaseCustomElement(customType, elementId);
+	}
+
 	public holdImageLoads(): void {
 		this.resources?.imageTextures.holdLoads();
 	}
@@ -816,14 +813,7 @@ export class RenderOrchestrator {
 		// From here to the render below, no frame may free an image this export
 		// is loading or has loaded and not drawn yet.
 		imageTextures.beginExport();
-		// Exports can overlap, and show other scenes under the same element id.
-		const ownSceneTextures = td ? null : new Scene3DTextureCache(device);
-		const sceneTextures = td?.caches.scene3d ?? ownSceneTextures;
 		try {
-			sceneTextures?.setService(
-				this.callbacks.getScene3DService?.() ?? null,
-				this.callbacks.onPumpFrame,
-			);
 			const drawnIds =
 				opts.elementFilter &&
 				collectExportedIds(
@@ -831,11 +821,9 @@ export class RenderOrchestrator {
 					opts.elementFilter,
 					this.filterRenderer,
 				);
-			await sceneRenderer.loadTextsAndScenes(
+			await sceneRenderer.loadTexts(
 				opts.document,
 				documentCaches.acquire(documentCacheKey),
-				sceneTextures,
-				drawnIds,
 			);
 			const targetImages = imageTextures.forCanvas(
 				targetId ?? OFFSCREEN_IMAGE_HOLDER_ID,
@@ -862,7 +850,6 @@ export class RenderOrchestrator {
 					// They can be dropped while this waits between renders.
 					docCaches: documentCaches.acquire(documentCacheKey),
 					targetCaches: td?.caches ?? null,
-					sceneTextures,
 					exposurePipelines:
 						opts.document.hdr?.enabled && !opts.withoutHdrExposure
 							? this.getExportOutputPipelines(device, resources)
@@ -899,7 +886,6 @@ export class RenderOrchestrator {
 			}
 			return texture ? { texture, width, height } : null;
 		} finally {
-			ownSceneTextures?.destroy();
 			imageTextures.endExport();
 			restoreTextDocumentResolver();
 		}

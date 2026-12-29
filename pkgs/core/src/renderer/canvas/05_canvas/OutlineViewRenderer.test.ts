@@ -3,11 +3,11 @@ import { createIdentityTransform } from "../../../document/factory";
 import type {
 	AnyArtObject,
 	BoundingBox,
+	CustomElement,
 	Group,
 	ImageObject,
 	MeshArtObject,
 	Path,
-	Scene3DElement,
 	TextElement,
 	TextStyle,
 } from "../../../schema";
@@ -91,7 +91,7 @@ describe("OutlineViewRenderer", () => {
 		expect(harness.render([roundedRect]).length).toBeGreaterThan(3);
 	});
 
-	it("should emit frame and cross diagonals for image and scene3d elements in their own colors", () => {
+	it("should emit frame and cross diagonals for image and custom elements in their own colors", () => {
 		const harness = createHarness();
 		const image: ImageObject = {
 			id: "img1",
@@ -105,35 +105,29 @@ describe("OutlineViewRenderer", () => {
 			blendMode: "normal",
 			transform: createIdentityTransform(),
 		};
-		const scene3d: Scene3DElement = {
-			id: "s3d1",
-			type: "scene3d",
-			sceneId: "scene1",
+		const custom: CustomElement = {
+			id: "custom1",
+			type: "custom",
+			customType: "example/chart",
 			x: 0,
 			y: 0,
 			width: 80,
 			height: 40,
-			camera: {
-				projection: "perspective",
-				position: [0, 0, 5],
-				target: [0, 0, 0],
-				fovDeg: 45,
-			},
-			displayMode: "lineart",
+			data: {},
 			opacity: 1,
 			blendMode: "normal",
 			transform: createIdentityTransform(),
 		};
 
-		const instances = harness.render([image, scene3d]);
+		const instances = harness.render([image, custom]);
 		const imageLines = instances.filter((i) =>
 			sameColor(i.color, OUTLINE_VIEW_COLORS.image),
 		);
-		const scene3dLines = instances.filter((i) =>
-			sameColor(i.color, OUTLINE_VIEW_COLORS.scene3d),
+		const customLines = instances.filter((i) =>
+			sameColor(i.color, OUTLINE_VIEW_COLORS.custom),
 		);
 		expect(imageLines).toHaveLength(6);
-		expect(scene3dLines).toHaveLength(6);
+		expect(customLines).toHaveLength(6);
 	});
 
 	it("should render text glyphs as solid fills and color bound axis paths once at their own world transform", () => {

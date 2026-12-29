@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Documents**
+  - 3D scenes of older documents become custom elements of `@paplico/ext-scene3d`.
+
+### Misc
+
+- **Package**
+  - The package has the version of the `@paplico/core` it belongs to instead of a version of its own.
+
 ## [0.1.0] - 2026-12-30
 
 ### Features

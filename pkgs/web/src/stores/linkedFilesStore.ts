@@ -25,7 +25,9 @@ import { documentPath, documentSessionState } from "./documentSessionStore";
 type LinkedFileStatus = "missing" | "changed";
 
 /** The part of a document that says which files its elements show. */
-type AssetSource = Snapshot<Pick<Document, "objects" | "scenes3d">>;
+type AssetSource = Snapshot<
+	Pick<Document, "objects" | "customElementSharedData">
+>;
 
 const NO_UIDS: readonly string[] = [];
 
@@ -184,8 +186,8 @@ export async function replaceAssetFile(
 }
 
 /**
- * Uids of the resources the elements of a document show: images, the models of
- * 3D scenes and the files of custom elements. Brush textures are left out.
+ * Uids of the resources the elements of a document show: images and the files
+ * of custom elements and of the data they share. Brush textures are left out.
  */
 export function collectAssetResourceUids(document: AssetSource): Set<string> {
 	const uids = new Set<string>();
@@ -196,8 +198,8 @@ export function collectAssetResourceUids(document: AssetSource): Set<string> {
 }
 
 /**
- * Ids of the elements that show the resource `uid`: its images, the 3D
- * elements whose scene holds it as a model and the custom elements that use it.
+ * Ids of the elements that show the resource `uid`: its images and the custom
+ * elements that use it, also through the data they share.
  */
 export function collectAssetElementIds(
 	document: AssetSource,
@@ -214,12 +216,16 @@ function assetResourceUidsOf(
 	document: AssetSource,
 ): readonly string[] {
 	if (element.type === "image") return [element.resourceUid];
-	if (element.type === "custom") return element.resourceUids ?? NO_UIDS;
-	if (element.type !== "scene3d") return NO_UIDS;
+	if (element.type !== "custom") return NO_UIDS;
 
-	return (document.scenes3d?.[element.sceneId]?.nodes ?? []).flatMap((node) =>
-		node.kind === "primitive" ? [] : [node.resourceUid],
-	);
+	const shared =
+		element.sharedDataId === undefined
+			? undefined
+			: document.customElementSharedData?.[element.sharedDataId];
+	return [
+		...(element.resourceUids ?? NO_UIDS),
+		...(shared?.resourceUids ?? NO_UIDS),
+	];
 }
 
 /**

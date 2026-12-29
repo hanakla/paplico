@@ -24,7 +24,6 @@ import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import type { ImageTextureStore } from "../01_caches/ImageTextureStore";
 import { MaskAtlas } from "../01_caches/MaskAtlas";
 import { beginMixStrokeFrame } from "../01_caches/mixStrokeResults";
-import type { Scene3DTextureCache } from "../01_caches/Scene3DTextureCache";
 import { TransformTable } from "../01_caches/TransformTable";
 import { BackdropSnapshot } from "../02_primitives/BackdropSnapshot";
 import { type BlitPipelines, blitTexture } from "../02_primitives/blit";
@@ -264,27 +263,21 @@ export class SceneRenderer {
 		);
 	}
 
-	/**
-	 * Load all texts of `document`, and the 3D scenes that an export shows. A
-	 * render on its own has no next frame that could show them later.
-	 */
-	public async loadTextsAndScenes(
+	/** Load all texts of `document`. A render on its own has no next frame that
+	 *  could show them later. */
+	public async loadTexts(
 		document: Document,
 		docCaches: DocumentCaches,
-		sceneTextures: Scene3DTextureCache | null,
-		elementFilter?: ReadonlySet<string>,
 	): Promise<void> {
 		const { textRenderer } = this.resources.elementPipelines;
-		if (textRenderer) {
-			await Promise.all(
-				Object.values(document.objects).map((element) =>
-					element.type === "text"
-						? loadTextPaths(textRenderer, docCaches, element)?.done
-						: null,
-				),
-			);
-		}
-		await sceneTextures?.loadExportTextures(document, elementFilter);
+		if (!textRenderer) return;
+		await Promise.all(
+			Object.values(document.objects).map((element) =>
+				element.type === "text"
+					? loadTextPaths(textRenderer, docCaches, element)?.done
+					: null,
+			),
+		);
 	}
 
 	/** Measure texts whose outlines have arrived. Call before `planScene`. */
@@ -719,8 +712,6 @@ export class SceneRenderer {
 				...planning,
 				encoder,
 				plan,
-				sceneTextures:
-					options?.sceneTextures ?? canvasTargetCaches?.scene3d ?? null,
 			},
 			state: {
 				bakedPictures: new Map(),

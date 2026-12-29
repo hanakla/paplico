@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { proxy, ref } from "valtio";
+import { proxy, ref } from "valtio/vanilla";
 import { createDefaultLayer } from "../document/factory";
 import type { AnyArtObject } from "../schema";
 import { createNullProtoRecord } from "../utils/lang";
@@ -36,9 +36,7 @@ export function createRendererState(): RendererState {
 		patternEditSession: null,
 		maskEditSession: null,
 		toolSession: null,
-		scene3dEditingElementId: null,
-		scene3dSelectedNodeId: null,
-		scene3dEditorCamera: null,
+		isolatedEdit: null,
 		editingScopeStack: [],
 		selectedArtboardId: null,
 		focusedArtboardId: null,

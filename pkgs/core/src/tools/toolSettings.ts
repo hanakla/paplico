@@ -3,7 +3,7 @@
  * Manages current tool color and other settings
  */
 
-import { proxy } from "valtio";
+import { proxy } from "valtio/vanilla";
 import { PAPLICO_MAX_ZOOM_SCALE } from "../document/constants";
 import {
 	createDefaultColor,
@@ -45,7 +45,6 @@ export type ToolType =
 	| "bucket-fill"
 	| "stroke-width-edit"
 	| "eyedropper"
-	| "scene3d"
 	| CustomToolType;
 
 /** A shape the shape tool draws, with the parameters that shape needs. */

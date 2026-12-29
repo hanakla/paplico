@@ -33,11 +33,6 @@ export const OVERLAY_KEYS = {
 	reflectAxis: "reflect/axis",
 	strokeWidthHandles: "stroke-width/handles",
 	gradientHandles: "gradient/handles",
-	scene3dGizmo: "scene3d/gizmo",
-	scene3dPose: "scene3d/pose",
-	scene3dCameraUi: "scene3d/camera-ui",
-	scene3dEditBounds: "scene3d/edit-bounds",
-	scene3dCreatePreview: "scene3d/create-preview",
 	penPerspective: "pen/perspective",
 	// Engine-owned (sink/adapter) overlays
 	sysCursor: "sys/cursor",

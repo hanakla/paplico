@@ -1,6 +1,6 @@
 import { Menu as BUIMenu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
-import { findUnusedResourceUids } from "@paplico/core/io";
+import { findUnusedContent } from "@paplico/core/io";
 import {
 	type Artboard,
 	type BoundingBox,
@@ -45,7 +45,7 @@ export function AssetPanel() {
 	const t = useTranslation();
 	const paplico = usePaplico();
 	const { document: doc, selectedElementIds } = useSnapshot(paplico.uiState);
-	const { objects, scenes3d, resources } = doc;
+	const { objects, customElementSharedData, resources } = doc;
 	const selectedResourceUids = new Set(
 		selectedElementIds.flatMap((id) => {
 			const element = objects[id];
@@ -73,7 +73,10 @@ export function AssetPanel() {
 	});
 
 	const handleSelectElements = useEventCallback((uid: string) => {
-		const elementIds = collectAssetElementIds({ objects, scenes3d }, uid);
+		const elementIds = collectAssetElementIds(
+			{ objects, customElementSharedData },
+			uid,
+		);
 		// Selecting nothing leaves the former selection in place, and the view
 		// would move to it
 		if (elementIds.length === 0) return;
@@ -107,15 +110,21 @@ export function AssetPanel() {
 	const handleMenuOpenChange = useEventCallback((open: boolean) => {
 		if (!open) return;
 		const { document } = snapshot(paplico.uiState);
-		setHasUnusedFiles(findUnusedResourceUids(document as Document).length > 0);
+		const { resourceUids, sharedDataIds } = findUnusedContent(
+			document as Document,
+		);
+		setHasUnusedFiles(resourceUids.length + sharedDataIds.length > 0);
 	});
 
 	const assetResources = useMemo(() => {
-		const assetUids = collectAssetResourceUids({ objects, scenes3d });
+		const assetUids = collectAssetResourceUids({
+			objects,
+			customElementSharedData,
+		});
 		return Object.values(resources).filter((resource) =>
 			assetUids.has(resource.uid),
 		);
-	}, [objects, scenes3d, resources]);
+	}, [objects, customElementSharedData, resources]);
 	const firstSelectedResourceUid = assetResources.find((resource) =>
 		selectedResourceUids.has(resource.uid),
 	)?.uid;

@@ -20,7 +20,7 @@ export function neverReached(_v: never, message?: string): never {
 	throw new Error(message ?? "This code should never be reached");
 }
 
-export { deepClone } from "valtio/utils";
+export { deepClone } from "valtio/vanilla/utils";
 
 /**
  * Creates a null-prototype dictionary (`Object.create(null)`), optionally

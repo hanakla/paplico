@@ -7,12 +7,12 @@ import {
 import { defineCustomElement } from "../defineCustomElement";
 import { defineTool } from "../defineTool";
 
-export interface BarChartData {
+export type BarChartData = {
 	/** Height of each bar, from 0 to 1. */
 	values: number[];
 	/** Color of the bars in CSS syntax. */
 	color: string;
-}
+};
 
 const BAR_CHART_TYPE = "example/bar-chart";
 const OVERLAY_KEY = `ext:${BAR_CHART_TYPE}` as const;

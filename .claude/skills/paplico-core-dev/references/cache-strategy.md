@@ -58,7 +58,7 @@ exports share it.
 | Per document | `DocumentCaches` | Deleted owner, LRU of `MAX_CACHED_DOCUMENTS` documents, `RenderOrchestrator.dropDocumentCaches` |
 | Per canvas target | `CanvasTargetCaches`, the store, and the `TexturePool`, `BindGroupCache`, strip pages, and mixing results of its `SceneRenderer` | Canvas destruction, device-loss release, budget. `CanvasTargetCaches` also resets when the canvas switches to another document |
 | Per renderer / engine | `ImageTextureStore`, `BrushTextureStore`, `FilterRenderer` temp textures, gradient generators, text layouts, spatial/definition indexes | Engine/renderer destruction, document delta, explicit clear, device recovery, or their budget |
-| Process/module singleton | font assets and glyph outlines, colour engine import/LUT cache, lazy Scene3D service | Explicit loader/backend replacement where available; otherwise process lifetime |
+| Process/module singleton | font assets and glyph outlines, colour engine import/LUT cache, lazy 3D service of `@paplico/ext-scene3d` | Explicit loader/backend replacement where available; otherwise process lifetime |
 
 An isolated target draws documents that reuse the live one's id with other
 content. `RenderOrchestrator.getDocumentCacheKey` therefore gives it
@@ -156,7 +156,6 @@ Sources: `canvas/01_caches/{DocumentCaches,cacheKeys,FingerprintMemo,OutlineCach
 | `filteredElement` (`FilteredElementCache`) | One finished bake per element ID | See "Filtered element bakes". |
 | `gradient` (`GradientCache`) | Uniform and stops buffers with their bind group, for linear and radial gradients | Fingerprint of gradient, bounds, geometry, and transform slot. |
 | `masks` (`MaskAtlas`) | Clip and object masks. Masks up to `MAX_ATLASED_MASK_DIM` share one atlas texture, larger ones have their own. | Fingerprint of sources, texture size, zoom, and coverage bounds. A change of a dependency drops the mask. A mask whose content was not final is dropped after the submit. |
-| `scene3d` (`Scene3DTextureCache`) | Picture of a 3D scene per element, plus one for the open editor | See "Scene3D caches". |
 
 `CanvasTargetCaches.applyDocumentChanges` applies the change list. Without a
 list it drops the masks and the filtered bakes, because the key of a filtered
@@ -351,26 +350,28 @@ Sources: `canvas/00_gpu/TextureReadback.ts`, `canvas/01_caches/DeferredFilterTas
 `renderer/filters/{DropShadowFilter,PathUnionFilter}/*Filter.ts`,
 `canvas/02_primitives/{bakeSolidMesh,glass}.ts`, `canvas/04_scene/planSolid3D.ts`.
 
-## Scene3D caches
+## 3D scene caches (`@paplico/ext-scene3d`)
+
+Core keeps a copy of each picture in `ImageTextureStore`, as for any custom
+element. The caches below belong to the extension.
 
 | Component | Strategy | Lifetime / invalidation |
 | --- | --- | --- |
-| `Scene3DTextureCache` | Element ID → GPU texture plus a key over scene nodes, camera, display/lineart/light, raster dimensions/scale, view window, WebGL context epoch, and async-asset epoch | One render per key is in flight. Draws the previous picture during a miss; a replaced texture is destroyed after the submit. The size follows the raster scale and not the zoom, so zooming never renders a scene again. Each canvas has one, and `RenderOrchestrator` makes one for each export, because exports can overlap. |
+| `Scene3DPictures` | Element ID → up to 3 textures, each with a key over scene nodes, element data, raster scale, size, context epoch, and assets epoch | One render per key is in flight. The last picture is shown during a miss. The canvas, a timelapse replay, and an export can show one element in different states, so one texture per element is not enough. An editor view keeps 1. |
 | `loadScene3DService()` | Module-level service promise and instance | One lazy singleton; no current reset API. |
 | `SceneInstanceStore` | Scene ID → runtime scene; node ID → JSON fingerprint/object | Unchanged node JSON skips rebuild. Changed/removed nodes dispose; scene/service disposal clears entries. |
 | `GLBMeshCache` | File UID → parsed group plus pending/failed state | Loaded clones share geometry/material. A failed UID does not retry until service disposal. |
 | `VRMFigureManager` | Node ID → parsed/in-flight VRM; file UID → normalized rig; scene ID → live-node set | File change/removal/orphan completion disposes the VRM scene; rigs remain until `disposeAll()`. |
 | `LineartPipeline` | Normal/depth, Sobel, and shadow render targets | Exact size hit; size miss disposes targets. Service destruction releases targets/materials/geometry. |
-| Perspective guides | One source-derived guide set in `Paplico` | Recompute when source/camera/transform/preview changes; clear when source disappears. |
+| Perspective guides | One guide set in `Paplico`, given by `setPerspectiveGuides` | `connectScene3DPerspectiveGuides` recomputes it when the selection, the element, or a preview changes, and clears it when the element disappears. |
 
-Scene asset arrival increments `assetsEpoch`; WebGL context loss/restoration
-increments `contextEpoch`. Both are part of the 2D scene-texture validity key.
-`scene3dDefPreviews` is not a cache: it is the authoritative transient preview
-while dragging, outside Yjs.
+Scene asset arrival increments `assetsEpoch`; a lost and restored device
+increments `contextEpoch`. Both are part of the key of a picture.
 
-Sources: `canvas/01_caches/Scene3DTextureCache.ts`, `scene3d/index.ts`,
-`scene3d/Scene3DService.ts`, `scene3d/runtime/{SceneInstanceStore,GLBMeshCache}.ts`,
-`scene3d/vrm/VRMFigureManager.ts`, `scene3d/lineart/LineartPipeline.ts`, `Paplico.ts`.
+Sources, in `pkgs/ext-scene3d/src/`: `Scene3DPictures.ts`,
+`loadScene3DService.ts`, `Scene3DService.ts`,
+`runtime/{SceneInstanceStore,GLBMeshCache}.ts`, `vrm/VRMFigureManager.ts`,
+`lineart/LineartPipeline.ts`, `perspectiveGuides.ts`.
 
 ## Core indexes, loaders, and tool caches
 
@@ -409,7 +410,7 @@ cross-frame content caches:
   recovery state, not performance caches.
 
 Sources: `renderer/{RenderScheduler,DocumentChangeSubscriber,CanvasTarget}.ts`,
-`collaboration/YjsProvider.ts`, `scene3d/vrm/ikSolver.ts`,
+`collaboration/YjsProvider.ts`, `pkgs/ext-scene3d/src/vrm/ikSolver.ts`,
 `utils/geometry/measure/meshTopology.ts`, `ui/PaplicoUI.ts`, `editSessions/PaplicoPatternEdit.ts`.
 
 ## Rules for adding or changing a cache

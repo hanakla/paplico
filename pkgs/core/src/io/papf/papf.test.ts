@@ -1,5 +1,5 @@
 import { documentMigrator } from "@paplico/migrations";
-import { proxy, snapshot } from "valtio";
+import { proxy, snapshot } from "valtio/vanilla";
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultLayer } from "../../document/factory";
 import {
@@ -186,6 +186,33 @@ describe("PAPF format", () => {
 
 			expect(restored.layerNodes).toEqual({ "layer-1": layer });
 			expect(restored.layerTree).toEqual([{ id: "layer-1" }]);
+		});
+
+		it("should keep the former 3D scenes of a document copied without migration", async () => {
+			const scenes3d = {
+				scene: {
+					id: "scene",
+					name: "Room",
+					nodes: [{ id: "node", kind: "mesh", resourceUid: "model" }],
+				},
+			};
+			const stored = await serializeDocument({
+				...makeMinimalDoc({ schemaVersion: 20261125 }),
+				scenes3d,
+			} as Document);
+
+			const copy = await serializeDocument(
+				await (await openPapf(stored)).readUnmigratedDocument(),
+			);
+			const restored = await (
+				await openPapf(copy, { migrator: documentMigrator })
+			).toDocument();
+
+			expect(restored.customElementSharedData?.scene).toMatchObject({
+				name: "Room",
+				data: { nodes: scenes3d.scene.nodes },
+				resourceUids: ["model"],
+			});
 		});
 
 		it("should keep the app data a document was written with", async () => {
@@ -904,35 +931,16 @@ describe("PAPF format", () => {
 		});
 	});
 
-	describe("scenes3d", () => {
-		it("roundtrips Document.scenes3d through serialize / open / toDocument", async () => {
+	describe("customElementSharedData", () => {
+		it("should survive a round trip", async () => {
 			const doc = makeMinimalDoc({
-				scenes3d: {
-					"scene-1": {
-						id: "scene-1",
-						name: "Room",
-						nodes: [
-							{
-								id: "node-box",
-								kind: "primitive",
-								shape: "box",
-								transform: {
-									position: [0, 0.5, 0],
-									rotation: [0, 0, 0, 1],
-									scale: [1, 1, 1],
-								},
-							},
-							{
-								id: "node-mesh",
-								kind: "mesh",
-								resourceUid: "mesh-file",
-								transform: {
-									position: [0, 0, 0],
-									rotation: [0, 0, 0, 1],
-									scale: [1, 1, 1],
-								},
-							},
-						],
+				customElementSharedData: {
+					shared: {
+						id: "shared",
+						customType: "example/chart",
+						name: "Sales",
+						data: { values: [1, 2] },
+						resourceUids: [],
 					},
 				},
 			});
@@ -940,15 +948,15 @@ describe("PAPF format", () => {
 			const blob = await serializeDocument(doc);
 			const restored = await (await openPapf(blob)).toDocument();
 
-			expect(restored.scenes3d).toEqual(doc.scenes3d);
+			expect(restored.customElementSharedData).toEqual(
+				doc.customElementSharedData,
+			);
 		});
 
-		it("defaults scenes3d to {} when reading a doc that never had the field", async () => {
-			const doc = makeMinimalDoc();
-			// makeMinimalDoc does not set scenes3d intentionally.
-			const blob = await serializeDocument(doc);
+		it("should be empty for a document that never had any", async () => {
+			const blob = await serializeDocument(makeMinimalDoc());
 			const restored = await (await openPapf(blob)).toDocument();
-			expect(restored.scenes3d).toEqual({});
+			expect(restored.customElementSharedData).toEqual({});
 		});
 	});
 
@@ -1114,14 +1122,18 @@ describe("PAPF format", () => {
 			expect(Object.getPrototypeOf(unmigrated.layerNodes)).toBeNull();
 			expect(Object.getPrototypeOf(unmigrated.resources)).toBeNull();
 			expect(Object.getPrototypeOf(unmigrated.defs)).toBeNull();
-			expect(Object.getPrototypeOf(unmigrated.scenes3d)).toBeNull();
+			expect(
+				Object.getPrototypeOf(unmigrated.customElementSharedData),
+			).toBeNull();
 
 			const restored = await papf.toDocument();
 			expect(Object.getPrototypeOf(restored.objects)).toBeNull();
 			expect(Object.getPrototypeOf(restored.layerNodes)).toBeNull();
 			expect(Object.getPrototypeOf(restored.resources)).toBeNull();
 			expect(Object.getPrototypeOf(restored.defs)).toBeNull();
-			expect(Object.getPrototypeOf(restored.scenes3d)).toBeNull();
+			expect(
+				Object.getPrototypeOf(restored.customElementSharedData),
+			).toBeNull();
 			expect("valueOf" in restored.objects).toBe(false);
 			expect("valueOf" in restored.resources).toBe(false);
 			expect(restored.objects[objectKey]?.id).toBe(objectKey);

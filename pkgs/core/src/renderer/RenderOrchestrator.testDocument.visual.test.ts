@@ -1,20 +1,13 @@
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	createDefaultBrushSettings,
 	createDefaultDocument,
 	createDefaultLayer,
 	createStrokeBrushSettings,
 } from "../document/factory";
-import { Scene3DService } from "../scene3d/Scene3DService";
-import type {
-	BrushSettings,
-	Document,
-	Path,
-	Scene3DElement,
-	StrokeWidthPoint,
-} from "../schema";
+import type { BrushSettings, Path, StrokeWidthPoint } from "../schema";
 import { loadTestDocument } from "../testUtils/loadTestDocument";
 import {
 	addLayerOnTop,
@@ -555,38 +548,6 @@ describe("WebGPU Visual Regression - testDocument.ts全機能", () => {
 
 		texture.destroy();
 	});
-
-	// The document's scene3d element is a flat view; the lineart case
-	// re-tags it so both three.js display modes are pinned.
-	for (const displayMode of ["flat", "lineart"] as const) {
-		it(`Artboard '3D Scene' - scene3d ${displayMode} view`, async () => {
-			const { renderer } = await createTestRenderer();
-			const service = new Scene3DService({
-				device: renderer.getDevice()!,
-			});
-			onTestFinished(() => service.destroy());
-
-			const doc = withScene3DDisplayMode(await loadTestDocument(), displayMode);
-			renderer.callbacks.getScene3DService = () => service;
-			const artboard = doc.artboards.find((ab) => ab.name === "3D Scene")!;
-
-			const texture = await renderArtboardForTest(renderer, artboard, doc, 1);
-
-			await expectVisualMatch(
-				renderer,
-				texture,
-				texture.width,
-				texture.height,
-				`testdoc-3dscene-${displayMode}-artboard`,
-				{
-					threshold: 0.1,
-					maxDiffPercentage: MAX_DIFF_PERCENTAGE,
-				},
-			);
-
-			texture.destroy();
-		});
-	}
 });
 
 describe("WebGPU Visual Regression - Viewport Rotation Brush Stroke", () => {
@@ -1136,17 +1097,4 @@ function maxAlpha(pixels: Uint8Array): number {
 		max = Math.max(max, pixels[i]);
 	}
 	return max;
-}
-
-function withScene3DDisplayMode(
-	doc: Document,
-	displayMode: Scene3DElement["displayMode"],
-): Document {
-	const objects = Object.fromEntries(
-		Object.entries(doc.objects).map(([id, element]) => [
-			id,
-			element.type === "scene3d" ? { ...element, displayMode } : element,
-		]),
-	);
-	return { ...doc, objects };
 }

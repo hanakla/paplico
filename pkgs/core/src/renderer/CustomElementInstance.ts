@@ -1,4 +1,8 @@
-import type { CustomElement, DocumentResource } from "../schema";
+import type {
+	CustomElement,
+	CustomElementSharedData,
+	DocumentResource,
+} from "../schema";
 import type { ResolvedExternalSource } from "./ExternalSourceProvider";
 
 export interface CustomElementContext<T> {
@@ -10,6 +14,10 @@ export interface CustomElementContext<T> {
 	readonly rasterScale: number;
 	/** Files of the document. */
 	readonly resources: Readonly<Record<string, DocumentResource>>;
+	/** The shared data that `element.sharedDataId` names. */
+	readonly sharedData: CustomElementSharedData | null;
+	/** The device that draws the document. A returned `GPUTexture` is made on it. */
+	readonly device: GPUDevice;
 }
 
 /** Draws the elements of one custom type for one `Paplico`. */

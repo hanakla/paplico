@@ -62,7 +62,7 @@ if let obj = paplico.activeDocument.findArtObject(uid: "abc") {
 | `compoundPath` | `sources` |
 | `blend` | `objectIds`、`renderOrder`、`spacing`、`spineSourceId`、`tiltToSpine` |
 | `mesh` | `vertices`、`faces`、`width` / `height` |
-| `scene3d` | `sceneId`、`camera`、`displayMode`、`lineart`、`lightDir` |
+| `custom` | `x` / `y` / `width` / `height`。3Dシーンもこの種類です |
 
 `distanceStart` と `distanceEnd` は、消しゴムなどで切り分けた線に付いている数字です。切る前の 1 本の線のうち、この線より手前にあった分の長さが `distanceStart`、先にあった分の長さが `distanceEnd` です。長さは `segments` の点の座標と同じものさしで測っています。一度も切っていない線では、どちらも `nil` が返ってきます。
 

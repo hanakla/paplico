@@ -5,7 +5,7 @@ import type {
 	CustomElementPictures,
 } from "../renderer/CustomElementInstance";
 import type { ResolvedExternalSource } from "../renderer/ExternalSourceProvider";
-import type { AnyArtObject } from "../schema";
+import type { AnyArtObject, CustomElement } from "../schema";
 import type { CustomElementDefinition } from "./defineCustomElement";
 import type { ToolClass } from "./defineTool";
 
@@ -22,9 +22,17 @@ export class CustomElementRegistry implements CustomElementPictures {
 	/** The type of every element that an instance may keep something for. */
 	private readonly shownTypes = new Map<string, string>();
 
-	/** @param onPictureChange Called when an instance has new pictures. */
+	/**
+	 * @param onPictureChange Called when an instance has new pictures.
+	 * @param onElementReleased Called when an element is neither in the document
+	 *   nor shown by a tool any more.
+	 */
 	public constructor(
 		private readonly onPictureChange: (customType: string) => void,
+		private readonly onElementReleased: (
+			customType: string,
+			elementId: string,
+		) => void,
 	) {}
 
 	/** Register `definition` in place of an earlier one of the same type. */
@@ -71,14 +79,18 @@ export class CustomElementRegistry implements CustomElementPictures {
 		await drawable?.instance.prepareForExport?.(drawable.context);
 	}
 
-	/** Free what is kept for the elements that are not in `objects`. */
+	/** Free what is kept for the elements that are neither in `objects` nor the
+	 *  editor view that a tool shows. */
 	public releaseMissingElements(
 		objects: Readonly<Record<string, AnyArtObject>>,
+		editorView: CustomElement | undefined,
 	): void {
 		for (const [elementId, customType] of this.shownTypes) {
 			if (objects[elementId]?.type === "custom") continue;
+			if (elementId === editorView?.id) continue;
 			this.shownTypes.delete(elementId);
 			this.entries.get(customType)?.instance.releaseElement?.(elementId);
+			this.onElementReleased(customType, elementId);
 		}
 	}
 

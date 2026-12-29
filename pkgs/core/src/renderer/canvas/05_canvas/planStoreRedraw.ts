@@ -52,7 +52,7 @@ export interface DrawnStore {
 	readonly defRevision: number | undefined;
 	readonly artboards: Document["artboards"];
 	readonly appearancePresets: Document["appearancePresets"];
-	readonly scenes3d: Document["scenes3d"];
+	readonly customElementSharedData: Document["customElementSharedData"];
 	readonly nodes: DrawnDocumentNodes;
 	readonly transientNodes: DrawnNodes;
 	/** Layers that a transient element made draw into a surface of their own. */
@@ -220,7 +220,11 @@ export function planStoreRedraw(
 	const pendingStore =
 		store &&
 		recordUndrawnChanges(
-			recordChangedScenes(store, frame.document.scenes3d, structure),
+			recordChangedSharedData(
+				store,
+				frame.document.customElementSharedData,
+				structure,
+			),
 			frame.changedElements,
 		);
 	const isSameDocument = pendingStore?.documentId === frame.document.id;
@@ -289,7 +293,7 @@ export function planStoreRedraw(
 		defRevision: frame.defRevision,
 		artboards: frame.document.artboards,
 		appearancePresets: frame.document.appearancePresets,
-		scenes3d: frame.document.scenes3d,
+		customElementSharedData: frame.document.customElementSharedData,
 		nodes,
 		transientNodes,
 		isolatedLayerIds,
@@ -548,23 +552,34 @@ function recordUndrawnChanges(
 	};
 }
 
-/** Record the elements that show a 3D scene which is not the drawn one. A scene
- *  changes without its elements, as while a node of it is dragged. */
-function recordChangedScenes(
+/** Record the elements that show shared data which is not the drawn one. The
+ *  data changes without its elements, as while a tool previews it. */
+function recordChangedSharedData(
 	store: DrawnStore,
-	scenes3d: Document["scenes3d"],
+	customElementSharedData: Document["customElementSharedData"],
 	{ elementsMap }: DocumentPlanStructure,
 ): DrawnStore {
-	if (store.scenes3d === scenes3d) return store;
-	const changedSceneIds = new Set(
-		Object.keys({ ...store.scenes3d, ...scenes3d }).filter(
-			(id) => !hasSameContent(store.scenes3d?.[id], scenes3d?.[id]),
+	if (store.customElementSharedData === customElementSharedData) return store;
+	const changedIds = new Set(
+		Object.keys({
+			...store.customElementSharedData,
+			...customElementSharedData,
+		}).filter(
+			(id) =>
+				!hasSameContent(
+					store.customElementSharedData?.[id],
+					customElementSharedData?.[id],
+				),
 		),
 	);
-	if (changedSceneIds.size === 0) return store;
+	if (changedIds.size === 0) return store;
 	const elementIds = new Set<string>();
 	for (const element of elementsMap.values()) {
-		if (element.type === "scene3d" && changedSceneIds.has(element.sceneId)) {
+		if (
+			element.type === "custom" &&
+			element.sharedDataId !== undefined &&
+			changedIds.has(element.sharedDataId)
+		) {
 			elementIds.add(element.id);
 		}
 	}

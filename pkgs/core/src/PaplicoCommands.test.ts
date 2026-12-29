@@ -9,6 +9,7 @@ import { localAppearances } from "./document/appearancePresets";
 import { DocumentEvaluatorStack } from "./document/DocumentEvaluatorStack";
 import type { EditingScope } from "./document/editingScope";
 import {
+	createCustomElement,
 	createDefaultBrushSettings,
 	createDefaultDocument,
 	createDefaultLayerFolder,
@@ -25,6 +26,7 @@ import type {
 	BlendObject,
 	BrushSettings,
 	CompoundPath,
+	CustomElement,
 	Document,
 	ElementTransform,
 	FillAppearance,
@@ -3166,239 +3168,52 @@ describe("PaplicoCommands", () => {
 		});
 	});
 
-	describe("scene3d commands", () => {
-		function createScene3DCommands(options: { readonly?: boolean } = {}) {
-			const layer = createLayer("layer-1", []);
-			const setScene3D = vi.fn();
-			const addElement = vi.fn();
-			const updateScene3DNodes = vi.fn();
-
-			const store = {
-				currentLayerId: layer.id,
-				selectedElementIds: [],
-				editingScopeStack: [],
-				document: {
-					...flatLayerList([layer]),
-					objects: {},
-					scenes3d: {
-						"scene-1": {
-							id: "scene-1",
-							nodes: [
-								{
-									id: "node-mesh",
-									kind: "mesh",
-									resourceUid: "mesh-file",
-									transform: {
-										position: [0, 0, 0],
-										rotation: [0, 0, 0, 1],
-										scale: [1, 1, 1],
-									},
-								},
-								{
-									id: "node-box",
-									kind: "primitive",
-									shape: "box",
-									transform: {
-										position: [0, 0.5, 0],
-										rotation: [0, 0, 0, 1],
-										scale: [1, 1, 1],
-									},
-								},
-							],
+	describe("custom data", () => {
+		function createSharedDataCommands({ readonly = false } = {}) {
+			const setCustomElementSharedData = vi.fn();
+			const commands = new PaplicoCommands({
+				store: {
+					document: {
+						customElementSharedData: {
+							shared: { id: "shared", customType: "example/chart", data: {} },
 						},
 					},
-				},
-			} as unknown as RendererState;
-
-			const addResource = vi.fn(() => "file-dedup-uid");
-			const commands = new PaplicoCommands({
-				store,
-				yjsProvider: {
-					setScene3D,
-					addElement,
-					addResource,
-					updateScene3DNodes,
-					transact: vi.fn((fn: () => void) => fn()),
-				} as unknown as YjsProvider,
-				spatial: {
-					insertElement: vi.fn(),
-					isElementLocked: () => false,
-				} as unknown as SpatialIndex,
-				isReadonly: () => options.readonly ?? false,
+				} as unknown as RendererState,
+				yjsProvider: { setCustomElementSharedData } as unknown as YjsProvider,
+				spatial: {} as SpatialIndex,
+				isReadonly: () => readonly,
 			});
-
-			return {
-				commands,
-				setScene3D,
-				addElement,
-				addResource,
-				updateScene3DNodes,
-			};
+			return { commands, setCustomElementSharedData };
 		}
 
-		it("should create a shared scene (box) and a viewing element in one transaction", () => {
-			const { commands, setScene3D, addElement } = createScene3DCommands();
+		it("should write only the keys that are given", () => {
+			const { commands, setCustomElementSharedData } =
+				createSharedDataCommands();
 
-			const element = commands.createScene3D(120, -40);
-
-			expect(element).not.toBeNull();
-			expect(setScene3D).toHaveBeenCalledOnce();
-			const def = setScene3D.mock.calls[0][0];
-			expect(def.nodes.map((n: { kind: string }) => n.kind)).toEqual([
-				"primitive",
-			]);
-
-			expect(addElement).toHaveBeenCalledOnce();
-			const [layerId, added] = addElement.mock.calls[0];
-			expect(layerId).toBe("layer-1");
-			expect(added.type).toBe("scene3d");
-			expect(added.sceneId).toBe(def.id);
-			expect(added.x).toBe(120);
-			expect(added.y).toBe(-40);
-		});
-
-		it("should append a node via scene3dAddNode keeping existing nodes", () => {
-			const { commands, updateScene3DNodes } = createScene3DCommands();
-
-			commands.scene3dAddNode("scene-1", {
-				id: "node-new",
-				kind: "primitive",
-				shape: "sphere",
-				transform: {
-					position: [1, 0.5, 0],
-					rotation: [0, 0, 0, 1],
-					scale: [1, 1, 1],
-				},
+			commands.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				data: { values: [1] },
 			});
 
-			const [sceneId, nodes] = updateScene3DNodes.mock.calls[0];
-			expect(sceneId).toBe("scene-1");
-			expect(nodes.map((n: { id: string }) => n.id)).toEqual([
-				"node-mesh",
-				"node-box",
-				"node-new",
+			expect(setCustomElementSharedData.mock.calls[0].slice(0, 2)).toEqual([
+				"shared",
+				{ customType: "example/chart", data: { values: [1] } },
 			]);
 		});
 
-		it("should patch only the targeted node via scene3dCommitNode", () => {
-			const { commands, updateScene3DNodes } = createScene3DCommands();
-
-			commands.scene3dCommitNode("scene-1", "node-box", {
-				transform: {
-					position: [2, 0.5, -1],
-					rotation: [0, 0, 0, 1],
-					scale: [1, 1, 1],
+		it("should not write while readonly", () => {
+			const { commands, setCustomElementSharedData } = createSharedDataCommands(
+				{
+					readonly: true,
 				},
+			);
+
+			commands.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				data: {},
 			});
 
-			const [, nodes] = updateScene3DNodes.mock.calls[0];
-			const box = nodes.find((n: { id: string }) => n.id === "node-box");
-			expect(box.transform.position).toEqual([2, 0.5, -1]);
-			const mesh = nodes.find((n: { id: string }) => n.id === "node-mesh");
-			expect(mesh.transform.position).toEqual([0, 0, 0]);
-		});
-
-		it("should reject all scene3d mutations while readonly", () => {
-			const { commands, setScene3D, updateScene3DNodes } =
-				createScene3DCommands({ readonly: true });
-
-			expect(commands.createScene3D(0, 0)).toBeNull();
-			commands.scene3dAddNode("scene-1", {
-				id: "n",
-				kind: "primitive",
-				shape: "box",
-				transform: {
-					position: [0, 0, 0],
-					rotation: [0, 0, 0, 1],
-					scale: [1, 1, 1],
-				},
-			});
-			commands.scene3dCommitNode("scene-1", "node-box", {});
-
-			expect(setScene3D).not.toHaveBeenCalled();
-			expect(updateScene3DNodes).not.toHaveBeenCalled();
-		});
-
-		it("should remove a node via scene3dRemoveNode keeping the others", () => {
-			const { commands, updateScene3DNodes } = createScene3DCommands();
-
-			commands.scene3dRemoveNode("scene-1", "node-box");
-
-			const [sceneId, nodes] = updateScene3DNodes.mock.calls[0];
-			expect(sceneId).toBe("scene-1");
-			expect(nodes.map((n: { id: string }) => n.id)).toEqual(["node-mesh"]);
-		});
-
-		it("should not write when removing an unknown node", () => {
-			const { commands, updateScene3DNodes } = createScene3DCommands();
-
-			commands.scene3dRemoveNode("scene-1", "missing");
-
-			expect(updateScene3DNodes).not.toHaveBeenCalled();
-		});
-
-		it("should duplicate a node with a new id and a position offset", () => {
-			const { commands, updateScene3DNodes } = createScene3DCommands();
-
-			const duplicate = commands.scene3dDuplicateNode("scene-1", "node-box");
-
-			expect(duplicate).not.toBeNull();
-			expect(duplicate!.id).not.toBe("node-box");
-			expect(duplicate).toMatchObject({ kind: "primitive", shape: "box" });
-			if (duplicate!.kind === "primitive") {
-				expect(duplicate!.transform.position).toEqual([0.3, 0.5, 0.3]);
-			}
-			const [, nodes] = updateScene3DNodes.mock.calls[0];
-			expect(nodes.at(-1)).toBe(duplicate);
-			expect(nodes).toHaveLength(3);
-		});
-
-		it("should store a GLB file and append a static mesh node", () => {
-			const { commands, addResource, updateScene3DNodes } =
-				createScene3DCommands();
-
-			const node = commands.scene3dAddMesh("scene-1", {
-				uid: "file-original-uid",
-				type: "file",
-				name: "prop.glb",
-				mimeType: "model/gltf-binary",
-				hash: "sha256-prop",
-				bin: new Uint8Array([1, 2, 3]),
-			});
-
-			expect(node).not.toBeNull();
-			expect(addResource).toHaveBeenCalledOnce();
-			expect(node).toMatchObject({
-				kind: "mesh",
-				resourceUid: "file-dedup-uid",
-			});
-			const [, nodes] = updateScene3DNodes.mock.calls[0];
-			expect(nodes.at(-1)).toBe(node);
-		});
-
-		it("should store the VRM file (hash-deduplicated) and append a rest-pose figure node", () => {
-			const { commands, addResource, updateScene3DNodes } =
-				createScene3DCommands();
-
-			const node = commands.scene3dAddFigure("scene-1", {
-				uid: "file-original-uid",
-				type: "file",
-				name: "model.vrm",
-				mimeType: "model/gltf-binary",
-				hash: "sha256-model",
-				bin: new Uint8Array([1, 2, 3]),
-			});
-
-			expect(node).not.toBeNull();
-			expect(addResource).toHaveBeenCalledOnce();
-			// The node references the deduplicated uid returned by addResource.
-			expect(node).toMatchObject({
-				kind: "figure",
-				resourceUid: "file-dedup-uid",
-				pose: { bones: {} },
-			});
-			const [, nodes] = updateScene3DNodes.mock.calls[0];
-			expect(nodes.at(-1)).toBe(node);
+			expect(setCustomElementSharedData).not.toHaveBeenCalled();
 		});
 	});
 
@@ -4545,6 +4360,86 @@ describe("PaplicoCommands.replaceEmbeddedFile", () => {
 	});
 });
 
+describe("PaplicoCommands.pasteElements with shared data", () => {
+	const copied = {
+		id: "scene",
+		customType: "example/scene",
+		data: { nodes: ["copied"] },
+	};
+
+	function pasteInto(existingNodes: string[] | null, isSameDocument = false) {
+		const context = createProviderCommands();
+		if (existingNodes) {
+			context.commands.setCustomElementSharedData("scene", {
+				customType: "example/scene",
+				data: { nodes: existingNodes },
+			});
+		}
+		context.sync();
+		const [id] = context.commands.pasteElements(
+			[
+				createCustomElement({
+					customType: "example/scene",
+					x: 0,
+					y: 0,
+					width: 10,
+					height: 10,
+					data: {},
+					sharedDataId: "scene",
+				}),
+			],
+			{
+				customElementSharedData: [copied],
+				sourceDocumentId: isSameDocument
+					? context.store.document.id
+					: "other-document",
+			},
+		);
+		context.sync();
+		const { objects, customElementSharedData = {} } = context.store.document;
+		const pasted = objects[id] as CustomElement;
+		return {
+			...context,
+			pasted,
+			shown: customElementSharedData[pasted.sharedDataId ?? ""]?.data,
+			count: Object.keys(customElementSharedData).length,
+			original: customElementSharedData.scene?.data,
+		};
+	}
+
+	it("should add the shared data, and take it back in one undo", () => {
+		const { shown, provider, sync, store } = pasteInto(null);
+		expect(shown).toEqual(copied.data);
+
+		provider.undo();
+		sync();
+
+		expect(store.document.customElementSharedData?.scene).toBeUndefined();
+	});
+
+	it("should share data of the same content", () => {
+		const { pasted, count } = pasteInto(["copied"]);
+
+		expect(pasted.sharedDataId).toBe("scene");
+		expect(count).toBe(1);
+	});
+
+	it("should keep other data under the same id apart", () => {
+		const { pasted, shown, original } = pasteInto(["other"]);
+
+		expect(pasted.sharedDataId).not.toBe("scene");
+		expect(shown).toEqual(copied.data);
+		expect(original).toEqual({ nodes: ["other"] });
+	});
+
+	it("should stay on the shared data of its own document after a change of it", () => {
+		const { pasted, shown } = pasteInto(["changed"], true);
+
+		expect(pasted.sharedDataId).toBe("scene");
+		expect(shown).toEqual({ nodes: ["changed"] });
+	});
+});
+
 describe("PaplicoCommands.removeUnusedFiles", () => {
 	const shownFile = {
 		uid: "file-shown",
@@ -4614,6 +4509,45 @@ describe("PaplicoCommands.removeUnusedFiles", () => {
 		expect(Object.keys(store.document.resources)).toContain(
 			BUILTIN_PAPER_IDS.finePaper,
 		);
+	});
+
+	it("should remove the shared data no element points to, with its files", () => {
+		const { store, commands, provider, sync } = createCommandsWithFiles([
+			shownFile,
+			unusedFile,
+			{ ...shownFile, uid: "file-used-scene", hash: "hash-used-scene" },
+		]);
+		for (const [id, uid] of [
+			["used", "file-used-scene"],
+			["orphan", "file-unused"],
+		]) {
+			commands.setCustomElementSharedData(id, {
+				customType: "example/scene",
+				data: {},
+				resourceUids: [uid],
+			});
+		}
+		provider.addElement(
+			"layer",
+			createCustomElement({
+				customType: "example/scene",
+				x: 0,
+				y: 0,
+				width: 10,
+				height: 10,
+				data: {},
+				sharedDataId: "used",
+			}),
+		);
+		sync();
+
+		expect(commands.removeUnusedFiles()).toBe(2);
+		sync();
+
+		const { customElementSharedData, resources } = store.document;
+		expect(Object.keys(customElementSharedData ?? {})).toEqual(["used"]);
+		expect(Object.keys(resources)).toContain("file-used-scene");
+		expect(Object.keys(resources)).not.toContain("file-unused");
 	});
 
 	it("should clear the undo history", () => {

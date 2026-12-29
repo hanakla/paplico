@@ -1,6 +1,6 @@
-import type { PerspectiveGuideData } from "../../../scene3d/perspective/vanishingPoints";
 import type { UIPrimitive } from "../primitives";
 import type { UITheme } from "../theme";
+import type { PerspectiveGuideData } from "../types";
 
 /**
  * Half-extent of the horizon line in world units — long enough to cross any

@@ -75,7 +75,7 @@ at the element's z-order, so `planScene` marks the node `BackdropBreak` and
 ### Mesh, GPU pass, cache
 
 - `buildSolidOutline` (`renderer/geometry/solidOutline.ts`) exhaustively switches over the element type (a `neverReached`
-  default forces a decision when a new element type is added; mesh, scene3d and
+  default forces a decision when a new element type is added; mesh, custom and
   repeat return null). A stroke is swept into the outline, so an open stroked path
   extrudes its painted region. A group extrudes the world-space union of every
   descendant's outline.

@@ -127,8 +127,8 @@ Paplico の `ikSolver.ts` が使っている **CCD 法（Cyclic Coordinate Desce
 | 2D パスからの3D押し出しメッシュ生成 (CPU) | `pkgs/core/src/renderer/geometry/extrudeMesh.ts` | `buildExtrudeMesh` | 穴あきパスの正規化、表裏フタの耳切り、側面の法線スムージング、角丸ベベルまで一括で組み立てます。 |
 | 2D パスからの3D回転体メッシュ生成 (CPU) | `pkgs/core/src/renderer/geometry/revolveMesh.ts` | `buildRevolveMesh` | 指定した左右の軸のまわりに断面を回転させ、360°回転時は継ぎ目が完全に一致するように閉じています。 |
 | 3D 回転・投影の 4×4 行列計算 (CPU) | `pkgs/core/src/utils/geometry/space/mat4.ts` | `mat4Multiply`, `mat4RotationX`, `mat4RotationY` | 3軸の回転や移動を1つの `4 × 4` 行列（`Float32Array`）にまとめ、そのまま GPU Uniform へ転送します。 |
-| 透視投影カメラと消失点パース定規 (CPU) | `pkgs/core/src/scene3d/perspective/projection.ts`, `pkgs/core/src/scene3d/perspective/vanishingPoints.ts` | `cameraBasis`, `PerspectiveGuideData` | 3D シーンのカメラ角度と焦点距離から、X・Y・Z 軸それぞれの消失点と水平線（アイレベル）を計算します。 |
-| VRM デッサン人形の関節 IK (CPU) | `pkgs/core/src/scene3d/vrm/ikSolver.ts` | `solveCCD` | ひじやひざが逆向きに折れ曲がらないよう角度制限（ヒンジ制約・ボール制約）をかけながら CCD IK を解きます。 |
+| 透視投影カメラと消失点パース定規 (CPU) | `pkgs/ext-scene3d/src/perspective/projection.ts`, `pkgs/ext-scene3d/src/perspective/vanishingPoints.ts` | `cameraBasis`, `PerspectiveGuideData` | 3Dシーンのカメラ角度と焦点距離から、X・Y・Z軸それぞれの消失点と水平線（アイレベル）を計算します。 |
+| VRMデッサン人形の関節IK (CPU) | `pkgs/ext-scene3d/src/vrm/ikSolver.ts` | `solveCCD` | ひじやひざが逆向きに折れ曲がらないよう角度制限（ヒンジ制約・ボール制約）をかけながらCCD IKを解きます。 |
 | 3D メッシュの投影と陰影描画 (GPU) | `pkgs/core/src/renderer/shaders/meshLit.wgsl.ts` | `MESH_LIT_SHADER` | 頂点シェーダーで座標と法線を変換し、フラグメントシェーダーで内積による陰影とハイライトを描きます。 |
 
 ---

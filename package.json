@@ -26,6 +26,7 @@
 		"lint:unused": "tsx scripts/lint-unused.ts",
 		"licenses:update": "tsx scripts/gen-dependency-licenses.ts",
 		"licenses:check": "tsx scripts/gen-dependency-licenses.ts --check",
+		"check:core-bundle": "./scripts/check-core-bundle.sh",
 		"check-dev-server": "./scripts/check-dev-server",
 		"pub:publish": "./scripts/publish-public.sh",
 		"pub:pull": "./scripts/pull-public.sh"

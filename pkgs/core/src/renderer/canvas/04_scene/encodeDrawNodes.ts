@@ -328,7 +328,6 @@ export function encodeElementAtSlot(
 			"normal",
 			options?.excludeDrafts ?? false,
 			render.masks,
-			render.sceneTextures,
 			paintsTextAxis(render, element),
 		)
 	) {

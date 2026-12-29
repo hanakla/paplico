@@ -7,6 +7,7 @@ import {
 	type ShapeOption,
 	type ToolType,
 } from "@paplico/core/tools";
+import { SCENE3D_TYPE } from "@paplico/ext-scene3d";
 import { debounce } from "es-toolkit";
 import {
 	ArrowUpDown,
@@ -386,7 +387,7 @@ export function Toolbar({
 	}, [transformPanelOpen]);
 
 	const handleScene3DToolClick = useEventCallback(() => {
-		tools.setCurrentTool("scene3d");
+		tools.setCurrentTool(SCENE3D_TYPE);
 	});
 
 	return (
@@ -658,7 +659,7 @@ export function Toolbar({
 							aria-label={t("toolbar.scene3dTool")}
 							$size="md"
 							$variant="ghost"
-							$pressed={snap.currentTool === "scene3d"}
+							$pressed={snap.currentTool === SCENE3D_TYPE}
 							className="flex-none"
 							onClick={handleScene3DToolClick}
 						>

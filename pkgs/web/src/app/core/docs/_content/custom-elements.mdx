@@ -80,7 +80,7 @@ function drawBars(canvas: OffscreenCanvas, { values, color }: ChartData) {
 
 `resolve` returns the picture for the state it is given. It is called while a frame is drawn, so it must return at once.
 
-- `source` is a canvas, an `ImageBitmap`, a `VideoFrame` or a video element. The engine stretches it over the rect of the element.
+- `source` is a canvas, an `ImageBitmap`, a `VideoFrame`, a video element or a `GPUTexture`. The engine stretches it over the rect of the element.
 - `rasterScale` is the number of pixels per world unit that the document asks for. Limit the size yourself: a side longer than the GPU's `maxTextureDimension2D` draws nothing.
 - `key` names the texture. Use the id of the element, or elements overwrite each other's picture.
 - `revision` tells whether the picture changed. The engine uploads it again only when `revision`, `width` or `height` changes, so put everything that the picture depends on into it.
@@ -92,11 +92,11 @@ function drawBars(canvas: OffscreenCanvas, { values, color }: ChartData) {
 The data may come from a file or from another person, so `parseData` receives `unknown`. Return the checked data, or `null` when it cannot be used. The element then draws nothing. `resolve` gets the type that `parseData` returns.
 
 ```ts
-export interface ChartData {
+export type ChartData = {
 	/** Each value is between 0 and 1. */
 	values: number[];
 	color: string;
-}
+};
 
 export function parseChartData(data: unknown): ChartData | null {
 	const { values, color } = (data ?? {}) as Partial<ChartData>;
@@ -105,6 +105,15 @@ export function parseChartData(data: unknown): ChartData | null {
 	return { values, color: typeof color === "string" ? color : "#3b82f6" };
 }
 ```
+
+### Draw with WebGPU
+
+`resolve` also receives the `device` that draws the document. A `GPUTexture` made on it is copied on the GPU, which is faster than a canvas:
+
+- The format is `rgba8unorm` or `rgba8unorm-srgb`, and the usage includes `GPUTextureUsage.COPY_SRC`.
+- Colors are premultiplied by alpha.
+- The engine copies the texture right after `resolve` returns, so you may draw into it again for the next picture. Destroy it yourself in `releaseElement` and `destroy`.
+- `device` changes when the GPU was lost. Make the texture again on the new one.
 
 ## Register it
 
@@ -143,7 +152,8 @@ if (chart) {
 
 - `addCustomElement` puts the element on the current layer. It returns `null` when that layer is locked.
 - `updateCustomElement` takes only the keys to change. The others keep their values, and a key set to `undefined` is removed.
-- `data` is stored as JSON. In a shared document each top-level key syncs on its own, so two people who change different keys keep both changes. Changes to the same key overwrite each other.
+- `data` holds only values that JSON can hold, typed as `JsonValue`. Declare the type of your data with `type`, because TypeScript does not accept an `interface` there.
+- In a shared document each top-level key syncs on its own, so two people who change different keys keep both changes. Changes to the same key overwrite each other.
 - Set `excludeFromExport` to keep an element out of exports.
 
 ### Files
@@ -168,6 +178,24 @@ paplico.commands.addCustomElement({
 ```
 
 Saving a document drops the files that nothing uses. The engine does not search `data`, so a file missing from `resourceUids` is lost. `resolve` finds the files in its `resources`, and a tool gets one with `context.getResource(uid)`.
+
+### Data that several elements share
+
+Elements that show the same thing in different ways can share its data. `setCustomElementSharedData` stores it in the document under an id of your choice, and `sharedDataId` points to it:
+
+```ts
+paplico.commands.setCustomElementSharedData("sales-2026", {
+	customType: chartElement.type,
+	name: "Sales 2026",
+	data: { values: [0.3, 0.8, 0.5] },
+});
+
+paplico.commands.updateCustomElement(chart.id, { sharedDataId: "sales-2026" });
+```
+
+`resolve` receives it as `sharedData`. Check its `data` yourself, because `parseData` only sees the data of the element. Put what you use of it into `revision` too. A copied element points to the same shared data.
+
+During a drag, a tool shows a change with `context.previewCustomElementSharedData(id, data)`, as `previewCustomElement` does for one element.
 
 ## Edit it on the canvas
 

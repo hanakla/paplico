@@ -29,7 +29,10 @@ export function drawCustomElement(
 	brushRenderer: BrushRenderer | null,
 	imageTextures: ImageTextures,
 	transforms: TransformTable,
-	document: Pick<Document, "resources" | "rasterizationDpi">,
+	document: Pick<
+		Document,
+		"resources" | "customElementSharedData" | "rasterizationDpi"
+	>,
 	pass: RenderPass,
 	element: CustomElement,
 	alphaMultiplier = 1,

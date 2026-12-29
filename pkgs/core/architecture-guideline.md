@@ -106,24 +106,6 @@ Inside `typography/`:
 | Root     | Layout of a text: line breaking, vertical writing, text on a path or in a region, caret positions | Reading of font files                            |
 | `fonts/` | Loading of fonts, and what is read from a font file: glyphs, colors, axes, supported scripts      | Decisions that depend on the text around a glyph |
 
-### `scene3d/`
-
-Rendering a 3D reference scene into an image.
-Only this directory and `stubs/` may use three.js.
-
-- Holds: building the scene, poses, line art, perspective guides
-- Does not hold: extruding and revolving 2D elements. Those are filters, so they go into `renderer/`.
-
-Inside `scene3d/`:
-
-| Place          | Holds                                                               | Does not hold                                        |
-| -------------- | ------------------------------------------------------------------- | ---------------------------------------------------- |
-| Root           | The service that renders a scene, and its types                     | How a kind of object is built                        |
-| `lineart/`     | The passes that turn a rendered scene into lines                    | Materials of objects                                 |
-| `perspective/` | Camera projection and vanishing points                              | three.js. The tools load this without the 3D runtime |
-| `runtime/`     | three.js objects of the scene nodes, and the meshes that they share | Types of the saved scene. They go into `schema.ts`   |
-| `vrm/`         | Human figures: loading, poses, inverse kinematics                   | Drag gestures on a joint. They go into `tools/`      |
-
 ### `renderer/`
 
 Drawing to the screen and into exported images.
@@ -260,12 +242,11 @@ This table does not apply to tests.
 | `document/`         | Everything above                                                                            |
 | `typography/`       | Everything above                                                                            |
 | `infra/`            | `utils/`, types of `typography/`                                                            |
-| `scene3d/`          | `utils/`, `color/`, `document/`                                                             |
-| `renderer/`         | Everything above, but only types of `scene3d/`                                              |
+| `renderer/`         | Everything above                                                                            |
 | `io/`               | `utils/`, `color/`, `brush/`, `document/`, `typography/`, `renderer/`                       |
 | `collaboration/`    | `utils/`, `color/`, `brush/`, `document/`, `io/`                                            |
 | `timelapse/`        | `utils/`, `document/`, `renderer/`, `io/`, `collaboration/`                                 |
-| `tools/`            | `utils/`, `color/`, `brush/`, `document/`, `typography/`, `renderer/`, `scene3d/`, `infra/` |
+| `tools/`            | `utils/`, `color/`, `brush/`, `document/`, `typography/`, `renderer/`, `infra/`             |
 | `customElement/`    | `utils/`, `document/`, `renderer/`, `tools/`                                                |
 | `editSessions/`     | `utils/`, `document/`, `renderer/ui/`, `renderer/types.ts`, `collaboration/`                |
 | `ui/`               | `utils/`, `document/`, `renderer/ui/`, `io/`, `tools/`, `infra/`                            |

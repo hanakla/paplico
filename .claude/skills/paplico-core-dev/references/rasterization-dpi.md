@@ -80,10 +80,11 @@ the display size.
 
 ## Gotchas / open edges
 
-- **Scene3D is under R, but clamped.** `buildScene3DElementView` sizes scene
-  textures from R through `clampScene3DRasterScale` ([0.25, 4]) with a
-  2048 px side cap, since a full 3D scene is a different memory tradeoff from a
-  filter bake. Zoom never re-renders scenes; changing the document DPI does.
+- **A custom element gets R as `rasterScale`.** Its definition chooses the size of
+  its picture. The 3D scenes of `@paplico/ext-scene3d` clamp the scale to
+  [0.25, 4] and a side to 2048 px, since a full 3D scene is a different memory
+  tradeoff from a filter bake. Zoom never re-renders scenes; changing the
+  document DPI does. The editor view of a scene is drawn at screen density.
 - **Any new code that samples a filtered or rasterized intermediary** must not
   size it with the raw viewport zoom. The grid would change on every zoom frame,
   no cache entry would survive, and the texture would have no upper bound:

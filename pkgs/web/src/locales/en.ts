@@ -1162,9 +1162,9 @@ export const en = {
 		moreActions: "More actions",
 		sourceMissing: "The linked file cannot be found",
 		removeUnused: "Remove All Unused",
-		unusedRemoved: "Removed unused files: {{count}}",
+		unusedRemoved: "Removed unused files and 3D scenes: {{count}}",
 		removeUnusedConfirm:
-			"Remove the files nothing in the document uses? The undo history is cleared as well, so this cannot be undone.",
+			"Remove the files and 3D scenes nothing in the document uses? The undo history is cleared as well, so this cannot be undone.",
 	},
 	linkedFiles: {
 		changed: "A linked image was changed",

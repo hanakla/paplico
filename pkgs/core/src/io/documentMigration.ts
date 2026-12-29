@@ -32,7 +32,7 @@ export interface DocumentMigrator {
 }
 
 /** Schema version (YYYYMMDD) of the documents this build writes. */
-export const LATEST_SCHEMA_VERSION = 20261213;
+export const LATEST_SCHEMA_VERSION = 20261230;
 
 /**
  * Schema version a document stored without one is taken to be at. Yjs rooms

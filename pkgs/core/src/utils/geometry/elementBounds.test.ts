@@ -7,9 +7,9 @@ import { createIdentityTransform } from "../../document/factory";
 import type {
 	AnyArtObject,
 	CompoundPath,
+	CustomElement,
 	Group,
 	Path,
-	Scene3DElement,
 	StrokeAppearance,
 } from "../../schema";
 import { closedRectSegments } from "../../testUtils/segmentFactory";
@@ -71,28 +71,22 @@ describe("calculateElementBounds", () => {
 		expect(bounds.maxY).toBe(105);
 	});
 
-	it("should compute center-rect bounds for scene3d elements (same model as image)", () => {
-		const scene3d: Scene3DElement = {
-			type: "scene3d",
-			id: "scene3d-1",
+	it("should compute center-rect bounds for custom elements (same model as image)", () => {
+		const element: CustomElement = {
+			type: "custom",
+			customType: "example/chart",
+			id: "custom-1",
 			opacity: 1,
 			blendMode: "normal",
 			transform: createIdentityTransform(),
-			sceneId: "scene-1",
-			camera: {
-				projection: "perspective",
-				position: [4, 3, 6],
-				target: [0, 1, 0],
-				fovDeg: 50,
-			},
 			x: 100,
 			y: 50,
 			width: 400,
 			height: 300,
-			displayMode: "lineart",
+			data: {},
 		};
 
-		const bounds = calculateElementBounds(scene3d);
+		const bounds = calculateElementBounds(element);
 
 		expect(bounds.minX).toBe(-100);
 		expect(bounds.minY).toBe(-100);

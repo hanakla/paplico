@@ -1,14 +1,14 @@
-import type {
-	Scene3DCamera,
-	Scene3DElement,
-	Scene3DPrimitiveShape,
-	Vec3,
-} from "@paplico/core/schema";
+import type { Vec3 } from "@paplico/core/schema";
 import {
 	getCameraDistance,
 	getCameraOrbitAngles,
-	Scene3DTool,
-} from "@paplico/core/tools";
+	isScene3DElement,
+	SCENE3D_TYPE,
+	type Scene3DCamera,
+	type Scene3DElement,
+	type Scene3DPrimitiveShape,
+	type Scene3DTool,
+} from "@paplico/ext-scene3d";
 import {
 	Box,
 	Circle,
@@ -27,6 +27,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { InfiniteSlider, Slider } from "@/components/Slider";
 import { Tooltip } from "@/components/Tooltip";
 import { usePaplico } from "@/contexts/PaplicoContext";
+import { useScene3DTool } from "@/hooks/useScene3DTool";
 import { FileSystem } from "@/infra/filesystem";
 import { type LocalizeKeys, useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
@@ -54,30 +55,46 @@ const DEFAULT_LIGHT_DIR: Vec3 = [6, 10, 4];
 export const Scene3DToolControls = memo(function Scene3DToolControls() {
 	const t = useTranslation();
 	const paplico = usePaplico();
-	const snap = useSnapshot(paplico.uiState);
+	const { isolatedEdit, document } = useSnapshot(paplico.uiState);
+	const tool = useScene3DTool();
+	const element = isolatedEdit
+		? document.objects[isolatedEdit.elementId]
+		: null;
 
-	const editingId = snap.scene3dEditingElementId;
-	const element = editingId ? snap.document.objects[editingId] : null;
-	const scene = element?.type === "scene3d" ? element : null;
+	if (!tool || !isScene3DElement(element)) {
+		return (
+			<p className="type-label leading-tight text-muted-foreground">
+				{t("toolbar.scene3dHint")}
+			</p>
+		);
+	}
+	return <Scene3DEditControls tool={tool} scene={element} />;
+});
 
-	const lightDir = (scene?.lightDir ?? DEFAULT_LIGHT_DIR) as Vec3;
+/** Controls of the scene that `tool` edits. */
+function Scene3DEditControls({
+	tool,
+	scene,
+}: {
+	tool: Scene3DTool;
+	scene: Scene3DElement;
+}) {
+	const t = useTranslation();
+	const paplico = usePaplico();
+	const { editorCamera, selectedNodeId } = useSnapshot(tool.state);
+
+	const lightDir = scene.data.lightDir ?? DEFAULT_LIGHT_DIR;
 	const lightAzimuth = Math.round(azimuthDegOf(lightDir));
 	const lightElevation = Math.round(elevationDegOf(lightDir));
-	const includeInExport = scene?.includeInExport === true;
 
 	// The scene editor moves a camera of its own and leaves the element's alone.
-	const camera = (snap.scene3dEditorCamera ?? scene?.camera) as
-		| Scene3DCamera
-		| undefined;
-	const cameraDistance = camera ? getCameraDistance(camera) : 0;
-	const cameraOrbit = camera
-		? getCameraOrbitAngles(camera)
-		: { yawDeg: 0, pitchDeg: 0 };
+	const camera = (editorCamera ?? scene.data.camera) as Scene3DCamera;
+	const cameraDistance = getCameraDistance(camera);
+	const cameraOrbit = getCameraOrbitAngles(camera);
 
 	const handleAddPrimitive = useEventCallback(
 		(shape: Scene3DPrimitiveShape) => {
-			const tool = paplico.tools.getCurrentTool();
-			if (tool instanceof Scene3DTool) tool.addPrimitive(shape);
+			tool.addPrimitive(shape);
 		},
 	);
 
@@ -95,81 +112,61 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 		if (!handle) return;
 
 		const bytes = new Uint8Array(await handle.file.arrayBuffer());
-		await paplico.scene3dAddModelFromBytes(bytes, handle.file.name);
+		await tool.addModel(bytes, handle.file.name);
 	});
 
 	const handleZoomChange = useEventCallback((distance: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.setCameraZoom(distance);
+		tool.setCameraZoom(distance);
 	});
 
 	const handleYawChange = useEventCallback((yawDeg: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) {
-			tool.setCameraOrbit(yawDeg, cameraOrbit.pitchDeg);
-		}
+		tool.setCameraOrbit(yawDeg, cameraOrbit.pitchDeg);
 	});
 
 	const handlePitchChange = useEventCallback((pitchDeg: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) {
-			tool.setCameraOrbit(cameraOrbit.yawDeg, pitchDeg);
-		}
+		tool.setCameraOrbit(cameraOrbit.yawDeg, pitchDeg);
 	});
 
 	const handleMoveXChange = useEventCallback((delta: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.moveCameraAlongAxis("x", delta);
+		tool.moveCameraAlongAxis("x", delta);
 	});
 
 	const handleMoveYChange = useEventCallback((delta: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.moveCameraAlongAxis("y", delta);
+		tool.moveCameraAlongAxis("y", delta);
 	});
 
 	const handleMoveZChange = useEventCallback((delta: number) => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.moveCameraAlongAxis("z", delta);
+		tool.moveCameraAlongAxis("z", delta);
 	});
 
 	const handleMoveDragEnd = useEventCallback(() => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.endCameraAxisMove();
+		tool.endCameraAxisMove();
 	});
 
 	const handleFrameSelection = useEventCallback(() => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.frameSelectedNode();
+		tool.frameSelectedNode();
 	});
 
 	const handleFrameScene = useEventCallback(() => {
-		const tool = paplico.tools.getCurrentTool();
-		if (tool instanceof Scene3DTool) tool.frameScene();
+		tool.frameScene();
 	});
 
+	const setLightDir = (lightDir: Vec3) =>
+		paplico.commands.updateCustomElement(scene.id, { data: { lightDir } });
+
 	const handleAzimuthChange = useEventCallback((deg: number) => {
-		paplico.scene3dUpdateEditingElement({
-			lightDir: lightDirFromAngles(deg, lightElevation),
-		});
+		setLightDir(lightDirFromAngles(deg, lightElevation));
 	});
 
 	const handleElevationChange = useEventCallback((deg: number) => {
-		paplico.scene3dUpdateEditingElement({
-			lightDir: lightDirFromAngles(lightAzimuth, deg),
-		});
+		setLightDir(lightDirFromAngles(lightAzimuth, deg));
 	});
 
 	const handleIncludeInExportChange = useEventCallback((checked: boolean) => {
-		paplico.scene3dUpdateEditingElement({ includeInExport: checked });
+		paplico.commands.updateCustomElement(scene.id, {
+			excludeFromExport: !checked,
+		});
 	});
-
-	if (!scene) {
-		return (
-			<p className="type-label leading-tight text-muted-foreground">
-				{t("toolbar.scene3dHint")}
-			</p>
-		);
-	}
 
 	return (
 		<div className="flex flex-col gap-3 w-full">
@@ -248,7 +245,7 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 					<Button
 						$size="sm"
 						$variant="secondary"
-						disabled={snap.scene3dSelectedNodeId == null}
+						disabled={selectedNodeId == null}
 						onClick={handleFrameSelection}
 					>
 						{t("actionsPanel.scene3dCameraFrameSelection")}
@@ -284,14 +281,14 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 			{/* biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component */}
 			<label className="flex items-center gap-2 text-muted-foreground type-label cursor-pointer">
 				<Checkbox
-					checked={includeInExport}
+					checked={scene.excludeFromExport !== true}
 					onCheckedChange={handleIncludeInExportChange}
 				/>
 				{t("actionsPanel.scene3dIncludeInExport")}
 			</label>
 		</div>
 	);
-});
+}
 
 /**
  * Scene picker for a scene3d element. Shared scenes are reusable across
@@ -303,34 +300,44 @@ export const Scene3DField = memo(function Scene3DField({
 	element,
 }: {
 	/** Snapshot-safe subset: the field only reads the id and scene ref. */
-	element: Pick<Scene3DElement, "id" | "sceneId">;
+	element: Pick<Scene3DElement, "id" | "sharedDataId">;
 }) {
 	const t = useTranslation();
 	const paplico = usePaplico();
 	const snap = useSnapshot(paplico.uiState);
 
-	const scenes3d = snap.document.scenes3d;
+	const { customElementSharedData } = snap.document;
 	const sceneItems = useMemo(
 		() =>
-			Object.values(scenes3d ?? {}).map((def, index) => ({
-				label: def.name ?? `${t("actionsPanel.scene3dLabel")} ${index + 1}`,
-				value: def.id,
-			})),
-		[scenes3d, t],
+			Object.values(customElementSharedData ?? {})
+				.filter((shared) => shared.customType === SCENE3D_TYPE)
+				.map((scene, index) => ({
+					label: scene.name ?? `${t("actionsPanel.scene3dLabel")} ${index + 1}`,
+					value: scene.id,
+				})),
+		[customElementSharedData, t],
 	);
 
 	const handleSceneChange = useEventCallback((sceneId: string) => {
-		paplico.scene3dUpdateElement(element.id, { sceneId });
+		paplico.commands.updateCustomElement(element.id, { sharedDataId: sceneId });
+		// The gizmo stands on a node of the scene shown before.
+		paplico.tools.getCurrentTool()?.refreshUI?.();
 	});
 
 	const handleSceneNameChange = useEventCallback((name: string | undefined) => {
-		if (name == null) return;
-		paplico.commands.renameScene3D(element.sceneId, name);
+		// Writing to a scene that is gone would create one without nodes.
+		if (name == null || !customElementSharedData?.[element.sharedDataId])
+			return;
+		paplico.commands.setCustomElementSharedData(element.sharedDataId, {
+			customType: SCENE3D_TYPE,
+			name: name.trim(),
+		});
 	});
 
-	const currentSceneName = scenes3d?.[element.sceneId]?.name ?? "";
+	const currentSceneName =
+		customElementSharedData?.[element.sharedDataId]?.name ?? "";
 	const defaultSceneLabel =
-		sceneItems.find((item) => item.value === element.sceneId)?.label ??
+		sceneItems.find((item) => item.value === element.sharedDataId)?.label ??
 		t("actionsPanel.scene3dLabel");
 
 	return (
@@ -341,7 +348,7 @@ export const Scene3DField = memo(function Scene3DField({
 			<SimpleSelect
 				$size="xs"
 				items={sceneItems}
-				value={element.sceneId}
+				value={element.sharedDataId}
 				onValueChange={handleSceneChange}
 			/>
 			<FakeInput
@@ -487,11 +494,11 @@ function MoveAxisSlider({
 
 const DEG_PER_RAD = 180 / Math.PI;
 
-function azimuthDegOf(dir: Vec3): number {
+function azimuthDegOf(dir: readonly number[]): number {
 	return Math.atan2(dir[0], dir[2]) * DEG_PER_RAD;
 }
 
-function elevationDegOf(dir: Vec3): number {
+function elevationDegOf(dir: readonly number[]): number {
 	const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
 	return Math.asin(Math.min(1, Math.max(-1, dir[1] / len))) * DEG_PER_RAD;
 }

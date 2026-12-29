@@ -9,7 +9,6 @@ import type { CanvasTargetCaches } from "../01_caches/CanvasTargetCaches";
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import type { ImageTextures } from "../01_caches/ImageTextureStore";
 import type { MaskAtlas } from "../01_caches/MaskAtlas";
-import type { Scene3DTextureCache } from "../01_caches/Scene3DTextureCache";
 import type { StripCacheVariant } from "../01_caches/StripCache";
 import type { TransformTable } from "../01_caches/TransformTable";
 import type { BlitPipelines } from "../02_primitives/blit";
@@ -20,7 +19,6 @@ import { drawCustomElement } from "./drawCustomElement";
 import { drawImage } from "./drawImage";
 import { drawMesh } from "./drawMesh";
 import { drawCompoundPath, drawPath, type PathPipelines } from "./drawPath";
-import { drawScene3D } from "./drawScene3D";
 import { drawText } from "./drawText";
 import type { PaintResources } from "./paintBindGroup";
 
@@ -44,11 +42,11 @@ export interface DeviceElementPipelines {
  * Repeats draw nothing here. Their copies are placed from a baked texture,
  * see `expandRepeatInstances`.
  *
- * `masks` holds the masks of clip groups inside a mesh, and `sceneTextures` the
- * pictures of 3D scenes. A render without target caches passes its own ones.
+ * `masks` holds the masks of clip groups inside a mesh. A render without target
+ * caches passes its own ones.
  *
- * Returns `true` when `element` needs an image, a brush texture, a text layout
- * or a scene picture that is still loading.
+ * Returns `true` when `element` needs an image, a brush texture or a text layout
+ * that is still loading.
  */
 export function drawElement(
 	pipelines: DeviceElementPipelines,
@@ -56,7 +54,10 @@ export function drawElement(
 	bindGroupCache: BindGroupCache,
 	stripRenderer: StripRenderer,
 	brushRenderer: BrushRenderer | null,
-	document: Pick<Document, "resources" | "scenes3d" | "rasterizationDpi">,
+	document: Pick<
+		Document,
+		"resources" | "customElementSharedData" | "rasterizationDpi"
+	>,
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	docCaches: DocumentCaches,
 	canvasTargetCaches: CanvasTargetCaches | null,
@@ -70,8 +71,6 @@ export function drawElement(
 	cacheVariant: StripCacheVariant = "normal",
 	excludeDrafts = false,
 	masks: Pick<MaskAtlas, "get"> | null = canvasTargetCaches?.masks ?? null,
-	sceneTextures: Scene3DTextureCache | null = canvasTargetCaches?.scene3d ??
-		null,
 	paintsAxisPath = true,
 ): boolean {
 	switch (element.type) {
@@ -168,7 +167,6 @@ export function drawElement(
 				docCaches,
 				canvasTargetCaches,
 				masks,
-				sceneTextures,
 				transforms,
 				document,
 				elementsMap,
@@ -217,23 +215,6 @@ export function drawElement(
 				alphaMultiplier,
 			);
 		}
-		case "scene3d":
-			if (!sceneTextures) return false;
-			if (excludeDrafts && element.includeInExport !== true) return false;
-			return drawScene3D(
-				pipelines.blitPipelines,
-				arena,
-				bindGroupCache,
-				brushRenderer,
-				sceneTextures,
-				transforms,
-				document.scenes3d,
-				document.rasterizationDpi,
-				document.resources,
-				pass,
-				element,
-				alphaMultiplier,
-			);
 		default:
 			neverReached(element);
 	}

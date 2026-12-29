@@ -7,7 +7,6 @@ import type {
 	Group,
 	ImageObject,
 	Path,
-	Scene3DElement,
 	TextElement,
 } from "../schema";
 import { TRANSIENT_LAYER_KIND } from "../schema";
@@ -464,41 +463,6 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 		expect(stripUndefined(result)).toEqual(stripUndefined(image));
 	});
 
-	it("Scene3DElement: all fields survive round-trip", () => {
-		const scene3d = {
-			type: "scene3d",
-			id: "scene3d-1",
-			opacity: 0.9,
-			blendMode: "normal",
-			sceneId: "scene-1",
-			camera: {
-				projection: "perspective" as const,
-				position: [4, 3, 6] as [number, number, number],
-				target: [0, 1, 0] as [number, number, number],
-				fovDeg: 50,
-			},
-			x: 100,
-			y: -50,
-			width: 400,
-			height: 300,
-			displayMode: "lineart" as const,
-			lineart: {
-				lineWidthPx: 1.5,
-				depthEdgeThreshold: 0.02,
-				normalEdgeThreshold: 0.4,
-				creaseAngleDeg: 40,
-				color: { type: "rgb" as const, r: 0, g: 0, b: 0, a: 1 },
-			},
-			transform: IDENTITY_TRANSFORM,
-		} satisfies Scene3DElement;
-
-		const fields = objectToStoredFields(scene3d);
-		const yMap = storedFieldsToYMap(fields);
-		const result = yMapToObject(yMap);
-
-		expect(stripUndefined(result)).toEqual(stripUndefined(scene3d));
-	});
-
 	it("CustomElement: all fields survive round-trip", () => {
 		const element = {
 			type: "custom",
@@ -512,6 +476,7 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 			height: 300,
 			data: { values: [0.5, 1], "a.b": null, nested: { on: true } },
 			resourceUids: ["file-1"],
+			sharedDataId: "shared-1",
 			excludeFromExport: true,
 			transform: IDENTITY_TRANSFORM,
 		} satisfies CustomElement;
@@ -1248,7 +1213,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		expect(Object.getPrototypeOf(doc.layerNodes)).toBeNull();
 		expect(Object.getPrototypeOf(doc.resources)).toBeNull();
 		expect(Object.getPrototypeOf(doc.defs)).toBeNull();
-		expect(Object.getPrototypeOf(doc.scenes3d)).toBeNull();
+		expect(Object.getPrototypeOf(doc.customElementSharedData)).toBeNull();
 		expect("valueOf" in doc.objects).toBe(false);
 		expect("valueOf" in doc.resources).toBe(false);
 		const key: string = "toString";
@@ -1261,7 +1226,7 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 		ydoc.destroy();
 	});
 
-	it("should ignore raw non-JSON data objects on Yjs external resources and strip leftover fileUid on Scene3DNode", () => {
+	it("should ignore raw non-JSON data objects on Yjs external resources", () => {
 		const ydoc = new Y.Doc();
 		const rawNested = new Y.Map();
 		ydoc.getMap("resources").set("ext-raw", {
@@ -1271,25 +1236,6 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 			providerId: "polka:video",
 			data: rawNested,
 		});
-		const yScene = new Y.Map<unknown>();
-		ydoc.getMap("scenes3d").set("scene-1", yScene);
-		yScene.set("id", "scene-1");
-		yScene.set(
-			"nodes",
-			JSON.stringify([
-				{
-					id: "node-1",
-					kind: "mesh",
-					name: "Mesh",
-					visible: true,
-					position: [0, 0, 0],
-					rotation: [0, 0, 0],
-					scale: [1, 1, 1],
-					resourceUid: "res-1",
-					fileUid: "legacy-1",
-				},
-			]),
-		);
 
 		const doc = extractDocumentFromYDoc(ydoc);
 		expect(doc.resources["ext-raw"]).toEqual({
@@ -1299,9 +1245,6 @@ describe("extractDocumentFromYDoc: full document extraction", () => {
 			providerId: "polka:video",
 			data: null,
 		});
-		const node = doc.scenes3d?.["scene-1"]?.nodes[0];
-		expect(node).toMatchObject({ kind: "mesh", resourceUid: "res-1" });
-		expect("fileUid" in (node ?? {})).toBe(false);
 
 		ydoc.destroy();
 	});

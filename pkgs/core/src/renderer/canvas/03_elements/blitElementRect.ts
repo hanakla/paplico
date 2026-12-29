@@ -65,7 +65,7 @@ interface RectEdges {
 }
 
 /** World corners of a rect in an element's space, in TL, TR, BR, BL order. */
-export function placeRect(
+function placeRect(
 	{ minX, minY, maxX, maxY }: RectEdges,
 	transform: ElementTransform,
 ): BlitQuad {

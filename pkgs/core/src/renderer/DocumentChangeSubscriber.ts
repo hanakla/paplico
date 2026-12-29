@@ -1,5 +1,5 @@
-import { subscribe } from "valtio";
-import { subscribeKey } from "valtio/utils";
+import { subscribe } from "valtio/vanilla";
+import { subscribeKey } from "valtio/vanilla/utils";
 import type { YjsSyncAppliedMeta } from "../collaboration/YjsProvider";
 import { type LayerNodesView, listLayers } from "../document/layerTree";
 import type { ObjectsChangeDelta } from "../document/objectsChangeDelta";

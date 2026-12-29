@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- Remove 3D scenes and their types from the package. Use `createScene3DElement` of `@paplico/ext-scene3d` in the `customElements` option instead.
+- Remove `Document.scenes3d`. Use `Document.customElementSharedData` instead.
+- Remove the `scene3d` methods of `Paplico`, `PaplicoCommands` and `ToolContext`. Use `Scene3DTool` of `@paplico/ext-scene3d` instead.
+- Remove `@paplico/core/three-webgpu-compat`. Use `@paplico/ext-scene3d/three-webgpu-compat` instead.
+- The state of an open 3D scene is `isolatedEdit` of the renderer state instead of `scene3dEditingElementId`, `scene3dSelectedNodeId` and `scene3dEditorCamera`.
+- Documents with 3D scenes need the migrator of `@paplico/migrations`.
+- `findUnusedContent` of `@paplico/core/io` returns the uids of unused files and the ids of unused shared data, instead of `findUnusedResourceUids`, which returned only the former.
+
+### Features
+
+- **Tools**
+  - `defineTool` of `@paplico/core/custom-element` declares the tool of a custom element. A double click on the element opens it.
+  - `ToolContext` has `previewCustomElement`, `getResource` and `openCustomElementTool`.
+  - `ToolContext` has `getCustomElementSharedData`, `previewCustomElementSharedData`, `getIsolatedEdit` and `setIsolatedEdit`. A tool can cover the canvas with an editor view of its element.
+  - `Tool.onElementOpened` is called when a double click opened an element in its tool.
+- **Elements**
+  - A host can place elements of its own in the document. Declare one with `defineCustomElement` of `@paplico/core/custom-element`, and register it with the `customElements` option of `Paplico.create` or with `Paplico.registerCustomElement`.
+  - `PaplicoCommands.addCustomElement` and `PaplicoCommands.updateCustomElement` write a custom element.
+  - Custom elements can share data. `PaplicoCommands.setCustomElementSharedData` writes it, `CustomElement.sharedDataId` points to it, and `resolve` receives it as `sharedData`.
+  - The data of custom elements is typed as `JsonValue`, so files and other binary data are refused. Declare the type of your data with `type` instead of `interface`.
+  - Copying custom elements to another document takes the data they share along. Embedded files are not copied.
+  - `PaplicoCommands.removeUnusedFiles` also removes the shared data that no custom element points to.
+  - `resolve` of a custom element or an `ExternalSourceProvider` can return a `GPUTexture`.
+  - `barChartElement` of `@paplico/core/custom-element/samples` is a bar chart to try custom elements with. Its bars are dragged on the canvas.
+- **Package**
+  - `PaplicoOptions` is exported from `@paplico/core`.
+  - The package needs no bundler alias, and no longer installs three.js.
+- **Renderer**
+  - `Paplico.setPerspectiveGuides` shows perspective guides that the host computed.
+
+### Fixes
+
+- **Tools**
+  - Fix the current tool not being disposed by `Paplico.destroy`.
+
 ## [0.26.0] - 2026-12-30
 
 ### Breaking API Changes

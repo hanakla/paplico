@@ -17,6 +17,7 @@ import type {
 import { createNullProtoRecord } from "../../utils/lang";
 import { compressDeflate, crc32 } from "../binaryUtils";
 import { LATEST_SCHEMA_VERSION } from "../documentMigration";
+import type { DocumentWithLegacyScenes3D } from "../legacyStorage";
 import {
 	Codec,
 	FILE_HEADER_BYTES,
@@ -436,7 +437,7 @@ function buildTocPayload(entries: TocEntryRecord[]): Uint8Array {
 // ---------------------------------------------------------------------------
 
 function buildMetaPayload(
-	doc: Document,
+	doc: DocumentWithLegacyScenes3D,
 	resourceManifest: ResourceManifestEntry[],
 	appData: Record<string, unknown> | undefined,
 ): MetaPayload {
@@ -476,6 +477,8 @@ function buildMetaPayload(
 			units: doc.units,
 			bleed: doc.bleed,
 			defs: doc.defs,
+			customElementSharedData: doc.customElementSharedData,
+			// Only a document read without migrating still holds them.
 			scenes3d: doc.scenes3d,
 		},
 		resourceManifest,

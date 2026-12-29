@@ -1,4 +1,4 @@
-import { deepClone } from "valtio/utils";
+import { deepClone } from "valtio/vanilla/utils";
 import { buildGradientOverlay } from "../renderer/ui/builders/gradient";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";

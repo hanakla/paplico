@@ -8,6 +8,13 @@ export { evalPropertyConfig } from "./brushProperty";
 export { InMemoryRelay } from "./inMemoryRelay";
 export { legacyPlace } from "./legacyPlacement";
 export { expectLayer, flatLayerList, layerNodeAt } from "./mockElements";
+export { createMockToolContext, type MockToolContext } from "./mockToolContext";
+export {
+	ev,
+	testCanvasHeight,
+	testCanvasWidth,
+	testViewport,
+} from "./pointerEvent";
 export { rectPath } from "./svgFixtures";
 export {
 	createMockFontManager,

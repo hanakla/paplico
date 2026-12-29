@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { SharedBindLayouts } from "../00_gpu/SharedBindLayouts";
-import { buildClipMaskKey, buildObjectMaskKey } from "./cacheKeys";
+import { buildClipMaskKey } from "./cacheKeys";
 import { MaskAtlas } from "./MaskAtlas";
 
 const KEY = buildClipMaskKey("clip");
@@ -146,19 +146,6 @@ describe("MaskAtlas", () => {
 
 		expect(atlas.get(KEY)).toBeUndefined();
 		expect(atlas.get("other::clip")).toBe(kept);
-	});
-
-	it("should drop the masks whose owner was deleted", () => {
-		const { atlas } = createAtlas();
-		const objectMaskKey = buildObjectMaskKey("owner");
-		stageMask(atlas);
-		stageMask(atlas, { maskKey: objectMaskKey });
-		atlas.commitStaged();
-
-		atlas.pruneOwners({ owner: {} });
-
-		expect(atlas.get(KEY)).toBeUndefined();
-		expect(atlas.get(objectMaskKey)).toBeDefined();
 	});
 
 	it("should drop the masks that are no longer requested", () => {

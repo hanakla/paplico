@@ -28,8 +28,8 @@ import {
 import {
 	LEGACY_FILES_KEY,
 	LEGACY_PATH_RANGE_KEYS,
-	LEGACY_SCENE3D_TYPE,
-	LEGACY_SCENES3D_KEY,
+	LEGACY_SCENE3D_TYPES,
+	LEGACY_SCENES3D_KEYS,
 } from "../io/legacyStorage";
 import {
 	type AnyArtObject,
@@ -42,7 +42,8 @@ import {
 	type BrushPreset,
 	type ColorProfileSettings,
 	type CompoundPath,
-	type CustomElement,
+	type CustomElementDataUpdate,
+	type CustomElementSharedDataUpdate,
 	createDefaultContentAppearance,
 	type DefEntry,
 	type Document,
@@ -57,8 +58,6 @@ import {
 	type MeshArtObject,
 	type Path,
 	type RepeatObject,
-	type Scene3DDef,
-	type Scene3DNode,
 } from "../schema";
 import { Emitter } from "../utils/emitter";
 import {
@@ -72,7 +71,7 @@ import {
 import { composeTransforms } from "../utils/geometry/space/coordinates";
 import { createNullProtoRecord, neverReached } from "../utils/lang";
 import {
-	CUSTOM_DATA_KEY_PREFIX,
+	CUSTOM_ELEMENT_DATA_KEY_PREFIX,
 	extractDocumentFromYDoc,
 	extractLayersFromYDoc,
 	type SerializedResource,
@@ -123,10 +122,8 @@ export const SCALAR_FIELDS = new Set([
 	"isGuide",
 	"spineSourceId",
 	"tiltToSpine",
-	"sceneId",
-	"displayMode",
-	"includeInExport",
 	"customType",
+	"sharedDataId",
 	"excludeFromExport",
 	"mode",
 	"outlineOnRelease",
@@ -155,9 +152,6 @@ export const JSON_FIELDS = new Set([
 	"spacing",
 	"placementEasing",
 	"appearanceEasing",
-	"camera",
-	"lineart",
-	"lightDir",
 	"resourceUids",
 	"sourceIds",
 	"grid",
@@ -335,7 +329,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	private yBrushPresets!: Y.Map<Y.Map<unknown>>;
 	private yAppearancePresets!: Y.Map<Y.Map<unknown>>;
 	private yDefs!: Y.Map<Y.Map<unknown>>;
-	private yScenes3d!: Y.Map<Y.Map<unknown>>;
+	private yCustomElementSharedData!: Y.Map<YObjectMap>;
 	private callbacks: YjsProviderCallbacks;
 	private readonly migrator: DocumentMigrator | undefined;
 	/** Meta stash consumed by the next captured undo stack item. */
@@ -447,9 +441,9 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			// yObjects and continue to use the per-object delta path.
 			this.needsFullSync = true;
 		});
-		this.yScenes3d.observeDeep(() => {
-			// Scene definition edits are committed on pointer-up (drag previews
-			// bypass Yjs), so the full-sync path is cheap enough here.
+		this.yCustomElementSharedData.observeDeep(() => {
+			// Tools write shared data when a drag ends (previews bypass Yjs), so the
+			// full-sync path is cheap enough here.
 			this.needsFullSync = true;
 		});
 		this.yMeta.observe(() => {
@@ -492,7 +486,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				this.yLayerTree,
 				this.yArtboards,
 				this.yDefs,
-				this.yScenes3d,
+				this.yCustomElementSharedData,
 				this.yAppearancePresets,
 			],
 			{
@@ -628,7 +622,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	private trackObjectAdded(objectId: string): void {
 		if (this.suppressObjectTracking) return;
 		const yMap = this.yObjects.get(objectId);
-		if (!yMap) return;
+		if (!yMap || isLegacyScene3D(yMap)) return;
 
 		const changes = this.ensurePendingObjectChanges();
 		changes.deleted.delete(objectId);
@@ -640,7 +634,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 	private trackObjectUpdated(objectId: string): void {
 		if (this.suppressObjectTracking) return;
 		const yMap = this.yObjects.get(objectId);
-		if (!yMap) return;
+		if (!yMap || isLegacyScene3D(yMap)) return;
 
 		const changes = this.ensurePendingObjectChanges();
 		if (changes.deleted.has(objectId)) return;
@@ -685,6 +679,9 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				const document = extractDocumentFromYDoc(this.ydoc, {
 					sourcePaths: this.fileSourcePaths,
 				});
+				for (const [id, yObj] of this.yObjects.entries()) {
+					if (isLegacyScene3D(yObj)) delete document.objects[id];
+				}
 				this.callbacks.onDocumentUpdate(document);
 
 				this.ensureCurrentLayer(document);
@@ -2625,7 +2622,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		this.yBrushPresets = this.ydoc.getMap("brushPresets");
 		this.yAppearancePresets = this.ydoc.getMap("appearancePresets");
 		this.yDefs = this.ydoc.getMap("defs");
-		this.yScenes3d = this.ydoc.getMap("scenes3d");
+		this.yCustomElementSharedData = this.ydoc.getMap("customElementSharedData");
 	}
 
 	/**
@@ -2735,6 +2732,14 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 					this.yObjects.delete(id);
 					continue;
 				}
+				// The fields of a type that this build no longer has are not known.
+				if (before.objects[id].type !== migrated.type) {
+					this.yObjects.set(
+						id,
+						storedFieldsToYMap(objectToStoredFields(migrated)),
+					);
+					continue;
+				}
 				writeStoredFieldChanges(
 					yObj,
 					objectToStoredFields(before.objects[id]),
@@ -2745,7 +2750,7 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 				if (this.yObjects.has(id)) continue;
 				this.yObjects.set(id, storedFieldsToYMap(objectToStoredFields(obj)));
 			}
-			renameLegacyScene3DStorage(this.ydoc);
+			rewriteLegacyScene3DStorage(this.ydoc, after);
 			rewriteLegacyPathRanges(this.ydoc);
 			writeLegacyLayerTree(this.ydoc);
 			rewriteLegacyResourcesStorage(this.ydoc, after);
@@ -2923,36 +2928,40 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		}, origin);
 	}
 
-	// --- Scenes3D (shared 3D scene definitions) ---
-	//
-	// yScenes3d holds Scene3DDef entries keyed by scene id. Nodes are stored
-	// as a single JSON string per scene (scene-level last-write-wins). If
-	// concurrent node edits become a real problem, the upgrade path is to
-	// store nodes as per-node Y.Maps — same granularity shift yObjects made.
-
-	/** Serialize a Scene3DDef into a Y.Map (nodes as JSON string). */
-	private scene3DDefToYMap(def: Scene3DDef): Y.Map<unknown> {
-		return scene3DDefToYMap(def);
-	}
-
-	/** Create or replace a shared 3D scene definition. */
-	public setScene3D(def: Scene3DDef, origin?: unknown): void {
-		this.ydoc.transact(() => {
-			this.yScenes3d.set(def.id, this.scene3DDefToYMap(def));
-		}, origin);
-	}
-
-	/** Replace the node list of an existing scene definition. */
-	public updateScene3DNodes(
-		sceneId: string,
-		nodes: readonly Scene3DNode[],
+	/** Create or change data that custom elements share. See
+	 *  `PaplicoCommands.setCustomElementSharedData`. */
+	public setCustomElementSharedData(
+		id: string,
+		{ customType, name, data, resourceUids }: CustomElementSharedDataUpdate,
 		origin?: unknown,
 	): void {
 		this.ydoc.transact(() => {
-			const yScene = this.yScenes3d.get(sceneId);
-			if (!yScene) return;
-			yScene.set("nodes", JSON.stringify(nodes));
+			const stored = this.yCustomElementSharedData.get(id);
+			if (!stored) {
+				this.yCustomElementSharedData.set(
+					id,
+					customElementSharedDataToYMap({
+						customType,
+						name: name || undefined,
+						data,
+						resourceUids,
+					}),
+				);
+				return;
+			}
+			if (data) writeCustomElementDataUpdates(stored, data);
+			if (name) stored.set("name", name);
+			else if (name === "") stored.delete("name");
+			if (resourceUids) {
+				stored.set("resourceUids", JSON.stringify(resourceUids));
+			}
 		}, origin);
+	}
+
+	public removeCustomElementSharedData(ids: readonly string[]): void {
+		this.ydoc.transact(() => {
+			for (const id of ids) this.yCustomElementSharedData.delete(id);
+		});
 	}
 
 	public deduplicateLayers(): boolean {
@@ -3070,9 +3079,13 @@ function populateYDocFromDocument(ydoc: Y.Doc, doc: Document): void {
 		yDefs.set(defId, defEntryToYMap(entry));
 	}
 
-	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
-	for (const [sceneId, def] of Object.entries(doc.scenes3d ?? {})) {
-		yScenes3d.set(sceneId, scene3DDefToYMap(def));
+	const yCustomElementSharedData = ydoc.getMap<YObjectMap>(
+		"customElementSharedData",
+	);
+	for (const [id, shared] of Object.entries(
+		doc.customElementSharedData ?? {},
+	)) {
+		yCustomElementSharedData.set(id, customElementSharedDataToYMap(shared));
 	}
 
 	const yMeta = ydoc.getMap<YDocumentMetaValue>("meta");
@@ -3099,12 +3112,18 @@ function defEntryToYMap(entry: DefEntry): Y.Map<unknown> {
 	return yMap;
 }
 
-function scene3DDefToYMap(def: Scene3DDef): Y.Map<unknown> {
-	const yMap = new Y.Map<unknown>();
-	yMap.set("id", def.id);
-	if (def.name !== undefined) yMap.set("name", def.name);
-	yMap.set("nodes", JSON.stringify(def.nodes));
-	return yMap;
+function customElementSharedDataToYMap({
+	customType,
+	name,
+	data,
+	resourceUids,
+}: CustomElementSharedDataUpdate): YObjectMap {
+	const yShared: YObjectMap = new Y.Map<YObjectValue>();
+	yShared.set("customType", customType);
+	if (name !== undefined) yShared.set("name", name);
+	if (data) writeCustomElementDataUpdates(yShared, data);
+	if (resourceUids) yShared.set("resourceUids", JSON.stringify(resourceUids));
+	return yShared;
 }
 
 /** The Yjs entry of a layer or a folder in the "layers" array. */
@@ -3191,30 +3210,29 @@ function rewriteLegacyPathRanges(ydoc: Y.Doc): void {
 	}
 }
 
-/**
- * Move what a room stored under the former 3D scene names to the current
- * ones. The extraction already reads the former names as the current ones,
- * so comparing extracted documents finds nothing to rewrite here.
- */
-function renameLegacyScene3DStorage(ydoc: Y.Doc): void {
-	for (const yObj of ydoc.getMap<Y.Map<unknown>>("objects").values()) {
-		if (yObj.get("type") === LEGACY_SCENE3D_TYPE) yObj.set("type", "scene3d");
-	}
+/** Whether an element waits for `migrateRoomSchema`. The engine cannot draw it. */
+function isLegacyScene3D(yObj: Y.Map<unknown>): boolean {
+	return LEGACY_SCENE3D_TYPES.some((type) => type === yObj.get("type"));
+}
 
-	const yLegacyScenes3d = ydoc.getMap<Y.Map<unknown>>(LEGACY_SCENES3D_KEY);
-	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
-	for (const [sceneId, yScene] of [...yLegacyScenes3d.entries()]) {
-		// A Y.Map cannot move between parents, so the scene is written anew.
-		if (!yScenes3d.has(sceneId)) {
-			yScenes3d.set(sceneId, new Y.Map(yScene.entries()));
+/** Move the 3D scenes of a room to the shared data that `migrated` holds. */
+function rewriteLegacyScene3DStorage(ydoc: Y.Doc, migrated: Document): void {
+	const yCustomElementSharedData = ydoc.getMap<YObjectMap>(
+		"customElementSharedData",
+	);
+	for (const [id, shared] of Object.entries(
+		migrated.customElementSharedData ?? {},
+	)) {
+		if (!yCustomElementSharedData.has(id)) {
+			yCustomElementSharedData.set(id, customElementSharedDataToYMap(shared));
 		}
-		yLegacyScenes3d.delete(sceneId);
 	}
+	for (const key of LEGACY_SCENES3D_KEYS) ydoc.getMap(key).clear();
 }
 
 /**
  * Migrate a room's legacy `files` map and `fileUid` references across objects,
- * presets, 3D scenes, and color profile into `resources` / `resourceUid`.
+ * presets, and color profile into `resources` / `resourceUid`.
  */
 function rewriteLegacyResourcesStorage(ydoc: Y.Doc, migrated: Document): void {
 	for (const [id, yObj] of ydoc.getMap<Y.Map<unknown>>("objects").entries()) {
@@ -3265,16 +3283,6 @@ function rewriteLegacyResourcesStorage(ydoc: Y.Doc, migrated: Document): void {
 		}
 	}
 
-	const yScenes3d = ydoc.getMap<Y.Map<unknown>>("scenes3d");
-	for (const [sceneId, def] of Object.entries(migrated.scenes3d ?? {})) {
-		const yScene = yScenes3d.get(sceneId);
-		if (!yScene) continue;
-		const nextJson = JSON.stringify(def.nodes);
-		if (yScene.get("nodes") !== nextJson) {
-			yScene.set("nodes", nextJson);
-		}
-	}
-
 	const yMeta = ydoc.getMap<YDocumentMetaValue>("meta");
 	if (migrated.colorProfile) {
 		const nextJson = JSON.stringify(migrated.colorProfile);
@@ -3286,14 +3294,14 @@ function rewriteLegacyResourcesStorage(ydoc: Y.Doc, migrated: Document): void {
 
 /** Write the keys in `updates` and leave the other keys of the data as they
  *  are, so the keys a peer changed meanwhile keep the peer's values. */
-function writeCustomDataUpdates(
+function writeCustomElementDataUpdates(
 	yObj: YObjectMap,
-	updates: CustomElement["data"],
+	updates: CustomElementDataUpdate,
 ): void {
 	for (const [key, value] of Object.entries(updates)) {
 		const json = JSON.stringify(value);
-		if (json === undefined) yObj.delete(CUSTOM_DATA_KEY_PREFIX + key);
-		else yObj.set(CUSTOM_DATA_KEY_PREFIX + key, json);
+		if (json === undefined) yObj.delete(CUSTOM_ELEMENT_DATA_KEY_PREFIX + key);
+		else yObj.set(CUSTOM_ELEMENT_DATA_KEY_PREFIX + key, json);
 	}
 }
 
@@ -3325,7 +3333,7 @@ function writeElementUpdates(
 		if (key === "id" || key === "type") continue;
 
 		if (key === "data") {
-			if (value) writeCustomDataUpdates(yObj, value);
+			if (value) writeCustomElementDataUpdates(yObj, value);
 		} else if (JSON_FIELDS.has(key)) {
 			if (value === undefined || value === null) {
 				yObj.delete(key);
@@ -3505,19 +3513,6 @@ export function objectToStoredFields(
 			if (element.tiltToSpine !== undefined)
 				fields.tiltToSpine = element.tiltToSpine;
 			break;
-		case "scene3d":
-			fields.sceneId = element.sceneId;
-			fields.x = element.x;
-			fields.y = element.y;
-			fields.width = element.width;
-			fields.height = element.height;
-			fields.displayMode = element.displayMode;
-			fields.camera = JSON.stringify(element.camera);
-			if (element.lineart) fields.lineart = JSON.stringify(element.lineart);
-			if (element.lightDir) fields.lightDir = JSON.stringify(element.lightDir);
-			if (element.includeInExport !== undefined)
-				fields.includeInExport = element.includeInExport;
-			break;
 		case "custom":
 			fields.customType = element.customType;
 			fields.x = element.x;
@@ -3526,10 +3521,13 @@ export function objectToStoredFields(
 			fields.height = element.height;
 			for (const [key, value] of Object.entries(element.data)) {
 				const json = JSON.stringify(value);
-				if (json !== undefined) fields[CUSTOM_DATA_KEY_PREFIX + key] = json;
+				if (json !== undefined)
+					fields[CUSTOM_ELEMENT_DATA_KEY_PREFIX + key] = json;
 			}
 			if (element.resourceUids)
 				fields.resourceUids = JSON.stringify(element.resourceUids);
+			if (element.sharedDataId !== undefined)
+				fields.sharedDataId = element.sharedDataId;
 			if (element.excludeFromExport !== undefined)
 				fields.excludeFromExport = element.excludeFromExport;
 			break;

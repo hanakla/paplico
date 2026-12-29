@@ -14,7 +14,6 @@ import {
 	type Path,
 	type PathSegment,
 	type RepeatObject,
-	type Scene3DElement,
 	type TextElement,
 	type Vec2,
 } from "../../../schema";
@@ -114,7 +113,6 @@ export const OUTLINE_VIEW_COLORS = {
 	mesh: hexToRgba(0x93, 0x33, 0xea),
 	blend: hexToRgba(0xea, 0x58, 0x0c),
 	repeat: hexToRgba(0xdb, 0x27, 0x77),
-	scene3d: hexToRgba(0x08, 0x91, 0xb2),
 	custom: hexToRgba(0x65, 0xa3, 0x0d),
 	mask: hexToRgba(0xdc, 0x26, 0x26),
 } as const satisfies Record<string, RgbaTuple>;
@@ -404,7 +402,6 @@ export class OutlineViewRenderer {
 				);
 				break;
 			}
-			case "scene3d":
 			case "custom": {
 				this.emitBoxPlaceholder(
 					element,
@@ -932,7 +929,7 @@ export class OutlineViewRenderer {
 	}
 
 	private emitBoxPlaceholder(
-		element: ImageObject | Scene3DElement | CustomElement,
+		element: ImageObject | CustomElement,
 		corners: readonly [Vec2, Vec2, Vec2, Vec2] | undefined,
 		worldAffine: Affine2D,
 		color: RgbaTuple,
@@ -1197,7 +1194,6 @@ function isCullableLeaf(element: AnyArtObject): boolean {
 		element.type === "path" ||
 		element.type === "text" ||
 		element.type === "image" ||
-		element.type === "scene3d" ||
 		element.type === "custom"
 	);
 }

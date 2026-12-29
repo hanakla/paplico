@@ -30,7 +30,7 @@ Every element extends `ArtObject`:
 - **TextElement** — Rich text content with `TextContent` / `TextStyle` / `TextLayout`. Optional `axisBinding` for text-on-path
 - **MeshArtObject** (`type: "mesh"`) — Warp/deformation mesh: `vertices` + `faces` over a `width`×`height` region (edited by MeshDeformTool)
 - **BlendObject** (`type: "blend"`) — Illustrator-style blend between `objectIds`, optionally distributed along a `spineSourceId` with `spacing` and `tiltToSpine`
-- **Scene3DElement** (`type: "scene3d"`) — A 2D placement rectangle showing a rendered view of a shared 3D scene (see "Scene3D" below)
+- **CustomElement** (`type: "custom"`) — A rect whose picture comes from a definition that the host registers (see "Custom elements" below)
 
 When adding a new element type: extend `ArtObject`, add to `AnyArtObject`, handle in renderer dispatch, spatial index bounds, and serialization.
 
@@ -61,26 +61,29 @@ Why cp1/cp2 are relative offsets: Moving an anchor automatically moves its handl
 
 `Viewport { x, y, zoom, rotation }` — center of the viewport in world coordinates, plus scale and rotation. Used by `CanvasTargetPresenter` and `BufferArena` to compute uniform buffer values and by coordinate conversion utilities.
 
-## Scene3D (shared 3D scenes)
+## Custom elements
 
-`Scene3DElement` (`type: "scene3d"`) looks like an `ImageObject` to the 2D
-pipeline — a placement rect (`x/y/width/height`) showing a rendered view — but
-its content comes from a **document-level shared scene**, not an embedded image:
+`CustomElement` (`type: "custom"`) looks like an `ImageObject` to the 2D
+pipeline: a placement rect (`x/y/width/height`) that shows a picture. The
+definition registered for its `customType` makes the picture.
 
-- `Document.scenes3d?: Record<string, Scene3DDef>` holds the shared scene
-  definitions. A `Scene3DElement` references one by `sceneId` and carries its
-  **own** `camera` (`Scene3DCamera`), so one scene appears in multiple panels
-  from different angles (copying an element keeps the same `sceneId`).
-- `Scene3DDef = { id, name?, nodes: Scene3DNode[] }`; a `Scene3DNode` is a
-  `primitive`, a `figure` (VRM `resourceUid` + `VRMPoseData`), or a static `mesh`
-  (glTF `resourceUid`) — each with a `Transform3D` (meters).
-- `displayMode: "lineart" | "flat"`, optional `Lineart3DParams`, `lightDir`.
+- `data` holds values that only the definition reads. Core never looks inside.
+  They are `JsonValue`s, because each key is written as a JSON string. Declare
+  their types with `type`: an `interface` is not assignable to `JsonValue`.
+- `Document.customElementSharedData?: Record<string, CustomElementSharedData>` holds data that
+  several elements share. An element points to it with `sharedDataId`.
+- `resourceUids` names the files in `Document.resources` that the element or the
+  shared data uses. The cleanup on save keeps only files that are named.
+- `excludeFromExport` leaves the element out of exports.
+- An element without a registered definition stays in the document and draws
+  nothing.
 
-Yjs: scenes live under a `scenes3d` Y.Map (node arrays as JSON, like
-`Path.segments`), tracked by UndoManager. This is a distinct feature (atari /
-reference scenes, three.js) — full detail in `references/scene3d.md`. It is
-**unrelated to the extrude3d appearance**.
+Yjs: shared data lives under a `customElementSharedData` Y.Map, tracked by UndoManager. Each
+top-level key of `data` syncs on its own, in elements and in shared data.
+
+3D scenes are custom elements of `@paplico/ext-scene3d`. See
+`references/scene3d.md`.
 
 ## DocumentResource (`Document.resources`)
 
-`Document.resources` (`Record<string, DocumentResource>` keyed by `uid`, null-prototype) holds `EmbeddedFile` (`type: "file"`), `LinkedFile` (`type: "linked"`), and `ExternalProvidedFile` (`type: "external"`). Referenced by `resourceUid` from `ImageObject`, `BrushArtSource` (`{ kind: "file", resourceUid }`), Scene3D `figure`/`mesh` nodes, and `{ kind: "embedded", resourceUid }` `ProofProfileRef`. Binary resources (`EmbeddedFile` / `LinkedFile`) store `FILE` sections in `.papf`; `ExternalProvidedFile` stores only JSON metadata (`providerId`, `data`) resolved at render time by a host `ExternalSourceProvider`.
+`Document.resources` (`Record<string, DocumentResource>` keyed by `uid`, null-prototype) holds `EmbeddedFile` (`type: "file"`), `LinkedFile` (`type: "linked"`), and `ExternalProvidedFile` (`type: "external"`). Referenced by `resourceUid` from `ImageObject`, `BrushArtSource` (`{ kind: "file", resourceUid }`), the `resourceUids` of a `CustomElement` or a `CustomElementSharedData`, and `{ kind: "embedded", resourceUid }` `ProofProfileRef`. Binary resources (`EmbeddedFile` / `LinkedFile`) store `FILE` sections in `.papf`; `ExternalProvidedFile` stores only JSON metadata (`providerId`, `data`) resolved at render time by a host `ExternalSourceProvider`.

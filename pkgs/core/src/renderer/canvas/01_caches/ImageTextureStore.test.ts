@@ -507,6 +507,28 @@ describe("ImageTextureStore", () => {
 			expect(draw(createChart(1))).toBeNull();
 		});
 
+		it("should retire a texture once every element drawn with it is released", async () => {
+			const { store, draw, resolve } = createCustomStore();
+			resolve.mockImplementation(() => ({
+				key: "shared",
+				revision: 1,
+				width: 10,
+				height: 10,
+				source: {} as ExternalPixelSource,
+			}));
+			const [first, second] = [createChart(1), createChart(1)];
+			const texture = draw(first);
+			expect(draw(second)).toBe(texture);
+
+			store.releaseCustomElement("example/chart", first.id);
+			await Promise.resolve();
+			expect(texture?.destroy).not.toHaveBeenCalled();
+
+			store.releaseCustomElement("example/chart", second.id);
+			await Promise.resolve();
+			expect(texture?.destroy).toHaveBeenCalledOnce();
+		});
+
 		it("should retire the textures of an unregistered type", async () => {
 			const { store, draw } = createCustomStore();
 			const texture = draw(createChart(1));

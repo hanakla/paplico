@@ -2,11 +2,11 @@ import { documentMigrator } from "@paplico/migrations";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import * as Y from "yjs";
 import {
+	createCustomElement,
 	createDefaultLayer,
 	createDefaultLayerFolder,
 	createIdentityTransform,
 	createMeshWarpObjectFromGeometry,
-	createScene3DElement,
 } from "../document/factory";
 import {
 	LATEST_SCHEMA_VERSION,
@@ -19,7 +19,6 @@ import {
 	getTransform,
 	type Layer,
 	type Path,
-	type Scene3DDef,
 } from "../schema";
 import {
 	createArtboard,
@@ -71,16 +70,20 @@ describe("YjsProvider", () => {
 	});
 
 	describe("resetWithFreshDoc", () => {
-		it("should keep 3D scene writes bound to the fresh doc (guest-join reset)", () => {
+		it("should keep custom data writes bound to the fresh doc (guest-join reset)", () => {
 			const provider = new YjsProvider({ callbacks });
 			const freshDoc = provider.resetWithFreshDoc();
 
-			const def: Scene3DDef = { id: "scene-1", nodes: [] };
-			provider.setScene3D(def);
+			provider.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				data: {},
+			});
 
 			// A stale binding would write into the destroyed pre-reset doc and
 			// leave the fresh doc's map empty.
-			expect(freshDoc.getMap("scenes3d").has("scene-1")).toBe(true);
+			expect(freshDoc.getMap("customElementSharedData").has("shared")).toBe(
+				true,
+			);
 		});
 	});
 
@@ -3170,122 +3173,93 @@ describe("YjsProvider", () => {
 		});
 	});
 
-	describe("scenes3d CRUD", () => {
-		function makeSceneDef(overrides: Partial<Scene3DDef> = {}): Scene3DDef {
-			return {
-				id: "scene-1",
-				name: "Room",
-				nodes: [
-					{
-						id: "node-box",
-						kind: "primitive",
-						shape: "box",
-						transform: {
-							position: [0, 0.5, 0],
-							rotation: [0, 0, 0, 1],
-							scale: [1, 1, 1],
-						},
-					},
-					{
-						id: "node-mesh",
-						kind: "mesh",
-						resourceUid: "mesh-file",
-						transform: {
-							position: [0, 0, 0],
-							rotation: [0, 0, 0, 1],
-							scale: [1, 1, 1],
-						},
-					},
-				],
-				...overrides,
-			};
-		}
+	describe("custom data", () => {
+		const SHARED = {
+			id: "shared",
+			customType: "example/chart",
+			name: "Sales",
+			data: { values: [1, 2], unit: "k" },
+			resourceUids: ["file-1"],
+		};
+		const { id: _id, ...UPDATE } = SHARED;
 
-		it("setScene3D stores the scene with nodes as a JSON string", () => {
+		it("should survive a round trip through the Y.Doc", () => {
 			const provider = new YjsProvider({ callbacks });
-			const def = makeSceneDef();
+			provider.setCustomElementSharedData("shared", UPDATE);
 
-			provider.setScene3D(def);
-
-			const yScene = provider.ydoc
-				.getMap("scenes3d")
-				.get("scene-1") as Y.Map<unknown>;
-			expect(yScene.get("id")).toBe("scene-1");
-			expect(yScene.get("name")).toBe("Room");
-			expect(JSON.parse(yScene.get("nodes") as string)).toEqual(def.nodes);
-
-			provider.destroy();
-		});
-
-		it("updateScene3DNodes replaces the node list of an existing scene", () => {
-			const provider = new YjsProvider({ callbacks });
-			provider.setScene3D(makeSceneDef());
-
-			const newNodes: Scene3DDef["nodes"] = [
-				{
-					id: "node-sphere",
-					kind: "primitive",
-					shape: "sphere",
-					transform: {
-						position: [0, 0, 0],
-						rotation: [0, 0, 0, 1],
-						scale: [1, 1, 1],
-					},
-				},
-			];
-			provider.updateScene3DNodes("scene-1", newNodes);
-
-			const yScene = provider.ydoc
-				.getMap("scenes3d")
-				.get("scene-1") as Y.Map<unknown>;
-			expect(JSON.parse(yScene.get("nodes") as string)).toEqual(newNodes);
-
-			provider.destroy();
-		});
-
-		it("updateScene3DNodes is a no-op for an unknown scene id", () => {
-			const provider = new YjsProvider({ callbacks });
-
-			provider.updateScene3DNodes("missing", []);
-
-			expect(provider.ydoc.getMap("scenes3d").has("missing")).toBe(false);
-			provider.destroy();
-		});
-
-		it("undo restores the nodes of a scene (yScenes3d is part of UndoManager scope)", () => {
-			const provider = new YjsProvider({ callbacks });
-			const def = makeSceneDef();
-			provider.setScene3D(def);
-			provider.undoManager.stopCapturing();
-
-			provider.updateScene3DNodes("scene-1", []);
 			expect(
-				extractDocumentFromYDoc(provider.ydoc).scenes3d?.["scene-1"].nodes,
-			).toEqual([]);
+				extractDocumentFromYDoc(provider.ydoc).customElementSharedData,
+			).toEqual({
+				shared: SHARED,
+			});
+			provider.destroy();
+		});
+
+		it("should keep the keys that an update leaves out and drop an undefined one", () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.setCustomElementSharedData("shared", UPDATE);
+			provider.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				name: "",
+				data: { values: [3], unit: undefined },
+			});
+
+			expect(
+				extractDocumentFromYDoc(provider.ydoc).customElementSharedData,
+			).toEqual({
+				shared: {
+					id: "shared",
+					customType: "example/chart",
+					data: { values: [3] },
+					resourceUids: ["file-1"],
+				},
+			});
+			provider.destroy();
+		});
+
+		it("should merge two keys that peers changed at the same time", () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.setCustomElementSharedData("shared", UPDATE);
+			const peer = new Y.Doc();
+			Y.applyUpdate(peer, Y.encodeStateAsUpdate(provider.ydoc));
+
+			provider.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				data: { values: [9] },
+			});
+			peer
+				.getMap<Y.Map<unknown>>("customElementSharedData")
+				.get("shared")
+				?.set("data.unit", '"m"');
+			Y.applyUpdate(provider.ydoc, Y.encodeStateAsUpdate(peer));
+
+			expect(
+				extractDocumentFromYDoc(provider.ydoc).customElementSharedData?.shared
+					.data,
+			).toEqual({ values: [9], unit: "m" });
+			provider.destroy();
+		});
+
+		it("should take part in undo", () => {
+			const provider = new YjsProvider({ callbacks });
+			provider.setCustomElementSharedData("shared", UPDATE);
+			provider.undoManager.stopCapturing();
+			provider.setCustomElementSharedData("shared", {
+				customType: "example/chart",
+				data: { values: [] },
+			});
 
 			provider.undo();
+
 			expect(
-				extractDocumentFromYDoc(provider.ydoc).scenes3d?.["scene-1"].nodes,
-			).toEqual(def.nodes);
-
+				extractDocumentFromYDoc(provider.ydoc).customElementSharedData?.shared
+					.data,
+			).toEqual(SHARED.data);
 			provider.destroy();
 		});
 
-		it("scenes3d round-trips through extractDocumentFromYDoc", () => {
+		it("should come from the document that replaces another one", () => {
 			const provider = new YjsProvider({ callbacks });
-			const def = makeSceneDef();
-			provider.setScene3D(def);
-
-			const doc = extractDocumentFromYDoc(provider.ydoc);
-
-			expect(doc.scenes3d).toEqual({ "scene-1": def });
-			provider.destroy();
-		});
-
-		it("replaceDocument populates scenes3d from the incoming document", () => {
-			const provider = new YjsProvider({ callbacks });
-			const def = makeSceneDef({ id: "scene-import" });
-
 			provider.replaceDocument({
 				id: "doc-1",
 				objects: {},
@@ -3295,11 +3269,14 @@ describe("YjsProvider", () => {
 				artboards: [],
 				brushPresets: [],
 				units: "px",
-				scenes3d: { "scene-import": def },
+				customElementSharedData: { shared: SHARED },
 			});
 
-			const doc = extractDocumentFromYDoc(provider.ydoc);
-			expect(doc.scenes3d).toEqual({ "scene-import": def });
+			expect(
+				extractDocumentFromYDoc(provider.ydoc).customElementSharedData,
+			).toEqual({
+				shared: SHARED,
+			});
 			provider.destroy();
 		});
 	});
@@ -3496,21 +3473,38 @@ describe("YjsProvider", () => {
 			expect(path).not.toHaveProperty("pathStart");
 		});
 
-		it("should move a 3D scene stored under its former names to the current ones", async () => {
+		it.each([
+			{ type: "reference3d", scenesKey: "references3d" },
+			{ type: "scene3d", scenesKey: "scenes3d" },
+		])("should turn a 3D scene stored as $type into a custom element", async ({
+			type,
+			scenesKey,
+		}) => {
 			const { provider } = createLegacyRoom();
-			const scene = createScene3DElement({
-				sceneId: "scene-1",
+			const element = createCustomElement({
+				customType: "example/chart",
 				x: 0,
 				y: 0,
 				width: 100,
-				height: 100,
+				height: 80,
+				data: {},
 			});
-			provider.addElement("layer-1", scene);
-			const yScene = provider.ydoc
+			provider.addElement("layer-1", element);
+			const camera = {
+				projection: "perspective",
+				position: [0, 0, 5],
+				target: [0, 0, 0],
+				fovDeg: 45,
+			};
+			const yElement = provider.ydoc
 				.getMap<Y.Map<unknown>>("objects")
-				.get(scene.id);
-			yScene?.set("type", "reference3d");
-			provider.ydoc.getMap("references3d").set(
+				.get(element.id);
+			yElement?.set("type", type);
+			yElement?.delete("customType");
+			yElement?.set("sceneId", "scene-1");
+			yElement?.set("displayMode", "flat");
+			yElement?.set("camera", JSON.stringify(camera));
+			provider.ydoc.getMap(scenesKey).set(
 				"scene-1",
 				new Y.Map([
 					["id", "scene-1"],
@@ -3520,27 +3514,21 @@ describe("YjsProvider", () => {
 
 			await provider.migrateRoomSchema();
 
-			expect(yScene?.get("type")).toBe("scene3d");
-			expect(provider.ydoc.getMap("references3d").size).toBe(0);
-			expect(extractDocumentFromYDoc(provider.ydoc).scenes3d).toEqual({
-				"scene-1": { id: "scene-1", nodes: [] },
+			expect(provider.ydoc.getMap(scenesKey).size).toBe(0);
+			const doc = extractDocumentFromYDoc(provider.ydoc);
+			expect(doc.objects[element.id]).toMatchObject({
+				type: "custom",
+				customType: "paplico/scene3d",
+				sharedDataId: "scene-1",
+				width: 100,
+				height: 80,
+				data: { camera, displayMode: "flat" },
+				excludeFromExport: true,
 			});
-			// Scene edits look the definition up under the current name.
-			provider.updateScene3DNodes("scene-1", [
-				{
-					id: "n1",
-					kind: "primitive",
-					shape: "box",
-					transform: {
-						position: [0, 0, 0],
-						rotation: [0, 0, 0, 1],
-						scale: [1, 1, 1],
-					},
-				},
-			]);
-			expect(
-				extractDocumentFromYDoc(provider.ydoc).scenes3d?.["scene-1"].nodes,
-			).toHaveLength(1);
+			expect(doc.customElementSharedData?.["scene-1"]).toMatchObject({
+				customType: "paplico/scene3d",
+				data: { nodes: [] },
+			});
 		});
 
 		it("should leave a path's binary segments alone when the migration keeps them", async () => {

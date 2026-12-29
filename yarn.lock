@@ -3230,13 +3230,11 @@ __metadata:
     "@napi-rs/canvas": "npm:^1.2.1"
     "@paplico/avif-hdr": "workspace:*"
     "@paplico/migrations": "workspace:*"
-    "@pixiv/three-vrm": "npm:^3.6.1"
     "@resvg/resvg-js": "npm:^2.6.2"
     "@types/earcut": "npm:3.2.4"
     "@types/node": "npm:26.6.11"
     "@types/pixelmatch": "npm:^7.1.0"
     "@types/pngjs": "npm:^6.0.5"
-    "@types/three": "npm:0.187.0"
     "@webgpu/types": "npm:^0.1.74"
     ag-psd: "npm:^34.2.3"
     cbor-x: "npm:^1.6.9"
@@ -3254,7 +3252,6 @@ __metadata:
     pixelmatch: "npm:^8.0.0"
     pngjs: "npm:^7.0.0"
     polygon-clipping: "npm:^0.15.7"
-    three: "npm:0.187.0"
     tsdown: "npm:^0.23.7"
     typescript: "npm:7.0.2"
     valtio: "npm:^2.3.2"
@@ -3278,6 +3275,27 @@ __metadata:
   resolution: "@paplico/desktop@workspace:pkgs/desktop"
   dependencies:
     "@tauri-apps/cli": "npm:3.0.0-alpha.6"
+  languageName: unknown
+  linkType: soft
+
+"@paplico/ext-scene3d@workspace:*, @paplico/ext-scene3d@workspace:pkgs/ext-scene3d":
+  version: 0.0.0-use.local
+  resolution: "@paplico/ext-scene3d@workspace:pkgs/ext-scene3d"
+  dependencies:
+    "@paplico/core": "workspace:*"
+    "@paplico/migrations": "workspace:*"
+    "@pixiv/three-vrm": "npm:^3.6.1"
+    "@types/node": "npm:26.6.11"
+    "@types/three": "npm:0.187.0"
+    "@webgpu/types": "npm:^0.1.74"
+    happy-dom: "npm:^21.0.4"
+    three: "npm:0.187.0"
+    tsdown: "npm:^0.23.7"
+    typescript: "npm:7.0.2"
+    valtio: "npm:^2.3.2"
+    vitest: "npm:^4.1.12"
+  peerDependencies:
+    "@paplico/core": "workspace:^"
   languageName: unknown
   linkType: soft
 
@@ -3319,6 +3337,7 @@ __metadata:
     "@dnd-kit/core": "npm:^6.3.1"
     "@dnd-kit/sortable": "npm:^10.0.0"
     "@paplico/core": "workspace:*"
+    "@paplico/ext-scene3d": "workspace:*"
     "@paplico/migrations": "workspace:*"
     "@supabase/supabase-js": "npm:^2.119.2"
     "@tailwindcss/postcss": "npm:^4.3.5"
@@ -13054,6 +13073,7 @@ __metadata:
     "@monaco-editor/react": "npm:^4.7.0"
     "@next/mdx": "npm:^16.4.6"
     "@paplico/core": "workspace:*"
+    "@paplico/ext-scene3d": "workspace:*"
     "@paplico/migrations": "workspace:*"
     "@paplico/syrup": "workspace:^"
     "@paplico/tauri-plugin-query-local-fonts": "workspace:*"

@@ -18,6 +18,10 @@ import {
 } from "@paplico/core/document";
 import type { Artboard } from "@paplico/core/schema";
 import { TextToolController } from "@paplico/core/tools";
+import {
+	connectScene3DPerspectiveGuides,
+	createScene3DElement,
+} from "@paplico/ext-scene3d";
 import { documentMigrator } from "@paplico/migrations";
 import dynamic from "next/dynamic";
 import {
@@ -582,6 +586,7 @@ export default function Page() {
 					fallbackFontUrl: "/assets/fonts/NotoSansJP-VariableFont_wght.ttf",
 					getBuiltinProfileBytes,
 					migrator: documentMigrator,
+					customElements: [createScene3DElement()],
 					serializeDocument: serializeDocumentOnWorker,
 					filterShortcutEvents: ignoreShortcutsInOptedOutSubtree,
 					// A phone or tablet ends a page at far less memory than a
@@ -600,6 +605,7 @@ export default function Page() {
 					if (!event.persisted) p.destroy();
 				});
 				p.startRendering();
+				connectScene3DPerspectiveGuides(p);
 				if (uiState.pixelPreviewEnabled) p.setPixelPreview(true);
 				if (uiState.outlineViewEnabled) p.setOutlineView(true);
 				if (uiState.guidesLocked) p.setGuidesLocked(true);

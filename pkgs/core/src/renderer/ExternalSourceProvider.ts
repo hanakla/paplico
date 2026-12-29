@@ -1,9 +1,18 @@
+/**
+ * Pixels that the renderer copies right after `resolve()` returned them, so
+ * the host can reuse the source afterwards.
+ *
+ * A `GPUTexture` holds premultiplied alpha. It is made on the device that draws
+ * the document, in the format `rgba8unorm` or `rgba8unorm-srgb`, with the usage
+ * `COPY_SRC`.
+ */
 export type ExternalPixelSource =
 	| VideoFrame
 	| HTMLVideoElement
 	| HTMLCanvasElement
 	| OffscreenCanvas
-	| ImageBitmap;
+	| ImageBitmap
+	| GPUTexture;
 
 export interface ExternalSourceResolveContext<T = unknown> {
 	/** ID of the `ImageObject` currently being evaluated or drawn. */

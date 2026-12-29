@@ -90,10 +90,7 @@ export function drawOutlineView(
 	pass: RenderPass,
 	request: Pick<
 		FrameRequest,
-		| "boundsCache"
-		| "editingScopeStack"
-		| "isolatedElementId"
-		| "transientElements"
+		"boundsCache" | "editingScopeStack" | "isolatedEdit" | "transientElements"
 	>,
 	pixelRatio: number,
 ): void {
@@ -163,14 +160,14 @@ function resolveOutlineIsolation(
 	document: Document,
 	{
 		editingScopeStack = [],
-		isolatedElementId = null,
-	}: Pick<FrameRequest, "editingScopeStack" | "isolatedElementId">,
+		isolatedEdit = null,
+	}: Pick<FrameRequest, "editingScopeStack" | "isolatedEdit">,
 ): OutlineRenderOptions["isolation"] {
-	if (editingScopeStack.length === 0 && isolatedElementId == null) return null;
+	if (editingScopeStack.length === 0 && !isolatedEdit) return null;
 	const layer = findLayer(document.layerNodes, editingScopeStack.at(-1)?.id);
 	return {
 		editingScopeStack,
-		isolatedElementId,
+		isolatedElementId: isolatedEdit?.elementId ?? null,
 		scopedLayerId: layer?.id ?? null,
 		isPatternEdit: layer?.transientKind === TRANSIENT_LAYER_KIND.PATTERN_EDIT,
 	};

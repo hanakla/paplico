@@ -179,7 +179,7 @@ describe("UI overlay builders", () => {
 		expect(
 			buildPerspectiveGuideOverlay(
 				{
-					elementId: "scene3d-el",
+					elementId: "element",
 					axes: [
 						{ axis: "x", kind: "finite", point: { x: -500, y: 40 } },
 						{ axis: "y", kind: "infinite", direction: { x: 0, y: 1 } },

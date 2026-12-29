@@ -1,4 +1,5 @@
 import type { AnyArtObject } from "@paplico/core/schema";
+import { isScene3DElement } from "@paplico/ext-scene3d";
 import {
 	ArrowDown,
 	ArrowDownUp,
@@ -12,15 +13,10 @@ import {
 	Ungroup,
 	Unlink,
 } from "lucide-react";
-import { useSnapshot } from "valtio";
 import { IconButton } from "@/components/IconButton";
 import { toastManager } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
-import {
-	usePaplico,
-	usePaplicoCommands,
-	usePaplicoStore,
-} from "@/contexts/PaplicoContext";
+import { usePaplico, usePaplicoCommands } from "@/contexts/PaplicoContext";
 import { useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
 import { AlignActionsMenu } from "./AlignActionsMenu";
@@ -41,10 +37,8 @@ export function ElementActions({
 	hideArrangeAndDuplicate: boolean;
 }) {
 	const t = useTranslation();
-	const store = usePaplicoStore();
 	const commands = usePaplicoCommands();
 	const paplico = usePaplico();
-	const snap = useSnapshot(store);
 
 	const hasMultipleSelection = selectedIds.length >= 2;
 	const hasSingleSelection = selectedIds.length === 1;
@@ -55,12 +49,8 @@ export function ElementActions({
 	const blendsInSelection = selectedElements.filter(
 		(el) => el.type === "blend",
 	);
-	const scenes3dInSelection = selectedElements.filter(
-		(el) => el.type === "scene3d",
-	);
-	const firstScene3d = scenes3dInSelection[0];
-	const lineartEnabled =
-		firstScene3d?.type === "scene3d" && firstScene3d.displayMode === "lineart";
+	const scenes3dInSelection = selectedElements.filter(isScene3DElement);
+	const lineartEnabled = scenes3dInSelection[0]?.data.displayMode === "lineart";
 	const canCreateBlend =
 		blendsInSelection.length === 0 && pathsInSelection.length >= 2;
 	const hasBlendInSelection = blendsInSelection.length > 0;
@@ -116,11 +106,9 @@ export function ElementActions({
 	});
 
 	const handleToggleLineart = useEventCallback(() => {
-		const layerId = snap.currentLayerId;
-		if (!layerId) return;
-		const target = lineartEnabled ? "flat" : "lineart";
+		const displayMode = lineartEnabled ? "flat" : "lineart";
 		for (const el of scenes3dInSelection) {
-			commands.updateElement(layerId, el.id, { displayMode: target });
+			commands.updateCustomElement(el.id, { data: { displayMode } });
 		}
 	});
 

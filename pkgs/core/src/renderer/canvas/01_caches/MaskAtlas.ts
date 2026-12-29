@@ -6,7 +6,6 @@ import {
 import type { TexelRect } from "../00_gpu/RenderPass";
 import type { SharedBindLayouts } from "../00_gpu/SharedBindLayouts";
 import { getBytesPerTexel } from "../00_gpu/TexturePool";
-import { parseKeyOwnerId } from "./cacheKeys";
 import type { GPUMaskInfo } from "./TransformTable";
 
 export interface MaskAtlasEntry {
@@ -161,16 +160,6 @@ export class MaskAtlas {
 		for (const records of [this.staged, this.committed]) {
 			for (const [maskKey, record] of records) {
 				if (record.dependencyIds.isDisjointFrom(changedIds)) continue;
-				records.delete(maskKey);
-				this.retired.push(record);
-			}
-		}
-	}
-
-	public pruneOwners(liveObjects: Readonly<Record<string, unknown>>): void {
-		for (const records of [this.staged, this.committed]) {
-			for (const [maskKey, record] of records) {
-				if (Object.hasOwn(liveObjects, parseKeyOwnerId(maskKey))) continue;
 				records.delete(maskKey);
 				this.retired.push(record);
 			}

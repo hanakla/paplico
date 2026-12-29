@@ -2,9 +2,9 @@ import type { TransientElementEntry } from "../document/DocumentEvaluatorStack";
 import type { EditingScope } from "../document/editingScope";
 import type {
 	BoundingBox,
+	CustomElement,
 	Document,
 	RawRGBA,
-	Scene3DCamera,
 	Viewport,
 } from "../schema";
 import type { WorldBoundsCache } from "../utils/geometry/elementBounds";
@@ -81,12 +81,8 @@ export interface FrameRequest {
 	defRevision?: number;
 	boundsCache?: WorldBoundsCache;
 	editingScopeStack?: EditingScope[];
-	/** Element rendered at full opacity while the rest of the document is
-	 *  dimmed (Scene3D edit isolation — same look as group editing). */
-	isolatedElementId?: string | null;
-	/** Camera of the scene editor open on `isolatedElementId`: its scene is
-	 *  drawn over the whole canvas through this camera instead. */
-	scene3dEditorCamera?: Scene3DCamera | null;
+	/** Everything around the edited element is dimmed, as in group editing. */
+	isolatedEdit?: IsolatedEdit | null;
 	/** Element IDs actively changing frame-to-frame (tool previews, live color
 	 *  adjustments, timeline playback). Persistent element bakes and composite
 	 *  frame captures are bypassed for these IDs while non-empty. */
@@ -94,8 +90,8 @@ export interface FrameRequest {
 	/** Transient new elements to render within specific layers.
 	 *  Appended to the layer's element list for this frame only. */
 	transientElements?: ReadonlyMap<string, TransientElementEntry>;
-	/** Skip Scene3D elements not flagged `includeInExport` and custom elements
-	 *  flagged `excludeFromExport`, so drafts stay out of a picture made for others. */
+	/** Skip custom elements flagged `excludeFromExport`, so drafts stay out of a
+	 *  picture made for others. */
 	excludeDrafts?: boolean;
 	/** Override the clear color instead of deriving it from artboards. */
 	clearColorOverride?: RawRGBA;
@@ -106,6 +102,17 @@ export interface FrameRequest {
 	/** A viewportBlit frame blits the cached composite even when it is stale
 	 *  or no longer covers the view, because document renders are on hold. */
 	blitStaleComposite?: boolean;
+}
+
+/** An element that a tool edits in isolation. */
+export interface IsolatedEdit {
+	elementId: string;
+	/**
+	 * What the tool shows over the dimmed document instead of the element. It is
+	 * drawn like any custom element, but is not part of the document. Its
+	 * transform places it in the world.
+	 */
+	editorView?: CustomElement;
 }
 
 /** UI overlay state passed to UILayer for rendering tool-specific overlays. */
@@ -145,15 +152,8 @@ export interface RendererState {
 	maskEditSession: { ownerId: string } | null;
 	/** Active tool session info for React overlays (MeshDeformHintOverlay). */
 	toolSession: ToolSession | null;
-	/** Scene3D element currently being edited (reactive gate for the Scene3D
-	 *  action-panel controls). Mirrors Scene3DController's editing session. */
-	scene3dEditingElementId: string | null;
-	/** Selected node inside the edited scene (reactive gate for the node
-	 *  context actions). Mirrors Scene3DController's node selection. */
-	scene3dSelectedNodeId: string | null;
-	/** Camera of the open scene editor, null while none is open. Mirrors
-	 *  Scene3DController's editor camera. */
-	scene3dEditorCamera: Scene3DCamera | null;
+	/** The element that the current tool edits in isolation. */
+	isolatedEdit: IsolatedEdit | null;
 	editingScopeStack: EditingScope[];
 	selectedArtboardId: string | null;
 	/** Artboard under the last canvas press with any tool, or null when that

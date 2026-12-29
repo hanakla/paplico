@@ -8,7 +8,6 @@ import type {
 	Filter,
 	Group,
 	Path,
-	Scene3DElement,
 	StrokeAppearance,
 	TextElement,
 	TextStyle,
@@ -405,28 +404,6 @@ describe("classifyElement", () => {
 		expect(
 			classifyElement({ ...element, excludeFromExport: true }, makeOptions([])),
 		).toBe("skip");
-	});
-
-	it("should skip scene3d unless includeInExport is set", () => {
-		const opts = makeOptions([]);
-		const ref: Scene3DElement = {
-			type: "scene3d",
-			id: `ref-${uidCounter++}`,
-			opacity: 1,
-			blendMode: "normal",
-			transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-			sceneId: "scene",
-			camera: {} as Scene3DElement["camera"],
-			x: 0,
-			y: 0,
-			width: 10,
-			height: 10,
-			displayMode: "flat",
-		};
-		expect(classifyElement(ref, opts)).toBe("skip");
-		expect(classifyElement({ ...ref, includeInExport: true }, opts)).toBe(
-			"raster",
-		);
 	});
 
 	it("should rasterize groups with group appearances or non-path clip sources", () => {

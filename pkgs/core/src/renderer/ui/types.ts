@@ -369,3 +369,18 @@ export interface BucketFillUIData {
 	 *  screen-fixed ring + dot, plus a circle showing the real gap extent. */
 	leaks?: Array<{ x: number; y: number; gapWidthWorld: number }>;
 }
+
+/** Perspective ruler: what the vanishing points and the horizon are drawn from
+ *  and what pen strokes snap to. World coordinates. */
+export interface PerspectiveGuideData {
+	/** Element the guides belong to. */
+	elementId: string;
+	/** One guide per axis of the scene. An axis without a direction in the view
+	 *  is left out. */
+	axes: (
+		| { axis: "x" | "y" | "z"; kind: "finite"; point: Point }
+		| { axis: "x" | "y" | "z"; kind: "infinite"; direction: Point }
+	)[];
+	/** Horizon line, or null when there is none. */
+	horizon: { point: Point; direction: Point } | null;
+}

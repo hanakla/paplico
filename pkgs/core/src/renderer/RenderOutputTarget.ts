@@ -84,15 +84,15 @@ export class RenderOutputTarget extends Emitter<RenderOutputTargetEventMap> {
 	/** How this output's frames differ from an editor canvas's. */
 	public get frameOptions(): Pick<
 		FrameRequest,
-		"clearColorOverride" | "excludeDrafts" | "isolatedElementId"
+		"clearColorOverride" | "excludeDrafts" | "isolatedEdit"
 	> {
 		const { r, g, b, a } = this.backgroundColor;
 		return {
 			// The canvas stores premultiplied pixels, so the clear color is too.
 			clearColorOverride: { r: r * a, g: g * a, b: b * a, a },
 			excludeDrafts: !this.includeDrafts,
-			// The scene editor's dimming belongs to the editor's view.
-			isolatedElementId: null,
+			// The dimming around an edited element belongs to the editor's view.
+			isolatedEdit: null,
 		};
 	}
 

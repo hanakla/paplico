@@ -24,7 +24,6 @@ import type { BindGroupCache } from "../01_caches/BindGroupCache";
 import type { CanvasTargetCaches } from "../01_caches/CanvasTargetCaches";
 import type { DocumentCaches } from "../01_caches/DocumentCaches";
 import type { MaskAtlas } from "../01_caches/MaskAtlas";
-import type { Scene3DTextureCache } from "../01_caches/Scene3DTextureCache";
 import type { TransformTable } from "../01_caches/TransformTable";
 import type { BackdropSnapshot } from "../02_primitives/BackdropSnapshot";
 import type { BlitPipelines, MaskChainSlot } from "../02_primitives/blit";
@@ -68,15 +67,10 @@ export interface SceneRenderOptions {
 	readonly isExport?: boolean;
 	/** Revision of a def, or omitted when the revisions are unknown. */
 	readonly getDefRevision?: (defId: string) => number;
-	/** Pictures of the 3D scenes. Those of the canvas when omitted. */
-	readonly sceneTextures?: Scene3DTextureCache | null;
 	/** What is being edited. Everything around it is drawn dimmed. */
 	readonly editing?: Pick<
 		FrameRequest,
-		| "editingScopeStack"
-		| "isolatedElementId"
-		| "scene3dEditorCamera"
-		| "transientElements"
+		"editingScopeStack" | "isolatedEdit" | "transientElements"
 	>;
 }
 
@@ -124,8 +118,6 @@ export interface OngoingSceneRender {
 	/** Text that each axis path is drawn beneath, by the id of the path. Several
 	 *  texts can run along one path. Null once the text has drawn it. */
 	readonly textAxisPainters: ReadonlyMap<string, string | null>;
-	/** Pictures of the 3D scenes. Without them no scene is drawn. */
-	readonly sceneTextures: Scene3DTextureCache | null;
 	readonly options?: SceneRenderOptions;
 }
 

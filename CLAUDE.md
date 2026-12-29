@@ -33,7 +33,8 @@ This ensures continuity and prevents losing context between sessions.
 ## Packages
 
 - `pkgs/core` - Drawing engine (`@paplico/core`): document model, WebGPU renderer, tools, collaboration transports. Knows nothing about React or Next.js
-- `pkgs/migrations` - Migrations of documents saved by older versions (`@paplico/migrations`). Depends on `@paplico/core`; core never imports it outside tests, and the app passes its `documentMigrator` to `Paplico.create` and `openPapf`
+- `pkgs/migrations` - Migrations of documents saved by older versions (`@paplico/migrations`). Depends on `@paplico/core`; core never imports it outside tests, and the app passes its `documentMigrator` to `Paplico.create` and `openPapf`. It always has the version of `@paplico/core`
+- `pkgs/ext-scene3d` - 3D scenes as a custom element (`@paplico/ext-scene3d`), the only user of three.js. It imports `@paplico/core` through its public entries only; core never imports it. The app registers `createScene3DElement()` in `customElements`
 - `pkgs/web` - Next.js 16 frontend with React 19, Tailwind CSS 4. Consumes `@paplico/core`
 - `pkgs/desktop` - Tauri v2 desktop app wrapper (`@paplico/desktop`)
 - `pkgs/syrup` - Syrup scripting language (`@paplico/syrup`): parser, type checker, JS emitter, worker sandbox and Monaco integration. Knows nothing about Paplico — see "Syrup Automation Scripting"
@@ -84,6 +85,13 @@ yarn workspace @paplico/syrup test
 yarn workspace @paplico/syrup vitest run src/host/host.test.ts
 yarn workspace @paplico/syrup typecheck
 yarn workspace @paplico/syrup playground   # Vite playground with the Monaco editor
+
+# 3D scene extension
+yarn workspace @paplico/ext-scene3d test
+yarn workspace @paplico/ext-scene3d typecheck
+
+# Bundle the packed core in an empty project, without any alias
+yarn check:core-bundle
 
 # AVIF HDR package
 yarn workspace @paplico/avif-hdr test
@@ -495,7 +503,6 @@ pkgs/core/
     │   └── legacyStorage.ts # Former names in Yjs and papf storage, read before any migration runs
     ├── assets/            # Brush texture assets (air-brush, pencil)
     ├── infra/             # Platform-dependent code the engine itself needs (clipboard, local font enumeration). Platform impls split via `.web.ts`/`.tauri.ts` suffixes or dynamic import; this is the ONLY place in the package allowed to touch `@tauri-apps/*` or branch on the runtime
-    ├── stubs/             # three.js WebGPU compat stub, the target of the bundlers' `three` alias
     ├── timelapse/         # Timelapse recording/playback/export
     ├── testUtils/         # Shared test helpers (pointerEvent.ts, visualRegression.ts), vitest setup, fixtures and test assets
     └── utils/             # General helpers (color, emitter, keyboard, lang, svgImport, wgpu-utils)
@@ -537,7 +544,7 @@ pkgs/web/
     └── utils/             # App-level utilities (hooks.ts contains domain-independent hooks only, testDocument)
 ```
 
-**Public entry points:** `pkgs/core/package.json` `exports` is the whole public surface. The app imports only these entries: `@paplico/core` (facade, errors, shortcuts), `/schema`, `/document`, `/brush`, `/collaboration`, `/color`, `/io`, `/export`, `/tools`, `/timelapse`, `/typography`, `/filters`, `/custom-element`, `/custom-element/samples`, `/utils`, `/infra`, `/testUtils`, plus the special-purpose `/testUtils/vitestSetup` and `/three-webgpu-compat`. Each entry is a named re-export barrel (`index.ts` of that directory).
+**Public entry points:** `pkgs/core/package.json` `exports` is the whole public surface. The app imports only these entries: `@paplico/core` (facade, errors, shortcuts), `/schema`, `/document`, `/brush`, `/collaboration`, `/color`, `/io`, `/export`, `/tools`, `/timelapse`, `/typography`, `/filters`, `/custom-element`, `/custom-element/samples`, `/utils`, `/infra`, `/testUtils`, plus the special-purpose `/testUtils/vitestSetup`. Each entry is a named re-export barrel (`index.ts` of that directory).
 
 **Dependency Rules (CRITICAL):**
 

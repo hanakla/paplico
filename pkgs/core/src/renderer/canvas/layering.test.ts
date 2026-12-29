@@ -57,7 +57,6 @@ const ALLOWED_EXTERNAL_PREFIXES: readonly string[] = [
 	"renderer/generators/",
 	"renderer/geometry/",
 	"renderer/shaders/",
-	"scene3d/types.ts",
 ];
 
 const ALLOWED_TEST_EXTERNAL_PREFIXES: readonly string[] = [

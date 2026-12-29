@@ -10,21 +10,21 @@ import { deepClone } from "./utils/lang";
 
 // --- Color Types ---
 
-export interface RGBColor {
+export type RGBColor = {
 	type: "rgb";
 	r: number; // 0.0~1.0
 	g: number; // 0.0~1.0
 	b: number; // 0.0~1.0
 	a: number; // 0.0~1.0
-}
+};
 
-export interface HSVColor {
+export type HSVColor = {
 	type: "hsv";
 	h: number; // 0.0~1.0 (0.0=0°, 1.0=360°)
 	s: number; // 0.0~1.0
 	v: number; // 0.0~1.0
 	a: number; // 0.0~1.0
-}
+};
 
 export type Color = RGBColor | HSVColor;
 
@@ -483,7 +483,6 @@ export type AnyArtObject =
 	| MeshArtObject
 	| BlendObject
 	| RepeatObject
-	| Scene3DElement
 	| CustomElement;
 
 /**
@@ -657,10 +656,10 @@ export interface Document {
 	 */
 	defs?: Record<string, DefEntry>;
 	/**
-	 * Shared 3D scene definitions referenced by Scene3DElement.sceneId.
-	 * Optional — absent means no 3D scenes (treated as `{}`).
+	 * Data that several custom elements share, referenced by
+	 * CustomElement.sharedDataId. Absent means there is none.
 	 */
-	scenes3d?: Record<string, Scene3DDef>;
+	customElementSharedData?: Record<string, CustomElementSharedData>;
 }
 
 export interface HdrSettings {
@@ -787,7 +786,7 @@ export interface StrokeAppearance extends Appearance<StrokeParams> {
 
 /**
  * Lit-surface material shared by 3D-ish renderers (extrude appearance now,
- * a future first-class Mesh3DObject later). Not part of Scene3D.
+ * a future first-class Mesh3DObject later).
  */
 export interface Material3D {
 	/** The highlight of "ggx" follows `roughness` and `metalness`. */
@@ -1628,127 +1627,28 @@ export interface MeshArtObject extends ArtObject {
 	outlineOnRelease?: boolean;
 }
 
-// --- 3D Types (Scene3D subsystem) ---
+// --- 3D Types ---
 // World unit: 1 unit = 1 meter (matches the VRM / glTF convention).
 
 export type Vec2 = [x: number, y: number];
 export type Vec3 = [x: number, y: number, z: number];
 
-/** Quaternion, [x, y, z, w]. */
-export type Quat = [x: number, y: number, z: number, w: number];
-
-export interface Transform3D {
-	position: Vec3;
-	rotation: Quat;
-	scale: Vec3;
-}
-
 /**
- * Pose stored relative to the rest pose, as a sparse dictionary keyed by
- * VRM normalized bone name. Normalized poses are T-pose relative, so a pose
- * can be transplanted between different VRM models.
+ * A value that JSON holds without loss. An `interface` is not assignable to it,
+ * so declare the shape of such a value with `type`.
  */
-export interface VRMPoseData {
-	bones: Record<string, Quat>;
-	hipsPosition?: Vec3;
-}
+export type JsonValue =
+	| string
+	| number
+	| boolean
+	| null
+	| JsonArray
+	| JsonObject;
 
-export type Scene3DPrimitiveShape =
-	| "box"
-	| "sphere"
-	| "cylinder"
-	| "cone"
-	| "plane";
-
-/**
- * A node inside a shared 3D scene definition. The `kind` union is open by
- * design so future node kinds (e.g. "mesh" referencing an EmbeddedFile) can
- * be added without restructuring.
- */
-export type Scene3DNode =
-	| {
-			id: string;
-			kind: "primitive";
-			shape: Scene3DPrimitiveShape;
-			transform: Transform3D;
-			/** Shape-specific size overrides (meters). Defaults applied per shape. */
-			params?: Record<string, number>;
-	  }
-	| {
-			id: string;
-			kind: "figure";
-			/** DocumentResource.uid referencing a VRM binary. */
-			resourceUid: string;
-			transform: Transform3D;
-			pose: VRMPoseData;
-	  }
-	| {
-			id: string;
-			kind: "mesh";
-			/** DocumentResource.uid referencing a static glTF binary (.glb). */
-			resourceUid: string;
-			transform: Transform3D;
-	  };
-
-/**
- * Document-level shared 3D scene definition. Scene3DElements reference a
- * scene by id and carry their own camera, so one scene can appear in
- * multiple panels from different angles.
- */
-export interface Scene3DDef {
-	id: string;
-	name?: string;
-	nodes: Scene3DNode[];
-}
-
-export interface Scene3DCamera {
-	projection: "perspective" | "orthographic";
-	position: Vec3;
-	target: Vec3;
-	up?: Vec3;
-	/** Vertical field of view in degrees (perspective projection). */
-	fovDeg: number;
-	/** Visible world height in meters (orthographic projection). */
-	orthoHeight?: number;
-}
-
-/** Parameters for the depth/normal edge-detection lineart post-process. */
-export interface Lineart3DParams {
-	lineWidthPx: number;
-	depthEdgeThreshold: number;
-	normalEdgeThreshold: number;
-	creaseAngleDeg: number;
-	color?: Color;
-}
-
-/**
- * A 2D placement rectangle showing a rendered view of a shared 3D scene.
- * From the 2D pipeline's perspective this behaves like an ImageObject —
- * the 3D subsystem renders the scene into a texture off the main pipeline.
- */
-export interface Scene3DElement extends ArtObject {
-	type: "scene3d";
-	/** Document.scenes3d key of the scene this element renders. */
-	sceneId: string;
-	/** Per-element camera (one scene, many cameras). */
-	camera: Scene3DCamera;
-	/** World coordinate (center X) */
-	x: number;
-	/** World coordinate (center Y) */
-	y: number;
-	/** Render width */
-	width: number;
-	/** Render height */
-	height: number;
-	displayMode: "lineart" | "flat";
-	lineart?: Lineart3DParams;
-	/** Direction toward the shadow-casting key light (world space). Absent =
-	 *  the service default. Objects always ground themselves via an invisible
-	 *  shadow catcher; this only steers the shadow direction. */
-	lightDir?: Vec3;
-	/** Include this scene in image export. Absent/false = excluded (3D scenes
-	 *  are draft/atari references and stay out of exports by default). */
-	includeInExport?: boolean;
+// Interfaces, because `Snapshot` of valtio expands a recursive alias forever.
+interface JsonArray extends ReadonlyArray<JsonValue> {}
+interface JsonObject {
+	readonly [key: string]: JsonValue;
 }
 
 /**
@@ -1767,15 +1667,47 @@ export interface CustomElement extends ArtObject {
 	width: number;
 	height: number;
 	/**
-	 * JSON values that only the definition reads. Each top-level key syncs on
-	 * its own, so peers that change different keys keep both changes.
+	 * Values of this element alone, which only the definition reads. Each
+	 * top-level key syncs on its own, so peers that change different keys keep
+	 * both changes. Values that several elements show belong in
+	 * `Document.customElementSharedData`.
 	 */
-	data: Record<string, unknown>;
+	data: Record<string, JsonValue>;
 	/** Uids of the files in `Document.resources` that the element uses. */
 	resourceUids?: string[];
+	/** Id of the shared data in `Document.customElementSharedData` that the element shows. */
+	sharedDataId?: string;
 	/** Leaves the element out of exports. */
 	excludeFromExport?: boolean;
 }
+
+/** Data that several custom elements share. */
+export interface CustomElementSharedData {
+	id: string;
+	/** `CustomElementDefinition.type` of the definition that reads it. */
+	customType: string;
+	name?: string;
+	/**
+	 * Values that only the definition reads. Each top-level key syncs on
+	 * its own, as in `CustomElement.data`.
+	 */
+	data: Record<string, JsonValue>;
+	/** Uids of the files in `Document.resources` that the data uses. */
+	resourceUids?: string[];
+}
+
+/** A change of `CustomElementSharedData`. The fields left out keep their values. */
+export type CustomElementSharedDataUpdate = Pick<
+	CustomElementSharedData,
+	"customType"
+> &
+	Partial<Pick<CustomElementSharedData, "name" | "resourceUids">> & {
+		data?: CustomElementDataUpdate;
+	};
+
+/** The top-level keys to change in the `data` of a custom element or of
+ *  `CustomElementSharedData`. A key set to `undefined` is removed. */
+export type CustomElementDataUpdate = Record<string, JsonValue | undefined>;
 
 // --- Document Resource Types ---
 
@@ -2353,10 +2285,6 @@ export function isText(element: AnyArtObject): element is TextElement {
 
 export function isMesh(element: AnyArtObject): element is MeshArtObject {
 	return element.type === "mesh";
-}
-
-export function isScene3D(element: AnyArtObject): element is Scene3DElement {
-	return element.type === "scene3d";
 }
 
 export function isCustomElement(

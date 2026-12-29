@@ -86,6 +86,36 @@ describe("clipboard elements payload", () => {
 		expect(decoded?.externalResources).toBeUndefined();
 	});
 
+	it("should carry shared data and drop entries that are not", () => {
+		const shared = {
+			id: "scene",
+			customType: "example/chart",
+			name: "Room",
+			data: { nodes: [1] },
+			resourceUids: ["model"],
+		};
+		const json = JSON.parse(
+			encodeElementsPayload([makePath("p")], undefined, undefined, {
+				documentId: "doc",
+				customElementSharedData: [shared],
+			}),
+		);
+		json.customElementSharedData.push(null, {
+			id: "broken",
+			customType: "x",
+			data: [],
+		});
+
+		const decoded = decodeElementsPayload(
+			PAPLICO_ELEMENTS_MIME,
+			JSON.stringify(json),
+			documentMigrator,
+		);
+
+		expect(decoded?.customElementSharedData).toEqual([shared]);
+		expect(decoded?.documentId).toBe("doc");
+	});
+
 	it("should bring a legacy entry up to the latest schema", () => {
 		const group = makeGroup("g", ["p"], ROTATED);
 		const path = makePath("p");

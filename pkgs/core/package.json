@@ -12,7 +12,8 @@
 	"files": [
 		"dist",
 		"CHANGELOG.md",
-		"LICENSE"
+		"LICENSE",
+		"THIRD_PARTY_LICENSES.md"
 	],
 	"exports": {
 		".": {
@@ -86,10 +87,6 @@
 		"./testUtils/vitestSetup": {
 			"import": "./src/testUtils/vitestSetup.ts",
 			"types": "./src/testUtils/vitestSetup.ts"
-		},
-		"./three-webgpu-compat": {
-			"import": "./src/stubs/three-webgpu-compat.ts",
-			"types": "./src/stubs/three-webgpu-compat.ts"
 		}
 	},
 	"publishConfig": {
@@ -158,10 +155,6 @@
 			"./infra": {
 				"types": "./dist/infra/index.d.mts",
 				"import": "./dist/infra/index.mjs"
-			},
-			"./three-webgpu-compat": {
-				"types": "./dist/stubs/three-webgpu-compat.d.mts",
-				"import": "./dist/stubs/three-webgpu-compat.mjs"
 			}
 		}
 	},
@@ -178,13 +171,11 @@
 		"@cantoo/fontkit": "^2.0.12",
 		"@cantoo/pdf-lib": "^2.11.1",
 		"@paplico/avif-hdr": "workspace:*",
-		"@pixiv/three-vrm": "^3.6.1",
 		"@webgpu/types": "^0.1.74",
 		"ag-psd": "^34.2.3",
 		"cbor-x": "^1.6.9",
 		"delaunator": "^5.1.0",
 		"earcut": "3.2.4",
-		"jscolorengine": "^1.4.4",
 		"lib0": "^0.2.120",
 		"marching-squares": "^1.0.0",
 		"mediabunny": "^1.66.5",
@@ -192,7 +183,6 @@
 		"nanoid": "^6.0.2",
 		"partysocket": "^1.3.0",
 		"polygon-clipping": "^0.15.7",
-		"three": "0.187.0",
 		"valtio": "^2.3.2",
 		"webgpu-utils": "^2.1.1",
 		"y-partyserver": "^2.2.0",
@@ -216,9 +206,9 @@
 		"@types/node": "26.6.11",
 		"@types/pixelmatch": "^7.1.0",
 		"@types/pngjs": "^6.0.5",
-		"@types/three": "0.187.0",
 		"fake-indexeddb": "^6.2.8",
 		"happy-dom": "^21.0.4",
+		"jscolorengine": "^1.4.4",
 		"pixelmatch": "^8.0.0",
 		"pngjs": "^7.0.0",
 		"tsdown": "^0.23.7",

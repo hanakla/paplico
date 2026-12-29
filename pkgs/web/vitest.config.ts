@@ -30,7 +30,10 @@ export default defineConfig({
 		alias: [
 			{ find: "@", replacement: path.resolve(__dirname, "./src") },
 			// Same dedupe as next.config.ts: one three.js build for everything.
-			{ find: /^three$/, replacement: "@paplico/core/three-webgpu-compat" },
+			{
+				find: /^three$/,
+				replacement: "@paplico/ext-scene3d/three-webgpu-compat",
+			},
 			{ find: "#document-importers", replacement: documentImporters },
 		],
 	},

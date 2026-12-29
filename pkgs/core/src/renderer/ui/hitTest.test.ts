@@ -1,4 +1,4 @@
-import { ref, subscribe } from "valtio";
+import { ref, subscribe } from "valtio/vanilla";
 import { describe, expect, it } from "vitest";
 import type { Viewport } from "../../schema";
 import {

@@ -172,14 +172,14 @@ describe("Lock system integration", () => {
 			});
 		});
 
-		it("should leave an image and a 3D reference as artwork when making guides", () => {
+		it("should leave an image and a custom element as artwork when making guides", () => {
 			const layer = makeLayer({ id: "l1", elementIds: ["e1", "i1", "r1"] });
 			const { commands, yjsProvider } = createCommands(layer, {
 				e1: makePath("e1"),
 				i1: { ...makePath("i1"), type: "image" } as unknown as AnyArtObject,
 				r1: {
 					...makePath("r1"),
-					type: "scene3d",
+					type: "custom",
 				} as unknown as AnyArtObject,
 			});
 

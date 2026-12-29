@@ -36,7 +36,7 @@ import {
 
 const NO_CHANGES = { upserted: new Set<string>(), deleted: new Set<string>() };
 const DOCUMENT = mockDocument([], [mockLayer("layer-1", [])]);
-const SCENE_VIEW = { type: "scene3d", sceneId: "scene" };
+const SHARED_DATA_VIEW = { type: "custom", sharedDataId: "shared" };
 const STUB_DEVICE = {
 	limits: { maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 28 },
 	createBuffer: () => ({ destroy: () => {} }),
@@ -364,7 +364,7 @@ describe("05_canvas/planStoreRedraw", () => {
 				{
 					id: "view",
 					box: [0, 0, 40, 30],
-					element: { ...mockPath("view"), ...SCENE_VIEW } as AnyArtObject,
+					element: { ...mockPath("view"), ...SHARED_DATA_VIEW } as AnyArtObject,
 				},
 				{ id: "far", box: [-200, -200, -100, -100] },
 			]);
@@ -380,7 +380,9 @@ describe("05_canvas/planStoreRedraw", () => {
 						strategy: "overlayOnly",
 						document: {
 							...DOCUMENT,
-							scenes3d: { scene: { id: "scene", name: "moved", nodes: [] } },
+							customElementSharedData: {
+								shared: { id: "shared", customType: "example/chart", data: {} },
+							},
 						},
 					}),
 				),

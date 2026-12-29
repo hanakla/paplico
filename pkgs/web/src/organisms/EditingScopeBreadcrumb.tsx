@@ -19,7 +19,7 @@ export function EditingScopeBreadcrumb() {
 
 	// The scene editor is a session of the 3D tool, so leaving the tool closes it.
 	const closeSceneEditor = () => {
-		if (snap.scene3dEditorCamera) paplico.tools.setCurrentTool("select");
+		if (snap.isolatedEdit?.editorView) paplico.tools.setCurrentTool("select");
 	};
 
 	const handleRootClick = useEventCallback(() => {
@@ -34,10 +34,9 @@ export function EditingScopeBreadcrumb() {
 
 	// An open scene editor reads as one more scope below the editing scopes.
 	const scopeIds = snap.editingScopeStack.map((scope) => scope.id);
-	const stack =
-		snap.scene3dEditorCamera && snap.scene3dEditingElementId
-			? [...scopeIds, snap.scene3dEditingElementId]
-			: scopeIds;
+	const stack = snap.isolatedEdit?.editorView
+		? [...scopeIds, snap.isolatedEdit.elementId]
+		: scopeIds;
 	if (stack.length === 0) return null;
 
 	// A session's scope entry is the working layer it lends the tools, not an

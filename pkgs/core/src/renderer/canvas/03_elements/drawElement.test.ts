@@ -20,7 +20,6 @@ import {
 	type PathSegment,
 	type PatternFill,
 	type RepeatObject,
-	type Scene3DElement,
 	type TextElement,
 } from "../../../schema";
 import {
@@ -622,22 +621,6 @@ describe("03_elements stateless element renderers", () => {
 				blendMode: "normal",
 				transform: createIdentityTransform(),
 			} as unknown as RepeatObject,
-			{
-				type: "scene3d",
-				id: "s-draft",
-				opacity: 1,
-				blendMode: "normal",
-				transform: createIdentityTransform(),
-				includeInExport: false,
-			} as unknown as Scene3DElement,
-			{
-				type: "scene3d",
-				id: "s-export",
-				opacity: 1,
-				blendMode: "normal",
-				transform: createIdentityTransform(),
-				includeInExport: true,
-			} as unknown as Scene3DElement,
 		];
 		for (const leaf of leafStubs) {
 			expect(harness.invokeDrawElement(pass, leaf, elementsMap, 0, true)).toBe(

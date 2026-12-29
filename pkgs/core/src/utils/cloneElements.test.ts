@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import type {
 	BlendObject,
 	CompoundPath,
+	CustomElement,
 	Group,
 	MeshArtObject,
 	Path,
-	Scene3DElement,
 	TextElement,
 } from "../schema";
 import { cloneElementsWithIdRemap } from "./cloneElements";
@@ -258,38 +258,29 @@ describe("cloneElementsWithIdRemap", () => {
 		expect(clonedGroup.childIds[1]).toBe(idMap.get("c1"));
 	});
 
-	it("should keep Scene3DElement.sceneId unchanged (duplicate = same shared scene, own camera)", () => {
-		// Intent: scenes3d defs are document-level shared resources. Duplicating
-		// a Scene3DElement must reference the SAME scene with an independent
-		// camera, so a copied manga panel shows the same room from its own angle.
-		const scene3d: Scene3DElement = {
-			id: "s1",
-			type: "scene3d",
+	it("should share the custom data with the copy and copy the element's own data", () => {
+		const element: CustomElement = {
+			id: "c1",
+			type: "custom",
+			customType: "example/chart",
+			sharedDataId: "shared",
 			opacity: 1,
 			blendMode: "normal",
 			transform: IDENTITY_TRANSFORM,
-			sceneId: "scene-room",
-			camera: {
-				projection: "perspective",
-				position: [4, 3, 6],
-				target: [0, 1, 0],
-				fovDeg: 50,
-			},
 			x: 0,
 			y: 0,
 			width: 400,
 			height: 300,
-			displayMode: "lineart",
+			data: { values: [4] },
 		};
 
-		const { cloned } = cloneElementsWithIdRemap([scene3d]);
-		const clonedScene = cloned[0] as Scene3DElement;
+		const { cloned } = cloneElementsWithIdRemap([element]);
+		const copy = cloned[0] as CustomElement;
 
-		expect(clonedScene.id).not.toBe("s1");
-		expect(clonedScene.sceneId).toBe("scene-room");
-		// Camera is deep-cloned, not aliased — the copy pans independently.
-		clonedScene.camera.position[0] = 99;
-		expect(scene3d.camera.position[0]).toBe(4);
+		expect(copy.id).not.toBe("c1");
+		expect(copy.sharedDataId).toBe("shared");
+		(copy.data.values as number[])[0] = 99;
+		expect(element.data.values).toEqual([4]);
 	});
 
 	it("honors the mintId option", () => {

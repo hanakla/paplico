@@ -1,4 +1,4 @@
-import { proxy, ref } from "valtio";
+import { proxy, ref } from "valtio/vanilla";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { YjsProvider } from "../collaboration/YjsProvider";
 import { createIdentityTransform } from "../document/factory";

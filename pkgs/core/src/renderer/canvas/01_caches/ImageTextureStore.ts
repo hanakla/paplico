@@ -48,15 +48,24 @@ const MIN_IDLE_MS = 2_000;
 /** What the picture of an image or a custom element is made from. */
 export type ImageSource = DocumentResource | CustomElementPicture;
 
-interface CustomElementPicture extends CustomElementPictureRequest {
+interface CustomElementPicture
+	extends Omit<CustomElementPictureRequest, "device"> {
 	readonly type: "custom";
 }
 
-/** What the picture of `element` is made from. Undefined for an element of
- *  another type, and for an image whose file is missing. */
+/**
+ * What the picture of `element` is made from. Undefined for an element of
+ * another type, and for an image whose file is missing.
+ *
+ * @param rasterScale Texels per world unit that a custom element is asked for.
+ */
 export function findImageSource(
 	element: AnyArtObject | undefined,
-	document: Pick<Document, "resources" | "rasterizationDpi">,
+	document: Pick<
+		Document,
+		"resources" | "customElementSharedData" | "rasterizationDpi"
+	>,
+	rasterScale = (document.rasterizationDpi ?? 72) / 72,
 ): ImageSource | undefined {
 	if (element?.type === "image") return document.resources[element.resourceUid];
 	if (element?.type !== "custom") return undefined;
@@ -64,7 +73,11 @@ export function findImageSource(
 		type: "custom",
 		element,
 		resources: document.resources,
-		rasterScale: (document.rasterizationDpi ?? 72) / 72,
+		sharedData:
+			(element.sharedDataId !== undefined &&
+				document.customElementSharedData?.[element.sharedDataId]) ||
+			null,
+		rasterScale,
 	};
 }
 
@@ -114,6 +127,8 @@ interface TextureEntry {
 
 interface ExternalTextureEntry extends TextureEntry {
 	ownerId: string;
+	/** The elements it was drawn for. Elements with one key share a texture. */
+	elementIds: Set<string>;
 	width: number;
 	height: number;
 	revision: string | number;
@@ -371,14 +386,29 @@ export class ImageTextureStore {
 		this.evictExternalOwner(customElementOwnerId(customType));
 	}
 
+	/** Retire the textures that only the element `elementId` was drawn with. */
+	public releaseCustomElement(customType: string, elementId: string): void {
+		const ownerId = customElementOwnerId(customType);
+		this.frameResolvedExternal.clear();
+		for (const [slotKey, entry] of this.externalEntries) {
+			if (entry.ownerId !== ownerId || !entry.elementIds.delete(elementId)) {
+				continue;
+			}
+			if (entry.elementIds.size === 0) this.retireExternal(slotKey, entry);
+		}
+	}
+
 	private evictExternalOwner(ownerId: string): void {
 		this.frameResolvedExternal.clear();
-		for (const [slotKey, entry] of [...this.externalEntries.entries()]) {
-			if (entry.ownerId !== ownerId) continue;
-			this.retireTexture(entry.texture);
-			this.residentBytes -= entry.bytes;
-			this.externalEntries.delete(slotKey);
+		for (const [slotKey, entry] of this.externalEntries) {
+			if (entry.ownerId === ownerId) this.retireExternal(slotKey, entry);
 		}
+	}
+
+	private retireExternal(slotKey: string, entry: ExternalTextureEntry): void {
+		this.retireTexture(entry.texture);
+		this.residentBytes -= entry.bytes;
+		this.externalEntries.delete(slotKey);
 	}
 
 	/** Keep new loads from starting for a moment, so a pan or zoom in progress
@@ -727,7 +757,10 @@ export class ImageTextureStore {
 	): Promise<void> {
 		try {
 			if (source.type === "custom") {
-				await this.customElementPictures?.prepareForExport(source);
+				await this.customElementPictures?.prepareForExport({
+					...source,
+					device: this.device,
+				});
 			} else {
 				await this.lookupExternalProvider?.(
 					source.providerId,
@@ -770,7 +803,12 @@ export class ImageTextureStore {
 	): ResolvedExternalSource | null {
 		try {
 			if (source.type === "custom") {
-				return this.customElementPictures?.resolve(source) ?? null;
+				return (
+					this.customElementPictures?.resolve({
+						...source,
+						device: this.device,
+					}) ?? null
+				);
 			}
 			return (
 				this.lookupExternalProvider?.(source.providerId)?.resolve({
@@ -830,6 +868,7 @@ export class ImageTextureStore {
 		if (!valid) return null;
 		const { ownerId, slotKey, width, height, revision, source } = valid;
 		const existing = this.externalEntries.get(slotKey);
+		existing?.elementIds.add(elementId);
 		if (
 			existing &&
 			existing.width === width &&
@@ -859,11 +898,23 @@ export class ImageTextureStore {
 				});
 
 		try {
-			this.device.queue.copyExternalImageToTexture(
-				{ source },
-				{ texture: targetTexture, premultipliedAlpha: true },
-				{ width, height },
-			);
+			if ("createView" in source) {
+				const encoder = this.device.createCommandEncoder({
+					label: "External Texture Copy",
+				});
+				encoder.copyTextureToTexture(
+					{ texture: source },
+					{ texture: targetTexture },
+					{ width, height },
+				);
+				this.device.queue.submit([encoder.finish()]);
+			} else {
+				this.device.queue.copyExternalImageToTexture(
+					{ source },
+					{ texture: targetTexture, premultipliedAlpha: true },
+					{ width, height },
+				);
+			}
 		} catch {
 			if (!canReuseInPlace) {
 				targetTexture.destroy();
@@ -889,6 +940,7 @@ export class ImageTextureStore {
 			holders: existing ? new Set(existing.holders) : new Set(),
 			lastUse: this.clock.stamp(),
 			ownerId,
+			elementIds: existing ? existing.elementIds : new Set([elementId]),
 			width,
 			height,
 			revision,
