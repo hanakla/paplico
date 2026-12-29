@@ -1,5 +1,6 @@
 name: Release Desktop
 
+# Runs only on the public mirror; the private repository is a no-op.
 on:
   push:
     branches: [main]
@@ -16,6 +17,7 @@ jobs:
   # that version with its pkgs/desktop/RELEASE_NOTES.md section as the body. Every
   # other push is a prerelease under a dated tag.
   release-plan:
+    if: github.repository == 'hanakla/paplico'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,6 +56,7 @@ jobs:
           { echo "body<<CHANGELOG_EOF"; echo "$body"; echo "CHANGELOG_EOF"; } >> "$GITHUB_OUTPUT"
 
   build-web:
+    if: github.repository == 'hanakla/paplico'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

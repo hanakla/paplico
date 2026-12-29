@@ -45,7 +45,9 @@ jobs:
           path: pkgs/web/out
           retention-days: 1
 
+  # The Rust build runs only on the public mirror.
   build:
+    if: github.repository == 'hanakla/paplico'
     needs: build-web
     strategy:
       fail-fast: false
