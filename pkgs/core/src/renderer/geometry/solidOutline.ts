@@ -210,6 +210,7 @@ function buildElementOutline(
 		}
 		case "mesh":
 		case "scene3d":
+		case "custom":
 		case "repeat":
 			return null;
 		default:
@@ -509,6 +510,7 @@ function collectGroupExtrudeOutline(
 				}
 				case "mesh":
 				case "scene3d":
+				case "custom":
 				case "repeat":
 					// Not extrudable — no outline.
 					break;

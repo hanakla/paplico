@@ -446,6 +446,9 @@ export function composeDefContentRevision(
 				imageStates?.get(el.resourceUid) ??
 				"none";
 			collectedStates.push(`${el.id}=${state}`);
+		} else if (el.type === "custom") {
+			collectedStates ??= [];
+			collectedStates.push(`${el.id}=${imageStates?.get(el.id) ?? "none"}`);
 		}
 		const childIds = getContainerChildIds(el);
 		if (childIds) {

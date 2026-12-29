@@ -63,6 +63,14 @@
 			"import": "./src/renderer/filters/index.ts",
 			"types": "./src/renderer/filters/index.ts"
 		},
+		"./custom-element": {
+			"import": "./src/customElement/index.ts",
+			"types": "./src/customElement/index.ts"
+		},
+		"./custom-element/samples": {
+			"import": "./src/customElement/samples/index.ts",
+			"types": "./src/customElement/samples/index.ts"
+		},
 		"./utils": {
 			"import": "./src/utils/index.ts",
 			"types": "./src/utils/index.ts"
@@ -134,6 +142,14 @@
 			"./filters": {
 				"types": "./dist/renderer/filters/index.d.mts",
 				"import": "./dist/renderer/filters/index.mjs"
+			},
+			"./custom-element": {
+				"types": "./dist/customElement/index.d.mts",
+				"import": "./dist/customElement/index.mjs"
+			},
+			"./custom-element/samples": {
+				"types": "./dist/customElement/samples/index.d.mts",
+				"import": "./dist/customElement/samples/index.mjs"
 			},
 			"./utils": {
 				"types": "./dist/utils/index.d.mts",

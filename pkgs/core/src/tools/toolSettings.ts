@@ -25,6 +25,9 @@ import type { SkewPivot } from "./SkewTool";
 import type { StrokeWidthEditTarget } from "./StrokeWidthEditTool";
 import { createDefaultTextStyle } from "./TextTool";
 
+/** `CustomElementDefinition.type` of the custom element that has the tool. */
+export type CustomToolType = `${string}/${string}`;
+
 export type ToolType =
 	| "pen"
 	| "eraser"
@@ -42,7 +45,8 @@ export type ToolType =
 	| "bucket-fill"
 	| "stroke-width-edit"
 	| "eyedropper"
-	| "scene3d";
+	| "scene3d"
+	| CustomToolType;
 
 /** A shape the shape tool draws, with the parameters that shape needs. */
 export type ShapeOption =

@@ -2053,7 +2053,7 @@ function drawsClippedChildInline(
 	) {
 		return false;
 	}
-	if (child?.type === "image") return true;
+	if (child?.type === "image" || child?.type === "custom") return true;
 	return (
 		child?.type === "path" &&
 		filterLookup !== null &&

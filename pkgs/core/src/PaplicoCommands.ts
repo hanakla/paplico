@@ -31,6 +31,7 @@ import {
 	FilterStackCommands,
 } from "./document/FilterStackCommands";
 import {
+	createCustomElement,
 	createEmbeddedFileFromBytes,
 	createIdentityTransform,
 	createMeshWarpObject,
@@ -83,6 +84,7 @@ import {
 	type ColorProfileSettings,
 	type CompoundPath,
 	type CubicBezierSegment,
+	type CustomElement,
 	cloneAppearance,
 	type DefEntry,
 	type DefKind,
@@ -108,6 +110,7 @@ import {
 	isBlend,
 	isCompoundPath,
 	isContainer,
+	isCustomElement,
 	isFreeGradient,
 	isGroup,
 	isIdentityTransform,
@@ -434,6 +437,44 @@ export class PaplicoCommands {
 			this.ctx.yjsProvider.addElement(layerId, image, this.getMutationOrigin());
 			this.moveIntoEditingScope(layerId, image);
 		}, this.getMutationOrigin());
+	}
+
+	/**
+	 * Add an element that the definition registered for `customType` draws.
+	 * Returns null when the document or the current layer takes no element.
+	 */
+	// lint-unused-exclude-public-api
+	public addCustomElement(
+		params: Parameters<typeof createCustomElement>[0],
+	): CustomElement | null {
+		if (this.cannotMutate() || this.isCurrentContextLocked()) return null;
+		const layerId = this.ctx.store.currentLayerId;
+		if (!layerId) return null;
+
+		const element = createCustomElement(params);
+		this.ctx.yjsProvider.transact(() => {
+			this.ctx.yjsProvider.addElement(
+				layerId,
+				element,
+				this.getMutationOrigin(),
+			);
+			this.moveIntoEditingScope(layerId, element);
+		}, this.getMutationOrigin());
+		return element;
+	}
+
+	/**
+	 * Change a custom element. `data` holds only the keys to change: the others
+	 * keep their values, and a key set to `undefined` is removed.
+	 */
+	public updateCustomElement(
+		elementId: string,
+		updates: Partial<
+			Pick<CustomElement, "data" | "resourceUids" | "excludeFromExport">
+		>,
+	): void {
+		if (this.ctx.store.document.objects[elementId]?.type !== "custom") return;
+		this.updateElement("", elementId, updates);
 	}
 
 	public addText(text: TextElement): void {
@@ -3241,6 +3282,7 @@ export class PaplicoCommands {
 			? composeAffine(invertAffine(pathTurn), map)
 			: element.type === "image" ||
 					isScene3D(element) ||
+					isCustomElement(element) ||
 					element.type === "text"
 				? { a: axisScale.x, b: 0, c: 0, d: axisScale.y, e: 0, f: 0 }
 				: isMesh(element) || isRepeat(element)
@@ -3341,7 +3383,11 @@ export class PaplicoCommands {
 			if (Object.keys(geometryUpdates).length > 0) update(geometryUpdates);
 		} else if (element.type === "group") {
 			for (const childId of element.childIds) handDown(childId);
-		} else if (element.type === "image" || isScene3D(element)) {
+		} else if (
+			element.type === "image" ||
+			isScene3D(element) ||
+			isCustomElement(element)
+		) {
 			update({
 				x: element.x * axisScale.x,
 				y: element.y * axisScale.y,
@@ -4119,6 +4165,7 @@ export class PaplicoCommands {
 				case "path":
 				case "image":
 				case "scene3d":
+				case "custom":
 					// Reference no other elements beyond the mask handled above.
 					break;
 				default:
@@ -6209,8 +6256,8 @@ function releasedChildTransforms(
 
 /**
  * Applies a world-space offset to a freshly cloned top-level element (i.e. one
- * returned by cloneElementsWithIdRemap). A path, an image and a text move their
- * own coordinates. A group, a mesh and a compound path move their transform.
+ * returned by cloneElementsWithIdRemap). A path, an image, a custom element and
+ * a text move their own coordinates. A group, a mesh and a compound path move their transform.
  * A blend is returned unchanged; the caller translates its sources.
  */
 function translateClonedElement(
@@ -6232,7 +6279,11 @@ function translateClonedElement(
 			segments: translateSegments(element.segments, local.x, local.y),
 		} satisfies Path;
 	}
-	if (element.type === "image" || element.type === "text") {
+	if (
+		element.type === "image" ||
+		element.type === "custom" ||
+		element.type === "text"
+	) {
 		const local = inverseTransformVector(
 			offsetX,
 			offsetY,
@@ -6388,6 +6439,9 @@ function collectExternalResourcesForElements(
 	const neededUids = new Set<string>();
 	for (const el of elements) {
 		if (el.type === "image") neededUids.add(el.resourceUid);
+		if (el.type === "custom") {
+			for (const uid of el.resourceUids ?? []) neededUids.add(uid);
+		}
 	}
 	if (neededUids.size === 0) return [];
 	const out: ExternalProvidedFile[] = [];

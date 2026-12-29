@@ -1,5 +1,6 @@
 import { proxy, snapshot } from "valtio";
 import { describe, expect, it } from "vitest";
+import { createCustomElement } from "../../document/factory";
 import {
 	type AnyArtObject,
 	type DefEntry,
@@ -260,6 +261,36 @@ describe("gcDocument", () => {
 
 		expect(result.deletedObjectIds).toEqual(["orphan"]);
 		expect(result.document.timelapse).toBe(timelapse);
+	});
+
+	it("keeps the files in the resourceUids of a custom element and does not search its data", () => {
+		const file = (uid: string): EmbeddedFile => ({
+			uid,
+			type: "file",
+			name: uid,
+			mimeType: "model/gltf-binary",
+			hash: uid,
+			bin: new Uint8Array(),
+		});
+		const element = createCustomElement({
+			customType: "example/model",
+			x: 0,
+			y: 0,
+			width: 10,
+			height: 10,
+			data: { model: { resourceUid: "in-data" } },
+			resourceUids: ["listed"],
+		});
+		const doc = makeMinimalDoc({
+			objects: objectsMap(element),
+			...flatLayerList([makeLayer("layer-1", [element.id])]),
+			resources: { listed: file("listed"), "in-data": file("in-data") },
+		});
+
+		const result = gcDocument(doc);
+
+		expect(Object.keys(result.document.resources)).toEqual(["listed"]);
+		expect(result.document.objects[element.id]).toEqual(element);
 	});
 
 	it("handles a Valtio-proxied document via snapshot (matches exportDocument path)", () => {

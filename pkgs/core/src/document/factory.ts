@@ -2,6 +2,7 @@ import {
 	type BrushSettings,
 	type BrushStroking,
 	BUILTIN_BRUSH_IDS,
+	type CustomElement,
 	type Document,
 	type ElementTransform,
 	type EmbeddedFile,
@@ -242,6 +243,23 @@ export function createScene3DElement(
 		camera: createDefaultScene3DCamera(),
 		displayMode: "lineart",
 		lineart: createDefaultLineart3DParams(),
+		...params,
+	};
+}
+
+export function createCustomElement(
+	params: Pick<
+		CustomElement,
+		"customType" | "x" | "y" | "width" | "height" | "data"
+	> &
+		Partial<Omit<CustomElement, "type" | "id">>,
+): CustomElement {
+	return {
+		id: generateUid("custom"),
+		type: "custom",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createIdentityTransform(),
 		...params,
 	};
 }

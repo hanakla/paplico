@@ -481,6 +481,7 @@ pkgs/core/
     │   ├── geometry/      # Geometry for GPU meshes (outlines and meshes of 3D solids, stroke strips)
     │   └── shaders/       # Shared pipeline WGSL shaders (filter-specific WGSL lives in filters/)
     ├── tools/             # Drawing tools (Pen, Path, Shape, Text, Select, Eraser, Gradient, MeshDeform, PathEdit, Artboard) + ToolContext (tool -> engine bridge) + TextToolController
+    ├── customElement/     # Elements that the host defines (defineCustomElement, defineTool, CustomElementRegistry) + `@paplico/core/custom-element` entry
     ├── collaboration/     # Yjs provider, ICollaboration, Collaboration, PartyServerCollaboration, relay socket
     ├── typography/        # Text system
     │   ├── fonts/         # Font loading (Google Fonts, Local Fonts, FontManager)
@@ -536,7 +537,7 @@ pkgs/web/
     └── utils/             # App-level utilities (hooks.ts contains domain-independent hooks only, testDocument)
 ```
 
-**Public entry points:** `pkgs/core/package.json` `exports` is the whole public surface. The app imports only these entries: `@paplico/core` (facade, errors, shortcuts), `/schema`, `/document`, `/brush`, `/collaboration`, `/color`, `/io`, `/export`, `/tools`, `/timelapse`, `/typography`, `/filters`, `/utils`, `/infra`, `/testUtils`, plus the special-purpose `/testUtils/vitestSetup` and `/three-webgpu-compat`. Each entry is a named re-export barrel (`index.ts` of that directory).
+**Public entry points:** `pkgs/core/package.json` `exports` is the whole public surface. The app imports only these entries: `@paplico/core` (facade, errors, shortcuts), `/schema`, `/document`, `/brush`, `/collaboration`, `/color`, `/io`, `/export`, `/tools`, `/timelapse`, `/typography`, `/filters`, `/custom-element`, `/custom-element/samples`, `/utils`, `/infra`, `/testUtils`, plus the special-purpose `/testUtils/vitestSetup` and `/three-webgpu-compat`. Each entry is a named re-export barrel (`index.ts` of that directory).
 
 **Dependency Rules (CRITICAL):**
 

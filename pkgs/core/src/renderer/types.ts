@@ -94,8 +94,8 @@ export interface FrameRequest {
 	/** Transient new elements to render within specific layers.
 	 *  Appended to the layer's element list for this frame only. */
 	transientElements?: ReadonlyMap<string, TransientElementEntry>;
-	/** Skip Scene3D elements not flagged `includeInExport`, so drafts stay
-	 *  out of a picture made for others. */
+	/** Skip Scene3D elements not flagged `includeInExport` and custom elements
+	 *  flagged `excludeFromExport`, so drafts stay out of a picture made for others. */
 	excludeDrafts?: boolean;
 	/** Override the clear color instead of deriving it from artboards. */
 	clearColorOverride?: RawRGBA;

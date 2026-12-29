@@ -23,6 +23,7 @@ import {
 	type Extrude3DParams,
 	IDENTITY_TRANSFORM,
 	isContainer,
+	isCustomElement,
 	isRepeat,
 	isScene3D,
 	isText,
@@ -1659,6 +1660,10 @@ export class SelectTool implements Tool {
 				return;
 			}
 
+			if (isCustomElement(element)) {
+				if (this.context.openCustomElementTool(element)) return;
+			}
+
 			// Editable non-container child: nest into a single-element scope.
 			this.context.enterEditingScope(element.id);
 			return;
@@ -1673,6 +1678,9 @@ export class SelectTool implements Tool {
 			if (isScene3D(element)) {
 				this.context.scene3dOpenEditor(element);
 				return;
+			}
+			if (isCustomElement(element)) {
+				if (this.context.openCustomElementTool(element)) return;
 			}
 			// Containers and single elements alike enter an editing scope. A
 			// repeat is edited on the copy that was double-clicked.

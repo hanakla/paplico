@@ -49,6 +49,7 @@ export function AssetPanel() {
 	const selectedResourceUids = new Set(
 		selectedElementIds.flatMap((id) => {
 			const element = objects[id];
+			if (element?.type === "custom") return element.resourceUids ?? [];
 			return element?.type === "image" ? [element.resourceUid] : [];
 		}),
 	);

@@ -54,5 +54,7 @@ export const OVERLAY_KEYS = {
 	repeatHandles: "repeat/handles",
 } as const;
 
-/** Union of all registered overlay keys. */
-export type OverlayKey = (typeof OVERLAY_KEYS)[keyof typeof OVERLAY_KEYS];
+/** The registered overlay keys, and those that the tools of custom elements use. */
+export type OverlayKey =
+	| (typeof OVERLAY_KEYS)[keyof typeof OVERLAY_KEYS]
+	| `ext:${string}`;

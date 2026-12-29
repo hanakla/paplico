@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { coreDocsComponents } from "../../_components/docsMdx";
 import BundlerSetup from "../_content/bundler-setup.mdx";
 import Collaboration from "../_content/collaboration.mdx";
+import CustomElements from "../_content/custom-elements.mdx";
 import EntryPoints from "../_content/entry-points.mdx";
 import Export from "../_content/export.mdx";
 import Filters from "../_content/filters.mdx";
@@ -16,6 +17,7 @@ const CONTENT: Record<GuideSlug, MDXContent> = {
 	"bundler-setup": BundlerSetup,
 	fonts: Fonts,
 	filters: Filters,
+	"custom-elements": CustomElements,
 	export: Export,
 	collaboration: Collaboration,
 	"entry-points": EntryPoints,

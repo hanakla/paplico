@@ -74,6 +74,7 @@ import {
 	type LucideIcon,
 	PenTool,
 	Plus,
+	Puzzle,
 	Repeat2,
 	Spline,
 	Squircle,
@@ -2498,6 +2499,8 @@ function getElementTypeIcon(element: AnyArtObject): LucideIcon {
 			return Grid3x3;
 		case "scene3d":
 			return Box;
+		case "custom":
+			return Puzzle;
 		case "repeat":
 			return Repeat2;
 	}
@@ -2525,6 +2528,8 @@ export function getElementTypeLabel(
 			return t("common.meshWarp");
 		case "scene3d":
 			return t("common.scene3d");
+		case "custom":
+			return t("common.customElement");
 		default:
 			return t("common.element");
 	}

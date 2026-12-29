@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import { createIdentityTransform } from "../document/factory";
 import type {
 	CompoundPath,
+	CustomElement,
 	Group,
 	ImageObject,
 	Path,
@@ -496,6 +497,30 @@ describe("objectToStoredFields ↔ yMapToObject round-trip", () => {
 		const result = yMapToObject(yMap);
 
 		expect(stripUndefined(result)).toEqual(stripUndefined(scene3d));
+	});
+
+	it("CustomElement: all fields survive round-trip", () => {
+		const element = {
+			type: "custom",
+			id: "custom-1",
+			opacity: 0.9,
+			blendMode: "normal",
+			customType: "example/chart",
+			x: 100,
+			y: -50,
+			width: 400,
+			height: 300,
+			data: { values: [0.5, 1], "a.b": null, nested: { on: true } },
+			resourceUids: ["file-1"],
+			excludeFromExport: true,
+			transform: IDENTITY_TRANSFORM,
+		} satisfies CustomElement;
+
+		const result = yMapToObject(
+			storedFieldsToYMap(objectToStoredFields(element)),
+		);
+
+		expect(stripUndefined(result)).toEqual(stripUndefined(element));
 	});
 
 	it("CompoundPath: all fields survive round-trip", () => {

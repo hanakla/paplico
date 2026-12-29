@@ -16,6 +16,7 @@ import type { BlitPipelines } from "../02_primitives/blit";
 import type { BrushRenderer } from "../02_primitives/brush/BrushRenderer";
 import type { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import { drawBlend } from "./drawBlend";
+import { drawCustomElement } from "./drawCustomElement";
 import { drawImage } from "./drawImage";
 import { drawMesh } from "./drawMesh";
 import { drawCompoundPath, drawPath, type PathPipelines } from "./drawPath";
@@ -201,6 +202,21 @@ export function drawElement(
 			);
 		case "repeat":
 			return false;
+		case "custom": {
+			if (excludeDrafts && element.excludeFromExport) return false;
+			return drawCustomElement(
+				pipelines.blitPipelines,
+				arena,
+				bindGroupCache,
+				brushRenderer,
+				pipelines.imageTextures,
+				transforms,
+				document,
+				pass,
+				element,
+				alphaMultiplier,
+			);
+		}
 		case "scene3d":
 			if (!sceneTextures) return false;
 			if (excludeDrafts && element.includeInExport !== true) return false;

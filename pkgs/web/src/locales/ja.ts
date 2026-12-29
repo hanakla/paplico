@@ -1217,6 +1217,7 @@ export const ja = {
 		blend: "ブレンド",
 		meshWarp: "メッシュワープ",
 		scene3d: "3Dシーン",
+		customElement: "カスタム要素",
 		cut: "カット",
 		copy: "コピー",
 		paste: "ペースト",

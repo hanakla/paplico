@@ -136,6 +136,7 @@ function getObjectEdges(obj: AnyArtObject): string[] {
 		case "path":
 		case "image":
 		case "scene3d":
+		case "custom":
 			// No references of their own beyond the mask handled above.
 			break;
 		default:
@@ -146,8 +147,8 @@ function getObjectEdges(obj: AnyArtObject): string[] {
 }
 
 /**
- * Recursively collects every string value stored under a `resourceUid` key,
- * scanning the surviving objects plus brushPresets/appearancePresets/colorProfile/scenes3d.
+ * Recursively collects every string value stored under a `resourceUid` key and
+ * the `resourceUids` of custom elements, scanning the surviving objects plus brushPresets/appearancePresets/colorProfile/scenes3d.
  * Binary payloads (typed arrays / ArrayBuffers) are not descended into.
  */
 function collectUsedResourceUids(
@@ -155,8 +156,16 @@ function collectUsedResourceUids(
 	survivingObjects: Record<string, AnyArtObject>,
 ): Set<string> {
 	const used = new Set<string>();
+	const objects = Object.values(survivingObjects);
+	for (const element of objects) {
+		if (element.type !== "custom") continue;
+		for (const uid of element.resourceUids ?? []) used.add(uid);
+	}
 	for (const source of [
-		Object.values(survivingObjects),
+		// The engine does not read what a definition keeps in `data`.
+		objects.map((element) =>
+			element.type === "custom" ? { ...element, data: null } : element,
+		),
 		doc.brushPresets,
 		doc.appearancePresets,
 		doc.colorProfile,

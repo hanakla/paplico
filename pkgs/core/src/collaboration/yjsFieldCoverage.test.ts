@@ -50,6 +50,18 @@ describe("Yjs field coverage", () => {
 			width: 1,
 			height: 1,
 		},
+		{
+			...base,
+			type: "custom",
+			customType: "example/chart",
+			x: 0,
+			y: 0,
+			width: 1,
+			height: 1,
+			data: {},
+			resourceUids: ["f"],
+			excludeFromExport: true,
+		},
 		{ ...base, type: "compound-path", sources: [] },
 		{
 			...base,

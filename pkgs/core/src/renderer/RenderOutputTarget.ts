@@ -28,7 +28,8 @@ export class RenderOutputTarget extends Emitter<RenderOutputTargetEventMap> {
 	public readonly id: string;
 	/** Fill for the pixels nothing is drawn on: opaque, or alpha 0. */
 	public readonly backgroundColor: RawRGBA;
-	/** Whether 3D scenes not flagged `includeInExport` are drawn. */
+	/** Whether 3D scenes not flagged `includeInExport` and custom elements
+	 *  flagged `excludeFromExport` are drawn. */
 	public readonly includeDrafts: boolean;
 
 	readonly #target: CanvasTarget<RenderCanvas>;

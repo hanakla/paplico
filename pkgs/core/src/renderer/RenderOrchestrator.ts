@@ -24,6 +24,7 @@ import type { FontManager } from "../typography/fonts/FontManager";
 import type { LocalBBox, WorldBBox } from "../utils/geometry/primitives/box";
 import { awaitWithFramePump } from "../utils/wgpu-utils";
 import type { CanvasTarget, RenderCanvas } from "./CanvasTarget";
+import type { CustomElementPictures } from "./CustomElementInstance";
 import {
 	DEFAULT_GPU_CACHE_BUDGET_BYTES,
 	filteredElementBudgetBytes,
@@ -39,7 +40,10 @@ import {
 	createDocumentCacheRegistry,
 	type DocumentCacheRegistry,
 } from "./canvas/01_caches/DocumentCaches";
-import { ImageTextureStore } from "./canvas/01_caches/ImageTextureStore";
+import {
+	findImageSource,
+	ImageTextureStore,
+} from "./canvas/01_caches/ImageTextureStore";
 import {
 	flushMixStrokeResults,
 	trimIdleMixStrokeResults,
@@ -159,6 +163,7 @@ interface RenderOrchestratorCallbacks {
 	getExternalSourceProvider?: (
 		providerId: string,
 	) => ExternalSourceProvider | undefined;
+	customElementPictures?: CustomElementPictures;
 }
 
 /** What a canvas is for:
@@ -707,6 +712,11 @@ export class RenderOrchestrator {
 		this.resources?.imageTextures.evictExternalProvider(providerId);
 	}
 
+	/** Evict GPU textures cached for the custom elements of one type. */
+	public evictCustomElements(customType: string): void {
+		this.resources?.imageTextures.evictCustomElements(customType);
+	}
+
 	public holdImageLoads(): void {
 		this.resources?.imageTextures.holdLoads();
 	}
@@ -832,10 +842,10 @@ export class RenderOrchestrator {
 			);
 			await Promise.all(
 				Object.values(opts.document.objects).map((el) => {
-					if (el.type !== "image") return null;
+					if (el.type === "custom" && el.excludeFromExport) return null;
 					if (drawnIds && !drawnIds.has(el.id)) return null;
-					const resource = opts.document.resources[el.resourceUid];
-					return resource ? targetImages.ensure(resource, el.id) : null;
+					const source = findImageSource(el, opts.document);
+					return source ? targetImages.ensure(source, el.id) : null;
 				}),
 			);
 			// Losing the device during the awaits also destroys the renderers.
@@ -1486,6 +1496,12 @@ export class RenderOrchestrator {
 				)?.(),
 			imageTextureBudgetBytes(this.gpuCacheBudgetBytes),
 			(providerId) => this.callbacks.getExternalSourceProvider?.(providerId),
+			{
+				resolve: (request) =>
+					this.callbacks.customElementPictures?.resolve(request) ?? null,
+				prepareForExport: async (request) =>
+					this.callbacks.customElementPictures?.prepareForExport(request),
+			},
 		);
 
 		const canvasFormat = this.output.format;

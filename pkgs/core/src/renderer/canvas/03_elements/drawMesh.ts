@@ -32,6 +32,7 @@ import type { BlitPipelines } from "../02_primitives/blit";
 import type { BrushRenderer } from "../02_primitives/brush/BrushRenderer";
 import type { StripRenderer } from "../02_primitives/strips/StripRenderer";
 import { drawBlend } from "./drawBlend";
+import { drawCustomElement } from "./drawCustomElement";
 import { drawImage, drawImageWarped } from "./drawImage";
 import { drawPath } from "./drawPath";
 import { drawScene3D } from "./drawScene3D";
@@ -179,6 +180,21 @@ export function drawMesh(
 					slotMask,
 					meshAlpha,
 					cacheVariant,
+				);
+				break;
+			case "custom":
+				if (excludeDrafts && transient.excludeFromExport) break;
+				isPending = drawCustomElement(
+					blitPipelines,
+					arena,
+					bindGroupCache,
+					brushRenderer,
+					imageTextures,
+					transforms,
+					document,
+					pass,
+					transient,
+					meshAlpha,
 				);
 				break;
 			case "scene3d":

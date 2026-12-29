@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EmbeddedFile, ExternalProvidedFile } from "../../../schema";
+import { createCustomElement } from "../../../document/factory";
+import type {
+	CustomElement,
+	EmbeddedFile,
+	ExternalProvidedFile,
+} from "../../../schema";
+import type { CustomElementPictures } from "../../CustomElementInstance";
 import type {
 	ExternalPixelSource,
 	ExternalSourceProvider,
 	ResolvedExternalSource,
 } from "../../ExternalSourceProvider";
-import { ImageTextureStore } from "./ImageTextureStore";
+import { findImageSource, ImageTextureStore } from "./ImageTextureStore";
 
 describe("ImageTextureStore", () => {
 	describe("ensure", () => {
@@ -405,6 +411,110 @@ describe("ImageTextureStore", () => {
 			expect(
 				textures.filter((t) => t.destroy.mock.calls.length > 0),
 			).toHaveLength(1);
+		});
+	});
+
+	describe("custom elements", () => {
+		const createChart = (value: number) =>
+			createCustomElement({
+				customType: "example/chart",
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 50,
+				data: { value },
+			});
+		const document = { resources: {}, rasterizationDpi: 144 };
+
+		function createCustomStore() {
+			const device = createDevice(8192);
+			const resolve = vi.fn<CustomElementPictures["resolve"]>(
+				({ element, rasterScale }) => ({
+					key: element.id,
+					revision: String(element.data.value),
+					width: element.width * rasterScale,
+					height: element.height * rasterScale,
+					source: {} as ExternalPixelSource,
+				}),
+			);
+			const prepareForExport = vi.fn(async () => {});
+			const store = new ImageTextureStore(
+				device,
+				() => {},
+				undefined,
+				undefined,
+				{ resolve, prepareForExport },
+			);
+			const canvas = store.forCanvas("canvas-1");
+			const draw = (element: CustomElement) => {
+				const source = findImageSource(element, document);
+				if (!source) throw new Error("a custom element should have a source");
+				return canvas.get(source, undefined, element.id);
+			};
+			return { device, store, canvas, draw, resolve, prepareForExport };
+		}
+
+		it("should upload a picture again only when its revision changes", () => {
+			const { device, store, draw } = createCustomStore();
+			const chart = createChart(1);
+			const copyExternalImageToTexture = vi.mocked(
+				device.queue.copyExternalImageToTexture,
+			);
+
+			draw(chart);
+			store.beginFrame();
+			draw(chart);
+			expect(copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+			expect(copyExternalImageToTexture.mock.calls[0][2]).toEqual({
+				width: 200,
+				height: 100,
+			});
+
+			store.beginFrame();
+			draw({ ...chart, data: { value: 2 } });
+			expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+		});
+
+		it("should ask once per frame for one state of an element, and again for a preview of it", () => {
+			const { draw, resolve } = createCustomStore();
+			const chart = createChart(1);
+
+			draw(chart);
+			draw(chart);
+			expect(resolve).toHaveBeenCalledTimes(1);
+
+			draw({ ...chart, data: { value: 2 } });
+			expect(resolve).toHaveBeenCalledTimes(2);
+		});
+
+		it("should wait for the picture before an export", async () => {
+			const { canvas, prepareForExport, resolve } = createCustomStore();
+			const chart = createChart(1);
+
+			await canvas.ensure(findImageSource(chart, document)!, chart.id);
+
+			expect(prepareForExport.mock.invocationCallOrder[0]).toBeLessThan(
+				resolve.mock.invocationCallOrder[0],
+			);
+		});
+
+		it("should draw nothing when the definition throws", () => {
+			const { draw, resolve } = createCustomStore();
+			resolve.mockImplementation(() => {
+				throw new Error("broken definition");
+			});
+
+			expect(draw(createChart(1))).toBeNull();
+		});
+
+		it("should retire the textures of an unregistered type", async () => {
+			const { store, draw } = createCustomStore();
+			const texture = draw(createChart(1));
+
+			store.evictCustomElements("example/chart");
+			await Promise.resolve();
+
+			expect(texture?.destroy).toHaveBeenCalledOnce();
 		});
 	});
 

@@ -18,6 +18,7 @@ import {
 	type BackdropContentEntry,
 	buildBackdropContentKey,
 } from "../01_caches/cacheKeys";
+import { findImageSource } from "../01_caches/ImageTextureStore";
 import { resolveObjectRevision } from "../01_caches/objectRevisions";
 import type {
 	BackdropRegion,
@@ -510,10 +511,7 @@ export function computeBackdropContentKey(
 	const visit = (element: AnyArtObject): boolean => {
 		if (element.id === elementId) return true;
 		if (mayOverlap(plan, element.id, bounds)) {
-			const resource =
-				element.type === "image"
-					? document.resources[element.resourceUid]
-					: undefined;
+			const source = findImageSource(element, document);
 			entries.push({
 				kind: "element",
 				elementId: element.id,
@@ -522,11 +520,10 @@ export function computeBackdropContentKey(
 				revision:
 					canvasTargetCaches?.mixStrokes.entries.get(element.id)?.key ??
 					resolveObjectRevision(element),
-				imageState:
-					element.type === "image"
-						? resource
-							? String(imageTextures.stateOf(resource, element.id))
-							: "none"
+				imageState: source
+					? String(imageTextures.stateOf(source, element.id))
+					: element.type === "image"
+						? "none"
 						: undefined,
 			});
 		}

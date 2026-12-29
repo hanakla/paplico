@@ -14,6 +14,8 @@ export default defineConfig({
 		"src/timelapse/index.ts",
 		"src/typography/index.ts",
 		"src/renderer/filters/index.ts",
+		"src/customElement/index.ts",
+		"src/customElement/samples/index.ts",
 		"src/utils/index.ts",
 		"src/infra/index.ts",
 		"src/stubs/three-webgpu-compat.ts",

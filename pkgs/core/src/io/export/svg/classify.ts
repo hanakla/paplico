@@ -129,6 +129,9 @@ function classifyElementInner(
 	if (element.type === "scene3d") {
 		return element.includeInExport === true ? "raster" : "skip";
 	}
+	if (element.type === "custom") {
+		return element.excludeFromExport ? "skip" : "raster";
+	}
 
 	const isKnockoutGroup =
 		element.type === "group" && element.compositionMode === "knockout";

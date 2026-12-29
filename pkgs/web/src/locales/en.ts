@@ -1216,6 +1216,7 @@ export const en = {
 		blend: "Blend",
 		meshWarp: "Mesh Warp",
 		scene3d: "3D scene",
+		customElement: "Custom element",
 		cut: "Cut",
 		copy: "Copy",
 		paste: "Paste",

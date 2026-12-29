@@ -19,7 +19,6 @@ import { buildSnapLineOverlay } from "./builders/snapLine";
 import { buildStrokeWidthEditOverlay } from "./builders/strokeWidthEdit";
 import { buildTextEditOverlay } from "./builders/textEdit";
 import { buildToolCursorOverlay } from "./builders/toolCursor";
-import type { OverlayKey } from "./overlayKeys";
 import type { UIPrimitive } from "./primitives";
 import { OVERLAY_Z, UI_THEME } from "./theme";
 import type {
@@ -605,7 +604,7 @@ export const UI_OVERLAY_FIXTURES: UIOverlayFixture[] = [
 		state: {
 			overlays: {
 				// Synthetic test-only key; production keys come from OVERLAY_KEYS.
-				["generic-tool" as OverlayKey]: {
+				"ext:generic-tool": {
 					primitives: [
 						{
 							kind: "circle",
@@ -671,7 +670,7 @@ export const UI_OVERLAY_FIXTURES: UIOverlayFixture[] = [
 		state: {
 			overlays: {
 				// Synthetic test-only key; production keys come from OVERLAY_KEYS.
-				["round-dash" as OverlayKey]: {
+				"ext:round-dash": {
 					primitives: [
 						// Zero-length dashes with round ends: a row of dots.
 						{

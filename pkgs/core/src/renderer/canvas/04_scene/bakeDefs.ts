@@ -2,9 +2,11 @@ import type { FilterCapabilityLookup } from "../../../document/elementGeometry/f
 import {
 	type AnyArtObject,
 	type BoundingBox,
+	type CustomElement,
 	type DefEntry,
 	type Document,
 	getContainerChildIds,
+	type ImageObject,
 	type Viewport,
 } from "../../../schema";
 import { calculateElementBounds } from "../../../utils/geometry/elementBounds";
@@ -16,7 +18,10 @@ import {
 	type DefTextureTileSize,
 	resolveDefTargetSize,
 } from "../01_caches/DefTextureCache";
-import type { ImageTextures } from "../01_caches/ImageTextureStore";
+import {
+	findImageSource,
+	type ImageTextures,
+} from "../01_caches/ImageTextureStore";
 import type { BrushTextureStore } from "../02_primitives/brush/BrushTextureStore";
 
 /** The defs that the elements of a document are painted with, by use. */
@@ -218,9 +223,9 @@ export function planDefBakes(
 
 		const imageStates = new Map<string, string>();
 		for (const image of content.images) {
-			const resource = document.resources[image.resourceUid];
-			if (resource) {
-				imageStates.set(image.id, imageTextures.stateOf(resource, image.id));
+			const source = findImageSource(image, document);
+			if (source) {
+				imageStates.set(image.id, imageTextures.stateOf(source, image.id));
 			}
 		}
 		// A def shows the defs inside it, so it changes along with them.
@@ -323,14 +328,14 @@ export function registerBrushDefTextures(
 
 // Helpers
 
-/** The images in a def and the defs that its elements are painted with. */
+/** The images and custom elements in a def, and the defs that its elements are painted with. */
 function collectDefContent(
 	rootElementIds: readonly string[],
 	elementsMap: ReadonlyMap<string, AnyArtObject>,
 	filterCapabilities: FilterCapabilityLookup,
 ) {
 	const defIds = new Set<string>();
-	const images: Extract<AnyArtObject, { type: "image" }>[] = [];
+	const images: (ImageObject | CustomElement)[] = [];
 	const visited = new Set<string>();
 	const stack = [...rootElementIds];
 	for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
@@ -338,7 +343,9 @@ function collectDefContent(
 		visited.add(id);
 		const element = elementsMap.get(id);
 		if (!element) continue;
-		if (element.type === "image") images.push(element);
+		if (element.type === "image" || element.type === "custom") {
+			images.push(element);
+		}
 		addReferencedDefIds(element.filters, filterCapabilities, defIds, defIds);
 		stack.push(
 			...(getContainerChildIds(element) ?? []),

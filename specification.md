@@ -242,6 +242,7 @@ interface DefEntry {
 | `BlendObject` | `"blend"` | オブジェクトの間を補間した形を描く。 |
 | `RepeatObject` | `"repeat"` | ソース要素を繰り返し並べる。 |
 | `Scene3DElement` | `"scene3d"` | 3D シーンを参照して下絵にする。 |
+| `CustomElement` | `"custom"` | ホストが `defineCustomElement` で定義した絵を矩形に貼る。 |
 
 各型の主なフィールドは次のとおり。
 

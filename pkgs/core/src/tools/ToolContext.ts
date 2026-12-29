@@ -24,6 +24,8 @@ import type {
 	BoundingBox,
 	Color,
 	CubicBezierSegment,
+	CustomElement,
+	DocumentResource,
 	ElementTransform,
 	FillAppearance,
 	FillColor,
@@ -202,6 +204,21 @@ export type ToolContextOptions = {
 		offset: { x: number; y: number },
 	) => string[];
 	textEdit: (element: AnyArtObject) => void;
+
+	// custom elements
+	/** Switch to the tool of the element. Returns false when it has none. */
+	openCustomElementTool: (element: CustomElement) => boolean;
+	/**
+	 * Draw the element with other data without writing it to the document. The
+	 * keys left out keep their stored values, a key set to `undefined` is left
+	 * out of the picture, and null ends the preview.
+	 */
+	previewCustomElement: (
+		elementId: string,
+		updates: Pick<CustomElement, "data"> | null,
+	) => void;
+	/** The file with this uid in `Document.resources`, or null. */
+	getResource: (uid: string) => DocumentResource | null;
 
 	// scene3d tool
 	/** Switch to the scene3d tool and open the scene editor on the element. */

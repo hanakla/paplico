@@ -29,6 +29,7 @@ import {
 	buildFilterSourceKey,
 	type ElementPaintHashLookups,
 } from "../01_caches/cacheKeys";
+import { findImageSource } from "../01_caches/ImageTextureStore";
 import { resolveObjectRevision } from "../01_caches/objectRevisions";
 import { blitQuad } from "../02_primitives/blit";
 import type { LeafArtObject } from "../03_elements/drawElement";
@@ -1301,14 +1302,10 @@ export function createPaintHashLookups({
 		},
 		imageStates: {
 			get: (elementId) => {
-				const image = elementsMap.get(elementId);
-				const resource =
-					image?.type === "image"
-						? document.resources[image.resourceUid]
-						: undefined;
+				const source = findImageSource(elementsMap.get(elementId), document);
 				return (
-					resource &&
-					resources.elementPipelines.imageTextures.stateOf(resource, elementId)
+					source &&
+					resources.elementPipelines.imageTextures.stateOf(source, elementId)
 				);
 			},
 		},

@@ -8,13 +8,9 @@ import {
 	type Scene3DDef,
 	type Scene3DElement,
 } from "../../../schema";
-import {
-	applyTransformToPoint,
-	inverseTransformPoint,
-} from "../../../utils/geometry/space/coordinates";
+import { inverseTransformPoint } from "../../../utils/geometry/space/coordinates";
 import type { BufferArena } from "../00_gpu/BufferArena";
 import type { RenderPass } from "../00_gpu/RenderPass";
-import type { BlitQuad } from "../00_gpu/RenderSurface";
 import type { BindGroupCache } from "../01_caches/BindGroupCache";
 import {
 	buildScene3DElementView,
@@ -24,12 +20,9 @@ import {
 	type Scene3DView,
 } from "../01_caches/Scene3DTextureCache";
 import type { TransformTable } from "../01_caches/TransformTable";
-import {
-	type BlitPipelines,
-	blitQuad,
-	blitTexture,
-} from "../02_primitives/blit";
+import { type BlitPipelines, blitQuad } from "../02_primitives/blit";
 import type { BrushRenderer } from "../02_primitives/brush/BrushRenderer";
+import { blitElementRect, placeRect } from "./blitElementRect";
 
 /**
  * Draw the picture of a 3D scene in the rect of `element`. While the picture
@@ -64,38 +57,16 @@ export function drawScene3D(
 	if (!entry) return isPending;
 
 	brushRenderer?.ribbons.flush();
-	const { x, y, width, height } = element;
-	const bounds = {
-		minX: x - width / 2,
-		minY: y - height / 2,
-		maxX: x + width / 2,
-		maxY: y + height / 2,
-		width,
-		height,
-	};
-	const transform =
-		transforms.getComposedTransform(element.id) ?? getTransform(element);
-	if (isIdentityTransform(transform)) {
-		blitTexture(
-			blitPipelines,
-			pass,
-			arena,
-			bindGroupCache,
-			entry.texture,
-			bounds,
-			alphaMultiplier,
-		);
-	} else {
-		blitQuad(
-			blitPipelines,
-			pass,
-			arena,
-			bindGroupCache,
-			entry.texture,
-			placeRect(bounds, transform),
-			alphaMultiplier,
-		);
-	}
+	blitElementRect(
+		blitPipelines,
+		pass,
+		arena,
+		bindGroupCache,
+		entry.texture,
+		element,
+		transforms.getComposedTransform(element.id) ?? getTransform(element),
+		alphaMultiplier,
+	);
 	return isPending;
 }
 
@@ -156,13 +127,6 @@ export function drawScene3DEditorView(
 
 // Helpers
 
-interface RectEdges {
-	readonly minX: number;
-	readonly minY: number;
-	readonly maxX: number;
-	readonly maxY: number;
-}
-
 function buildEditorView(
 	element: Scene3DElement,
 	camera: Scene3DCamera,
@@ -202,25 +166,4 @@ function buildEditorView(
 		},
 		quad,
 	};
-}
-
-/** World corners of a rect in an element's space, in TL, TR, BR, BL order. */
-function placeRect(
-	{ minX, minY, maxX, maxY }: RectEdges,
-	transform: ElementTransform,
-): BlitQuad {
-	if (isIdentityTransform(transform)) {
-		return [
-			{ x: minX, y: maxY },
-			{ x: maxX, y: maxY },
-			{ x: maxX, y: minY },
-			{ x: minX, y: minY },
-		];
-	}
-	return [
-		applyTransformToPoint(minX, maxY, transform),
-		applyTransformToPoint(maxX, maxY, transform),
-		applyTransformToPoint(maxX, minY, transform),
-		applyTransformToPoint(minX, minY, transform),
-	];
 }

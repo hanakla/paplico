@@ -184,8 +184,8 @@ export async function replaceAssetFile(
 }
 
 /**
- * Uids of the resources the elements of a document show: images and the models
- * of 3D scenes. Brush textures are left out.
+ * Uids of the resources the elements of a document show: images, the models of
+ * 3D scenes and the files of custom elements. Brush textures are left out.
  */
 export function collectAssetResourceUids(document: AssetSource): Set<string> {
 	const uids = new Set<string>();
@@ -196,8 +196,8 @@ export function collectAssetResourceUids(document: AssetSource): Set<string> {
 }
 
 /**
- * Ids of the elements that show the resource `uid`: its images and the 3D
- * elements whose scene holds it as a model.
+ * Ids of the elements that show the resource `uid`: its images, the 3D
+ * elements whose scene holds it as a model and the custom elements that use it.
  */
 export function collectAssetElementIds(
 	document: AssetSource,
@@ -214,6 +214,7 @@ function assetResourceUidsOf(
 	document: AssetSource,
 ): readonly string[] {
 	if (element.type === "image") return [element.resourceUid];
+	if (element.type === "custom") return element.resourceUids ?? NO_UIDS;
 	if (element.type !== "scene3d") return NO_UIDS;
 
 	return (document.scenes3d?.[element.sceneId]?.nodes ?? []).flatMap((node) =>

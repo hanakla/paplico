@@ -208,6 +208,7 @@ export function drawClipSilhouette(
 		case "blend":
 		case "repeat":
 		case "scene3d":
+		case "custom":
 			return false;
 		default:
 			return neverReached(element);

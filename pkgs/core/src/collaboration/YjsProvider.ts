@@ -42,6 +42,7 @@ import {
 	type BrushPreset,
 	type ColorProfileSettings,
 	type CompoundPath,
+	type CustomElement,
 	createDefaultContentAppearance,
 	type DefEntry,
 	type Document,
@@ -71,6 +72,7 @@ import {
 import { composeTransforms } from "../utils/geometry/space/coordinates";
 import { createNullProtoRecord, neverReached } from "../utils/lang";
 import {
+	CUSTOM_DATA_KEY_PREFIX,
 	extractDocumentFromYDoc,
 	extractLayersFromYDoc,
 	type SerializedResource,
@@ -124,6 +126,8 @@ export const SCALAR_FIELDS = new Set([
 	"sceneId",
 	"displayMode",
 	"includeInExport",
+	"customType",
+	"excludeFromExport",
 	"mode",
 	"outlineOnRelease",
 ]);
@@ -154,6 +158,7 @@ export const JSON_FIELDS = new Set([
 	"camera",
 	"lineart",
 	"lightDir",
+	"resourceUids",
 	"sourceIds",
 	"grid",
 	"radial",
@@ -3279,6 +3284,19 @@ function rewriteLegacyResourcesStorage(ydoc: Y.Doc, migrated: Document): void {
 	}
 }
 
+/** Write the keys in `updates` and leave the other keys of the data as they
+ *  are, so the keys a peer changed meanwhile keep the peer's values. */
+function writeCustomDataUpdates(
+	yObj: YObjectMap,
+	updates: CustomElement["data"],
+): void {
+	for (const [key, value] of Object.entries(updates)) {
+		const json = JSON.stringify(value);
+		if (json === undefined) yObj.delete(CUSTOM_DATA_KEY_PREFIX + key);
+		else yObj.set(CUSTOM_DATA_KEY_PREFIX + key, json);
+	}
+}
+
 function appearancePresetToYMap(preset: AppearancePreset): Y.Map<unknown> {
 	const yPreset = new Y.Map<unknown>();
 	yPreset.set("uid", preset.uid);
@@ -3297,7 +3315,7 @@ function storedFieldsToYMap(fields: StoredObjectFields): YObjectMap {
  * Write a partial element update onto its Y.Map. JSON fields are stored as
  * strings, binary fields as bytes, scalar fields as is, and a missing value
  * deletes the key. `id` and `type` never change, and keys in no field set are
- * dropped.
+ * dropped. The `data` of a custom element is written key by key.
  */
 function writeElementUpdates(
 	yObj: YObjectMap,
@@ -3306,7 +3324,9 @@ function writeElementUpdates(
 	for (const [key, value] of Object.entries(updates)) {
 		if (key === "id" || key === "type") continue;
 
-		if (JSON_FIELDS.has(key)) {
+		if (key === "data") {
+			if (value) writeCustomDataUpdates(yObj, value);
+		} else if (JSON_FIELDS.has(key)) {
 			if (value === undefined || value === null) {
 				yObj.delete(key);
 			} else {
@@ -3497,6 +3517,21 @@ export function objectToStoredFields(
 			if (element.lightDir) fields.lightDir = JSON.stringify(element.lightDir);
 			if (element.includeInExport !== undefined)
 				fields.includeInExport = element.includeInExport;
+			break;
+		case "custom":
+			fields.customType = element.customType;
+			fields.x = element.x;
+			fields.y = element.y;
+			fields.width = element.width;
+			fields.height = element.height;
+			for (const [key, value] of Object.entries(element.data)) {
+				const json = JSON.stringify(value);
+				if (json !== undefined) fields[CUSTOM_DATA_KEY_PREFIX + key] = json;
+			}
+			if (element.resourceUids)
+				fields.resourceUids = JSON.stringify(element.resourceUids);
+			if (element.excludeFromExport !== undefined)
+				fields.excludeFromExport = element.excludeFromExport;
 			break;
 		case "repeat":
 			fields.sourceIds = JSON.stringify(element.sourceIds);

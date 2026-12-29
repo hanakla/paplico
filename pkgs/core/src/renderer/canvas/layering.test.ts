@@ -49,6 +49,7 @@ const ALLOWED_EXTERNAL_PREFIXES: readonly string[] = [
 	"typography/",
 	"utils/",
 	"renderer/types.ts",
+	"renderer/CustomElementInstance.ts",
 	"renderer/ExternalSourceProvider.ts",
 	"renderer/helpers.ts",
 	"renderer/PipelineFactory.ts",

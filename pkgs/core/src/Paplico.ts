@@ -15,6 +15,8 @@ import { LiveStrokeSync } from "./collaboration/liveStroke";
 import { YjsProvider } from "./collaboration/YjsProvider";
 import { buildSoftProofLut } from "./color/ColorEngine";
 import type { BuiltinIccProfileId, ProofProfileRef } from "./color/types";
+import { CustomElementRegistry } from "./customElement/CustomElementRegistry";
+import type { CustomElementDefinition } from "./customElement/defineCustomElement";
 import { localAppearances } from "./document/appearancePresets";
 import { PAPLICO_MIN_ZOOM_SCALE } from "./document/constants";
 import { DefIndex } from "./document/DefIndex";
@@ -175,6 +177,7 @@ import type { TextToolController } from "./tools/TextToolController";
 import type { Tool } from "./tools/Tool";
 import { ToolContext } from "./tools/ToolContext";
 import {
+	type CustomToolType,
 	createToolSettings,
 	isSameShape,
 	SHAPE_PRESETS,
@@ -242,7 +245,7 @@ type PaplicoEventMap = {
 	layerLockedDrawAttempt: { targetId: string | null };
 };
 
-interface PaplicoOptions {
+export interface PaplicoOptions {
 	textToolController?: TextToolController;
 	filterShortcutEvents?: (event: KeyboardEvent) => false | undefined;
 	/**
@@ -281,6 +284,11 @@ interface PaplicoOptions {
 	 * removed via {@link Paplico.unregisterExternalSourceProvider}.
 	 */
 	externalSourceProviders?: ExternalSourceProvider[];
+	/**
+	 * Elements that the host defines with `defineCustomElement`. More can be
+	 * added later with {@link Paplico.registerCustomElement}.
+	 */
+	customElements?: CustomElementDefinition<unknown>[];
 	/** Filters that the engine does not come with. More can be added later with
 	 *  {@link Paplico.registerFilter}. */
 	filters?: AnyFilterDefinition[];
@@ -392,7 +400,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		{ provider: ExternalSourceProvider; unsubscribe: (() => void) | null }
 	>();
 	private readonly pendingInvalidatedProviderIds = new Set<string>();
-	private isExternalProviderFlushQueued = false;
+	private isExternalPictureFlushQueued = false;
+	private readonly customElements = new CustomElementRegistry((customType) =>
+		this.invalidateCustomElements(customType),
+	);
+	private readonly pendingInvalidatedCustomTypes = new Set<string>();
 	private canvasTargets = new Map<string, CanvasTargetEntry>();
 	private renderOutputTargets = new Map<string, RenderOutputTargetEntry>();
 	private primaryTargetId: string | null = null;
@@ -579,6 +591,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		};
 		this.renderer.callbacks.getExternalSourceProvider = (id) =>
 			this.externalSourceProviders.get(id)?.provider;
+		this.renderer.callbacks.customElementPictures = this.customElements;
 		for (const definition of options.filters ?? []) {
 			this.registerFilter(definition).catch(reportFilterFailure);
 		}
@@ -586,6 +599,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			for (const provider of options.externalSourceProviders) {
 				this.registerExternalSourceProvider(provider);
 			}
+		}
+		for (const definition of options.customElements ?? []) {
+			this.registerCustomElement(definition);
 		}
 		this.textToolController = options?.textToolController ?? null;
 		this.textToolController?.setOnTextEditUIChange((data) => {
@@ -1209,6 +1225,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			);
 			this.renderer.callbacks.getExternalSourceProvider = (id) =>
 				this.externalSourceProviders.get(id)?.provider;
+			this.renderer.callbacks.customElementPictures = this.customElements;
 			for (const definition of this.externalFilters) {
 				this.renderer.registerFilter(definition).catch(reportFilterFailure);
 			}
@@ -1959,7 +1976,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	 * @param options.backgroundColor Fill for pixels nothing is drawn on:
 	 *  opaque, or alpha 0. Transparent when omitted.
 	 * @param options.includeDrafts Draw 3D scenes not flagged
-	 *  `includeInExport`. They stay out when omitted, as in exports.
+	 *  `includeInExport` and custom elements flagged `excludeFromExport`. They
+	 *  stay out when omitted, as in exports.
 	 * @throws RangeError when the size does not fit the region or the GPU, or
 	 *  the background is translucent.
 	 */
@@ -2425,6 +2443,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.textDepIndex.rebuild(evaluated);
 					this.guideOverlay.trackDocument(evaluated);
 					this.rendererStore.document = evaluated;
+					this.customElements.releaseMissingElements(evaluated.objects);
 					this.patternEdit.refreshSessionVisuals();
 					this.renderChangeSubscriber.syncFullDocument();
 					this.renderer.setColorSpace(
@@ -2638,6 +2657,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.rendererStore.document.objects,
 		);
 		this.patternEdit?.refreshSessionVisuals();
+		if (delta.deleted.size > 0) {
+			this.customElements.releaseMissingElements(
+				this.rendererStore.document.objects,
+			);
+		}
 
 		if (!this.scene3dLoadRequested) {
 			for (const [, obj] of delta.added) {
@@ -2955,20 +2979,58 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return true;
 	}
 
+	/**
+	 * Register an element that the host defines. It takes the place of an
+	 * earlier definition of the same type. Returns an unregister function.
+	 */
+	public registerCustomElement(
+		definition: CustomElementDefinition<unknown>,
+	): () => void {
+		this.unregisterCustomElement(definition.type);
+		this.customElements.register(definition);
+		this.invalidateCustomElements(definition.type);
+		return () => this.unregisterCustomElement(definition.type);
+	}
+
+	/**
+	 * Unregister a custom element, also one passed to `Paplico.create`. Its
+	 * elements stay in the document and draw nothing. Returns whether the type
+	 * was registered.
+	 */
+	public unregisterCustomElement(customType: string): boolean {
+		if (this.toolSettings.currentTool === customType) {
+			this.tools.setCurrentTool("select");
+		}
+		if (!this.customElements.unregister(customType)) return false;
+		this.renderer.evictCustomElements(customType);
+		this.invalidateCustomElements(customType);
+		return true;
+	}
+
+	private invalidateCustomElements(customType: string): void {
+		this.pendingInvalidatedCustomTypes.add(customType);
+		this.queueExternalPictureFlush();
+	}
+
 	private invalidateExternalSourceProvider(providerId: string): void {
 		this.pendingInvalidatedProviderIds.add(providerId);
-		if (this.isExternalProviderFlushQueued) return;
-		this.isExternalProviderFlushQueued = true;
+		this.queueExternalPictureFlush();
+	}
+
+	private queueExternalPictureFlush(): void {
+		if (this.isExternalPictureFlushQueued) return;
+		this.isExternalPictureFlushQueued = true;
 		queueMicrotask(() => {
-			this.isExternalProviderFlushQueued = false;
-			this.flushExternalSourceProviderInvalidations();
+			this.isExternalPictureFlushQueued = false;
+			this.flushExternalPictureInvalidations();
 		});
 	}
 
-	private flushExternalSourceProviderInvalidations(): void {
-		if (this.pendingInvalidatedProviderIds.size === 0) return;
+	private flushExternalPictureInvalidations(): void {
 		const providerIds = new Set(this.pendingInvalidatedProviderIds);
+		const customTypes = new Set(this.pendingInvalidatedCustomTypes);
 		this.pendingInvalidatedProviderIds.clear();
+		this.pendingInvalidatedCustomTypes.clear();
 
 		const doc = this.rendererStore.document;
 		const matchingResourceUids = new Set<string>();
@@ -2980,19 +3042,22 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				matchingResourceUids.add(resource.uid);
 			}
 		}
-		if (matchingResourceUids.size === 0) return;
+		if (matchingResourceUids.size === 0 && customTypes.size === 0) return;
 
-		const updatedImages = new Map<string, AnyArtObject>();
+		const updatedElements = new Map<string, AnyArtObject>();
 		for (const el of Object.values(doc.objects)) {
-			if (el.type === "image" && matchingResourceUids.has(el.resourceUid)) {
-				updatedImages.set(el.id, el);
+			if (
+				(el.type === "image" && matchingResourceUids.has(el.resourceUid)) ||
+				(el.type === "custom" && customTypes.has(el.customType))
+			) {
+				updatedElements.set(el.id, el);
 			}
 		}
-		if (updatedImages.size === 0) return;
+		if (updatedElements.size === 0) return;
 
 		const touchedDefs = this.defIndex.notifyDelta({
 			added: new Map(),
-			updated: updatedImages,
+			updated: updatedElements,
 			deleted: new Set(),
 		});
 		if (touchedDefs.size > 0) {
@@ -3000,7 +3065,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			return;
 		}
 		this.markDirty("elementMove", {
-			upserted: new Set(updatedImages.keys()),
+			upserted: new Set(updatedElements.keys()),
 			deleted: new Set(),
 		});
 	}
@@ -3579,6 +3644,34 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.tool.enterEditModeForElement(element);
 				}
 			},
+			openCustomElementTool: (element) => {
+				if (!this.customElements.getTool(element.customType)) return false;
+				if (!this.rendererStore.selectedElementIds.includes(element.id)) {
+					this.selection.selectElement(element.id);
+				}
+				this.updateToolState({
+					currentTool: element.customType as CustomToolType,
+				});
+				return true;
+			},
+			previewCustomElement: (elementId, updates) => {
+				if (!updates) {
+					this.clearElementOverride(elementId);
+					return;
+				}
+				const element =
+					this.evaluatorStack.getPreOverrideDocument().objects[elementId];
+				if (element?.type !== "custom") return;
+				this.setElementOverride({
+					...element,
+					data: Object.fromEntries(
+						Object.entries({ ...element.data, ...updates.data }).filter(
+							([, value]) => value !== undefined,
+						),
+					),
+				});
+			},
+			getResource: (uid) => this.rendererStore.document.resources[uid] ?? null,
 			scene3dOpenEditor: (element) => {
 				if (!isScene3D(element)) return;
 				// The scene3d tool exists only once the tool change is delivered
@@ -4444,7 +4537,12 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			this.lastFontMissingKey = null;
 		}
 
-		if (toolType === "pen") {
+		const CustomTool = this.customElements.getTool(toolType);
+		if (CustomTool) {
+			// A tool made anew without a tool change has not been disposed above.
+			if (previousToolType === toolType) this.tool?.dispose?.();
+			this.tool = new CustomTool(this.toolContext);
+		} else if (toolType === "pen") {
 			this.tool = new PenTool(this.toolContext, {
 				strokeWidth: readStoredBrushSize(this.tools.storedBrushSettings) ?? 10,
 				stabilization: this.toolSettings.stabilization,
@@ -5107,6 +5205,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	public destroy(): void {
 		console.log("🧹 Cleaning up Paplico...");
 
+		this.tool?.dispose?.();
 		this.stopRendering();
 		this.spatialIndex.stop();
 
@@ -5122,6 +5221,8 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		}
 		this.externalSourceProviders.clear();
 		this.pendingInvalidatedProviderIds.clear();
+		this.customElements.destroy();
+		this.pendingInvalidatedCustomTypes.clear();
 
 		this.renderer.destroy();
 		this.destroyCollaboration();

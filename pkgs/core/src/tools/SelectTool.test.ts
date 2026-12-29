@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	createCustomElement,
 	createIdentityTransform,
 	createRepeatObject,
 	createScene3DElement,
@@ -1566,6 +1567,33 @@ describe("SelectTool onDoubleClick (editing scope)", () => {
 
 		expect(context.scene3dOpenEditor.mock.calls[0][0]).toBe(element);
 		expect(context.enterEditingScope).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ hasTool: true, scopes: 0 },
+		{ hasTool: false, scopes: 1 },
+	])("should open the tool of a double-clicked custom element, or its scope when it has none ($hasTool)", ({
+		hasTool,
+		scopes,
+	}) => {
+		const element = createCustomElement({
+			customType: "example/chart",
+			x: 0,
+			y: 0,
+			width: 100,
+			height: 100,
+			data: {},
+		});
+		const context = createMockToolContext({
+			getCurrentLayer: () => layer,
+			findElementAtPoint: () => element,
+			openCustomElementTool: vi.fn(() => hasTool),
+		});
+
+		doubleClick(new SelectTool(context));
+
+		expect(context.openCustomElementTool.mock.calls[0][0]).toBe(element);
+		expect(context.enterEditingScope).toHaveBeenCalledTimes(scopes);
 	});
 
 	it("should open the text editor instead of a scope when double-clicking a text element", () => {

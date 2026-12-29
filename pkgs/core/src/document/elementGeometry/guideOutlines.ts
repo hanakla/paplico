@@ -64,9 +64,13 @@ export function findGuideOwner(
 }
 
 /**
- * Whether the element can be marked as a guide. An image and a 3D reference
- * have no outline of their own to show in place of their paint.
+ * Whether the element can be marked as a guide. An image, a 3D reference and a
+ * custom element have no outline of their own to show in place of their paint.
  */
 export function canBecomeGuide(element: AnyArtObject): boolean {
-	return element.type !== "image" && element.type !== "scene3d";
+	return (
+		element.type !== "image" &&
+		element.type !== "scene3d" &&
+		element.type !== "custom"
+	);
 }

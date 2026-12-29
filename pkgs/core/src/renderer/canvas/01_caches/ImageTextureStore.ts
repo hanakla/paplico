@@ -1,13 +1,21 @@
 import {
+	type AnyArtObject,
 	type BinaryDocumentResource,
 	type BoundingBox,
+	type CustomElement,
+	type Document,
 	type DocumentResource,
 	type ExternalProvidedFile,
 	isBinaryResource,
 } from "../../../schema";
 import type {
+	CustomElementPictureRequest,
+	CustomElementPictures,
+} from "../../CustomElementInstance";
+import type {
 	ExternalPixelSource,
 	ExternalSourceProvider,
+	ResolvedExternalSource,
 } from "../../ExternalSourceProvider";
 import { IdleClock, type UseStamp } from "../00_gpu/IdleClock";
 
@@ -37,38 +45,60 @@ const PREVIEW_STRETCH_LIMIT = 1.25;
  *  that lands is drawn a moment later, by the redraw it asks for. */
 const MIN_IDLE_MS = 2_000;
 
+/** What the picture of an image or a custom element is made from. */
+export type ImageSource = DocumentResource | CustomElementPicture;
+
+interface CustomElementPicture extends CustomElementPictureRequest {
+	readonly type: "custom";
+}
+
+/** What the picture of `element` is made from. Undefined for an element of
+ *  another type, and for an image whose file is missing. */
+export function findImageSource(
+	element: AnyArtObject | undefined,
+	document: Pick<Document, "resources" | "rasterizationDpi">,
+): ImageSource | undefined {
+	if (element?.type === "image") return document.resources[element.resourceUid];
+	if (element?.type !== "custom") return undefined;
+	return {
+		type: "custom",
+		element,
+		resources: document.resources,
+		rasterScale: (document.rasterizationDpi ?? 72) / 72,
+	};
+}
+
 /** A canvas's handle on the store. Every texture read through it is held
  *  for that canvas until the store releases the canvas. */
 export interface ImageTextures {
 	/**
-	 * The texture to draw `resource` with over the world `bounds`: the preview
+	 * The texture to draw `source` with over the world `bounds`: the preview
 	 * when that is sharp enough at the canvas's density, the whole image
 	 * otherwise or without `bounds`. External resources pull synchronously from
-	 * their registered `ExternalSourceProvider`. Null until loaded or when the
-	 * external provider is absent/empty.
+	 * their registered `ExternalSourceProvider`, and custom elements from their
+	 * definition. Null until loaded or when the provider or the definition is
+	 * absent or gives nothing.
 	 */
 	get(
-		resource: DocumentResource,
+		source: ImageSource,
 		bounds?: BoundingBox,
 		elementId?: string,
 	): GPUTexture | null;
 	/** Start the load `get` would start for the same arguments, for a binary
 	 *  image the canvas is about to draw. Its arrival asks for no redraw. */
-	request(resource: DocumentResource, bounds: BoundingBox): void;
-	/** How much of `resource` is loaded (or the external slot/revision token). */
-	stateOf(resource: DocumentResource, elementId?: string): ImageLoadState;
+	request(source: ImageSource, bounds: BoundingBox): void;
+	/** How much of `source` is loaded (or the external slot/revision token). */
+	stateOf(source: ImageSource, elementId?: string): ImageLoadState;
 	/** Count the frame in progress with the one before it: it draws only part
 	 *  of the view, so what the earlier frame drew is still on screen. */
 	continueLastFrame(): void;
-	/** Decode/prepare and upload `resource` for export unless already resident. */
-	ensure(
-		resource: DocumentResource,
-		elementId?: string,
-	): Promise<GPUTexture | null>;
+	/** Decode/prepare and upload `source` for export unless already resident. */
+	ensure(source: ImageSource, elementId?: string): Promise<GPUTexture | null>;
 }
 
 /** How much of an image the store holds: nothing, its preview, the whole
- *  binary image, or a specific revision of an external provider slot. */
+ *  binary image, or a specific revision of an external provider slot or of the
+ *  picture of a custom element. */
 export type ImageLoadState =
 	| "none"
 	| "preview"
@@ -83,7 +113,7 @@ interface TextureEntry {
 }
 
 interface ExternalTextureEntry extends TextureEntry {
-	providerId: string;
+	ownerId: string;
 	width: number;
 	height: number;
 	revision: string | number;
@@ -91,6 +121,7 @@ interface ExternalTextureEntry extends TextureEntry {
 }
 
 interface ValidatedExternalSource {
+	ownerId: string;
 	slotKey: string;
 	state: ImageLoadState;
 	width: number;
@@ -134,7 +165,7 @@ export class ImageTextureStore {
 	private readonly previews = new Map<string, TextureEntry>();
 	private readonly externalEntries = new Map<string, ExternalTextureEntry>();
 	private readonly frameResolvedExternal = new Map<
-		string,
+		string | CustomElement,
 		ValidatedExternalSource | null
 	>();
 	private readonly retiredTextures: GPUTexture[] = [];
@@ -180,6 +211,7 @@ export class ImageTextureStore {
 		private readonly lookupExternalProvider?: (
 			providerId: string,
 		) => ExternalSourceProvider | undefined,
+		private readonly customElementPictures?: CustomElementPictures,
 	) {}
 
 	/**
@@ -191,33 +223,33 @@ export class ImageTextureStore {
 		texelsPerWorldUnit: () => number = () => Number.POSITIVE_INFINITY,
 	): ImageTextures {
 		return {
-			get: (resource, bounds, elementId = "") => {
-				if (!isBinaryResource(resource)) {
-					return this.resolveExternalTexture(resource, elementId, canvasId);
+			get: (source, bounds, elementId = "") => {
+				if (!isBinarySource(source)) {
+					return this.resolveExternalTexture(source, elementId, canvasId);
 				}
 				const { texture, isSharp } = this.lookup(
-					resource,
+					source,
 					canvasId,
 					bounds
 						? longerSide(bounds) * texelsPerWorldUnit()
 						: Number.POSITIVE_INFINITY,
 				);
-				if (!isSharp) this.wantedKeys.add(keyOf(resource));
+				if (!isSharp) this.wantedKeys.add(keyOf(source));
 				return texture;
 			},
-			request: (resource, bounds) => {
-				if (!isBinaryResource(resource)) return;
+			request: (source, bounds) => {
+				if (!isBinarySource(source)) return;
 				this.lookup(
-					resource,
+					source,
 					canvasId,
 					longerSide(bounds) * texelsPerWorldUnit(),
 				);
 			},
-			stateOf: (resource, elementId = "") => {
-				if (!isBinaryResource(resource)) {
-					return this.externalStateOf(resource, elementId);
+			stateOf: (source, elementId = "") => {
+				if (!isBinarySource(source)) {
+					return this.externalStateOf(source, elementId);
 				}
-				const key = keyOf(resource);
+				const key = keyOf(source);
 				const whole = this.entries.get(key);
 				const found = whole ?? this.previews.get(key);
 				if (!found) return "none";
@@ -227,12 +259,12 @@ export class ImageTextureStore {
 			continueLastFrame: () => {
 				this.isFrameUnused = false;
 			},
-			ensure: async (resource, elementId = "") => {
-				if (!isBinaryResource(resource)) {
-					await this.prepareExternal(resource, elementId);
-					return this.resolveExternalTexture(resource, elementId, canvasId);
+			ensure: async (source, elementId = "") => {
+				if (!isBinarySource(source)) {
+					await this.prepareExternal(source, elementId);
+					return this.resolveExternalTexture(source, elementId, canvasId);
 				}
-				return this.ensure(resource, canvasId);
+				return this.ensure(source, canvasId);
 			},
 		};
 	}
@@ -331,9 +363,18 @@ export class ImageTextureStore {
 
 	/** Retire every cached GPU texture belonging to `providerId`. */
 	public evictExternalProvider(providerId: string): void {
+		this.evictExternalOwner(providerId);
+	}
+
+	/** Retire every cached GPU texture of the elements of `customType`. */
+	public evictCustomElements(customType: string): void {
+		this.evictExternalOwner(customElementOwnerId(customType));
+	}
+
+	private evictExternalOwner(ownerId: string): void {
 		this.frameResolvedExternal.clear();
 		for (const [slotKey, entry] of [...this.externalEntries.entries()]) {
-			if (entry.providerId !== providerId) continue;
+			if (entry.ownerId !== ownerId) continue;
 			this.retireTexture(entry.texture);
 			this.residentBytes -= entry.bytes;
 			this.externalEntries.delete(slotKey);
@@ -674,85 +715,101 @@ export class ImageTextureStore {
 	}
 
 	private externalStateOf(
-		resource: ExternalProvidedFile,
+		source: ExternalImageSource,
 		elementId: string,
 	): ImageLoadState {
-		return (
-			this.resolveValidExternalSource(resource, elementId)?.state ?? "none"
-		);
+		return this.resolveValidExternalSource(source, elementId)?.state ?? "none";
 	}
 
 	private async prepareExternal(
-		resource: ExternalProvidedFile,
+		source: ExternalImageSource,
 		elementId: string,
 	): Promise<void> {
-		const provider = this.lookupExternalProvider?.(resource.providerId);
-		if (!provider?.prepareForExport) return;
 		try {
-			await provider.prepareForExport({
-				elementId,
-				resourceUid: resource.uid,
-				data: resource.data,
-			});
+			if (source.type === "custom") {
+				await this.customElementPictures?.prepareForExport(source);
+			} else {
+				await this.lookupExternalProvider?.(
+					source.providerId,
+				)?.prepareForExport?.({
+					elementId,
+					resourceUid: source.uid,
+					data: source.data,
+				});
+			}
 		} catch {
 			// A failing host export hook renders the element empty instead of
 			// aborting the export pipeline or wedging beginExport/endExport.
 		} finally {
-			this.frameResolvedExternal.delete(`${resource.uid}\0${elementId}`);
+			this.frameResolvedExternal.delete(frameMemoKey(source, elementId));
 		}
 	}
 
 	private resolveValidExternalSource(
-		resource: ExternalProvidedFile,
+		source: ExternalImageSource,
 		elementId: string,
 	): ValidatedExternalSource | null {
-		const memoKey = `${resource.uid}\0${elementId}`;
-		if (this.frameResolvedExternal.has(memoKey)) {
-			return this.frameResolvedExternal.get(memoKey) ?? null;
-		}
+		const memoKey = frameMemoKey(source, elementId);
+		const memoized = this.frameResolvedExternal.get(memoKey);
+		if (memoized !== undefined) return memoized;
 		this.scheduleFrameResolveFlush();
 
-		const provider = this.lookupExternalProvider?.(resource.providerId);
-		if (!provider) {
-			this.frameResolvedExternal.set(memoKey, null);
-			return null;
-		}
-		let resolved: ReturnType<ExternalSourceProvider["resolve"]>;
+		const valid = this.validateExternalSource(
+			source.type === "custom"
+				? customElementOwnerId(source.element.customType)
+				: source.providerId,
+			this.resolveExternalSource(source, elementId),
+		);
+		this.frameResolvedExternal.set(memoKey, valid);
+		return valid;
+	}
+
+	private resolveExternalSource(
+		source: ExternalImageSource,
+		elementId: string,
+	): ResolvedExternalSource | null {
 		try {
-			resolved = provider.resolve({
-				elementId,
-				resourceUid: resource.uid,
-				data: resource.data,
-			});
+			if (source.type === "custom") {
+				return this.customElementPictures?.resolve(source) ?? null;
+			}
+			return (
+				this.lookupExternalProvider?.(source.providerId)?.resolve({
+					elementId,
+					resourceUid: source.uid,
+					data: source.data,
+				}) ?? null
+			);
 		} catch {
-			this.frameResolvedExternal.set(memoKey, null);
 			return null;
 		}
+	}
+
+	private validateExternalSource(
+		ownerId: string,
+		resolved: ResolvedExternalSource | null,
+	): ValidatedExternalSource | null {
 		if (
 			!resolved ||
 			!Number.isFinite(resolved.width) ||
 			!Number.isFinite(resolved.height)
 		) {
-			this.frameResolvedExternal.set(memoKey, null);
 			return null;
 		}
 		const width = Math.floor(resolved.width);
 		const height = Math.floor(resolved.height);
 		const maxDim = this.device.limits.maxTextureDimension2D;
 		if (width <= 0 || height <= 0 || width > maxDim || height > maxDim) {
-			this.frameResolvedExternal.set(memoKey, null);
 			return null;
 		}
-		const valid: ValidatedExternalSource = {
-			slotKey: `${resource.providerId}\0${resolved.key}`,
-			state: `external:${resource.providerId}\0${resolved.key}\0${width}x${height}\0${String(resolved.revision)}`,
+		return {
+			ownerId,
+			slotKey: `${ownerId}\0${resolved.key}`,
+			state: `external:${ownerId}\0${resolved.key}\0${width}x${height}\0${String(resolved.revision)}`,
 			width,
 			height,
 			revision: resolved.revision,
 			source: resolved.source,
 		};
-		this.frameResolvedExternal.set(memoKey, valid);
-		return valid;
 	}
 
 	private scheduleFrameResolveFlush(): void {
@@ -765,13 +822,13 @@ export class ImageTextureStore {
 	}
 
 	private resolveExternalTexture(
-		resource: ExternalProvidedFile,
+		imageSource: ExternalImageSource,
 		elementId: string,
 		canvasId: string,
 	): GPUTexture | null {
-		const valid = this.resolveValidExternalSource(resource, elementId);
+		const valid = this.resolveValidExternalSource(imageSource, elementId);
 		if (!valid) return null;
-		const { slotKey, width, height, revision, source } = valid;
+		const { ownerId, slotKey, width, height, revision, source } = valid;
 		const existing = this.externalEntries.get(slotKey);
 		if (
 			existing &&
@@ -831,7 +888,7 @@ export class ImageTextureStore {
 			bytes,
 			holders: existing ? new Set(existing.holders) : new Set(),
 			lastUse: this.clock.stamp(),
-			providerId: resource.providerId,
+			ownerId,
 			width,
 			height,
 			revision,
@@ -862,6 +919,29 @@ export class ImageTextureStore {
 }
 
 // Helpers
+
+/** An image source whose pixels the host gives instead of a file. */
+type ExternalImageSource = ExternalProvidedFile | CustomElementPicture;
+
+function isBinarySource(source: ImageSource): source is BinaryDocumentResource {
+	return source.type !== "custom" && isBinaryResource(source);
+}
+
+/** A preview of an edit and an export hold other objects for the same element,
+ *  so the picture of a custom element is remembered by the object itself. */
+function frameMemoKey(
+	source: ExternalImageSource,
+	elementId: string,
+): string | CustomElement {
+	return source.type === "custom"
+		? source.element
+		: `${source.uid}\0${elementId}`;
+}
+
+/** Differs from the id of every `ExternalSourceProvider`. */
+function customElementOwnerId(customType: string): string {
+	return `custom\0${customType}`;
+}
 
 function keyOf(file: BinaryDocumentResource): string {
 	return `${file.uid}:${file.hash}`;

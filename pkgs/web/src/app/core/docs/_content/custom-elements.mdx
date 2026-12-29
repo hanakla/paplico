@@ -1,0 +1,297 @@
+import { CustomElementDemo } from "../../_components/demos/CustomElementDemo";
+
+# Custom Elements
+
+A custom element is an element that your app draws, such as a chart, a map or a formula. The document stores its position and its data. Your code turns the data into a picture, and the engine treats that picture like an image: it can be moved, rotated, filtered, masked, exported and undone.
+
+This bar chart is a custom element. Drag the handle at the top of a bar:
+
+<CustomElementDemo />
+
+It ships with the package, so you can try it in your own app before you write one:
+
+```ts
+import { barChartElement } from "@paplico/core/custom-element/samples";
+
+paplico.registerCustomElement(barChartElement);
+
+paplico.commands.addCustomElement({
+	customType: barChartElement.type,
+	x: 0,
+	y: 0,
+	width: 300,
+	height: 200,
+	data: { values: [0.3, 0.8, 0.5], color: "#3b82f6" },
+});
+```
+
+A double click on the chart with the select tool opens its own tool.
+
+## Define the element
+
+The rest of this guide writes a smaller version of that chart. `defineCustomElement` describes one type of element:
+
+```ts
+import { defineCustomElement } from "@paplico/core/custom-element";
+import { ChartTool } from "./ChartTool";
+import { type ChartData, parseChartData } from "./chartData";
+
+export const chartElement = defineCustomElement({
+	type: "my-app/chart",
+	parseData: parseChartData,
+	tool: ChartTool,
+	setup() {
+		return {
+			resolve({ element, data, rasterScale }) {
+				const width = Math.max(1, Math.round(element.width * rasterScale));
+				const height = Math.max(1, Math.round(element.height * rasterScale));
+				const source = new OffscreenCanvas(width, height);
+				drawBars(source, data);
+				return {
+					key: element.id,
+					revision: JSON.stringify([data, width, height]),
+					width,
+					height,
+					source,
+				};
+			},
+		};
+	},
+});
+
+function drawBars(canvas: OffscreenCanvas, { values, color }: ChartData) {
+	const context = canvas.getContext("2d");
+	if (!context) return;
+	const step = canvas.width / values.length;
+	context.fillStyle = color;
+	for (const [index, value] of values.entries()) {
+		const height = canvas.height * value;
+		context.fillRect(step * index, canvas.height - height, step * 0.8, height);
+	}
+}
+```
+
+- `type` must contain a `/`. Put your app's name before it, so the type never collides with one of another package.
+- `parseData` checks the data. See [Check the data](#check-the-data).
+- `tool` is optional. See [Edit it on the canvas](#edit-it-on-the-canvas).
+- `setup` runs once for each `Paplico` that the element is registered in. Keep caches inside it.
+
+### The picture
+
+`resolve` returns the picture for the state it is given. It is called while a frame is drawn, so it must return at once.
+
+- `source` is a canvas, an `ImageBitmap`, a `VideoFrame` or a video element. The engine stretches it over the rect of the element.
+- `rasterScale` is the number of pixels per world unit that the document asks for. Limit the size yourself: a side longer than the GPU's `maxTextureDimension2D` draws nothing.
+- `key` names the texture. Use the id of the element, or elements overwrite each other's picture.
+- `revision` tells whether the picture changed. The engine uploads it again only when `revision`, `width` or `height` changes, so put everything that the picture depends on into it.
+
+`resolve` runs again in later frames even when nothing changed. When drawing is slow, keep the last result per element and return it while `revision` stays the same.
+
+### Check the data
+
+The data may come from a file or from another person, so `parseData` receives `unknown`. Return the checked data, or `null` when it cannot be used. The element then draws nothing. `resolve` gets the type that `parseData` returns.
+
+```ts
+export interface ChartData {
+	/** Each value is between 0 and 1. */
+	values: number[];
+	color: string;
+}
+
+export function parseChartData(data: unknown): ChartData | null {
+	const { values, color } = (data ?? {}) as Partial<ChartData>;
+	if (!Array.isArray(values) || values.length === 0) return null;
+	if (!values.every((value) => Number.isFinite(value))) return null;
+	return { values, color: typeof color === "string" ? color : "#3b82f6" };
+}
+```
+
+## Register it
+
+Pass the definition to `Paplico.create`, or register it later:
+
+```ts
+const paplico = await Paplico.create(canvas, {
+	// ...the other options
+	customElements: [chartElement],
+});
+
+const unregister = paplico.registerCustomElement(chartElement);
+```
+
+An element whose type is not registered stays in the document and draws nothing. It appears once you register the type.
+
+## Add and change elements
+
+```ts
+const chart = paplico.commands.addCustomElement({
+	customType: chartElement.type,
+	// The center of the element in world units
+	x: 0,
+	y: 0,
+	width: 300,
+	height: 200,
+	data: { values: [0.3, 0.8, 0.5], color: "#3b82f6" },
+});
+
+if (chart) {
+	paplico.commands.updateCustomElement(chart.id, {
+		data: { color: "#ef4444" },
+	});
+}
+```
+
+- `addCustomElement` puts the element on the current layer. It returns `null` when that layer is locked.
+- `updateCustomElement` takes only the keys to change. The others keep their values, and a key set to `undefined` is removed.
+- `data` is stored as JSON. In a shared document each top-level key syncs on its own, so two people who change different keys keep both changes. Changes to the same key overwrite each other.
+- Set `excludeFromExport` to keep an element out of exports.
+
+### Files
+
+Do not put binary data into `data`. Add it to the document as a file, and list its uid in `resourceUids`:
+
+```ts
+import { createEmbeddedFileFromBytes } from "@paplico/core/custom-element";
+
+const file = await createEmbeddedFileFromBytes(bytes, "data.csv", "text/csv");
+const fileUid = paplico.commands.addEmbeddedFile(file);
+
+paplico.commands.addCustomElement({
+	customType: chartElement.type,
+	x: 0,
+	y: 0,
+	width: 300,
+	height: 200,
+	data: { values: [0.3, 0.8], fileUid },
+	resourceUids: [fileUid],
+});
+```
+
+Saving a document drops the files that nothing uses. The engine does not search `data`, so a file missing from `resourceUids` is lost. `resolve` finds the files in its `resources`, and a tool gets one with `context.getResource(uid)`.
+
+## Edit it on the canvas
+
+`defineTool` declares a tool. `setup` runs each time the user switches to it, so its variables hold the state of the tool. This one lets the user drag the top of each bar:
+
+```ts
+import { defineTool, screenToWorld } from "@paplico/core/custom-element";
+import { parseChartData } from "./chartData";
+
+const TYPE = "my-app/chart";
+const OVERLAY_KEY = "ext:my-app/chart";
+
+export const ChartTool = defineTool({
+	name: TYPE,
+	setup(context) {
+		let drag: { index: number; values: number[] } | null = null;
+
+		const getChart = () => {
+			const [id] = context.getSelectedElementIds();
+			const element = id ? context.getElement(id) : null;
+			if (element?.type !== "custom" || element.customType !== TYPE) return null;
+			const data = parseChartData(element.data);
+			const bounds = context.getWorldGeometryBounds(element.id);
+			return data && bounds ? { id: element.id, data, bounds } : null;
+		};
+
+		const refreshUI = () => {
+			const chart = getChart();
+			if (!chart) return context.uiSetOverlay(OVERLAY_KEY, null);
+
+			const { minX, minY, maxX, maxY } = chart.bounds;
+			const values = drag?.values ?? chart.data.values;
+			const step = (maxX - minX) / values.length;
+			context.uiSetOverlay(OVERLAY_KEY, {
+				primitives: values.map((value, index) => ({
+					kind: "circle",
+					cx: minX + step * (index + 0.4),
+					cy: minY + (maxY - minY) * value,
+					radius: { screen: 5 },
+					fill: { color: [1, 1, 1, 1] },
+					stroke: { color: [0.23, 0.51, 0.96, 1], width: 1.5 },
+					hitId: String(index),
+				})),
+			});
+		};
+
+		const endDrag = () => {
+			const chart = getChart();
+			if (drag && chart) context.previewCustomElement(chart.id, null);
+			drag = null;
+			refreshUI();
+		};
+
+		return {
+			onSelectionHandedOver: refreshUI,
+			refreshUI,
+			onPointerDown(event) {
+				const chart = getChart();
+				const hit = context.uiHitTest(event);
+				if (!chart || hit?.overlayKey !== OVERLAY_KEY) return;
+				drag = { index: Number(hit.hitId), values: chart.data.values };
+			},
+			onPointerMove(event, viewport, canvasWidth, canvasHeight) {
+				const chart = getChart();
+				if (!drag || !chart) return;
+				const { y } = screenToWorld(
+					event.x,
+					event.y,
+					viewport,
+					canvasWidth,
+					canvasHeight,
+				);
+				const { minY, maxY } = chart.bounds;
+				const value = Math.min(1, Math.max(0, (y - minY) / (maxY - minY)));
+				drag.values = drag.values.with(drag.index, value);
+				context.previewCustomElement(chart.id, {
+					data: { values: drag.values },
+				});
+				refreshUI();
+			},
+			onPointerUp() {
+				const chart = getChart();
+				const values = drag?.values;
+				endDrag();
+				if (!chart || !values) return;
+				context.transact((commands) => {
+					commands.updateCustomElement(chart.id, { data: { values } });
+				});
+				refreshUI();
+			},
+			onCancel: endDrag,
+			getCursor: () => (drag ? "ns-resize" : "default"),
+			dispose() {
+				endDrag();
+				context.uiSetOverlay(OVERLAY_KEY, null);
+			},
+		};
+	},
+});
+```
+
+- Give the tool the same name as the type of the element.
+- `uiSetOverlay` draws handles over the canvas. The key starts with `ext:`. A shape with a `hitId` can be found with `uiHitTest`.
+- `previewCustomElement` changes the picture without changing the document. Call it with `null` to end the preview, then write the result once. The whole drag is then one undo step.
+- Clear the overlay in `dispose`, which runs when the user switches to another tool.
+
+This version does not follow a rotated chart. `context.getElementFrame(id)` returns the bounds of the element with the matrix that places them in the world.
+
+To open the tool without a double click, select the element and switch to it:
+
+```ts
+paplico.selection.selectElement(chart.id);
+paplico.tools.setCurrentTool(chartElement.type);
+```
+
+Panels and buttons around the canvas belong to your app. Change the element from them with `updateCustomElement`.
+
+## Pictures that arrive later
+
+A picture may need a download or a worker. Return `null`, or the last picture, from `resolve` until it is there. These functions, returned from `setup` next to `resolve`, tell the engine about it:
+
+| Function | What it does |
+| --- | --- |
+| `subscribe(listener)` | Call `listener` when a new picture is ready, and the canvas draws again. Return a function that stops it |
+| `prepareForExport(context)` | An export waits for the promise before it draws the element |
+| `releaseElement(elementId)` | The element left the document. Free what you keep for it |
+| `destroy()` | The definition was unregistered or the engine was destroyed. Free everything |

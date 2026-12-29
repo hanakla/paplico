@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createCustomElement } from "../../../document/factory";
 import type {
 	AnyArtObject,
 	BrushSettings,
@@ -388,6 +389,22 @@ describe("classifyElement", () => {
 		expect(
 			classifyElement(basePath({ compositionMode: "alpha-lock" }), opts),
 		).toBe("raster");
+	});
+
+	it("should rasterize a custom element unless it is left out of exports", () => {
+		const element = createCustomElement({
+			customType: "example/chart",
+			x: 0,
+			y: 0,
+			width: 10,
+			height: 10,
+			data: {},
+		});
+
+		expect(classifyElement(element, makeOptions([]))).toBe("raster");
+		expect(
+			classifyElement({ ...element, excludeFromExport: true }, makeOptions([])),
+		).toBe("skip");
 	});
 
 	it("should skip scene3d unless includeInExport is set", () => {

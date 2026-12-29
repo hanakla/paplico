@@ -4,6 +4,7 @@ import {
 	type BlendObject,
 	type BoundingBox,
 	type CompoundPath,
+	type CustomElement,
 	type ElementTransform,
 	type Group,
 	getTransform,
@@ -102,7 +103,7 @@ function calculateGroupBounds(
  * Calculate bounding box for an image element
  */
 function calculateImageBounds(
-	image: ImageObject | Scene3DElement,
+	image: ImageObject | Scene3DElement | CustomElement,
 ): BoundingBox {
 	// Free-transformed image: bounds enclose the warped corner vertices.
 	if (image.type === "image" && image.corners) {
@@ -413,6 +414,7 @@ export function calculateLocalElementBounds(
 			result = calculateImageBounds(element);
 			break;
 		case "scene3d":
+		case "custom":
 			// Same center-rect placement model as ImageObject.
 			result = calculateImageBounds(element);
 			break;

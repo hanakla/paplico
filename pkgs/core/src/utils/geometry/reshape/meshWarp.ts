@@ -22,6 +22,7 @@ import {
 	type BezierPoint,
 	type BlendObject,
 	type CubicBezierSegment,
+	type CustomElement,
 	type ElementTransform,
 	getTransform,
 	type ImageObject,
@@ -554,8 +555,13 @@ function srcParameterOnEdge(src: Point, from: Point, to: Point): number | null {
  */
 export function isMeshWarpPassthrough(
 	el: AnyArtObject,
-): el is BlendObject | RepeatObject | Scene3DElement {
-	return el.type === "blend" || el.type === "repeat" || el.type === "scene3d";
+): el is BlendObject | RepeatObject | Scene3DElement | CustomElement {
+	return (
+		el.type === "blend" ||
+		el.type === "repeat" ||
+		el.type === "scene3d" ||
+		el.type === "custom"
+	);
 }
 
 /** Dependencies for warping a mesh container's children into transients. */

@@ -26,6 +26,7 @@ import {
 	type CompositionMode,
 	type CompoundPath,
 	type CubicBezierSegment,
+	type CustomElement,
 	type DefEntry,
 	type DefKind,
 	type Document,
@@ -79,6 +80,9 @@ type SerializedResourceEntry =
 			hash: string;
 			bin: Uint8Array | number[];
 	  };
+
+/** Prefix of the Y.Map keys that hold the top-level keys of `CustomElement.data`. */
+export const CUSTOM_DATA_KEY_PREFIX = "data.";
 
 /**
  * Convert a Y.Map<unknown> to an AnyArtObject, deserializing by its `type`.
@@ -235,6 +239,22 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 				includeInExport: yMap.get("includeInExport") as boolean | undefined,
 			} satisfies Scene3DElement;
 
+		case "custom":
+			return {
+				...base,
+				type: "custom",
+				customType: yMap.get("customType") as string,
+				x: yMap.get("x") as number,
+				y: yMap.get("y") as number,
+				width: yMap.get("width") as number,
+				height: yMap.get("height") as number,
+				data: readCustomData(yMap),
+				resourceUids: yMap.has("resourceUids")
+					? JSON.parse(yMap.get("resourceUids") as string)
+					: undefined,
+				excludeFromExport: yMap.get("excludeFromExport") as boolean | undefined,
+			} satisfies CustomElement;
+
 		case "repeat":
 			return {
 				...base,
@@ -249,6 +269,17 @@ export function yMapToObject(yMap: Y.Map<unknown>): AnyArtObject {
 		default:
 			throw new Error(`Unknown element type: ${type}`);
 	}
+}
+
+function readCustomData(yMap: Y.Map<unknown>): CustomElement["data"] {
+	return Object.fromEntries(
+		[...yMap.entries()]
+			.filter(([key]) => key.startsWith(CUSTOM_DATA_KEY_PREFIX))
+			.map(([key, json]) => [
+				key.slice(CUSTOM_DATA_KEY_PREFIX.length),
+				JSON.parse(json as string),
+			]),
+	);
 }
 
 /**

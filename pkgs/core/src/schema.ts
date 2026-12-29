@@ -483,7 +483,8 @@ export type AnyArtObject =
 	| MeshArtObject
 	| BlendObject
 	| RepeatObject
-	| Scene3DElement;
+	| Scene3DElement
+	| CustomElement;
 
 /**
  * Editing sessions that expand their subject onto a throwaway layer so the
@@ -1750,6 +1751,32 @@ export interface Scene3DElement extends ArtObject {
 	includeInExport?: boolean;
 }
 
+/**
+ * An element that the host defines. Its picture and its tool come from the
+ * `CustomElementDefinition` registered for `customType`. Without one the
+ * element stays in the document and draws nothing.
+ */
+export interface CustomElement extends ArtObject {
+	type: "custom";
+	/** `CustomElementDefinition.type` of the definition that draws it. */
+	customType: string;
+	/** World coordinate (center X) */
+	x: number;
+	/** World coordinate (center Y) */
+	y: number;
+	width: number;
+	height: number;
+	/**
+	 * JSON values that only the definition reads. Each top-level key syncs on
+	 * its own, so peers that change different keys keep both changes.
+	 */
+	data: Record<string, unknown>;
+	/** Uids of the files in `Document.resources` that the element uses. */
+	resourceUids?: string[];
+	/** Leaves the element out of exports. */
+	excludeFromExport?: boolean;
+}
+
 // --- Document Resource Types ---
 
 export interface EmbeddedFile {
@@ -2330,6 +2357,12 @@ export function isMesh(element: AnyArtObject): element is MeshArtObject {
 
 export function isScene3D(element: AnyArtObject): element is Scene3DElement {
 	return element.type === "scene3d";
+}
+
+export function isCustomElement(
+	element: AnyArtObject,
+): element is CustomElement {
+	return element.type === "custom";
 }
 
 // --- FillColor type guards ---

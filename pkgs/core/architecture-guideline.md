@@ -190,6 +190,15 @@ Inside `tools/`:
 | Root          | One class per tool, the interface that they share, helpers for gestures                         | The calculation of a single tool, once it needs several files |
 | `bucketFill/` | The calculation of the bucket fill: flood fill, leak detection, the path around the filled area | Pointer handling. It goes into `BucketFillTool.ts`            |
 
+### `customElement/`
+
+Elements that the host defines.
+
+- Holds: `defineCustomElement`, `defineTool`, the registry of the definitions, and the `@paplico/core/custom-element` entry
+- Does not hold:
+  - The interface that gives the picture of an element. The renderer asks for the picture, so it goes into `renderer/`.
+  - The definition of a single element. It goes into the package of the extension. `samples/` holds the elements that show how to use the API, and only the `@paplico/core/custom-element/samples` entry exports them.
+
 ### `editSessions/`
 
 Edits with a start and an end, which keep temporary document state in between.
@@ -257,6 +266,7 @@ This table does not apply to tests.
 | `collaboration/`    | `utils/`, `color/`, `brush/`, `document/`, `io/`                                            |
 | `timelapse/`        | `utils/`, `document/`, `renderer/`, `io/`, `collaboration/`                                 |
 | `tools/`            | `utils/`, `color/`, `brush/`, `document/`, `typography/`, `renderer/`, `scene3d/`, `infra/` |
+| `customElement/`    | `utils/`, `document/`, `renderer/`, `tools/`                                                |
 | `editSessions/`     | `utils/`, `document/`, `renderer/ui/`, `renderer/types.ts`, `collaboration/`                |
 | `ui/`               | `utils/`, `document/`, `renderer/ui/`, `io/`, `tools/`, `infra/`                            |
 | `Paplico*.ts`       | Everything but `testUtils/`                                                                 |

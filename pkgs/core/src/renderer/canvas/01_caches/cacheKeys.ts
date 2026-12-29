@@ -671,6 +671,14 @@ function hashElementPaintContent(
 			);
 			return `${element.resourceUid}:${loadState}:${element.cornerRadius?.join(",") ?? ""}:${element.cornerSuperellipseN?.join(",") ?? ""}`;
 		}
+		case "custom":
+			return `custom:${lookups.imageStates?.get(element.id) ?? "none"}:${fnv1aUint32(
+				JSON.stringify([
+					element.customType,
+					element.data,
+					element.resourceUids,
+				]),
+			).toString(36)}`;
 		case "scene3d":
 			return `scene3d:${fnv1aUint32(
 				JSON.stringify([

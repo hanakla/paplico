@@ -760,6 +760,7 @@ function collectSubtreeIds(
 			case "path":
 			case "image":
 			case "scene3d":
+			case "custom":
 				// Reference no other elements beyond the mask handled above.
 				break;
 			default:
