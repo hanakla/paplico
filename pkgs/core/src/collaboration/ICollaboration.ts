@@ -32,6 +32,12 @@ export type CollaborationEventMap = {
 	 * server itself.
 	 */
 	syncTimeout: undefined;
+	/**
+	 * How much of a large message has arrived while the document is awaited.
+	 * Only a transport that receives it from a peer reports this. Null once that
+	 * wait is over, whether the document arrived or the peer was lost.
+	 */
+	receiveProgress: { receivedBytes: number; totalBytes: number } | null;
 	/** A message from a peer could not be applied and was skipped. */
 	messageRejected: { cause: unknown };
 	/** Unpersisted transient payload (e.g. in-progress live stroke) from a peer. */

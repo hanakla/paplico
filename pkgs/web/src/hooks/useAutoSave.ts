@@ -41,56 +41,33 @@ export function useAutoSave(
 	const sessionGenerationRef = useRef(0);
 
 	const saveRevisionNow = useEventCallback(async () => {
-		const targetPaplico = paplico;
-		const targetDocumentId = documentId;
-		if (!targetPaplico || !targetDocumentId || autoSaveState.isSaving) return;
+		if (!paplico || !documentId || autoSaveState.isSaving) return;
 		if (!autoSaveState.hasUnsavedChanges) {
 			markSaveAttempted();
 			return;
 		}
 
 		const generation = sessionGenerationRef.current;
+		const isSuperseded = () =>
+			generation !== sessionGenerationRef.current ||
+			activeSaveDocumentId() !== documentId;
 		autoSaveState.isSaving = true;
 
 		try {
 			await onSaveStart?.();
-			if (
-				generation !== sessionGenerationRef.current ||
-				activeSaveDocumentId() !== targetDocumentId ||
-				!autoSaveState.hasUnsavedChanges
-			) {
-				return;
-			}
+			if (isSuperseded() || !autoSaveState.hasUnsavedChanges) return;
 
 			// Cleared right before exporting so edits made while the toast was
 			// appearing are included, while edits during the export mark the next one
 			autoSaveState.hasUnsavedChanges = false;
 			const start = performance.now();
 
-			if (IS_TAURI_ENV) await saveToFile(targetPaplico);
+			if (IS_TAURI_ENV) await saveToFile(paplico);
+			// Writing the file takes long enough for another document to take over
+			if (isSuperseded()) return;
 
-			const [doc, thumbnail] = await Promise.all([
-				targetPaplico.exportDocument(),
-				generateDocumentThumbnail(targetPaplico),
-			]);
-
-			// The record a reload opens is written first, so a failed revision
-			// still leaves the latest content in it.
-			try {
-				await saveDocument(targetDocumentId, doc);
-				resolveBanner("AUTOSAVE_FAILED");
-			} catch (cause) {
-				autoSaveState.hasUnsavedChanges = true;
-				reportError({ code: "AUTOSAVE_FAILED", channel: "banner", cause });
-			}
-			await saveRevision(targetDocumentId, doc, thumbnail);
-
-			const elapsed = performance.now() - start;
-			if (shouldExtendInterval(elapsed) && !autoSaveState.isSlowDocument) {
-				autoSaveState.isSlowDocument = true;
-				autoSaveState.intervalMs = AUTO_SAVE_SLOW_INTERVAL_MS;
-			}
-
+			await storeRecordAndRevision(paplico, documentId);
+			extendIntervalIfSlow(performance.now() - start);
 			autoSaveState.saveCount++;
 			resolveBanner("REVISION_SAVE_FAILED");
 		} catch (cause) {
@@ -149,6 +126,36 @@ async function saveToFile(paplico: Paplico): Promise<void> {
 
 	await overwriteDocumentFile(paplico, fileHandle);
 	autoSaveState.saveCount++;
+}
+
+/** Stores the document as its record and as a new revision of it. */
+async function storeRecordAndRevision(
+	paplico: Paplico,
+	documentId: string,
+): Promise<void> {
+	const [doc, thumbnail] = await Promise.all([
+		paplico.exportDocument(),
+		generateDocumentThumbnail(paplico),
+	]);
+
+	// The record a reload opens is written first, so a failed revision
+	// still leaves the latest content in it.
+	try {
+		await saveDocument(documentId, doc);
+		resolveBanner("AUTOSAVE_FAILED");
+	} catch (cause) {
+		autoSaveState.hasUnsavedChanges = true;
+		reportError({ code: "AUTOSAVE_FAILED", channel: "banner", cause });
+	}
+	await saveRevision(documentId, doc, thumbnail);
+}
+
+/** Spaces auto saves out once one has taken long. */
+function extendIntervalIfSlow(elapsed: number): void {
+	if (!shouldExtendInterval(elapsed) || autoSaveState.isSlowDocument) return;
+
+	autoSaveState.isSlowDocument = true;
+	autoSaveState.intervalMs = AUTO_SAVE_SLOW_INTERVAL_MS;
 }
 
 /** Reschedule the next auto-save; runs after every attempt, success or failure. */

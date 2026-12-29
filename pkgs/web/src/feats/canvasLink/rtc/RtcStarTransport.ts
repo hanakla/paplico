@@ -19,6 +19,7 @@ import {
 	type DataChannelLike,
 	flushChannelBuffer,
 	gatherLocalSdp,
+	type ReceiveProgress,
 	sendFramedOnChannel,
 	waitForChannelOpen,
 } from "./framing";
@@ -52,6 +53,8 @@ export type RtcStarTransportOptions = {
 	onPeerConnected?: (peerId: string) => void;
 	onPeerDisconnected?: (peerId: string) => void;
 	onMessage?: (peerId: string, payload: Uint8Array) => void;
+	/** Fired per chunk of a message too large for one frame, until its last one. */
+	onReceiveProgress?: (progress: ReceiveProgress) => void;
 	/** Fired when the signaling socket changes status (excluding guest parking). */
 	onSignalingStatusChange?: (status: "connected" | "disconnected") => void;
 };
@@ -525,6 +528,8 @@ export class RtcStarTransport {
 			const bytes = toUint8Array((event as MessageEvent).data);
 			if (!bytes) return;
 			const complete = assembler.push(bytes);
+			const progress = assembler.receiveProgress;
+			if (progress) this.options.onReceiveProgress?.(progress);
 			if (!complete) return;
 			this.options.onMessage?.(peerId, complete);
 		});

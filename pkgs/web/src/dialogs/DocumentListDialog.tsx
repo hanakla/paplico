@@ -34,6 +34,7 @@ import type {
 import { FileSystem } from "@/infra/filesystem";
 import { useTranslation } from "@/locales";
 import {
+	saveCurrentDocument,
 	setInternalDocumentSession,
 	setSnapshotDocumentSession,
 } from "@/stores/documentSessionStore";
@@ -46,7 +47,6 @@ import {
 	loadDocumentData,
 	loadDocumentRevision,
 	renameDocument,
-	saveDocument,
 } from "@/stores/documentStore";
 import { whileLoadingDocument } from "@/stores/uiStore";
 import { reportError } from "@/utils/errorReporting";
@@ -96,10 +96,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		const data = await loadDocumentData(id);
 		if (!data) return;
 
-		const currentId = documentManagerState.currentDocumentId;
-		if (currentId) {
-			await saveDocument(currentId, await paplico.exportDocument());
-		}
+		await saveCurrentDocument(paplico);
 
 		await showDocument(data.document);
 		documentManagerState.currentDocumentId = id;
@@ -112,8 +109,12 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		if (!paplico || !(await confirmCloseDocument(paplico))) return;
 		const revision = await loadDocumentRevision(revisionId);
 		if (!revision) return;
+		await saveCurrentDocument(paplico);
 		await showDocument(revision.document);
+		// Saves of a revision go to the document it is a revision of
+		documentManagerState.currentDocumentId = revision.documentId;
 		setSnapshotDocumentSession();
+		setLastDocumentId(revision.documentId);
 		onOpenChange(false);
 	});
 
@@ -150,11 +151,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 	const handleCreateDocument = useEventCallback(async () => {
 		if (!paplico) return;
 
-		// Save current document
-		const currentId = documentManagerState.currentDocumentId;
-		if (currentId) {
-			await saveDocument(currentId, await paplico.exportDocument());
-		}
+		await saveCurrentDocument(paplico);
 
 		const newId = await createDocument(t("documentList.untitled"));
 

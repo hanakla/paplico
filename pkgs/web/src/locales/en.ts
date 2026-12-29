@@ -1268,6 +1268,7 @@ export const en = {
 		inviteQrLabel: "Code to scan",
 		connectOtherDevices: "Connect Other Devices",
 		connectingToDevice: "Connecting…",
+		receiving: "Receiving…",
 		stopConnecting: "Disconnect",
 		stopConnectingConfirm: "Stop sharing between your devices?",
 		deviceCodeReady: "Ready to scan",

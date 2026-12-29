@@ -127,6 +127,7 @@ import { Toolbar } from "@/organisms/Toolbar";
 import {
 	documentSessionState,
 	openDocumentFile,
+	saveCurrentDocument,
 	setInternalDocumentSession,
 	watchUnsavedFileChanges,
 } from "@/stores/documentSessionStore";
@@ -134,7 +135,6 @@ import {
 	createDocument,
 	documentManagerState,
 	loadDocumentData,
-	saveDocument,
 } from "@/stores/documentStore";
 import { placeDroppedImages } from "@/stores/linkedFilesStore";
 import {
@@ -405,11 +405,7 @@ export default function Page() {
 			const p = paplicoRef.current;
 			if (!p) return;
 
-			// Save current document if exists
-			const currentId = documentManagerState.currentDocumentId;
-			if (currentId) {
-				await saveDocument(currentId, await p.exportDocument());
-			}
+			await saveCurrentDocument(p);
 
 			const newId = await createDocument("Untitled");
 			const data = await loadDocumentData(newId);
@@ -1394,7 +1390,19 @@ export default function Page() {
 					    letting go earlier would look like the drawing never came. */}
 					<SpinnerDialog
 						open={isConnectingDevice || collab.isSyncing}
-						message={t("connectRoomDialog.connectingToDevice")}
+						message={
+							collab.receiveProgress
+								? t("connectRoomDialog.receiving")
+								: t("connectRoomDialog.connectingToDevice")
+						}
+						progressPercent={collab.receiveProgress?.percent}
+						detail={
+							collab.receiveProgress && formatTransfer(collab.receiveProgress)
+						}
+						// Before the room is joined there is nothing to leave.
+						onCancel={
+							collab.isSyncing ? collab.handleDisconnectRoom : undefined
+						}
 					/>
 					<SpinnerDialog
 						open={uiSnap.isLoadingDocument}
@@ -1527,4 +1535,17 @@ async function loadDevDocument(): Promise<Blob | null> {
 
 	const res = await fetch("/api/dev/test-document");
 	return res.blob();
+}
+
+/** The size being received and how fast it arrives, e.g. "41.9 MB · 2.1 MB/s". */
+function formatTransfer({
+	totalBytes,
+	bytesPerSecond,
+}: {
+	totalBytes: number;
+	bytesPerSecond: number | null;
+}): string {
+	const size = `${(totalBytes / 1_000_000).toFixed(1)} MB`;
+	if (bytesPerSecond === null) return size;
+	return `${size} · ${(bytesPerSecond / 1_000_000).toFixed(1)} MB/s`;
 }

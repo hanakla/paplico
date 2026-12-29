@@ -102,6 +102,17 @@ export function setRoomDocumentSession(): void {
 }
 
 /**
+ * Stores the open document over the record `currentDocumentId` names. A room's
+ * document is not that one, so it is left alone.
+ */
+export async function saveCurrentDocument(paplico: Paplico): Promise<void> {
+	const id = documentManagerState.currentDocumentId;
+	if (!id || documentSessionState.source.kind === "room") return;
+
+	await saveDocument(id, await paplico.exportDocument());
+}
+
+/**
  * Makes a file the document was just written to the target of manual saves,
  * along with the options it was written with. The document stays the same,
  * so the session identity is kept.
@@ -227,10 +238,7 @@ export async function openDocumentFile(
 	source: File | FileHandle,
 	replaceDocument: Paplico["importDocument"],
 ): Promise<void> {
-	const currentId = documentManagerState.currentDocumentId;
-	if (currentId) {
-		await saveDocument(currentId, await paplico.exportDocument());
-	}
+	await saveCurrentDocument(paplico);
 
 	const file = source instanceof File ? source : source.file;
 	const importer = findDocumentImporter(file.name);

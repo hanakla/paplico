@@ -26,6 +26,7 @@ import {
 	removeAwarenessStates,
 } from "y-protocols/awareness";
 import * as Y from "yjs";
+import type { ReceiveProgress } from "@/feats/canvasLink/rtc/framing";
 import {
 	type PeerConnectionLike,
 	RtcStarTransport,
@@ -205,6 +206,7 @@ export class E2EECollaboration extends CollaborationBase {
 			onPeerConnected: this.handlePeerConnected,
 			onPeerDisconnected: this.handlePeerDisconnected,
 			onMessage: this.handlePeerMessage,
+			onReceiveProgress: this.handleReceiveProgress,
 			onSignalingStatusChange: this.handleSignalingStatusChange,
 		});
 	}
@@ -361,6 +363,14 @@ export class E2EECollaboration extends CollaborationBase {
 				? HOST_SWITCH_TIMEOUT_MS
 				: SYNC_TIMEOUT_MS,
 		);
+	};
+
+	private handleReceiveProgress = (progress: ReceiveProgress): void => {
+		if (this.destroyed || this.syncTimer == null) return;
+		// A large document takes longer than the timeout to arrive, so only
+		// silence counts against it.
+		this.startSyncTimeout(SYNC_TIMEOUT_MS);
+		this.emit("receiveProgress", progress);
 	};
 
 	private handlePeerDisconnected = (peerId: string): void => {
@@ -639,6 +649,7 @@ export class E2EECollaboration extends CollaborationBase {
 		this.reconnecting = false;
 		this.clearSyncTimeout();
 		this.clearHostReconnectTimeout();
+		this.emit("receiveProgress", null);
 		if (this.synced) return;
 		this.synced = true;
 
@@ -662,6 +673,7 @@ export class E2EECollaboration extends CollaborationBase {
 	}): void {
 		if (clearSyncTimer) this.clearSyncTimeout();
 		this.clearHostReconnectTimeout();
+		this.emit("receiveProgress", null);
 		if (!this.isOwner) this.synced = false;
 		if (this.connectionStatus === "disconnected") return;
 		if (!this.isOwner && !this.hasSyncedOnce) return;

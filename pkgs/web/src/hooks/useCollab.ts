@@ -24,12 +24,26 @@ import {
 	type EncryptedRoomSessionOptions,
 } from "@/feats/canvasLink/room/EncryptedRoomSession";
 import { fetchIceServers } from "@/feats/canvasLink/rtc/iceServers";
-import { appConfig, setCollaborationUserName } from "@/hooks/useAppConfig";
+import {
+	appConfig,
+	setCollaborationUserName,
+	setLastDocumentId,
+} from "@/hooks/useAppConfig";
 import { useUserSession } from "@/hooks/useUserSession";
 import { useTranslation } from "@/locales/index";
-import { setRoomDocumentSession } from "@/stores/documentSessionStore";
-import { documentManagerState, saveDocument } from "@/stores/documentStore";
+import {
+	documentSessionState,
+	saveCurrentDocument,
+	setInternalDocumentSession,
+	setRoomDocumentSession,
+} from "@/stores/documentSessionStore";
+import {
+	createDocument,
+	documentManagerState,
+	loadDocumentData,
+} from "@/stores/documentStore";
 import { getReconnectInfo, setReconnectInfo } from "@/stores/sessionStore";
+import { whileLoadingDocument } from "@/stores/uiStore";
 import { captureError, reportError } from "@/utils/errorReporting";
 import { useEventCallback } from "@/utils/hooks";
 
@@ -58,6 +72,13 @@ interface CollabState {
 	 * that holds it answers immediately.
 	 */
 	isSyncing: boolean;
+	/** How far the awaited document has arrived; null until it starts. */
+	receiveProgress: {
+		percent: number;
+		totalBytes: number;
+		/** Null until a second chunk gives an interval to measure. */
+		bytesPerSecond: number | null;
+	} | null;
 }
 
 /**
@@ -68,6 +89,12 @@ interface CollabState {
  * a secret lives.
  */
 let encryptedRoomSession: EncryptedRoomSession | null = null;
+
+/**
+ * Whether joining dropped the local document and the room's has not arrived,
+ * which leaves the canvas showing something the engine no longer holds.
+ */
+let awaitingDocument = false;
 
 /**
  * What the current encrypted session was opened with. A device already in one
@@ -117,6 +144,7 @@ const collabState = proxy<CollabState>({
 	inviteUrl: null,
 	isEncryptedRoom: false,
 	isSyncing: false,
+	receiveProgress: null,
 });
 
 export function useCollab(
@@ -171,8 +199,37 @@ export function useCollab(
 					});
 			});
 
+			let firstChunk: { time: number; receivedBytes: number } | null = null;
+			collab.on("receiveProgress", (progress) => {
+				if (!progress) {
+					firstChunk = null;
+					collabState.receiveProgress = null;
+					return;
+				}
+				const { receivedBytes, totalBytes } = progress;
+				const time = performance.now();
+				// Fewer bytes than the first chunk seen means a new message began.
+				if (!firstChunk || receivedBytes <= firstChunk.receivedBytes) {
+					firstChunk = { time, receivedBytes };
+				}
+				const percent = Math.floor((receivedBytes / totalBytes) * 100);
+				// Chunks arrive far faster than the figures can be read.
+				if (collabState.receiveProgress?.percent === percent) return;
+				const elapsed = time - firstChunk.time;
+				collabState.receiveProgress = {
+					percent,
+					totalBytes,
+					bytesPerSecond:
+						elapsed > 0
+							? ((receivedBytes - firstChunk.receivedBytes) * 1_000) / elapsed
+							: null,
+				};
+			});
+
 			collab.on("synced", (isSynced) => {
-				if (!isSynced || hasSynced) return;
+				if (!isSynced) return;
+				awaitingDocument = false;
+				if (hasSynced) return;
 				hasSynced = true;
 				if (quiet) return;
 				toastManager.add({
@@ -291,9 +348,13 @@ export function useCollab(
 
 				// The relay keeps no room metadata to check against, so our own
 				// reconnect record is the only evidence available here.
+				// The record outlives a reload and the room's document does not,
+				// so the open one has to be it, or be this device's own room.
 				isReconnect =
 					reconnect?.roomId === roomId &&
-					reconnect?.documentId === currentDocId;
+					reconnect?.documentId === currentDocId &&
+					(documentSessionState.source.kind === "room" ||
+						collabState.publishedRoomId === roomId);
 			} else {
 				// Verify room exists and determine reconnect eligibility
 				const metaUrl =
@@ -330,10 +391,7 @@ export function useCollab(
 				if (!(await confirmCloseDocument(pap))) return;
 
 				// Save current document before discarding
-				if (currentDocId && pap) {
-					const doc = await pap.exportDocument();
-					await saveDocument(currentDocId, doc);
-				}
+				await saveCurrentDocument(pap);
 			}
 
 			if (roomSession) {
@@ -352,7 +410,10 @@ export function useCollab(
 					false,
 				);
 			}
-			if (!isReconnect) setRoomDocumentSession();
+			if (!isReconnect) {
+				setRoomDocumentSession();
+				awaitingDocument = true;
+			}
 
 			encryptedRoomSession = roomSession;
 			if (collabState.publishedRoomId !== roomId) {
@@ -367,6 +428,7 @@ export function useCollab(
 			// The document still has to travel from a peer, and until it lands
 			// the canvas on screen is the empty one this session started from.
 			collabState.isSyncing = isEncryptedRoom;
+			collabState.receiveProgress = null;
 			setReconnectInfo({
 				roomId,
 				documentId: documentManagerState.currentDocumentId ?? roomId,
@@ -387,7 +449,11 @@ export function useCollab(
 			onAttach: (transport, { awaitingHost }) => {
 				setupCollaborationListeners(transport, true, { quiet });
 				// The host's new document still has to arrive.
-				if (awaitingHost) collabState.isSyncing = true;
+				if (awaitingHost) {
+					awaitingDocument = true;
+					collabState.isSyncing = true;
+					collabState.receiveProgress = null;
+				}
 			},
 			onSaveRequested: onHostSaveRequested,
 			getIceServers: () => fetchIceServers(session.getToken),
@@ -395,6 +461,10 @@ export function useCollab(
 	);
 
 	const handleDisconnectRoom = useEventCallback(() => {
+		// A document opened meanwhile has nothing to be replaced by.
+		const reopens =
+			awaitingDocument && documentSessionState.source.kind === "room";
+		awaitingDocument = false;
 		paplicoRef.current?.clearCollaboration();
 		encryptedRoomSession = null;
 		collabState.connectedRoomId = null;
@@ -403,7 +473,36 @@ export function useCollab(
 		collabState.inviteUrl = null;
 		collabState.isEncryptedRoom = false;
 		collabState.isSyncing = false;
+		collabState.receiveProgress = null;
 		setReconnectInfo(null);
+		if (reopens) void reopenDocumentBeforeJoin();
+	});
+
+	const reopenDocumentBeforeJoin = useEventCallback(async () => {
+		const pap = paplicoRef.current;
+		if (!pap) return;
+
+		// Without the loading dialog the user could draw on, or switch away from,
+		// a canvas that is about to be replaced.
+		try {
+			await whileLoadingDocument(async () => {
+				let id = documentManagerState.currentDocumentId;
+				let data = id ? await loadDocumentData(id) : null;
+				if (!id || !data) {
+					id = await createDocument(t("documentList.untitled"));
+					data = await loadDocumentData(id);
+				}
+				// An invite link may have joined another room meanwhile.
+				if (!data || pap.getCollaboration()) return;
+
+				await pap.importDocument(data.document);
+				documentManagerState.currentDocumentId = id;
+				setInternalDocumentSession(id);
+				setLastDocumentId(id);
+			});
+		} catch (cause) {
+			reportError({ code: "IMPORT_FAILED", cause });
+		}
 	});
 
 	const markRoomPublished = useEventCallback(
@@ -631,6 +730,7 @@ export function useCollab(
 		inviteUrl: snap.inviteUrl,
 		isEncryptedRoom: snap.isEncryptedRoom,
 		isSyncing: snap.isSyncing,
+		receiveProgress: snap.receiveProgress,
 		signInDialogOpen: snap.signInDialogOpen,
 		pendingRoomId: snap.pendingRoomId,
 		setSignInDialogOpen: (open: boolean) => {

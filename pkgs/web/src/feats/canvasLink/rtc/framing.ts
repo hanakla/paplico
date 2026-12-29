@@ -8,6 +8,8 @@
  * reassembled in order on the other end.
  */
 
+import type { CollaborationEventMap } from "@paplico/core/collaboration";
+
 type ChannelLifecycleTarget = {
 	readonly readyState: RTCDataChannelState;
 	readonly bufferedAmount: number;
@@ -40,6 +42,10 @@ type IceGatheringTarget = {
 	removeEventListener(type: string, listener: () => void): void;
 };
 
+export type ReceiveProgress = NonNullable<
+	CollaborationEventMap["receiveProgress"]
+>;
+
 export const MAX_SCTP_PAYLOAD_BYTES = 16_000;
 
 const WHOLE_FRAME_TAG = 1;
@@ -63,6 +69,19 @@ export class DataChannelAssembler {
 		chunks: Uint8Array[];
 		totalBytes: number;
 	} | null = null;
+
+	/**
+	 * Bytes of the chunked message received so far; null between messages. The
+	 * total is estimated from the chunk count, as the last chunk is shorter.
+	 */
+	public get receiveProgress(): ReceiveProgress | null {
+		if (!this.inFlight) return null;
+		const { chunks, totalBytes, totalChunks } = this.inFlight;
+		return {
+			receivedBytes: totalBytes,
+			totalBytes: chunks[0].byteLength * totalChunks,
+		};
+	}
 
 	public push(frame: Uint8Array): Uint8Array | null {
 		if (frame.byteLength < 1) {

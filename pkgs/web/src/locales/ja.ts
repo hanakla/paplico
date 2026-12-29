@@ -1269,6 +1269,7 @@ export const ja = {
 		inviteQrLabel: "読み取り用のコード",
 		connectOtherDevices: "他の端末とつなぐ",
 		connectingToDevice: "つないでいます…",
+		receiving: "受信中…",
 		stopConnecting: "接続をやめる",
 		stopConnectingConfirm: "端末どうしのつながりを切ります。よろしいですか？",
 		deviceCodeReady: "読み取る準備ができました",

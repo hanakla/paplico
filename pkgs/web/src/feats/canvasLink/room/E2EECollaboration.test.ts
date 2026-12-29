@@ -179,6 +179,77 @@ describe("E2EECollaboration", () => {
 			expect(onSyncTimeout).not.toHaveBeenCalled();
 		});
 
+		it("should keep waiting while a large document is still arriving", async () => {
+			vi.useFakeTimers();
+			rtcNetwork.isHoldingFrames = true;
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("image", new Uint8Array(300_000));
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			const onProgress = vi.fn();
+			const onSyncTimeout = vi.fn();
+			guest.collab.on("receiveProgress", onProgress);
+			guest.collab.on("syncTimeout", onSyncTimeout);
+
+			await deliverFramesSlowly(
+				rtcNetwork,
+				() => guest.ydoc.getMap("doc").get("image") !== undefined,
+			);
+
+			expect(guest.ydoc.getMap("doc").get("image")).toBeDefined();
+			expect(onSyncTimeout).not.toHaveBeenCalled();
+			const received = onProgress.mock.calls.flatMap(([progress]) =>
+				progress ? [progress.receivedBytes] : [],
+			);
+			expect(received.length).toBeGreaterThan(1);
+			expect(received).toEqual([...received].sort((a, b) => a - b));
+			expect(onProgress.mock.calls.at(-1)?.[0]).toBeNull();
+			const { totalBytes } = onProgress.mock.calls[0][0];
+			expect(totalBytes).toBeGreaterThanOrEqual(300_000);
+			expect(received.at(-1)).toBeLessThan(totalBytes);
+		});
+
+		it("should give up when a large document stops arriving midway", async () => {
+			vi.useFakeTimers();
+			rtcNetwork.isHoldingFrames = true;
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("image", new Uint8Array(300_000));
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			const onProgress = vi.fn();
+			const onSyncTimeout = vi.fn();
+			guest.collab.on("receiveProgress", onProgress);
+			guest.collab.on("syncTimeout", onSyncTimeout);
+
+			await deliverFramesSlowly(
+				rtcNetwork,
+				() => onProgress.mock.calls.length > 0,
+			);
+			await vi.advanceTimersByTimeAsync(15_000);
+
+			expect(onSyncTimeout).toHaveBeenCalled();
+		});
+
+		it("should drop the progress when the host is lost midway", async () => {
+			vi.useFakeTimers();
+			rtcNetwork.isHoldingFrames = true;
+			const host = createPeer(relay, roomKey, { isOwner: true });
+			host.ydoc.getMap("doc").set("image", new Uint8Array(300_000));
+			const guest = createPeer(relay, roomKey, { isOwner: false });
+			const onProgress = vi.fn();
+			guest.collab.on("receiveProgress", onProgress);
+			await deliverFramesSlowly(
+				rtcNetwork,
+				() => onProgress.mock.calls.length > 0,
+			);
+
+			host.collab.destroy();
+			await deliverFramesSlowly(
+				rtcNetwork,
+				() => onProgress.mock.calls.at(-1)?.[0] === null,
+			);
+
+			expect(onProgress.mock.calls.at(-1)?.[0]).toBeNull();
+		});
+
 		it("should not give up on a host, which has the document already", async () => {
 			vi.useFakeTimers();
 
@@ -986,6 +1057,19 @@ type Peer = {
 
 /** Everything createPeer handed out, so afterEach can shut it all down. */
 const livePeers: Peer[] = [];
+
+/** Lets one held frame through every two seconds until `isDone`. */
+async function deliverFramesSlowly(
+	network: InMemoryRtcNetwork,
+	isDone: () => boolean,
+): Promise<void> {
+	for (let i = 0; i < 60 && !isDone(); i++) {
+		await vi.advanceTimersByTimeAsync(2_000);
+		await finishPendingCrypto();
+		network.deliverNextFrame();
+		await finishPendingCrypto();
+	}
+}
 
 /**
  * Encryption does not run on timers, so fake ones cannot advance it. Waiting

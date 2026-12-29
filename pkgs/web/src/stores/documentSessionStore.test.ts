@@ -6,12 +6,14 @@ import {
 	exportDocumentCopy,
 	openDocumentFile,
 	overwriteDocumentFile,
+	saveCurrentDocument,
 	setDocumentFileHandle,
 	setExternalDocumentSession,
 	setInternalDocumentSession,
+	setRoomDocumentSession,
 	setSnapshotDocumentSession,
 } from "./documentSessionStore";
-import { documentManagerState } from "./documentStore";
+import { documentManagerState, saveDocument } from "./documentStore";
 
 vi.mock("./documentStore", () => ({
 	documentManagerState: { currentDocumentId: null },
@@ -130,6 +132,18 @@ describe("documentSessionStore", () => {
 		documentManagerState.currentDocumentId = "first-document";
 		setInternalDocumentSession("first-document");
 		expect(documentSessionState.saveOptions).toEqual(CHOSEN_OPTIONS);
+	});
+});
+
+describe("saveCurrentDocument", () => {
+	it("should leave the stored document alone while a room's document is open", async () => {
+		documentManagerState.currentDocumentId = "document-before-join";
+		setRoomDocumentSession();
+		vi.mocked(saveDocument).mockClear();
+
+		await saveCurrentDocument(createPaplico());
+
+		expect(saveDocument).not.toHaveBeenCalled();
 	});
 });
 

@@ -3,6 +3,7 @@ export { extractDocumentFromYDoc } from "./extractDocumentFromYDoc";
 export {
 	CollaborationBase,
 	type CollaborationConfig,
+	type CollaborationEventMap,
 	type ICollaboration,
 	MAX_TRANSIENT_MESSAGE_BYTES,
 	USER_COLORS,

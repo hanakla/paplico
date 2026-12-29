@@ -10,6 +10,9 @@ import type { PeerConnectionLike } from "./RtcStarTransport";
 
 export class InMemoryRtcNetwork {
 	public readonly sentFrames: Uint8Array[] = [];
+	/** While set, sent frames wait for `deliverNextFrame` as on a slow link. */
+	public isHoldingFrames = false;
+	public readonly heldFrames: (() => void)[] = [];
 	private readonly peers = new Map<string, FakeRtcPeerConnection>();
 
 	public readonly createPeerConnection = (): PeerConnectionLike => {
@@ -18,6 +21,10 @@ export class InMemoryRtcNetwork {
 		this.peers.set(id, peer);
 		return peer;
 	};
+
+	public deliverNextFrame(): void {
+		this.heldFrames.shift()?.();
+	}
 
 	public findPeer(id: string): FakeRtcPeerConnection | undefined {
 		return this.peers.get(id);
@@ -64,13 +71,18 @@ class FakeRtcDataChannel implements DataChannelLike {
 		this.network.sentFrames.push(copy);
 
 		const target = this.counterpart;
-		queueMicrotask(() => {
+		const deliver = () => {
 			if (target?.readyState !== "open") return;
 			target.emit(
 				"message",
 				new MessageEvent("message", { data: copy.buffer }),
 			);
-		});
+		};
+		if (this.network.isHoldingFrames) {
+			this.network.heldFrames.push(deliver);
+		} else {
+			queueMicrotask(deliver);
+		}
 	}
 
 	public close(): void {
