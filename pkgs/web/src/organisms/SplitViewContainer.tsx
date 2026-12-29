@@ -2,6 +2,7 @@
 
 import type { Paplico } from "@paplico/core";
 import { useRef, useState } from "react";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { useEventCallback } from "@/utils/hooks";
 import { CanvasPane } from "./CanvasPane";
 
@@ -55,15 +56,16 @@ export function SplitViewContainer({
 				<CanvasPane paplico={paplico} targetId={primaryTargetId} isPrimary />
 			</div>
 
-			{/* Drag handle */}
 			<div
-				className={`${
-					isHorizontal ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize"
-				} bg-border/50 hover:bg-accent/50 transition-colors flex-shrink-0`}
-				onPointerDown={handleDragStart}
-				onPointerMove={handleDragMove}
-				onPointerUp={handleDragEnd}
-			/>
+				className={`relative ${isHorizontal ? "w-1" : "h-1"} bg-border/50 shrink-0`}
+			>
+				<ResizeHandle
+					placement={isHorizontal ? "column" : "row"}
+					onPointerDown={handleDragStart}
+					onPointerMove={handleDragMove}
+					onPointerUp={handleDragEnd}
+				/>
+			</div>
 
 			<div style={{ [isHorizontal ? "width" : "height"]: secondSize }}>
 				<CanvasPane paplico={paplico} />

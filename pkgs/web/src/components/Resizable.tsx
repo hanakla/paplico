@@ -3,26 +3,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useEventCallback } from "@/utils/hooks";
 import { twm } from "@/utils/tailwind";
+import { ResizeHandle } from "./ResizeHandle";
 
 type Direction = "top" | "right" | "bottom" | "left";
 
 const isHorizontal = (dir: Direction) => dir === "left" || dir === "right";
-
-const EDGE_CLASSES: Record<Direction, string> = {
-	top: "left-0 right-0 top-0 h-1 cursor-row-resize",
-	bottom: "left-0 right-0 bottom-0 h-1 cursor-row-resize",
-	left: "top-0 bottom-0 left-0 w-1 cursor-col-resize",
-	right: "top-0 bottom-0 right-0 w-1 cursor-col-resize",
-};
-
-const HANDLE_CLASSES: Record<Direction, string> = {
-	top: "left-1/2 -translate-x-1/2 top-0 -translate-y-1/2 w-8 h-1 rounded-full cursor-row-resize",
-	bottom:
-		"left-1/2 -translate-x-1/2 bottom-0 translate-y-1/2 w-8 h-1 rounded-full cursor-row-resize",
-	left: "top-1/2 -translate-y-1/2 left-0 -translate-x-1/2 h-8 w-1 rounded-full cursor-col-resize",
-	right:
-		"top-1/2 -translate-y-1/2 right-0 translate-x-1/2 h-8 w-1 rounded-full cursor-col-resize",
-};
 
 // lint-unused-ignore
 export function Resizable({
@@ -124,21 +109,13 @@ export function Resizable({
 		>
 			{children}
 
-			<div
-				className={`absolute touch-none pointer-events-auto ${EDGE_CLASSES[dir]} hover:bg-accent/30 active:bg-accent/50 transition-colors`}
+			<ResizeHandle
+				placement={dir}
+				showPill={showHandle}
 				onPointerDown={handlePointerDown}
 				onPointerMove={handlePointerMove}
 				onPointerUp={handlePointerUp}
 			/>
-
-			{showHandle && (
-				<div
-					className={`absolute touch-none pointer-events-auto ${HANDLE_CLASSES[dir]} bg-muted-foreground/40 hover:bg-accent/60 active:bg-accent transition-colors`}
-					onPointerDown={handlePointerDown}
-					onPointerMove={handlePointerMove}
-					onPointerUp={handlePointerUp}
-				/>
-			)}
 		</div>
 	);
 }
