@@ -23,7 +23,8 @@ export const MESH_LIT_SHADER = /* wgsl */ `
 		lightColor: vec4f,
 		// Shaded-side (ambient) color multiplied under the base color.
 		shadowColor: vec4f,
-		// x: shading mode (0 = flat, 1 = lambert, 2 = blinn-phong)
+		// x: shading mode (0 = flat, 1 = lambert, 2 = blinn-phong,
+		//    3 = ggx)
 		// y: specular exponent (blinn-phong only)
 		// z: useTexture (0 = baseColor, 1 = sample albedo texture)
 		shadingParams: vec4f,
@@ -144,7 +145,12 @@ export const MESH_LIT_SHADER = /* wgsl */ `
 				(uniforms.shadowColor.rgb + 0.75 * diffuse * uniforms.lightColor.rgb) *
 				(1.0 - metalness);
 
-			if (mode > 1.5) {
+			if (mode > 2.5) {
+				rgb += compressHighlight(
+					0.75 * uniforms.lightColor.rgb
+						* ggxSpecular(n, l, roughness, mix(vec3f(0.04), base.rgb, metalness)),
+				);
+			} else if (mode > 1.5) {
 				// Blinn-Phong with the viewer on +Z (matches the ortho camera).
 				let h = normalize(l + vec3f(0.0, 0.0, 1.0));
 				let spec = pow(max(dot(n, h), 0.0), max(uniforms.shadingParams.y, 1.0));
@@ -179,6 +185,33 @@ export const MESH_LIT_SHADER = /* wgsl */ `
 		// Glass: drop coverage so the real backdrop shows through at blit time.
 		let outAlpha = base.a * (1.0 - glass);
 		return vec4f(rgb * outAlpha, outAlpha);
+	}
+
+	// Cook-Torrance specular (GGX distribution, Smith visibility, Schlick
+	// Fresnel) times N·L, with the viewer on +Z. It leaves out 1/π, as the
+	// diffuse term does.
+	fn ggxSpecular(n: vec3f, l: vec3f, roughness: f32, f0: vec3f) -> vec3f {
+		let nl = dot(n, l);
+		if (nl <= 0.0) {
+			return vec3f(0.0);
+		}
+		let h = normalize(l + vec3f(0.0, 0.0, 1.0));
+		let nv = max(n.z, 1e-3);
+		let nh = max(dot(n, h), 0.0);
+		let a2 = pow(roughness, 4.0);
+		let d = nh * nh * (a2 - 1.0) + 1.0;
+		let distribution = a2 / (d * d);
+		let visibility = 0.5 / (
+			nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)
+		);
+		let fresnel = f0 + (vec3f(1.0) - f0) * pow(1.0 - max(h.z, 0.0), 5.0);
+		return fresnel * (distribution * visibility * nl);
+	}
+
+	// Bring a highlight below 1 by its strongest channel. Clipping each channel
+	// instead would shift the tint of a metal toward yellow and white.
+	fn compressHighlight(color: vec3f) -> vec3f {
+		return color / (1.0 + max(color.r, max(color.g, color.b)));
 	}
 
 	@fragment

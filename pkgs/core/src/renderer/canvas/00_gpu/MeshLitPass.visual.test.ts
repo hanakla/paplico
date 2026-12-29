@@ -93,6 +93,49 @@ describe("MeshLitPass (meshLit.wgsl)", () => {
 		expectPixel(pixels, [128, 255, 128, 255], 3);
 	});
 
+	describe("ggx mode", () => {
+		const renderHighlight = (
+			roughness: number,
+			metalness: number,
+			baseColor: MeshPassParams["baseColor"],
+			lightDir: MeshPassParams["lightDir"],
+		) =>
+			renderQuad({
+				baseColor,
+				lightDir,
+				shadingMode: 3,
+				specularPower: 32,
+				pbr: { roughness, metalness, reflectivity: 0, glass: 0 },
+			});
+
+		it("should weaken and widen the highlight as roughness rises", async () => {
+			// A black base leaves only the highlight. The light off the view axis
+			// shows how far it spreads.
+			const black: MeshPassParams["baseColor"] = [0, 0, 0, 1];
+			const [sharpCenter] = await renderHighlight(0.2, 0, black, [0, 0, 1]);
+			const [roughCenter] = await renderHighlight(0.6, 0, black, [0, 0, 1]);
+			const [sharpSide] = await renderHighlight(0.2, 0, black, [0.6, 0, 0.8]);
+			const [roughSide] = await renderHighlight(0.6, 0, black, [0.6, 0, 0.8]);
+
+			expect(sharpCenter).toBeGreaterThan(roughCenter);
+			expect(roughSide).toBeGreaterThan(sharpSide);
+		});
+
+		it("should tint the highlight of a metal with its base color", async () => {
+			const [r, g, b] = await renderHighlight(
+				0.4,
+				1,
+				[0.8, 0.4, 0, 1],
+				[0, 0, 1],
+			);
+
+			// The ambient floor and the highlight both keep the 2 : 1 hue.
+			expect(r).toBeGreaterThan(200);
+			expect(Math.abs(g - r / 2)).toBeLessThanOrEqual(12);
+			expect(b).toBeLessThan(5);
+		});
+	});
+
 	it("should sample the albedo texture and keep premultiplied output", async () => {
 		// Premultiplied translucent red texel; the shader un-premultiplies for
 		// lighting (flat here) then re-premultiplies on output → round-trips to

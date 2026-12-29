@@ -202,7 +202,7 @@ export function encodeGlassSolid(
 		];
 	});
 	refractionUniforms.set({
-		params: [refraction.refractScale, refraction.aberration, 0, 0],
+		params: [refraction.refractScale, refraction.aberration, refraction.ior, 0],
 		meshUvRect: [uvRect.minU, uvRect.minV, uvRect.maxU, uvRect.maxV],
 		backdropRemap: backdrop.remap,
 		blurMix: [backdrop.blurMix, 0, 0, 0],

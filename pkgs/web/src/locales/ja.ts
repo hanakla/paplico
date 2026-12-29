@@ -1073,6 +1073,7 @@ export const ja = {
 		extrudeShadingFlat: "フラット",
 		extrudeShadingLambert: "ランバート",
 		extrudeShadingBlinnPhong: "ブリン・フォン",
+		extrudeShadingGGX: "GGX",
 		extrudeLightAzimuth: "光の方角",
 		extrudeLightElevation: "光の高さ",
 		extrudeLightColor: "光源色",

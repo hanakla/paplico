@@ -121,6 +121,7 @@ export const Extrude3DFilterControls = memo(function Extrude3DFilterControls({
 				label: t("filterPanel.extrudeShadingBlinnPhong"),
 				value: "blinn-phong",
 			},
+			{ label: t("filterPanel.extrudeShadingGGX"), value: "ggx" },
 		],
 		[t],
 	);

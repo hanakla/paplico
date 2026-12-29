@@ -789,7 +789,8 @@ export interface StrokeAppearance extends Appearance<StrokeParams> {
  * a future first-class Mesh3DObject later). Not part of Scene3D.
  */
 export interface Material3D {
-	shading: "flat" | "lambert" | "blinn-phong";
+	/** The highlight of "ggx" follows `roughness` and `metalness`. */
+	shading: "flat" | "lambert" | "blinn-phong" | "ggx";
 	/** Direction toward the light (world space, normalized at render time). */
 	lightDir: Vec3;
 	/** Light color. Absent = white. */
@@ -800,7 +801,10 @@ export interface Material3D {
 	specularPower?: number;
 	// --- PBR-ish surface (all optional; neutral defaults leave the classic
 	//     lambert/blinn look pixel-identical). Only lit modes react. ---
-	/** Analytic-env reflection sharpness (0 = mirror, 1 = flat). Default 0.5. */
+	/**
+	 * Analytic-env reflection sharpness (0 = mirror, 1 = flat), and the spread
+	 * of the "ggx" highlight. Default 0.5.
+	 */
 	roughness?: number;
 	/** 0 = dielectric, 1 = metal (kills diffuse, tints reflection). Default 0. */
 	metalness?: number;
@@ -820,7 +824,7 @@ export interface Material3D {
 	// --- Glass distortion (needs the composited backdrop; see the refraction
 	//     compositor). Any of these > 0 routes the extrude through the glass
 	//     path. Default 0 = no distortion (plain transparency via `glass`). ---
-	/** Index of refraction; the backdrop offset scales with (ior − 1). Default 1. */
+	/** Index of refraction, by which the backdrop bends after Snell's law. Default 1. */
 	refraction?: number;
 	/** Refraction depth multiplier for the backdrop offset. Default 0. */
 	thickness?: number;

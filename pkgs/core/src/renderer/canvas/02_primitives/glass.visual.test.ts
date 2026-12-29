@@ -67,17 +67,48 @@ describe("encodeGlassSolid", () => {
 		expectPixelAt(pixels, 7, 0, BLUE, 4);
 	});
 
-	it("should sample the backdrop shifted toward the normal tilt", async () => {
-		// +X normal with a half-width offset pushes a left (red) pixel's sample
-		// past the seam into the blue half.
+	it("should bend the backdrop inward on both axes", async () => {
+		// The rim of a convex solid shows what lies nearer to its center, so the
+		// right rim reads the left half and the top rim the bottom half.
 		const pixels = await compose({
 			mesh: () => [0, 0, 0, 0],
 			normal: () => NORMAL_RIGHT,
 			backdrop: (x) => (x < 4 ? RED : BLUE),
 			params: { refractScale: 0.5, aberration: 0, blurSigma: 0 },
 		});
+		const vertical = await compose({
+			mesh: () => [0, 0, 0, 0],
+			normal: () => [128, 255, 0, 255],
+			backdrop: (_x, y) => (y < 4 ? RED : BLUE),
+			params: { refractScale: 0.5, aberration: 0, blurSigma: 0 },
+		});
 
-		expectPixelAt(pixels, 0, 0, BLUE, 8);
+		expectPixelAt(pixels, 7, 0, RED, 8);
+		expectPixelAt(vertical, 0, 0, BLUE, 8);
+	});
+
+	it("should bend the rim more than in proportion to its tilt", async () => {
+		// The backdrop is a ramp along x, so the red of a pixel tells where it was
+		// sampled.
+		const measureShift = async (tilt: number) => {
+			const pixels = await composeWithQuad({
+				mesh: () => [0, 0, 0, 0],
+				normal: () => [Math.round((tilt * 0.5 + 0.5) * 255), 128, 0, 255],
+				backdrop: (x) => [x * 5, 0, 0, 255],
+				size: QUAD_SIZE,
+				refractScale: 0.2,
+			});
+			const x = QUAD_SIZE - 4;
+			return x - pixels[((QUAD_SIZE / 2) * QUAD_SIZE + x) * 4] / 5;
+		};
+
+		const slight = await measureShift(0.3);
+		const rim = await measureShift(0.95);
+
+		// In proportion to the tilt, a slight tilt shifts by 0.3 · 0.2 · 48 px.
+		expect(slight).toBeGreaterThan(2.5);
+		expect(slight).toBeLessThan(3.5);
+		expect(rim / slight).toBeGreaterThan((0.95 / 0.3) * 1.3);
 	});
 
 	it("should not refract outside the solid (zero coverage)", async () => {
@@ -515,6 +546,7 @@ function drawSolid(
 		contentHash: "",
 		refraction: {
 			normalTexture: createBorrowedTextureRef(normal, "appearance-cache"),
+			ior: 1.5,
 			refractScale,
 			aberration,
 		},

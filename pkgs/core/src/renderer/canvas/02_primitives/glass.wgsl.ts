@@ -11,7 +11,8 @@ import { PROJECTIVE_QUAD_WGSL } from "../../shaders/quadProjection.wgsl";
  * variance-calibrated mix), then emits the solid OVER a refracted backdrop,
  * masked by coverage:
  *
- *   offset   = normal.xy · (ior − 1) · thickness       (rect uv, per pixel)
+ *   offset   = −normal.xy · (ior − 1) · thickness · gain  (rect uv, y up)
+ *              gain: Snell's law relative to its small-tilt limit
  *   refr     = blurred[uv + offset]                    (per-channel = aberration)
  *   inner    = meshColor + refr · (1 − meshColor.a)    (premultiplied over)
  *   dst      = inner · coverage + dst · (1 − coverage) (two-draw replace)
@@ -50,7 +51,8 @@ export const GLASS_REFRACTION_SHADER = /* wgsl */ `
 ${PROJECTIVE_QUAD_WGSL}
 
 	struct Uniforms {
-		// x: refraction offset scale (rect uv), y: aberration.
+		// x: refraction offset scale (rect uv), y: aberration, z: index of
+		// refraction.
 		params: vec4f,
 		// Used sub-rect of the pool-quantized mesh color/normal textures.
 		meshUvRect: vec4f,
@@ -174,6 +176,23 @@ ${PROJECTIVE_QUAD_WGSL}
 		return vec4f(n * 0.5 + vec2f(0.5), 0.0, center.a);
 	}
 
+	// The offset grows faster than the tilt toward the rim. Past this multiple the
+	// backdrop is squeezed into less than a pixel there and flickers.
+	const MAX_REFRACTION_GAIN = 2.0;
+
+	// How far Snell's law shifts a ray that enters along the view axis,
+	// relative to a shift proportional to the tilt: tan(i − t) over its
+	// small-angle limit (1 − 1/ior) · sin(i).
+	fn refractionGain(tilt: f32, ior: f32) -> f32 {
+		let sinI = min(tilt, 1.0);
+		let eta = 1.0 / max(ior, 1.01);
+		let cosI = sqrt(1.0 - sinI * sinI);
+		let cosT = sqrt(1.0 - sinI * sinI * eta * eta);
+		let gain = (cosT - cosI * eta)
+			/ ((1.0 - eta) * (cosI * cosT + sinI * sinI * eta));
+		return min(gain, MAX_REFRACTION_GAIN);
+	}
+
 	@fragment
 	fn fragmentMain(in: VertexOutput) -> @location(0) vec4f {
 		// Projective mesh uv: the interpolated uv·q divided by the interpolated
@@ -184,9 +203,13 @@ ${PROJECTIVE_QUAD_WGSL}
 
 		let coverage = nrm.a;
 		let n = nrm.xy * 2.0 - vec2f(1.0);
+		// A ray bends toward the inward normal, so a convex solid magnifies.
+		// The normal's y points up and uv's v points down, which leaves only x
+		// to negate.
+		let bend = vec2f(-n.x, n.y) * refractionGain(length(n), uniforms.params.z);
 		// Offsets are defined in the effect's rect uv; backdropRemap.zw converts
 		// them into the shared capture-region uv the backdrop is sampled in.
-		let offset = n * uniforms.params.x * uniforms.backdropRemap.zw;
+		let offset = bend * uniforms.params.x * uniforms.backdropRemap.zw;
 		let ab = uniforms.params.y;
 		let uv = screenUv(in.position);
 		let regionUv = uniforms.backdropRemap.xy + uv * uniforms.backdropRemap.zw;

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Filters**
+  - `extrude3d` and `revolve3d` have a `ggx` shading, whose highlight follows `roughness` and `metalness`.
+  - Glass of `extrude3d` and `revolve3d` bends the backdrop by Snell's law, up to twice as far at the rim, instead of in proportion to the tilt of the surface.
+
+### Fixes
+
+- **Renderer**
+  - Fix a glass 3D solid shrinking the backdrop sideways while magnifying it vertically.
+
 ## [0.25.0] - 2026-12-28
 
 ### Breaking API Changes

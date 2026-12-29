@@ -1072,6 +1072,7 @@ export const en = {
 		extrudeShadingFlat: "Flat",
 		extrudeShadingLambert: "Lambert",
 		extrudeShadingBlinnPhong: "Blinn-Phong",
+		extrudeShadingGGX: "GGX",
 		extrudeLightAzimuth: "Light Direction",
 		extrudeLightElevation: "Light Height",
 		extrudeLightColor: "Light Color",

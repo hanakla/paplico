@@ -115,6 +115,7 @@ export const Revolve3DFilterControls = memo(function Revolve3DFilterControls({
 				label: t("filterPanel.extrudeShadingBlinnPhong"),
 				value: "blinn-phong",
 			},
+			{ label: t("filterPanel.extrudeShadingGGX"), value: "ggx" },
 		],
 		[t],
 	);

@@ -86,6 +86,7 @@ export interface BakedSolid {
 	/** What glass bends the picture beneath it by. */
 	readonly refraction?: {
 		readonly normalTexture: TextureRef;
+		readonly ior: number;
 		readonly refractScale: number;
 		readonly aberration: number;
 	};
@@ -251,6 +252,7 @@ export function bakeSolidMesh(
 			normal && {
 				refraction: {
 					normalTexture: createBorrowedTextureRef(normal, "appearance-cache"),
+					ior: material.refraction ?? 1,
 					refractScale:
 						((material.refraction ?? 1) - 1) *
 						(material.thickness ?? 10) *
@@ -373,7 +375,9 @@ function encodeMesh(
 					? 0
 					: material.shading === "lambert"
 						? 1
-						: 2,
+						: material.shading === "blinn-phong"
+							? 2
+							: 3,
 			specularPower: material.specularPower ?? 32,
 			pbr: {
 				roughness: material.roughness ?? 0.5,

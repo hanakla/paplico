@@ -4,10 +4,27 @@
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
+### ✨ Highlights / ハイライト
+
+- 🎉 **GGX shading for 3D shapes / 3Dのシェーディングに「GGX」を追加**
+
+  The highlight of a 3D shape now spreads with Roughness and takes on the color of the material with Metalness.
+
+  3Dの図形で、「粗さ」に合わせてハイライトが広がり、「金属度」に合わせて素材の色が付く「GGX」を選べるようになりました。
+
+- ⚡️ **More glass-like refraction / 3Dのガラスの屈折を本物らしく**
+
+  The rim of a glass 3D shape now bends what lies beneath it more strongly. Glass in existing documents will look different.
+
+  ガラスにした3Dの図形で、縁に近いほど下の絵が強く歪むようになりました。<br />
+  これまでに作ったファイルのガラスも見た目が変わります。
+
 ### 🛠️ Fixes / 不具合修正
 
 - 🛠️ Fix a dialog closing when you click outside it to come back from another app.
   別のアプリから戻るときにダイアログの外側をクリックすると、ダイアログが閉じてしまう問題を修正しました。
+- 🛠️ Fix glass 3D shapes shrinking what lies beneath them sideways while magnifying it vertically.
+  ガラスにした3Dの図形で、下の絵が縦に拡大され、横に縮んで見える問題を修正しました。
 
 ## [26.12.8] - 2026-12-28
 

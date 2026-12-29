@@ -28,7 +28,7 @@ export interface MeshPassParams {
 	lightColor?: [number, number, number, number];
 	/** Shaded-side (ambient) color. Absent = neutral 0.25 gray. */
 	shadowColor?: [number, number, number, number];
-	/** 0 = flat, 1 = lambert, 2 = blinn-phong. */
+	/** 0 = flat, 1 = lambert, 2 = blinn-phong, 3 = ggx. */
 	shadingMode: number;
 	specularPower: number;
 	/** Premultiplied albedo texture sampled via the vertex uv. Absent = baseColor. */
