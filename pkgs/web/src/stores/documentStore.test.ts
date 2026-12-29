@@ -11,6 +11,7 @@ import {
 	listDocumentRevisions,
 	loadDocumentData,
 	loadDocumentMeta,
+	loadDocumentRevision,
 	renameDocument,
 	saveRevision,
 	upsertDocument,
@@ -72,7 +73,9 @@ describe("saveRevision", () => {
 
 		const revisions = await listDocumentRevisions(id);
 		const contents = await Promise.all(
-			revisions.map((rev) => rev.document.text()),
+			revisions.map(async ({ id }) =>
+				(await loadDocumentRevision(id))?.document.text(),
+			),
 		);
 		expect(contents.length).toBe(AUTO_SAVE_MAX_REVISIONS);
 		expect(contents.at(0)).toBe(String(AUTO_SAVE_MAX_REVISIONS));

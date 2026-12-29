@@ -11,6 +11,7 @@ import type {
 	DocumentData,
 	DocumentMeta,
 	DocumentRevision,
+	DocumentSnapshotMeta,
 } from "@/infra/documentDB.types";
 import { documentsRepo } from "@/repos/documents";
 import { IS_TAURI_ENV } from "@/utils/platform";
@@ -103,11 +104,24 @@ export async function listDocumentMetas(): Promise<DocumentMeta[]> {
 	return documentsRepo.listMetas();
 }
 
+/** Describes the current content of a document without reading it. */
+export async function getCurrentSnapshotMeta(
+	id: string,
+): Promise<DocumentSnapshotMeta | null> {
+	return documentsRepo.getCurrentSnapshotMeta(id);
+}
+
 /** Newest first. */
 export async function listDocumentRevisions(
 	documentId: string,
-): Promise<DocumentRevision[]> {
+): Promise<DocumentSnapshotMeta[]> {
 	return documentsRepo.listRevisions(documentId);
+}
+
+export async function loadDocumentRevision(
+	id: string,
+): Promise<DocumentRevision | null> {
+	return documentsRepo.loadRevision(id);
 }
 
 export async function countDocumentRevisions(): Promise<

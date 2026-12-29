@@ -43,6 +43,15 @@ struct DataOut {
     thumbnail: Option<BlobRef>,
 }
 
+/// What a list shows of a snapshot, without its content.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotMetaOut {
+    id: String,
+    created_at: i64,
+    thumbnail: Option<BlobRef>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RevisionOut {
@@ -124,7 +133,10 @@ pub async fn open(app_data_dir: &Path) -> Result<DocumentsDb, String> {
         "CREATE INDEX IF NOT EXISTS documentMetaUpdatedAtIdx ON documentMeta(updatedAt DESC)",
         "CREATE TABLE IF NOT EXISTS documentData (id TEXT PRIMARY KEY NOT NULL, document BLOB NOT NULL, thumbnail BLOB, createdAt INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS documentRevisions (id TEXT PRIMARY KEY NOT NULL, documentId TEXT NOT NULL, document BLOB NOT NULL, thumbnail BLOB, createdAt INTEGER NOT NULL)",
-        "CREATE INDEX IF NOT EXISTS documentRevisionsDocumentIdx ON documentRevisions(documentId, createdAt)",
+        // Holds every column the revision list reads. Reading them from the
+        // row walks through all pages of `document` first.
+        "CREATE INDEX IF NOT EXISTS documentRevisionsSnapshotIdx ON documentRevisions(documentId, createdAt, id, thumbnail)",
+        "DROP INDEX IF EXISTS documentRevisionsDocumentIdx",
     ] {
         sqlx::query(statement)
             .execute(&pool)
@@ -193,14 +205,33 @@ pub async fn documents_load(db: State<'_, DocumentsDb>, id: String) -> Result<Re
     envelope.finish(&data)
 }
 
-/// Lists a document's revisions, newest first.
+/// Describes a document's current content without reading it.
+#[tauri::command]
+pub async fn documents_get_current_snapshot_meta(
+    db: State<'_, DocumentsDb>,
+    id: String,
+) -> Result<Response, String> {
+    let row = sqlx::query("SELECT id, thumbnail, createdAt FROM documentData WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&db.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    let mut envelope = EnvelopeWriter::default();
+    let snapshot = row
+        .map(|row| snapshot_meta_out(&row, &mut envelope))
+        .transpose()?;
+    envelope.finish(&snapshot)
+}
+
+/// Lists a document's revisions without their content, newest first.
 #[tauri::command]
 pub async fn documents_list_revisions(
     db: State<'_, DocumentsDb>,
     document_id: String,
 ) -> Result<Response, String> {
     let rows = sqlx::query(
-        "SELECT id, documentId, document, thumbnail, createdAt FROM documentRevisions WHERE documentId = ? ORDER BY createdAt DESC",
+        "SELECT id, thumbnail, createdAt FROM documentRevisions WHERE documentId = ? ORDER BY createdAt DESC",
     )
     .bind(document_id)
     .fetch_all(&db.pool)
@@ -210,17 +241,37 @@ pub async fn documents_list_revisions(
     let mut envelope = EnvelopeWriter::default();
     let revisions = rows
         .iter()
-        .map(|row| -> Result<RevisionOut, String> {
-            Ok(RevisionOut {
-                id: get(row, "id")?,
-                document_id: get(row, "documentId")?,
-                created_at: get(row, "createdAt")?,
-                document: envelope.attach(get(row, "document")?),
-                thumbnail: envelope.attach_optional(get(row, "thumbnail")?),
-            })
-        })
+        .map(|row| snapshot_meta_out(row, &mut envelope))
         .collect::<Result<Vec<_>, _>>()?;
     envelope.finish(&revisions)
+}
+
+#[tauri::command]
+pub async fn documents_load_revision(
+    db: State<'_, DocumentsDb>,
+    id: String,
+) -> Result<Response, String> {
+    let row = sqlx::query(
+        "SELECT id, documentId, document, thumbnail, createdAt FROM documentRevisions WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&db.pool)
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let mut envelope = EnvelopeWriter::default();
+    let revision = row
+        .map(|row| -> Result<RevisionOut, String> {
+            Ok(RevisionOut {
+                id: get(&row, "id")?,
+                document_id: get(&row, "documentId")?,
+                created_at: get(&row, "createdAt")?,
+                document: envelope.attach(get(&row, "document")?),
+                thumbnail: envelope.attach_optional(get(&row, "thumbnail")?),
+            })
+        })
+        .transpose()?;
+    envelope.finish(&revision)
 }
 
 #[tauri::command]
@@ -509,6 +560,17 @@ fn meta_out(row: &SqliteRow, envelope: &mut EnvelopeWriter) -> Result<MetaOut, S
         name: get(row, "name")?,
         created_at: get(row, "createdAt")?,
         updated_at: get(row, "updatedAt")?,
+        thumbnail: envelope.attach_optional(get(row, "thumbnail")?),
+    })
+}
+
+fn snapshot_meta_out(
+    row: &SqliteRow,
+    envelope: &mut EnvelopeWriter,
+) -> Result<SnapshotMetaOut, String> {
+    Ok(SnapshotMetaOut {
+        id: get(row, "id")?,
+        created_at: get(row, "createdAt")?,
         thumbnail: envelope.attach_optional(get(row, "thumbnail")?),
     })
 }

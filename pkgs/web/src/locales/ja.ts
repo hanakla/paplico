@@ -1485,7 +1485,8 @@ export const ja = {
 		currentSnapshot: "最新",
 		revisionLabel: "版{{number}}",
 		revisionCount: "{{count}}版",
-		noSnapshots: "スナップショットなし",
+		noHistory: "履歴なし",
+		loadingHistory: "履歴を読み込んでいます…",
 		download: "ダウンロード",
 		saveToFile: "ファイルに保存…",
 		storageWarning:

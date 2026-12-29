@@ -1483,7 +1483,8 @@ export const en = {
 		currentSnapshot: "Current",
 		revisionLabel: "Rev.{{number}}",
 		revisionCount: "{{count}} rev",
-		noSnapshots: "No snapshots",
+		noHistory: "No history",
+		loadingHistory: "Loading history…",
 		download: "Download",
 		saveToFile: "Save to File…",
 		storageWarning:

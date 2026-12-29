@@ -4,6 +4,7 @@ import type {
 	DocumentMeta,
 	DocumentRevision,
 	DocumentSnapshot,
+	DocumentSnapshotMeta,
 	DocumentsRepo,
 } from "@/infra/documentDB.types";
 
@@ -48,12 +49,30 @@ export const tauriDocumentsRepo: DocumentsRepo = {
 		return envelope.header && readSnapshot(envelope, envelope.header);
 	},
 
+	async getCurrentSnapshotMeta(id) {
+		const envelope =
+			await invokeEnvelope<WithBlobRefs<DocumentSnapshotMeta> | null>(
+				"documents_get_current_snapshot_meta",
+				{ id },
+			);
+		return envelope.header && readMeta(envelope, envelope.header);
+	},
+
 	async listRevisions(documentId) {
-		const envelope = await invokeEnvelope<WithBlobRefs<DocumentRevision>[]>(
+		const envelope = await invokeEnvelope<WithBlobRefs<DocumentSnapshotMeta>[]>(
 			"documents_list_revisions",
 			{ documentId },
 		);
-		return envelope.header.map((revision) => readSnapshot(envelope, revision));
+		return envelope.header.map((revision) => readMeta(envelope, revision));
+	},
+
+	async loadRevision(id) {
+		const envelope =
+			await invokeEnvelope<WithBlobRefs<DocumentRevision> | null>(
+				"documents_load_revision",
+				{ id },
+			);
+		return envelope.header && readSnapshot(envelope, envelope.header);
 	},
 
 	async countRevisions() {
@@ -187,10 +206,10 @@ async function invokeEnvelope<T>(
 	);
 }
 
-function readMeta(
+function readMeta<T extends Pick<SnapshotRefs, "thumbnail">>(
 	envelope: EnvelopeReader<unknown>,
-	meta: WithBlobRefs<DocumentMeta>,
-): DocumentMeta {
+	meta: T,
+): Omit<T, "thumbnail"> & Pick<DocumentSnapshot, "thumbnail"> {
 	return { ...meta, thumbnail: envelope.blob(meta.thumbnail) };
 }
 

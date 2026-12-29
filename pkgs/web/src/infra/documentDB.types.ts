@@ -13,6 +13,12 @@ export interface DocumentSnapshot {
 	createdAt: number;
 }
 
+/** What a list shows of a snapshot, without its content. */
+export interface DocumentSnapshotMeta
+	extends Pick<DocumentSnapshot, "thumbnail" | "createdAt"> {
+	id: string;
+}
+
 export interface DocumentData extends DocumentSnapshot {
 	/** Same as DocumentMeta.id (1:1 relationship) */
 	id: string;
@@ -29,8 +35,11 @@ export interface DocumentsRepo {
 	listMetas(): Promise<DocumentMeta[]>;
 	getMeta(id: string): Promise<DocumentMeta | null>;
 	load(id: string): Promise<DocumentData | null>;
+	/** Describes the current content of a document without reading it. */
+	getCurrentSnapshotMeta(id: string): Promise<DocumentSnapshotMeta | null>;
 	/** Newest first. */
-	listRevisions(documentId: string): Promise<DocumentRevision[]>;
+	listRevisions(documentId: string): Promise<DocumentSnapshotMeta[]>;
+	loadRevision(id: string): Promise<DocumentRevision | null>;
 	countRevisions(): Promise<Record<string, number>>;
 	create(meta: DocumentMeta, data: DocumentData): Promise<void>;
 	/**

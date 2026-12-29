@@ -3,6 +3,7 @@ import type {
 	DocumentData,
 	DocumentMeta,
 	DocumentRevision,
+	DocumentSnapshotMeta,
 	DocumentsRepo,
 } from "@/infra/documentDB.types";
 
@@ -38,13 +39,21 @@ export const webDocumentsRepo: DocumentsRepo = {
 		return (await db.documentData.get(id)) ?? null;
 	},
 
+	async getCurrentSnapshotMeta(id) {
+		const data = await db.documentData.get(id);
+		return data ? extractSnapshotMeta(data) : null;
+	},
+
 	async listRevisions(documentId) {
-		return (
-			await db.documentRevisions
-				.where("documentId")
-				.equals(documentId)
-				.sortBy("createdAt")
-		).reverse();
+		const revisions = await db.documentRevisions
+			.where("documentId")
+			.equals(documentId)
+			.sortBy("createdAt");
+		return revisions.reverse().map(extractSnapshotMeta);
+	},
+
+	async loadRevision(id) {
+		return (await db.documentRevisions.get(id)) ?? null;
 	},
 
 	async countRevisions() {
@@ -148,3 +157,11 @@ export const webDocumentsRepo: DocumentsRepo = {
 		await db.documentMeta.update(id, { name });
 	},
 };
+
+function extractSnapshotMeta({
+	id,
+	thumbnail,
+	createdAt,
+}: DocumentSnapshotMeta): DocumentSnapshotMeta {
+	return { id, thumbnail, createdAt };
+}

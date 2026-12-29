@@ -28,8 +28,8 @@ import {
 import type {
 	DocumentData,
 	DocumentMeta,
-	DocumentRevision,
 	DocumentSnapshot,
+	DocumentSnapshotMeta,
 } from "@/infra/documentDB.types";
 import { FileSystem } from "@/infra/filesystem";
 import { useTranslation } from "@/locales";
@@ -44,6 +44,7 @@ import {
 	duplicateDocument,
 	listDocumentMetas,
 	loadDocumentData,
+	loadDocumentRevision,
 	renameDocument,
 	saveDocument,
 } from "@/stores/documentStore";
@@ -79,7 +80,7 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 
 	const [expandedDocId, setExpandedDocId] = useState<string[]>([]);
 
-	const { revisions: expandedRevisions, data: expandedDocData } =
+	const { revisions: expandedRevisions, currentSnapshots } =
 		useDocumentHistories(expandedDocId);
 
 	// Opening waits for the fonts of the document. Without the loading dialog
@@ -107,14 +108,14 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		onOpenChange(false);
 	});
 
-	const handleOpenRevision = useEventCallback(
-		async (snapshot: DocumentSnapshot) => {
-			if (!paplico || !(await confirmCloseDocument(paplico))) return;
-			await showDocument(snapshot.document);
-			setSnapshotDocumentSession();
-			onOpenChange(false);
-		},
-	);
+	const handleOpenRevision = useEventCallback(async (revisionId: string) => {
+		if (!paplico || !(await confirmCloseDocument(paplico))) return;
+		const revision = await loadDocumentRevision(revisionId);
+		if (!revision) return;
+		await showDocument(revision.document);
+		setSnapshotDocumentSession();
+		onOpenChange(false);
+	});
 
 	const handleDownloadSnapshot = useEventCallback(
 		async (doc: DocumentMeta, snapshot: DocumentSnapshot) => {
@@ -137,6 +138,14 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 		if (!data) return;
 		await handleDownloadSnapshot(doc, data);
 	});
+
+	const handleDownloadRevision = useEventCallback(
+		async (doc: DocumentMeta, revisionId: string) => {
+			const revision = await loadDocumentRevision(revisionId);
+			if (!revision) return;
+			await handleDownloadSnapshot(doc, revision);
+		},
+	);
 
 	const handleCreateDocument = useEventCallback(async () => {
 		if (!paplico) return;
@@ -262,12 +271,12 @@ export const DocumentListDialog = memo(function DocumentListDialog({
 										doc={doc}
 										revisionCount={revisionCounts?.[doc.id] ?? 0}
 										revisions={expandedRevisions?.[doc.id]}
-										currentData={expandedDocData?.[doc.id]}
+										currentSnapshot={currentSnapshots?.[doc.id]}
 										isCurrent={doc.id === docManagerSnap.currentDocumentId}
 										onOpen={() => handleOpenDocument(doc.id)}
-										onOpenSnapshot={handleOpenRevision}
-										onDownloadSnapshot={(snapshot) =>
-											handleDownloadSnapshot(doc, snapshot)
+										onOpenRevision={handleOpenRevision}
+										onDownloadRevision={(revisionId) =>
+											handleDownloadRevision(doc, revisionId)
 										}
 										onRename={(name) => renameDocument(doc.id, name)}
 										onDownload={() => handleDownloadDocument(doc)}
@@ -294,11 +303,11 @@ const DocumentRow = memo(function DocumentRow({
 	doc,
 	revisionCount,
 	revisions,
-	currentData,
+	currentSnapshot,
 	isCurrent,
 	onOpen,
-	onOpenSnapshot,
-	onDownloadSnapshot,
+	onOpenRevision,
+	onDownloadRevision,
 	onRename,
 	onDownload,
 	onDelete,
@@ -306,12 +315,12 @@ const DocumentRow = memo(function DocumentRow({
 }: {
 	doc: DocumentMeta;
 	revisionCount: number;
-	revisions?: DocumentRevision[];
-	currentData?: DocumentData;
+	revisions?: DocumentSnapshotMeta[];
+	currentSnapshot?: DocumentSnapshotMeta;
 	isCurrent: boolean;
 	onOpen: () => void;
-	onOpenSnapshot: (snapshot: DocumentSnapshot) => void;
-	onDownloadSnapshot: (snapshot: DocumentSnapshot) => void;
+	onOpenRevision: (revisionId: string) => void;
+	onDownloadRevision: (revisionId: string) => void;
 	onRename: (name: string) => void;
 	onDownload: () => void;
 	onDelete: () => void;
@@ -434,12 +443,12 @@ const DocumentRow = memo(function DocumentRow({
 			<Accordion.Panel className="overflow-hidden">
 				<div className="pl-8 pr-3 pb-2 space-y-0.5">
 					{/* Current snapshot */}
-					{currentData && (
+					{currentSnapshot && (
 						<SnapshotRow
 							label={t("documentList.currentSnapshot")}
-							snapshot={currentData}
+							snapshot={currentSnapshot}
 							onOpen={onOpen}
-							onDownload={() => onDownloadSnapshot(currentData)}
+							onDownload={onDownload}
 						/>
 					)}
 					{/* Revisions (newest first - already sorted) */}
@@ -450,13 +459,20 @@ const DocumentRow = memo(function DocumentRow({
 								number: revisions.length - i,
 							} as any)}
 							snapshot={rev}
-							onOpen={() => onOpenSnapshot(rev)}
-							onDownload={() => onDownloadSnapshot(rev)}
+							onOpen={() => onOpenRevision(rev.id)}
+							onDownload={() => onDownloadRevision(rev.id)}
 						/>
 					))}
-					{!currentData && !revisions?.length && (
+					{/* `revisions` is undefined until the history has loaded */}
+					{!revisions && (
+						<div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+							<Spinner $size="sm" />
+							{t("documentList.loadingHistory")}
+						</div>
+					)}
+					{!currentSnapshot && revisions?.length === 0 && (
 						<div className="text-xs text-muted-foreground py-1">
-							{t("documentList.noSnapshots")}
+							{t("documentList.noHistory")}
 						</div>
 					)}
 				</div>
@@ -474,7 +490,7 @@ const SnapshotRow = memo(function SnapshotRow({
 	onDownload,
 }: {
 	label: string;
-	snapshot: DocumentSnapshot;
+	snapshot: DocumentSnapshotMeta;
 	onOpen: () => void;
 	onDownload: () => void;
 }) {

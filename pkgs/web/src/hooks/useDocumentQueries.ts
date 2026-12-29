@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { useSnapshot } from "valtio";
 import type {
-	DocumentData,
 	DocumentMeta,
-	DocumentRevision,
+	DocumentSnapshotMeta,
 } from "@/infra/documentDB.types";
 import { useTranslation } from "@/locales";
 import {
@@ -14,9 +13,9 @@ import {
 	countDocumentRevisions,
 	documentManagerState,
 	documentStorageState,
+	getCurrentSnapshotMeta,
 	listDocumentMetas,
 	listDocumentRevisions,
-	loadDocumentData,
 	loadDocumentMeta,
 } from "@/stores/documentStore";
 import { useAsyncEffect } from "@/utils/hooks";
@@ -50,35 +49,39 @@ export function useDocumentListData(): {
 	};
 }
 
-/** Revisions and current content of each document whose history is open. */
+/** What the list shows of the snapshots of each document whose history has been opened. */
 export function useDocumentHistories(docIds: string[]): {
-	revisions: Record<string, DocumentRevision[]> | undefined;
-	data: Record<string, DocumentData> | undefined;
+	revisions: Record<string, DocumentSnapshotMeta[]> | undefined;
+	currentSnapshots: Record<string, DocumentSnapshotMeta> | undefined;
 } {
 	const { changeCount } = useSnapshot(documentStorageState);
 	const [histories, setHistories] = useState<{
-		revisions: Record<string, DocumentRevision[]>;
-		data: Record<string, DocumentData>;
+		revisions: Record<string, DocumentSnapshotMeta[]>;
+		currentSnapshots: Record<string, DocumentSnapshotMeta>;
 	}>();
 
 	useAsyncEffect(
 		async (signal) => {
-			const revisions: Record<string, DocumentRevision[]> = {};
-			const data: Record<string, DocumentData> = {};
+			const revisions: Record<string, DocumentSnapshotMeta[]> = {};
+			const currentSnapshots: Record<string, DocumentSnapshotMeta> = {};
 			for (const docId of docIds) {
 				revisions[docId] = await listDocumentRevisions(docId);
-				const docData = await loadDocumentData(docId);
-				if (docData) data[docId] = docData;
+				const currentSnapshot = await getCurrentSnapshotMeta(docId);
+				if (currentSnapshot) currentSnapshots[docId] = currentSnapshot;
 			}
 			if (signal.aborted) return;
-			setHistories({ revisions, data });
+			// A closing row is still on screen, so its history must not go away.
+			setHistories((loaded) => ({
+				revisions: { ...loaded?.revisions, ...revisions },
+				currentSnapshots: { ...loaded?.currentSnapshots, ...currentSnapshots },
+			}));
 		},
 		[docIds, changeCount],
 	);
 
 	return {
 		revisions: histories?.revisions,
-		data: histories?.data,
+		currentSnapshots: histories?.currentSnapshots,
 	};
 }
 
