@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### ✨ Highlights / ハイライト
+
+- ⚡️ **Improved the experience of the 3D scene tool / 3Dシーンツールの体験を改善しました**
+  Turn the camera with the new view ball, or set it with numbers in the panel. Double-click a 3D scene to edit the objects inside without changing how the scene appears on the canvas.
+
+  新しい視点ボールやパネルの数値で、カメラを動かせるようになりました。
+  3Dシーンをダブルクリックすると、キャンバスに写る構図を変えずに中の物体を編集できるようになりました。
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix a 3D scene turning against the direction you drag it in.<br/>
+  3Dシーンをドラッグすると、ドラッグと逆の向きに回る問題を修正しました。
+- 🛠️ Fix a drag that starts on an object of a 3D scene not turning the camera.<br/>
+  3Dシーンの物体の上からドラッグすると、カメラが回らない問題を修正しました。
+
 ## [26.12.9] - 2026-12-30
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

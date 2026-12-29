@@ -15,6 +15,7 @@ import {
 	SceneInstanceStore,
 	type SceneRuntimeAdapter,
 } from "./runtime/SceneInstanceStore";
+import { WorldGuides } from "./runtime/WorldGuides";
 import {
 	createDefaultLineart3DParams,
 	type Scene3DViewWindow,
@@ -51,6 +52,7 @@ export class Scene3DService implements Scene3DServiceApi {
 	private flatTarget: THREE.RenderTarget | null = null;
 	private flatLight: THREE.HemisphereLight | null = null;
 	private shadowRig: ShadowRig | null = null;
+	private worldGuides: WorldGuides | null = null;
 	private readonly vrmManager = new VRMFigureManager({
 		onFigureLoaded: () => {
 			// A figure arrived after its scene was already built/rendered:
@@ -98,6 +100,11 @@ export class Scene3DService implements Scene3DServiceApi {
 			request.lightDir ?? DEFAULT_SHADOW_LIGHT_DIR,
 		);
 		scene.add(this.shadowRig.group);
+		if (request.showsWorldGuides) {
+			this.worldGuides ??= new WorldGuides();
+			this.worldGuides.update(request);
+			scene.add(this.worldGuides.group);
+		}
 
 		let target: THREE.RenderTarget;
 		try {
@@ -126,6 +133,7 @@ export class Scene3DService implements Scene3DServiceApi {
 			}
 		} finally {
 			scene.remove(this.shadowRig.group);
+			if (this.worldGuides) scene.remove(this.worldGuides.group);
 		}
 
 		return copyTargetTexture(renderer, target, device);
@@ -200,6 +208,10 @@ export class Scene3DService implements Scene3DServiceApi {
 		if (this.shadowRig) {
 			disposeObject3D(this.shadowRig.group);
 			this.shadowRig = null;
+		}
+		if (this.worldGuides) {
+			disposeObject3D(this.worldGuides.group);
+			this.worldGuides = null;
 		}
 		this.resetRenderer();
 	}

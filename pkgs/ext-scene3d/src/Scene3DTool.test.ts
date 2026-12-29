@@ -17,7 +17,8 @@ import {
 import { proxy } from "valtio/vanilla";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { notifyEditorViewLanded } from "./editorView";
-import { Scene3DTool } from "./Scene3DTool";
+import { add3, cameraBasis, projectToNdc } from "./perspective/projection";
+import { getCameraOrbitAngles, Scene3DTool } from "./Scene3DTool";
 import type {
 	Quat,
 	Scene3DCamera,
@@ -29,7 +30,7 @@ import type { Scene3DServiceApi } from "./types";
 import { type IKRigData, quatToAxisAngle } from "./vrm/ikSolver";
 
 const GIZMO_KEY = "ext:paplico/scene3d/gizmo";
-const EDIT_BOUNDS_KEY = "ext:paplico/scene3d/edit-bounds";
+const CAMERA_CONTROLS_KEY = "ext:paplico/scene3d/camera-controls";
 
 const service = vi.hoisted(() => ({
 	raycastNode: vi.fn<Scene3DServiceApi["raycastNode"]>(),
@@ -48,8 +49,6 @@ interface Harness {
 	element: Scene3DElement;
 	def: Scene3DDef;
 }
-
-type WorldBBox = NonNullable<ReturnType<MockToolContext["getBounds"]>>;
 
 describe("Scene3DTool", () => {
 	let tool: Scene3DTool;
@@ -74,6 +73,20 @@ describe("Scene3DTool", () => {
 	function up(x: number, y: number): void {
 		pointerUp(tool, x, y);
 	}
+	function doubleClick(x: number, y: number): void {
+		down(x, y);
+		up(x, y);
+		tool.onDoubleClick(
+			ev(x, y),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+	}
+	function selectScene(): void {
+		context.selectionSelectMultiple([element.id]);
+		tool.refreshUI();
+	}
 	function isEditing(): boolean {
 		return context.getIsolatedEdit() !== null;
 	}
@@ -88,7 +101,7 @@ describe("Scene3DTool", () => {
 		);
 	}
 
-	describe("entering edit mode", () => {
+	describe("selecting a scene", () => {
 		it("should refuse creating a new scene and report the attempt when the current layer is locked", () => {
 			vi.mocked(context.isCurrentLayerLocked).mockReturnValue(true);
 
@@ -97,12 +110,9 @@ describe("Scene3DTool", () => {
 
 			expect(context.onLayerLockedDrawAttempt).toHaveBeenCalledTimes(1);
 			expect(commands.addCustomElement).not.toHaveBeenCalled();
-			expect(isEditing()).toBe(false);
 		});
 
-		it("should create a new scene and enter edit when clicking empty canvas", () => {
-			commands.addCustomElement.mockReturnValue(element);
-
+		it("should create a new scene and select it when clicking empty canvas", () => {
 			down(100, 100);
 			up(100, 100);
 
@@ -114,13 +124,11 @@ describe("Scene3DTool", () => {
 				height: 300,
 				excludeFromExport: true,
 			});
-			expect(isEditing()).toBe(true);
-			expect(context.getIsolatedEdit()?.elementId).toBe(element.id);
+			expect(context.getSelectedElementIds()).toEqual([element.id]);
+			expect(isEditing()).toBe(false);
 		});
 
 		it("should size the new element by the drag rectangle", () => {
-			commands.addCustomElement.mockReturnValue(element);
-
 			down(100, 100);
 			move(300, 200);
 			up(300, 200);
@@ -133,105 +141,125 @@ describe("Scene3DTool", () => {
 				width: 200,
 				height: 100,
 			});
-			expect(isEditing()).toBe(true);
 		});
 
-		it("should enter edit for an existing scene3d element under the pointer", () => {
+		it("should select the scene under the pointer and show its camera controls", () => {
 			context.findElementAtPoint.mockReturnValue(element);
 
 			down(400, 300);
+			up(400, 300);
 
 			expect(commands.addCustomElement).not.toHaveBeenCalled();
-			expect(context.getIsolatedEdit()?.elementId).toBe(element.id);
+			expect(context.getSelectedElementIds()).toEqual([element.id]);
+			expect(isEditing()).toBe(false);
+			expect(lastCameraControls(context)).not.toBeNull();
+		});
+
+		it("should show the camera controls of a scene that was selected before the tool", () => {
+			context.selectionSelectMultiple([element.id]);
+
+			tool.onSelectionHandedOver();
+
+			expect(lastCameraControls(context)).not.toBeNull();
+		});
+
+		it("should drop the selection by a click on empty canvas without creating a scene", () => {
+			selectScene();
+
+			down(50, 50);
+			up(50, 50);
+			tool.refreshUI();
+
+			expect(context.getSelectedElementIds()).toEqual([]);
+			expect(commands.addCustomElement).not.toHaveBeenCalled();
+			expect(lastCameraControls(context)).toBeNull();
+		});
+
+		it("should not pick a node by a click on the selected scene", () => {
+			selectScene();
+			service.raycastNode.mockReturnValue("node-box");
+
+			down(400, 300);
+			up(400, 300);
+
+			expect(tool.state.selectedNodeId).toBeNull();
+		});
+
+		it("should turn the camera of the scene through a drawing that lies over it", () => {
+			selectScene();
+			context.findElementAtPoint.mockReturnValue({
+				...element,
+				id: "drawing",
+				customType: "other/type",
+			});
+
+			down(400, 300);
+			move(450, 310);
+			up(450, 310);
+
+			expect(commands.updateCustomElement).toHaveBeenCalledOnce();
+			expect(commands.addCustomElement).not.toHaveBeenCalled();
 		});
 
 		it("should do nothing while the document is readonly", () => {
 			context.isReadonly.mockReturnValue(true);
+			selectScene();
 
 			down(400, 300);
 
 			expect(commands.addCustomElement).not.toHaveBeenCalled();
+			expect(lastCameraControls(context)).toBeNull();
+		});
+	});
+
+	describe("opening a scene", () => {
+		it("should open the editor by a double click on the scene", () => {
+			context.findElementAtPoint.mockReturnValue(element);
+
+			doubleClick(400, 300);
+
+			expect(context.getIsolatedEdit()?.elementId).toBe(element.id);
+			expect(tool.state.editorCamera).toEqual(element.data.camera);
+			expect(context.getSelectedElementIds()).toEqual([]);
+		});
+
+		it("should not open the editor by a double click on a camera control", () => {
+			selectScene();
+			context.uiHitTest.mockReturnValue({
+				overlayKey: CAMERA_CONTROLS_KEY,
+				hitId: "view-x+",
+			});
+
+			doubleClick(548, 202);
+
 			expect(isEditing()).toBe(false);
 		});
 
-		it("should show the element's bounding box as a selection-frame stand-in (entering edit mode clears the real selection)", () => {
-			context.findElementAtPoint.mockReturnValue(element);
-			context.getBounds.mockReturnValue({
-				minX: -100,
-				minY: -50,
-				maxX: 100,
-				maxY: 50,
-				width: 200,
-				height: 100,
-			} as WorldBBox);
+		it("should add nodes only while the scene is open", async () => {
+			selectScene();
 
-			down(400, 300);
+			tool.addPrimitive("cone");
+			const added = await tool.addModel(new Uint8Array([1]), "a.glb");
 
-			const overlay = lastEditBoundsOverlay(context);
-			expect(overlay).not.toBeNull();
-			const rect = overlay?.primitives.find(
-				(p): p is Extract<UIPrimitive, { kind: "rect" }> => p.kind === "rect",
-			);
-			expect(rect?.cx).toBe(0);
-			expect(rect?.cy).toBe(0);
-			expect(rect?.width).toBe(200);
-			expect(rect?.height).toBe(100);
-		});
-
-		it("should clear the bounding-box overlay once the edit session ends", () => {
-			context.findElementAtPoint.mockReturnValue(element);
-			context.getBounds.mockReturnValue({
-				minX: -100,
-				minY: -50,
-				maxX: 100,
-				maxY: 50,
-				width: 200,
-				height: 100,
-			} as WorldBBox);
-			down(400, 300);
-			expect(lastEditBoundsOverlay(context)).not.toBeNull();
-
-			pressEscape();
-
-			expect(lastEditBoundsOverlay(context)).toBeNull();
+			expect(added).toBe(false);
+			expect(commands.setCustomElementSharedData).not.toHaveBeenCalled();
 		});
 	});
 
 	describe("tool switching", () => {
-		it("should end the edit session on dispose so re-selecting the tool creates a second scene", () => {
-			// First scene: clicking empty canvas creates it and enters edit.
-			commands.addCustomElement.mockReturnValue(element);
-			down(100, 100);
-			up(100, 100);
-			expect(isEditing()).toBe(true);
+		it("should close the editor when the tool is disposed", () => {
+			tool.enterEditorForElement(element);
 
-			// The user switches to another tool: Paplico cancels and disposes
-			// the tool instance while the controller survives in Paplico.
 			tool.onCancel();
 			tool.dispose();
+
 			expect(isEditing()).toBe(false);
-
-			// Re-selecting the Scene3D tool and clicking another empty spot
-			// must create a second scene instead of orbiting the first one.
-			const second: Scene3DElement = {
-				...makeElement(),
-				id: "scene3d-el-2",
-				sharedDataId: "scene-2",
-			};
-			commands.addCustomElement.mockReturnValue(second);
-			context.getElement.mockReturnValue(second);
-			const nextTool = new Scene3DTool(context);
-			pointerDown(nextTool, 500, 400);
-			pointerUp(nextTool, 500, 400);
-
-			expect(commands.addCustomElement).toHaveBeenCalledTimes(2);
-			expect(context.getIsolatedEdit()?.elementId).toBe("scene3d-el-2");
 		});
 	});
 
 	describe("camera orbit", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
 		it("should preview the orbited camera during drag without touching Yjs", () => {
@@ -251,22 +279,36 @@ describe("Scene3DTool", () => {
 			);
 		});
 
-		it("should swing the camera counter-clockwise (from above) on a right drag", () => {
+		it("should lock the pointer for as long as the camera drag lasts", () => {
 			down(400, 300);
-			move(450, 300);
+			move(450, 330);
+			expect(tool.shouldLockPointer()).toBe(true);
 
-			const camera = lastPreviewedCamera(context);
-			const preview = camera as Scene3DCamera;
-			// Start position [4,3,6]: azimuth increases → +X side, -Z side.
-			expect(preview.position[0]).toBeGreaterThan(
-				element.data.camera.position[0],
-			);
-			expect(preview.position[2]).toBeLessThan(element.data.camera.position[2]);
-			// Horizontal drag leaves the height untouched.
-			expect(preview.position[1]).toBeCloseTo(
-				element.data.camera.position[1],
-				6,
-			);
+			up(450, 330);
+			expect(tool.shouldLockPointer()).toBe(false);
+		});
+
+		it("should turn the scene with the pointer", () => {
+			// The corner of the scene that faces the camera, off its target.
+			const near: Vec3 = [0.4, 1.2, 0.6];
+			const before = projectToNdc(near, element.data.camera, 4 / 3)!;
+
+			down(400, 300);
+			move(450, 330);
+
+			const after = projectToNdc(near, lastPreviewedCamera(context)!, 4 / 3)!;
+			// Right and down, where the pointer went.
+			expect(after.x).toBeGreaterThan(before.x);
+			expect(after.y).toBeLessThan(before.y);
+		});
+
+		it("should not take a click with a trembling hand for a drag", () => {
+			down(400, 300);
+			move(401, 301);
+			expect(tool.shouldLockPointer()).toBe(false);
+			up(401, 301);
+
+			expect(commands.updateCustomElement).not.toHaveBeenCalled();
 		});
 
 		it("should commit the camera once on pointer-up and clear the preview", () => {
@@ -310,7 +352,7 @@ describe("Scene3DTool", () => {
 
 	describe("camera pan (shift+drag)", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
 		it("should move position and target together, keeping their offset", () => {
@@ -329,7 +371,7 @@ describe("Scene3DTool", () => {
 
 	describe("camera pan (right-click drag)", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
 		it("should move position and target together, keeping their offset", () => {
@@ -346,81 +388,151 @@ describe("Scene3DTool", () => {
 		});
 	});
 
-	describe("camera move (ActionsPanel axis sliders)", () => {
+	describe("camera numbers", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
-		it("should move position and target together along the right axis (x)", () => {
-			tool.moveCameraAlongAxis("x", 1);
+		function committedCamera(): Scene3DCamera {
+			return (
+				commands.updateCustomElement.mock.calls.at(-1)![1] as CameraUpdate
+			).data.camera;
+		}
 
-			expect(commands.updateCustomElement).toHaveBeenCalledOnce();
-			const [, updates] = commands.updateCustomElement.mock.calls[0];
-			const camera = (updates as CameraUpdate).data.camera;
-			expect(camera.target).not.toEqual(element.data.camera.target);
-			const positionDelta = sub(camera.position, element.data.camera.position);
-			const targetDelta = sub(camera.target, element.data.camera.target);
-			for (let i = 0; i < 3; i++) {
-				expect(positionDelta[i]).toBeCloseTo(targetDelta[i], 6);
+		it("should place the camera at a point and keep the direction it looks in", () => {
+			tool.setCameraPosition([1, 1.5, 2]);
+
+			const camera = committedCamera();
+			expect(camera.position).toEqual([1, 1.5, 2]);
+			const { position, target } = element.data.camera;
+			for (const i of [0, 1, 2]) {
+				expect(camera.target[i] - camera.position[i]).toBeCloseTo(
+					target[i] - position[i],
+					6,
+				);
 			}
 		});
 
-		it("should move position and target together along the up axis (y)", () => {
-			tool.moveCameraAlongAxis("y", 1);
+		it("should keep the size of what is at the target when the field of view changes", () => {
+			const { camera: before } = element.data;
+			const point: Vec3 = [0, 2, 0];
+			// A point in the plane of the target that faces the camera.
+			const offset = cameraBasis(before).up;
+			const atTarget = add3(before.target, offset);
 
-			const [, updates] = commands.updateCustomElement.mock.calls[0];
-			const camera = (updates as CameraUpdate).data.camera;
-			const positionDelta = sub(camera.position, element.data.camera.position);
-			const targetDelta = sub(camera.target, element.data.camera.target);
-			for (let i = 0; i < 3; i++) {
-				expect(positionDelta[i]).toBeCloseTo(targetDelta[i], 6);
-			}
-		});
+			tool.setCameraFov(20);
 
-		it("should dolly closer while keeping the target fixed for a positive delta on the forward axis (z)", () => {
-			tool.moveCameraAlongAxis("z", 1);
-
-			const [, updates] = commands.updateCustomElement.mock.calls[0];
-			const camera = (updates as CameraUpdate).data.camera;
-			expect(camera.target).toEqual(element.data.camera.target);
-			expect(distance(camera.position, camera.target)).toBeLessThan(
-				distance(element.data.camera.position, element.data.camera.target),
+			const camera = committedCamera();
+			expect(camera.fovDeg).toBe(20);
+			expect(projectToNdc(atTarget, camera, 4 / 3)!.y).toBeCloseTo(
+				projectToNdc(atTarget, before, 4 / 3)!.y,
+				6,
+			);
+			// The perspective of the rest does change.
+			expect(projectToNdc(point, camera, 4 / 3)!.y).not.toBeCloseTo(
+				projectToNdc(point, before, 4 / 3)!.y,
+				3,
 			);
 		});
 
-		it("should not compound repeated calls within the same drag (offset from a pinned base, not the running total)", () => {
-			tool.moveCameraAlongAxis("x", 1);
-			tool.moveCameraAlongAxis("x", 2);
+		it("should turn around the selected node like a drag", () => {
+			tool.state.selectedNodeId = "node-box";
+			const pivot = def.nodes[0].transform.position;
 
-			const [, updates] = commands.updateCustomElement.mock.calls.at(-1)!;
-			const camera = (updates as CameraUpdate).data.camera;
-			// Second call's offset (2) replaces the first (1) against the same
-			// pinned base — a naive per-call accumulation would total 3.
-			expect(
-				distance(camera.position, element.data.camera.position),
-			).toBeCloseTo(2, 6);
+			tool.setCameraOrbit(120, 10);
+
+			const camera = committedCamera();
+			expect(getCameraOrbitAngles(camera).yawDeg).toBeCloseTo(120, 6);
+			expect(getCameraOrbitAngles(camera).pitchDeg).toBeCloseTo(10, 6);
+			expect(distance(camera.position, pivot)).toBeCloseTo(
+				distance(element.data.camera.position, pivot),
+				6,
+			);
+		});
+	});
+
+	describe("camera controls on the canvas", () => {
+		beforeEach(() => {
+			selectScene();
 		});
 
-		it("should pin a fresh base camera for the next drag after endCameraAxisMove", () => {
-			tool.moveCameraAlongAxis("x", 1);
-			// Mirror what updateElement would persist, since the mock context
-			// doesn't apply it back to getElement on its own.
-			const [, firstUpdate] = commands.updateCustomElement.mock.calls[0];
-			context.getElement.mockReturnValue({
-				...element,
-				data: { ...element.data, ...(firstUpdate as CameraUpdate).data },
+		function committedCamera(): Scene3DCamera {
+			return (
+				commands.updateCustomElement.mock.calls.at(-1)![1] as CameraUpdate
+			).data.camera;
+		}
+
+		/** Press the control, move the pointer by the offset and release it. */
+		function dragControl(hitId: string, dx = 0, dy = 0): void {
+			context.uiHitTest.mockReturnValue({
+				overlayKey: CAMERA_CONTROLS_KEY,
+				hitId,
 			});
-			tool.endCameraAxisMove();
+			down(548, 202);
+			if (dx || dy) move(548 + dx, 202 + dy);
+			up(548 + dx, 202 + dy);
+		}
 
-			tool.moveCameraAlongAxis("x", 1);
+		it("should turn the camera by a drag of the view ball", () => {
+			dragControl("ball", 40, 0);
 
-			const [, updates] = commands.updateCustomElement.mock.calls.at(-1)!;
-			const camera = (updates as CameraUpdate).data.camera;
-			// Two separate 1-unit drags from the committed result each time,
-			// totaling 2 units from the original camera.
+			expect(getCameraOrbitAngles(committedCamera()).yawDeg).toBeLessThan(
+				getCameraOrbitAngles(element.data.camera).yawDeg,
+			);
+		});
+
+		it("should look along an axis by a click on its end", () => {
+			dragControl("view-x+");
+
+			const { yawDeg, pitchDeg } = getCameraOrbitAngles(committedCamera());
+			expect(yawDeg).toBeCloseTo(90, 6);
+			expect(pitchDeg).toBeCloseTo(0, 6);
+		});
+
+		it("should keep the horizontal angle when it looks from above", () => {
+			dragControl("view-y+");
+
+			const { yawDeg, pitchDeg } = getCameraOrbitAngles(committedCamera());
+			expect(yawDeg).toBeCloseTo(
+				getCameraOrbitAngles(element.data.camera).yawDeg,
+				4,
+			);
+			expect(pitchDeg).toBeGreaterThan(85);
+		});
+
+		it("should pan and dolly by a drag of their buttons", () => {
+			const before = element.data.camera;
+
+			dragControl("pan", 30, 0);
+			expect(committedCamera().target).not.toEqual(before.target);
+
+			dragControl("dolly", 0, -50);
+			expect(committedCamera().target).toEqual(before.target);
 			expect(
-				distance(camera.position, element.data.camera.position),
-			).toBeCloseTo(2, 6);
+				distance(committedCamera().position, committedCamera().target),
+			).toBeLessThan(distance(before.position, before.target));
+		});
+
+		it("should frame the whole scene, or the selected node, by a click", () => {
+			service.getNodeBounds.mockReturnValue({
+				min: [-1, 0, -1],
+				max: [1, 2, 1],
+			});
+
+			dragControl("frame");
+			expect(service.getNodeBounds.mock.lastCall![0].nodeId).toBe(undefined);
+
+			tool.state.selectedNodeId = "node-box";
+			dragControl("frame");
+			expect(service.getNodeBounds.mock.lastCall![0].nodeId).toBe("node-box");
+		});
+
+		it("should keep the selection through a click on the controls", () => {
+			tool.state.selectedNodeId = "node-box";
+
+			dragControl("ball");
+
+			expect(tool.state.selectedNodeId).toBe("node-box");
 		});
 	});
 
@@ -470,8 +582,8 @@ describe("Scene3DTool", () => {
 		it("should move only its own camera from the panel's camera controls", () => {
 			tool.setCameraZoom(3);
 			tool.setCameraOrbit(30, 10);
-			tool.moveCameraAlongAxis("x", 1);
-			tool.endCameraAxisMove();
+			tool.setCameraFov(30);
+			tool.setCameraPosition([1, 2, 3]);
 
 			expect(tool.state.editorCamera).not.toEqual(element.data.camera);
 			expect(commands.updateCustomElement).not.toHaveBeenCalled();
@@ -493,6 +605,7 @@ describe("Scene3DTool", () => {
 			// screen(50,50) → world(-350,250) → NDC (-1.75, 1.667) of the
 			// 400×300 frame: outside it, on the same projection.
 			down(50, 50);
+			up(50, 50);
 
 			const request = service.raycastNode.mock.calls[0][0];
 			expect(request.ndcX).toBeCloseTo(-1.75, 6);
@@ -520,8 +633,8 @@ describe("Scene3DTool", () => {
 			);
 		});
 
-		it("should not snap an orbit inside the element's frame edit", () => {
-			tool.enterEditModeForElement(element);
+		it("should not snap an orbit of the selected scene", () => {
+			pressEscape();
 			down(400, 300);
 			pointerMove(tool, 420, 290, { shiftKey: true });
 
@@ -530,16 +643,54 @@ describe("Scene3DTool", () => {
 			expect(preview.position[0] - preview.target[0]).not.toBeCloseTo(0, 3);
 		});
 
-		it("should not frame the element", () => {
-			expect(lastEditBoundsOverlay(context)).toBeNull();
-		});
-
-		it("should close the editor when the session ends", () => {
+		it("should close and select the scene on Escape", () => {
 			pressEscape();
 
+			expect(context.getSelectedElementIds()).toEqual([element.id]);
+			expect(context.complete).not.toHaveBeenCalled();
 			expect(tool.state.editorCamera).toBeNull();
 			expect(context.getIsolatedEdit()).toBeNull();
 			expect(commands.updateCustomElement).not.toHaveBeenCalled();
+		});
+
+		it("should close and select the scene by a double click beside every node", () => {
+			// Outside the frame of the element, where a click on the canvas drops
+			// the selection.
+			doubleClick(50, 50);
+			down(50, 50);
+			up(50, 50);
+
+			expect(isEditing()).toBe(false);
+			expect(context.getSelectedElementIds()).toEqual([element.id]);
+			expect(commands.addCustomElement).not.toHaveBeenCalled();
+		});
+
+		it("should stay open for a double click on a node or on a handle", () => {
+			service.raycastNode.mockReturnValue("node-box");
+			doubleClick(400, 300);
+			down(400, 300);
+			up(400, 300);
+			expect(isEditing()).toBe(true);
+
+			service.raycastNode.mockReturnValue(null);
+			context.uiHitTest.mockReturnValue({
+				overlayKey: "ext:paplico/scene3d/gizmo",
+				hitId: "axis-x",
+			});
+			doubleClick(460, 300);
+			down(460, 300);
+			up(460, 300);
+			expect(isEditing()).toBe(true);
+		});
+
+		it("should turn the camera when the second press of a double click is dragged", () => {
+			doubleClick(50, 50);
+			down(50, 50);
+			move(120, 50);
+			up(120, 50);
+
+			expect(isEditing()).toBe(true);
+			expect(tool.state.editorCamera).not.toEqual(element.data.camera);
 		});
 
 		it("should move the view to the area of a picture once it has landed", () => {
@@ -562,27 +713,16 @@ describe("Scene3DTool", () => {
 				height: 300,
 			});
 		});
-
-		it("should edit inside the frame again when the element is entered with the tool", () => {
-			tool.enterEditModeForElement(element);
-
-			down(400, 300);
-			move(450, 310);
-			up(450, 310);
-
-			expect(tool.state.editorCamera).toBeNull();
-			expect(commands.updateCustomElement).toHaveBeenCalledOnce();
-		});
 	});
 
-	describe("framing the camera (ActionsPanel buttons)", () => {
+	describe("framing the camera", () => {
 		const BOUNDS = { min: [9, 0, -1], max: [11, 2, 1] } satisfies {
 			min: Vec3;
 			max: Vec3;
 		};
 
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 			service.getNodeBounds.mockReturnValue(BOUNDS);
 		});
 
@@ -593,7 +733,7 @@ describe("Scene3DTool", () => {
 		}
 
 		it("should aim at the scene's centre, keeping the view direction, at the distance it fits", () => {
-			tool.frameScene();
+			tool.frameSelectionOrScene();
 
 			expect(service.getNodeBounds.mock.calls[0][0].nodeId).toBe(undefined);
 			const camera = committedCamera();
@@ -620,22 +760,16 @@ describe("Scene3DTool", () => {
 		it("should measure the selected node alone", () => {
 			tool.state.selectedNodeId = "node-box";
 
-			tool.frameSelectedNode();
+			tool.frameSelectionOrScene();
 
 			expect(service.getNodeBounds.mock.calls[0][0].nodeId).toBe("node-box");
 			expect(committedCamera().target).toEqual([10, 1, 0]);
 		});
 
-		it("should do nothing for the selection while no node is selected", () => {
-			tool.frameSelectedNode();
-
-			expect(commands.updateCustomElement).not.toHaveBeenCalled();
-		});
-
 		it("should leave the camera alone while the nodes have no geometry yet", () => {
 			service.getNodeBounds.mockReturnValue(null);
 
-			tool.frameScene();
+			tool.frameSelectionOrScene();
 
 			expect(commands.updateCustomElement).not.toHaveBeenCalled();
 		});
@@ -643,7 +777,7 @@ describe("Scene3DTool", () => {
 
 	describe("nodes of the edited scene", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			tool.enterEditorForElement(element);
 		});
 
 		it("should copy the selected node beside it and select the copy", () => {
@@ -704,7 +838,7 @@ describe("Scene3DTool", () => {
 
 	describe("camera touch gesture (two-finger pan + pinch dolly)", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
 		function gesture(
@@ -789,7 +923,7 @@ describe("Scene3DTool", () => {
 
 	describe("camera dolly (wheel)", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			selectScene();
 		});
 
 		function wheel(x: number, y: number, deltaY: number, ctrlKey = false) {
@@ -856,7 +990,7 @@ describe("Scene3DTool", () => {
 
 	describe("primitive insertion", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			tool.enterEditorForElement(element);
 		});
 
 		it("should add a primitive via the public addPrimitive entry point and select it", () => {
@@ -883,13 +1017,14 @@ describe("Scene3DTool", () => {
 
 	describe("node selection and move gizmo", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			tool.enterEditorForElement(element);
 			service.raycastNode.mockReturnValue("node-box");
 		});
 
 		it("should raycast with element-local NDC and select the hit node", () => {
 			// screen(500,225) → world(100,75) → NDC (0.5, 0.5) in the 400×300 rect
 			down(500, 225);
+			up(500, 225);
 
 			const request = service.raycastNode.mock.calls[0][0];
 			expect(request.sceneId).toBe("scene-1");
@@ -908,6 +1043,7 @@ describe("Scene3DTool", () => {
 
 		it("should deselect the node when clicking empty space (raycast miss)", () => {
 			down(400, 300);
+			up(400, 300);
 			expect(tool.state.selectedNodeId).toBe("node-box");
 
 			service.raycastNode.mockReturnValue(null);
@@ -920,6 +1056,7 @@ describe("Scene3DTool", () => {
 
 		it("should keep the node selected through a camera drag on empty space", () => {
 			down(400, 300);
+			up(400, 300);
 			service.raycastNode.mockReturnValue(null);
 
 			down(250, 180);
@@ -929,8 +1066,18 @@ describe("Scene3DTool", () => {
 			expect(tool.state.selectedNodeId).toBe("node-box");
 		});
 
+		it("should turn the camera by a drag that starts on a node, without selecting it", () => {
+			down(400, 300);
+			move(460, 300);
+			up(460, 300);
+
+			expect(tool.state.editorCamera).not.toEqual(element.data.camera);
+			expect(tool.state.selectedNodeId).toBeNull();
+		});
+
 		it("should orbit around the selected node instead of the camera target", () => {
 			down(400, 300);
+			up(400, 300);
 			service.raycastNode.mockReturnValue(null);
 			const node = def.nodes.find((n) => n.id === "node-box")!;
 			const pivot = node.transform.position;
@@ -938,8 +1085,7 @@ describe("Scene3DTool", () => {
 			down(250, 180);
 			move(330, 200);
 
-			const camera = lastPreviewedCamera(context);
-			const preview = camera as Scene3DCamera;
+			const preview = tool.state.editorCamera!;
 			// The camera and its target swing together around the node.
 			expect(preview.target).not.toEqual(element.data.camera.target);
 			expect(distance(preview.position, pivot)).toBeCloseTo(
@@ -1000,7 +1146,7 @@ describe("Scene3DTool", () => {
 
 	describe("alt-drag duplicate", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			tool.enterEditorForElement(element);
 			service.raycastNode.mockReturnValue("node-box");
 			down(400, 300);
 			up(400, 300);
@@ -1039,7 +1185,7 @@ describe("Scene3DTool", () => {
 
 	describe("rotation gizmo", () => {
 		beforeEach(() => {
-			tool.enterEditModeForElement(element);
+			tool.enterEditorForElement(element);
 			service.raycastNode.mockReturnValue("node-box");
 			down(400, 300);
 			up(400, 300);
@@ -1203,7 +1349,7 @@ describe("Scene3DTool", () => {
 			// Baseline: identity transform — gizmo origin in local coordinates.
 			const base = createHarness();
 			service.raycastNode.mockReturnValue("node-box");
-			base.tool.enterEditModeForElement(base.element);
+			base.tool.enterEditorForElement(base.element);
 			pointerDown(base.tool, 400, 300);
 			pointerUp(base.tool, 400, 300);
 			const basePlane = planeHandleOf(lastGizmoOverlay(base.context)!);
@@ -1212,7 +1358,7 @@ describe("Scene3DTool", () => {
 			// of that local point (transform pivots at the rect center (0,0)).
 			const rotated = createHarness({ rotation: ROTATION });
 			service.raycastNode.mockReturnValue("node-box");
-			rotated.tool.enterEditModeForElement(rotated.element);
+			rotated.tool.enterEditorForElement(rotated.element);
 			pointerDown(rotated.tool, 400, 300);
 			pointerUp(rotated.tool, 400, 300);
 			const rotatedPlane = planeHandleOf(lastGizmoOverlay(rotated.context)!);
@@ -1228,12 +1374,13 @@ describe("Scene3DTool", () => {
 		it("should raycast the same NDC when the pointer follows the rotated pixels", () => {
 			const rotated = createHarness({ rotation: ROTATION });
 			service.raycastNode.mockReturnValue("node-box");
-			rotated.tool.enterEditModeForElement(rotated.element);
+			rotated.tool.enterEditorForElement(rotated.element);
 
 			// Local (100,75) = NDC (0.5, 0.5); its pixels moved to the rotated spot.
 			const canvasPoint = rotatePoint({ x: 100, y: 75 }, ROTATION);
 			const screen = worldToScreenPoint(canvasPoint);
 			pointerDown(rotated.tool, screen.x, screen.y);
+			pointerUp(rotated.tool, screen.x, screen.y);
 
 			const request = service.raycastNode.mock.calls[0][0];
 			expect(request.ndcX).toBeCloseTo(0.5, 6);
@@ -1245,7 +1392,7 @@ describe("Scene3DTool", () => {
 			const committedAt = (rotation: number): Vec3 => {
 				const harness = createHarness({ rotation });
 				service.raycastNode.mockReturnValue("node-box");
-				harness.tool.enterEditModeForElement(harness.element);
+				harness.tool.enterEditorForElement(harness.element);
 				pointerDown(harness.tool, 400, 300);
 				pointerUp(harness.tool, 400, 300);
 				return dragAlongAxisXArrow(harness);
@@ -1262,8 +1409,8 @@ describe("Scene3DTool", () => {
 	});
 
 	describe("Escape ladder", () => {
-		it("should deselect the node first, then exit to the select tool", () => {
-			tool.enterEditModeForElement(element);
+		it("should deselect the node, close the editor and leave the tool one by one", () => {
+			tool.enterEditorForElement(element);
 			service.raycastNode.mockReturnValue("node-box");
 			down(400, 300);
 			up(400, 300);
@@ -1275,6 +1422,9 @@ describe("Scene3DTool", () => {
 
 			expect(pressEscape()).toBe(true);
 			expect(isEditing()).toBe(false);
+			expect(context.complete).not.toHaveBeenCalled();
+
+			expect(pressEscape()).toBe(true);
 			expect(context.complete).toHaveBeenCalledOnce();
 		});
 	});
@@ -1285,7 +1435,7 @@ describe("Scene3DTool", () => {
 			harness.def.nodes.push(makeFigureNode());
 			service.getFigureRig.mockReturnValue(makeTestRig());
 			service.raycastNode.mockReturnValue("node-fig");
-			harness.tool.enterEditModeForElement(harness.element);
+			harness.tool.enterEditorForElement(harness.element);
 			return harness;
 		}
 
@@ -1423,7 +1573,7 @@ describe("Scene3DTool", () => {
 			expect(pose.hipsPosition).toEqual([0, -0.4, 0]);
 		});
 
-		it("should step pose → object → deselect → exit on Escape", () => {
+		it("should step pose → object → deselect → selected scene on Escape", () => {
 			const harness = createPoseHarness();
 			enterPoseMode(harness);
 
@@ -1444,7 +1594,9 @@ describe("Scene3DTool", () => {
 
 			expect(esc()).toBe(true);
 			expect(harness.context.getIsolatedEdit() !== null).toBe(false);
-			expect(harness.context.complete).toHaveBeenCalledOnce();
+			expect(harness.context.getSelectedElementIds()).toEqual([
+				harness.element.id,
+			]);
 		});
 	});
 });
@@ -1457,7 +1609,15 @@ function createHarness(options: { rotation?: number } = {}): Harness {
 	const element = makeElement(options.rotation ?? 0);
 	const def = makeDef();
 	const commands = createCommands(element);
+	let selectedIds: string[] = [];
 	const context = createMockToolContext({
+		getSelectedElementIds: vi.fn(() => selectedIds),
+		selectionSelectMultiple: vi.fn((ids) => {
+			selectedIds = ids;
+		}),
+		selectionClear: vi.fn(() => {
+			selectedIds = [];
+		}),
 		getElement: vi.fn(() => element),
 		getCustomElementSharedData: vi.fn(() => ({
 			id: def.id,
@@ -1658,9 +1818,9 @@ function lastGizmoOverlay(context: MockToolContext): UIOverlay | null {
 	return (calls.at(-1)?.[1] as UIOverlay | null) ?? null;
 }
 
-function lastEditBoundsOverlay(context: MockToolContext): UIOverlay | null {
+function lastCameraControls(context: MockToolContext): UIOverlay | null {
 	const calls = context.uiSetOverlay.mock.calls.filter(
-		([key]) => key === EDIT_BOUNDS_KEY,
+		([key]) => key === CAMERA_CONTROLS_KEY,
 	);
 	return (calls.at(-1)?.[1] as UIOverlay | null) ?? null;
 }

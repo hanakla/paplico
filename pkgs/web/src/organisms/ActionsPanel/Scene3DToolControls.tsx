@@ -11,6 +11,8 @@ import {
 } from "@paplico/ext-scene3d";
 import {
 	Box,
+	Check,
+	ChevronDown,
 	Circle,
 	Cone,
 	Cylinder,
@@ -23,15 +25,15 @@ import { Button } from "@/components/Button";
 import { Checkbox } from "@/components/Checkbox";
 import { FakeInput } from "@/components/FakeInput";
 import { IconButton } from "@/components/IconButton";
-import { SimpleSelect } from "@/components/SimpleSelect";
-import { InfiniteSlider, Slider } from "@/components/Slider";
+import { Menu } from "@/components/Menu";
+import { ToggleGroup } from "@/components/ToggleGroup";
 import { Tooltip } from "@/components/Tooltip";
 import { usePaplico } from "@/contexts/PaplicoContext";
 import { useScene3DTool } from "@/hooks/useScene3DTool";
 import { FileSystem } from "@/infra/filesystem";
 import { type LocalizeKeys, useTranslation } from "@/locales";
 import { useEventCallback } from "@/utils/hooks";
-import { NumInput } from "./TransformControls";
+import { NumInput, Section } from "./TransformControls";
 
 const PRIMITIVES: Array<{
 	shape: Scene3DPrimitiveShape;
@@ -49,17 +51,65 @@ const PRIMITIVES: Array<{
 	{ shape: "plane", icon: Square, labelKey: "actionsPanel.scene3dPlane" },
 ];
 
+/** Views that the camera can turn to with one press. */
+const CAMERA_VIEWS = [
+	{
+		id: "front",
+		labelKey: "actionsPanel.scene3dViewFront",
+		yawDeg: 0,
+		pitchDeg: 0,
+	},
+	{
+		id: "side",
+		labelKey: "actionsPanel.scene3dViewSide",
+		yawDeg: 90,
+		pitchDeg: 0,
+	},
+	{
+		id: "top",
+		labelKey: "actionsPanel.scene3dViewTop",
+		yawDeg: 0,
+		pitchDeg: 87,
+	},
+	{
+		id: "high",
+		labelKey: "actionsPanel.scene3dViewHigh",
+		yawDeg: 35,
+		pitchDeg: 35,
+	},
+	{
+		id: "eyeLevel",
+		labelKey: "actionsPanel.scene3dViewEyeLevel",
+		yawDeg: 35,
+		pitchDeg: 0,
+	},
+	{
+		id: "low",
+		labelKey: "actionsPanel.scene3dViewLow",
+		yawDeg: 35,
+		pitchDeg: -20,
+	},
+] as const satisfies ReadonlyArray<{
+	id: string;
+	labelKey: LocalizeKeys;
+	yawDeg: number;
+	pitchDeg: number;
+}>;
+
 /** Default light direction, mirrored from the service's shadow rig. */
 const DEFAULT_LIGHT_DIR: Vec3 = [6, 10, 4];
 
 export const Scene3DToolControls = memo(function Scene3DToolControls() {
 	const t = useTranslation();
 	const paplico = usePaplico();
-	const { isolatedEdit, document } = useSnapshot(paplico.uiState);
+	const { isolatedEdit, selectedElementIds, document } = useSnapshot(
+		paplico.uiState,
+	);
 	const tool = useScene3DTool();
-	const element = isolatedEdit
-		? document.objects[isolatedEdit.elementId]
-		: null;
+	const [selectedId, ...otherIds] = selectedElementIds;
+	const elementId =
+		isolatedEdit?.elementId ?? (otherIds.length === 0 ? selectedId : undefined);
+	const element = elementId ? document.objects[elementId] : null;
 
 	if (!tool || !isScene3DElement(element)) {
 		return (
@@ -71,7 +121,7 @@ export const Scene3DToolControls = memo(function Scene3DToolControls() {
 	return <Scene3DEditControls tool={tool} scene={element} />;
 });
 
-/** Controls of the scene that `tool` edits. */
+/** Controls of the scene that is selected or edited with `tool`. */
 function Scene3DEditControls({
 	tool,
 	scene,
@@ -81,7 +131,7 @@ function Scene3DEditControls({
 }) {
 	const t = useTranslation();
 	const paplico = usePaplico();
-	const { editorCamera, selectedNodeId } = useSnapshot(tool.state);
+	const { editorCamera } = useSnapshot(tool.state);
 
 	const lightDir = scene.data.lightDir ?? DEFAULT_LIGHT_DIR;
 	const lightAzimuth = Math.round(azimuthDegOf(lightDir));
@@ -89,8 +139,12 @@ function Scene3DEditControls({
 
 	// The scene editor moves a camera of its own and leaves the element's alone.
 	const camera = (editorCamera ?? scene.data.camera) as Scene3DCamera;
-	const cameraDistance = getCameraDistance(camera);
-	const cameraOrbit = getCameraOrbitAngles(camera);
+	const { yawDeg, pitchDeg } = getCameraOrbitAngles(camera);
+	const currentView = CAMERA_VIEWS.find(
+		(view) =>
+			Math.round(yawDeg) === view.yawDeg &&
+			Math.round(pitchDeg) === view.pitchDeg,
+	);
 
 	const handleAddPrimitive = useEventCallback(
 		(shape: Scene3DPrimitiveShape) => {
@@ -115,41 +169,34 @@ function Scene3DEditControls({
 		await tool.addModel(bytes, handle.file.name);
 	});
 
-	const handleZoomChange = useEventCallback((distance: number) => {
+	const handleViewChange = useEventCallback(([id]: string[]) => {
+		const view = CAMERA_VIEWS.find((view) => view.id === id);
+		if (view) tool.setCameraOrbit(view.yawDeg, view.pitchDeg);
+	});
+
+	const handleYawChange = useEventCallback((deg: number) => {
+		tool.setCameraOrbit(deg, pitchDeg);
+	});
+
+	const handlePitchChange = useEventCallback((deg: number) => {
+		tool.setCameraOrbit(yawDeg, deg);
+	});
+
+	const handleFovChange = useEventCallback((fovDeg: number) => {
+		tool.setCameraFov(fovDeg);
+	});
+
+	const handleDistanceChange = useEventCallback((distance: number) => {
 		tool.setCameraZoom(distance);
 	});
 
-	const handleYawChange = useEventCallback((yawDeg: number) => {
-		tool.setCameraOrbit(yawDeg, cameraOrbit.pitchDeg);
-	});
-
-	const handlePitchChange = useEventCallback((pitchDeg: number) => {
-		tool.setCameraOrbit(cameraOrbit.yawDeg, pitchDeg);
-	});
-
-	const handleMoveXChange = useEventCallback((delta: number) => {
-		tool.moveCameraAlongAxis("x", delta);
-	});
-
-	const handleMoveYChange = useEventCallback((delta: number) => {
-		tool.moveCameraAlongAxis("y", delta);
-	});
-
-	const handleMoveZChange = useEventCallback((delta: number) => {
-		tool.moveCameraAlongAxis("z", delta);
-	});
-
-	const handleMoveDragEnd = useEventCallback(() => {
-		tool.endCameraAxisMove();
-	});
-
-	const handleFrameSelection = useEventCallback(() => {
-		tool.frameSelectedNode();
-	});
-
-	const handleFrameScene = useEventCallback(() => {
-		tool.frameScene();
-	});
+	const handlePositionChange = useEventCallback(
+		(axis: 0 | 1 | 2, value: number) => {
+			const position: Vec3 = [...camera.position];
+			position[axis] = value;
+			tool.setCameraPosition(position);
+		},
+	);
 
 	const setLightDir = (lightDir: Vec3) =>
 		paplico.commands.updateCustomElement(scene.id, { data: { lightDir } });
@@ -172,111 +219,118 @@ function Scene3DEditControls({
 		<div className="flex flex-col gap-3 w-full">
 			<Scene3DField element={scene} />
 
-			<div className="flex flex-col gap-1.5">
-				<span className="type-section text-muted-foreground">
-					{t("actionsPanel.scene3dAddPrimitive")}
-				</span>
-				<div className="flex gap-1">
-					{PRIMITIVES.map(({ shape, icon, labelKey }) => (
-						<PrimitiveButton
-							key={shape}
-							shape={shape}
-							icon={icon}
-							label={t(labelKey)}
-							onAdd={handleAddPrimitive}
+			{editorCamera && (
+				<div className="flex flex-col gap-1.5">
+					<span className="type-section text-muted-foreground">
+						{t("actionsPanel.scene3dAdd")}
+					</span>
+					<div className="flex gap-1">
+						{PRIMITIVES.map(({ shape, icon, labelKey }) => (
+							<PrimitiveButton
+								key={shape}
+								shape={shape}
+								icon={icon}
+								label={t(labelKey)}
+								onAdd={handleAddPrimitive}
+							/>
+						))}
+					</div>
+					<Button $size="sm" $variant="secondary" onClick={handleAddModel}>
+						{t("actionsPanel.scene3dOpenModel")}
+					</Button>
+				</div>
+			)}
+
+			<Section title={t("actionsPanel.scene3dCamera")}>
+				<ToggleGroup.Root
+					className="col-span-2 grid w-full grid-cols-3"
+					value={currentView ? [currentView.id] : []}
+					onValueChange={handleViewChange}
+				>
+					{CAMERA_VIEWS.map(({ id, labelKey }) => (
+						<ToggleGroup.Item
+							key={id}
+							value={id}
+							className="h-6 w-auto type-label data-pressed:bg-accent-strong data-pressed:text-accent-foreground"
+						>
+							{t(labelKey)}
+						</ToggleGroup.Item>
+					))}
+				</ToggleGroup.Root>
+				<NumInput
+					header={<FieldLabel label={t("actionsPanel.scene3dYaw")} />}
+					value={Math.round(yawDeg)}
+					step={1}
+					unit="°"
+					onChange={handleYawChange}
+				/>
+				<NumInput
+					header={<FieldLabel label={t("actionsPanel.scene3dPitch")} />}
+					value={Math.round(pitchDeg)}
+					step={1}
+					min={-90}
+					max={90}
+					unit="°"
+					onChange={handlePitchChange}
+				/>
+				<NumInput
+					header={<FieldLabel label={t("actionsPanel.scene3dCameraFov")} />}
+					headerTooltip={t("actionsPanel.scene3dCameraFovHint")}
+					value={Math.round(camera.fovDeg)}
+					step={1}
+					min={10}
+					max={100}
+					unit="°"
+					onChange={handleFovChange}
+				/>
+				<NumInput
+					header={
+						<FieldLabel label={t("actionsPanel.scene3dCameraDistance")} />
+					}
+					value={Number(getCameraDistance(camera).toFixed(1))}
+					step={0.1}
+					min={0.1}
+					unit="m"
+					onChange={handleDistanceChange}
+				/>
+			</Section>
+
+			<Section title={t("actionsPanel.scene3dCameraPosition")} unit="m">
+				<div className="col-span-2 grid grid-cols-3 gap-x-1">
+					{([0, 1, 2] as const).map((axis) => (
+						<NumInput
+							key={axis}
+							header={
+								<span className="type-label text-muted-foreground">
+									{"XYZ"[axis]}
+								</span>
+							}
+							value={Number(camera.position[axis].toFixed(2))}
+							step={0.05}
+							onChange={(value) => handlePositionChange(axis, value)}
 						/>
 					))}
 				</div>
-			</div>
+			</Section>
 
-			<Button $size="sm" $variant="default" onClick={handleAddModel}>
-				{t("toolbar.scene3dAddModel")}
-			</Button>
-
-			<div className="flex flex-col gap-1.5">
-				<span className="type-section text-muted-foreground">
-					{t("actionsPanel.scene3dCamera")}
-				</span>
-				<LabeledInfiniteSlider
-					label={t("actionsPanel.scene3dCameraZoom")}
-					value={cameraDistance}
-					unit="m"
-					range={2}
-					step={0.1}
-					onValueChange={handleZoomChange}
-				/>
-				<LabeledSlider
-					label={t("actionsPanel.scene3dCameraYaw")}
-					value={Math.round(cameraOrbit.yawDeg)}
-					min={-180}
-					max={180}
-					unit="°"
-					onValueChange={handleYawChange}
-				/>
-				<LabeledSlider
-					label={t("actionsPanel.scene3dCameraPitch")}
-					value={Math.round(cameraOrbit.pitchDeg)}
-					min={-90}
-					max={90}
-					unit="°"
-					onValueChange={handlePitchChange}
-				/>
-				<div className="flex flex-col gap-1">
-					<span className="type-label text-muted-foreground">
-						{t("actionsPanel.scene3dCameraMove")}
-					</span>
-					<MoveAxisSlider
-						axisLabel="X"
-						onValueChange={handleMoveXChange}
-						onDragEnd={handleMoveDragEnd}
-					/>
-					<MoveAxisSlider
-						axisLabel="Y"
-						onValueChange={handleMoveYChange}
-						onDragEnd={handleMoveDragEnd}
-					/>
-					<MoveAxisSlider
-						axisLabel="Z"
-						onValueChange={handleMoveZChange}
-						onDragEnd={handleMoveDragEnd}
-					/>
-				</div>
-				<div className="flex flex-col gap-1">
-					<Button
-						$size="sm"
-						$variant="secondary"
-						disabled={selectedNodeId == null}
-						onClick={handleFrameSelection}
-					>
-						{t("actionsPanel.scene3dCameraFrameSelection")}
-					</Button>
-					<Button $size="sm" $variant="secondary" onClick={handleFrameScene}>
-						{t("actionsPanel.scene3dCameraFrameScene")}
-					</Button>
-				</div>
-			</div>
-
-			<div className="flex flex-col gap-1.5">
-				<span className="type-section text-muted-foreground">
-					{t("actionsPanel.scene3dLight")}
-				</span>
-				<LabeledSlider
-					label={t("actionsPanel.scene3dLightAzimuth")}
+			<Section title={t("actionsPanel.scene3dLight")}>
+				<NumInput
+					header={<FieldLabel label={t("actionsPanel.scene3dYaw")} />}
 					value={lightAzimuth}
-					min={-180}
-					max={180}
+					step={1}
 					unit="°"
-					onValueChange={handleAzimuthChange}
+					onChange={handleAzimuthChange}
 				/>
-				<LabeledSlider
-					label={t("actionsPanel.scene3dLightElevation")}
+				<NumInput
+					header={<FieldLabel label={t("actionsPanel.scene3dPitch")} />}
 					value={lightElevation}
+					step={1}
 					min={-90}
 					max={90}
 					unit="°"
-					onValueChange={handleElevationChange}
+					onChange={handleElevationChange}
 				/>
-			</div>
+			</Section>
 
 			{/* biome-ignore lint/a11y/noLabelWithoutControl: custom checkbox component */}
 			<label className="flex items-center gap-2 text-muted-foreground type-label cursor-pointer">
@@ -345,19 +399,45 @@ export const Scene3DField = memo(function Scene3DField({
 			<span className="type-section text-muted-foreground">
 				{t("actionsPanel.scene3dLabel")}
 			</span>
-			<SimpleSelect
-				$size="xs"
-				items={sceneItems}
-				value={element.sharedDataId}
-				onValueChange={handleSceneChange}
-			/>
-			<FakeInput
-				$size="sm"
-				$side="start"
-				value={currentSceneName}
-				placeholder={defaultSceneLabel}
-				onChange={handleSceneNameChange}
-			/>
+			<div className="flex items-center rounded border border-border">
+				<FakeInput
+					$size="sm"
+					$side="start"
+					value={currentSceneName}
+					placeholder={defaultSceneLabel}
+					onChange={handleSceneNameChange}
+					className="min-w-0 flex-1 px-2"
+				/>
+				<Menu.Root>
+					<Menu.Trigger
+						aria-label={t("actionsPanel.scene3dSwitchScene")}
+						className="shrink-0 p-1.5"
+					>
+						<ChevronDown size={14} />
+					</Menu.Trigger>
+					<Menu.Portal>
+						<Menu.Positioner align="end">
+							<Menu.Popup>
+								<Menu.RadioGroup
+									value={element.sharedDataId}
+									onValueChange={handleSceneChange}
+								>
+									{sceneItems.map(({ label, value }) => (
+										<Menu.RadioItem key={value} value={value} closeOnClick>
+											<span className="w-3.5 shrink-0">
+												<Menu.RadioItemIndicator>
+													<Check size={14} />
+												</Menu.RadioItemIndicator>
+											</span>
+											{label}
+										</Menu.RadioItem>
+									))}
+								</Menu.RadioGroup>
+							</Menu.Popup>
+						</Menu.Positioner>
+					</Menu.Portal>
+				</Menu.Root>
+			</div>
 		</div>
 	);
 });
@@ -383,112 +463,12 @@ function PrimitiveButton({
 	);
 }
 
-function LabeledSlider({
-	label,
-	value,
-	min,
-	max,
-	unit,
-	onValueChange,
-}: {
-	label: string;
-	value: number;
-	min: number;
-	max: number;
-	unit: string;
-	onValueChange: (value: number) => void;
-}) {
+/** The name of a number, as wide as the names beside it. */
+function FieldLabel({ label }: { label: string }) {
 	return (
-		<div className="flex flex-col">
-			<div className="flex items-center justify-between">
-				<span className="type-label text-muted-foreground">{label}</span>
-				<NumInput
-					value={value}
-					step={1}
-					min={min}
-					max={max}
-					unit={unit}
-					onChange={onValueChange}
-				/>
-			</div>
-			<Slider
-				min={min}
-				max={max}
-				step={1}
-				value={value}
-				onValueChange={onValueChange}
-			/>
-		</div>
-	);
-}
-
-/** Camera distance has no natural min/max, so it uses an unbounded InfiniteSlider. */
-function LabeledInfiniteSlider({
-	label,
-	value,
-	unit,
-	range,
-	step,
-	onValueChange,
-}: {
-	label: string;
-	value: number;
-	unit: string;
-	range: number;
-	step: number;
-	onValueChange: (value: number) => void;
-}) {
-	return (
-		<div className="flex flex-col">
-			<div className="flex items-center justify-between">
-				<span className="type-label text-muted-foreground">{label}</span>
-				<NumInput
-					value={Number(value.toFixed(1))}
-					step={step}
-					unit={unit}
-					onChange={onValueChange}
-				/>
-			</div>
-			<InfiniteSlider
-				min={-Infinity}
-				max={Infinity}
-				range={range}
-				step={step}
-				value={value}
-				onValueChange={onValueChange}
-			/>
-		</div>
-	);
-}
-
-/**
- * One axis of the camera-move control. Unlike LabeledInfiniteSlider, there's
- * no absolute position to display — `value` is pinned at 0 so each drag
- * reports its own delta from a fresh rest position (see moveCameraAlongAxis).
- */
-function MoveAxisSlider({
-	axisLabel,
-	onValueChange,
-	onDragEnd,
-}: {
-	axisLabel: string;
-	onValueChange: (delta: number) => void;
-	onDragEnd: () => void;
-}) {
-	return (
-		<div className="flex items-center gap-2">
-			<span className="type-label text-muted-foreground w-3">{axisLabel}</span>
-			<InfiniteSlider
-				min={-Infinity}
-				max={Infinity}
-				range={0.5}
-				step={0.01}
-				value={0}
-				onValueChange={onValueChange}
-				onDragEnd={onDragEnd}
-				className="flex-1"
-			/>
-		</div>
+		<span className="type-label text-muted-foreground inline-block w-9">
+			{label}
+		</span>
 	);
 }
 

@@ -18,6 +18,7 @@
   - `defineTool` of `@paplico/core/custom-element` declares the tool of a custom element. A double click on the element opens it.
   - `ToolContext` has `previewCustomElement`, `getResource` and `openCustomElementTool`.
   - `ToolContext` has `getCustomElementSharedData`, `previewCustomElementSharedData`, `getIsolatedEdit` and `setIsolatedEdit`. A tool can cover the canvas with an editor view of its element.
+  - `Tool.shouldLockPointer` lets the drag of a mouse go on past the edge of the screen.
   - `Tool.onElementOpened` is called when a double click opened an element in its tool.
 - **Elements**
   - A host can place elements of its own in the document. Declare one with `defineCustomElement` of `@paplico/core/custom-element`, and register it with the `customElements` option of `Paplico.create` or with `Paplico.registerCustomElement`.

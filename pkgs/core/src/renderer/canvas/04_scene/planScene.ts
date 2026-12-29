@@ -1066,14 +1066,17 @@ interface RedrawnScope {
 	readonly layerId: string | null;
 }
 
-/** The scope that is drawn over a dimmed picture without it, undefined when an
- *  element is isolated instead or nothing is edited. */
+/** What a dimmed picture leaves out: the edited scope, which is drawn over it,
+ *  or the element that an editor view stands in for. Undefined when an element
+ *  is isolated without such a view or nothing is edited. */
 export function getRedrawnScopeId(
 	editing: Pick<FrameRequest, "editingScopeStack" | "isolatedEdit"> | undefined,
 ): string | undefined {
-	return editing?.isolatedEdit
-		? undefined
-		: editing?.editingScopeStack?.at(-1)?.id;
+	const { isolatedEdit, editingScopeStack } = editing ?? {};
+	if (isolatedEdit) {
+		return isolatedEdit.editorView ? isolatedEdit.elementId : undefined;
+	}
+	return editingScopeStack?.at(-1)?.id;
 }
 
 /** Index in `bakeQueue` of the first task for what is drawn over the dimmed

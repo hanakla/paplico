@@ -897,6 +897,57 @@ describe("editing scope isolation", () => {
 		const i = presentedIndex(0, 0);
 		expect(frame[i + 2] - frame[i + 1]).toBeGreaterThan(150);
 	});
+
+	it.each([
+		["in a layer", []],
+		["in a blurred group", [blur(10)]],
+	])("should leave out an element %s while an editor view stands in for it", async (_, groupFilters) => {
+		const { renderer, canvas } = await createTestRenderer();
+		const device = renderer.getDevice();
+		if (!device) throw new Error("no GPU device");
+		const document = createIsolatedSquareDocument(groupFilters);
+		const readRedness = async (
+			isolatedEdit: FrameRequest["isolatedEdit"],
+		): Promise<number> => {
+			renderer.render(
+				getTestCanvas(renderer),
+				{
+					viewport: BASE_VIEWPORT,
+					document,
+					strategy: "full",
+					changedElements: NO_CHANGES,
+					isolatedEdit,
+				},
+				{},
+			);
+			await device.queue.onSubmittedWorkDone();
+			const frame = await capturePresentedPixels(renderer, canvas);
+			const i = presentedIndex(0, 0);
+			return frame[i + 2] - frame[i + 1];
+		};
+
+		// The bakes of the plain document show the element.
+		expect(await readRedness(null)).toBeGreaterThan(150);
+		expect(
+			await readRedness({
+				elementId: EDITED_ID,
+				editorView: {
+					id: "editor-view",
+					type: "custom",
+					customType: "test/view",
+					opacity: 1,
+					blendMode: "normal",
+					transform: createDefaultTransform(),
+					x: 0,
+					y: 0,
+					width: 100,
+					height: 100,
+					data: {},
+				},
+			}),
+		).toBe(0);
+		expect(await readRedness(null)).toBeGreaterThan(150);
+	});
 });
 
 /**
@@ -2092,6 +2143,36 @@ function createScopeGroupDocument(): Document {
 	document.objects[square.id] = square;
 	document.objects[group.id] = group;
 	layer.elementIds.push(group.id);
+	Object.assign(document, flatLayerList([layer]));
+	return document;
+}
+
+/** A red square at the origin, inside a group when that has filters. */
+function createIsolatedSquareDocument(groupFilters: Filter[]): Document {
+	const document = createDefaultDocument("isolated-square");
+	const layer = createDefaultLayer("layer-1", "Layer");
+	const square: Path = {
+		id: EDITED_ID,
+		type: "path",
+		opacity: 1,
+		blendMode: "normal",
+		transform: createDefaultTransform(),
+		segments: rectSegments(-60, 60, -60, 60),
+		filters: [fill({ r: 0.9, g: 0.1, b: 0.1, a: 1 })],
+	};
+	document.objects[square.id] = square;
+	if (groupFilters.length > 0) {
+		document.objects[GROUP_ID] = {
+			id: GROUP_ID,
+			type: "group",
+			opacity: 1,
+			blendMode: "normal",
+			transform: createDefaultTransform(),
+			childIds: [square.id],
+			filters: [createDefaultContentAppearance(), ...groupFilters],
+		} satisfies Group;
+	}
+	layer.elementIds.push(groupFilters.length > 0 ? GROUP_ID : square.id);
 	Object.assign(document, flatLayerList([layer]));
 	return document;
 }

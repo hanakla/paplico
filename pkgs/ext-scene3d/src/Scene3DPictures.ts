@@ -184,6 +184,7 @@ export class Scene3DPictures {
 				width,
 				height,
 				window: data.view?.window,
+				showsWorldGuides: data.view !== undefined,
 				rasterScale: data.view
 					? width / data.view.rect.width
 					: clampRasterScale(rasterScale),

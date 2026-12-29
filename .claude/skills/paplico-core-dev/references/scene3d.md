@@ -54,6 +54,9 @@ Paths below are in `pkgs/ext-scene3d/src/` unless they start with `core/`.
   `GPUTexture`. `runtime/SceneInstanceStore.ts` diffs node JSON to apply changes;
   `runtime/primitives.ts` builds primitive meshes; `runtime/GLBMeshCache.ts`
   caches static-mesh geometry.
+- `runtime/WorldGuides.ts` draws the world axes and the floor grid of the scene
+  editor (`showsWorldGuides`). They are on the layer of the shadow catcher, so
+  that the line art draws no outlines around them.
 - `lineart/LineartPipeline.ts` — depth/normal edge-detection post-process
   (`Lineart3DParams`: `lineWidthPx`, `depthEdgeThreshold`, `normalEdgeThreshold`,
   `creaseAngleDeg`, `color`). The atari deliverable; shading/material are not the
@@ -75,17 +78,24 @@ Paths below are in `pkgs/ext-scene3d/src/` unless they start with `core/`.
 
 ## Tool (`Scene3DTool.ts`)
 
-- Enter-to-edit session with two ways in:
-  - A click on the element with the 3D tool edits inside its frame and writes
-    camera moves to `element.data.camera`.
-  - A double click with the select tool opens the scene editor
-    (`onElementOpened` → `enterEditorForElement`). Its camera is
-    `state.editorCamera`, and it never writes the camera of the element.
+- Two states of a scene, which `getSceneState` tells apart with `inEditor`:
+  - Selected: a click with the 3D tool selects the element. Camera moves are
+    written to `element.data.camera`. Nodes cannot be picked or added.
+  - Open: a double click with the 3D tool or the select tool opens the scene
+    editor (`enterEditorForElement`). Its camera is `state.editorCamera`, and it
+    never writes the camera of the element. A double click beside every node
+    closes it, once the second press is released without a drag.
 - The scene editor is `isolatedEdit.editorView`, a `CustomElement` outside the
   document that `buildEditorView` (`editorView.ts`) widens to the whole canvas.
   Its rect follows the picture that landed. Moving the rect first would stretch
   the old picture.
-- Mode ladder object → pose; Escape climbs back down. Camera orbit/pan/dolly,
+- In the editor a drag turns the camera wherever it starts, and a click picks a
+  node. In a selected scene only a drag inside its rect turns it. The press
+  carries its click in `CameraDragState.onClick`.
+- `buildCameraControls` (`cameraControls.ts`) draws the view ball and the pan,
+  dolly and frame buttons. It works in screen pixels, so they keep their size
+  and stay upright at any zoom and rotation of the canvas.
+- Mode ladder selected → object → pose; Escape climbs back down. Camera orbit/pan/dolly,
   object gizmos, and pose bone handles are UILayer overlays hit-tested via
   `uiHitTest` (hitId), not hand-written distance math.
 - Drags preview with `previewCustomElement` and `previewCustomElementSharedData`, and write to

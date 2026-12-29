@@ -81,14 +81,18 @@ import { SCENE3D_TYPE } from "@paplico/ext-scene3d";
 paplico.tools.setCurrentTool(SCENE3D_TYPE);
 ```
 
-- A click on an element with the tool edits it inside its frame. Camera moves
-  are saved in the element.
-- A double click with the select tool opens the scene editor on the whole
-  canvas. Its camera is its own, so the element keeps its view.
+- A click on an element with the tool selects it. Camera moves are saved in the
+  element.
+- A double click with the tool or the select tool opens the scene editor on the
+  whole canvas, where the objects are added and moved. Its camera is its own, so
+  the element keeps its view. The editor shows the world axes and a grid of one
+  meter on the floor, which neither the canvas nor an export has.
+- A double click beside every object, or Escape, goes back to the canvas.
 
 ### Build your own panel
 
-The tool that is in use has methods for buttons and sliders. `tool.state` is a
+The tool draws a view ball and camera buttons on the canvas. It also has methods
+for your own controls. `tool.state` is a
 [Valtio](https://github.com/pmndrs/valtio) proxy with `selectedNodeId` and
 `editorCamera`:
 
@@ -99,7 +103,10 @@ const tool = paplico.tools.getCurrentTool();
 if (tool instanceof Scene3DTool) {
 	tool.addPrimitive("box");
 	await tool.addModel(bytes, "figure.vrm");
-	tool.frameScene();
+	tool.setCameraOrbit(35, 20); // degrees
+	tool.setCameraPosition([2, 1.5, 4]); // meters
+	tool.setCameraFov(50);
+	tool.frameSelectionOrScene();
 }
 ```
 

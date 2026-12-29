@@ -244,6 +244,109 @@ describe("PaplicoUI pointer leave", () => {
 	});
 });
 
+describe("PaplicoUI pointer lock", () => {
+	afterEach(() => {
+		Reflect.deleteProperty(Element.prototype, "requestPointerLock");
+		Reflect.deleteProperty(document, "pointerLockElement");
+		Reflect.deleteProperty(document, "exitPointerLock");
+	});
+
+	/** Press and drag to (110, 100) with a tool that asks for the lock. */
+	function startLockingDrag(pointerType = "mouse") {
+		const lock = mockPointerLock();
+		const harness = createHarness("host/orbit", 50);
+		const tool: Tool = harness.tool;
+		tool.shouldLockPointer = () => true;
+		dispatchPointer(harness.canvas, "pointerdown", {
+			clientX: 100,
+			clientY: 100,
+			pointerType,
+		});
+		dispatchPointer(harness.canvas, "pointermove", {
+			clientX: 110,
+			clientY: 100,
+			pointerType,
+		});
+		return { lock, harness };
+	}
+
+	it("should carry the drag on past the edge of the screen", () => {
+		const { lock, harness } = startLockingDrag();
+		lock.grant();
+
+		for (let i = 0; i < 2; i++) {
+			dispatchPointer(harness.canvas, "pointermove", {
+				clientX: 110,
+				clientY: 100,
+				movementX: -500,
+				movementY: 20,
+			});
+		}
+		expect(harness.tool.onPointerMove.mock.lastCall?.[0]).toMatchObject({
+			x: -890,
+			y: 140,
+		});
+
+		dispatchPointer(harness.canvas, "pointerup", {
+			clientX: 110,
+			clientY: 100,
+		});
+		expect(harness.tool.onPointerUp.mock.lastCall?.[0]).toMatchObject({
+			x: -890,
+			y: 140,
+		});
+		expect(lock.exit).toHaveBeenCalledOnce();
+	});
+
+	it("should follow the pointer while the lock is not granted", () => {
+		const { harness } = startLockingDrag();
+
+		dispatchPointer(harness.canvas, "pointermove", {
+			clientX: 130,
+			clientY: 100,
+			movementX: 20,
+		});
+
+		expect(harness.tool.onPointerMove.mock.lastCall?.[0].x).toBe(130);
+	});
+
+	it("should give back a lock granted after the release", () => {
+		const { lock, harness } = startLockingDrag();
+		dispatchPointer(harness.canvas, "pointerup", {
+			clientX: 110,
+			clientY: 100,
+		});
+
+		lock.grant();
+
+		expect(lock.exit).toHaveBeenCalledOnce();
+	});
+
+	it("should end the drag once when the browser ends the lock", () => {
+		const { lock, harness } = startLockingDrag();
+		lock.grant();
+
+		lock.revoke();
+		dispatchPointer(harness.canvas, "pointerup", {
+			clientX: 110,
+			clientY: 100,
+		});
+
+		expect(harness.tool.onPointerUp).toHaveBeenCalledOnce();
+		expect(harness.setDrawing.mock.lastCall?.[0]).toBe(false);
+	});
+
+	it("should not lock a pen, or for a tool that does not ask", () => {
+		expect(startLockingDrag("pen").lock.request).not.toHaveBeenCalled();
+
+		const lock = mockPointerLock();
+		const { canvas } = createHarness("select", 50);
+		dispatchPointer(canvas, "pointerdown", { clientX: 100, clientY: 100 });
+		dispatchPointer(canvas, "pointermove", { clientX: 200, clientY: 100 });
+		expect(lock.request).not.toHaveBeenCalled();
+	});
+});
+
 describe("PaplicoUI tool cursor", () => {
 	it.each([
 		["pen", "toolCursorUpdate"],
@@ -1009,6 +1112,43 @@ function createHarness(
 		},
 		startStrokeElsewhere: () => {
 			drawing = true;
+		},
+	};
+}
+
+/** A pointer lock that the test grants by hand, as the browser does later. */
+function mockPointerLock() {
+	let requester: Element | null = null;
+	let held: Element | null = null;
+	const request = vi.fn(function (this: Element) {
+		requester = this;
+	});
+	const exit = vi.fn(() => {
+		held = null;
+		document.dispatchEvent(new Event("pointerlockchange"));
+	});
+	Object.defineProperty(Element.prototype, "requestPointerLock", {
+		configurable: true,
+		value: request,
+	});
+	Object.defineProperty(document, "pointerLockElement", {
+		configurable: true,
+		get: () => held,
+	});
+	Object.defineProperty(document, "exitPointerLock", {
+		configurable: true,
+		value: exit,
+	});
+	return {
+		request,
+		exit,
+		grant() {
+			held = requester;
+			document.dispatchEvent(new Event("pointerlockchange"));
+		},
+		revoke() {
+			held = null;
+			document.dispatchEvent(new Event("pointerlockchange"));
 		},
 	};
 }

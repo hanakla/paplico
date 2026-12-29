@@ -114,6 +114,9 @@ type GestureIdle = { type: "idle" };
 type GestureTooling = {
 	type: "tooling";
 	pointerId: number;
+	/** The last move that reached the tool. */
+	lastMove: PointerEvent | null;
+	isPointerLockRequested: boolean;
 };
 
 type GesturePan = {
@@ -233,6 +236,12 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		selectionBounds: BoundingBox | null;
 		toolState: unknown;
 	} | null = null;
+
+	/**
+	 * Client position of the locked pointer, summed up from its movement: a
+	 * locked pointer keeps reporting the place where it was locked.
+	 */
+	private lockedPointer: Point | null = null;
 
 	// Gesture state (single object replaces all gesture-related properties)
 	private gesture: GestureState = { type: "idle" };
@@ -354,6 +363,12 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			signal,
 		});
 
+		document.addEventListener(
+			"pointerlockchange",
+			() => this.handlePointerLockChange(),
+			{ signal },
+		);
+
 		// Keyboard events (on window)
 		window.addEventListener("keydown", this.boundHandlers.keyDown, { signal });
 		window.addEventListener("keyup", this.boundHandlers.keyUp, { signal });
@@ -417,6 +432,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 	public destroy(): void {
 		this.unlistenAbortController?.abort();
 		this.dropPendingTouch();
+		this.releasePointerLock();
 	}
 
 	// --- Pointer Events ---
@@ -643,7 +659,12 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			toolState: tool.saveInterruptibleState?.(),
 		};
 
-		this.gesture = { type: "tooling", pointerId: e.pointerId };
+		this.gesture = {
+			type: "tooling",
+			pointerId: e.pointerId,
+			lastMove: null,
+			isPointerLockRequested: false,
+		};
 		this.callbacks.setDrawing(true);
 		try {
 			this.canvas.setPointerCapture(e.pointerId);
@@ -815,6 +836,11 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			);
 		}
 
+		if (this.lockedPointer) {
+			this.lockedPointer.x += e.movementX;
+			this.lockedPointer.y += e.movementY;
+		}
+
 		const eventData = this.createPointerEventData(e, rect);
 
 		// Calculate world position for cursor tracking
@@ -826,8 +852,10 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			rect.height,
 		);
 
-		// Update cursor position in awareness
-		this.callbacks.updateCursor?.(worldPos.x, worldPos.y);
+		// Update cursor position in awareness. A locked pointer stays in place.
+		if (!this.lockedPointer) {
+			this.callbacks.updateCursor?.(worldPos.x, worldPos.y);
+		}
 
 		// Update tool cursor UI
 		const toolCursorWorldPos =
@@ -856,6 +884,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		if (this.gesture.type === "tooling" || isInteractiveTool) {
 			tool.onPointerMove(eventData, viewport, rect.width, rect.height);
 			this.callbacks.requestRender();
+			this.updatePointerLock(e, tool);
 		}
 
 		// Update cursor from tool (e.g., rotation zone, resize handle hover)
@@ -948,6 +977,64 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		const eventData = this.createPointerEventData(e, rect);
 
 		tool.onPointerUp(eventData, viewport, rect.width, rect.height);
+		this.releasePointerLock();
+	}
+
+	/** Lock or release the pointer as the tool asks for after a move. */
+	private updatePointerLock(e: PointerEvent, tool: Tool): void {
+		if (this.gesture.type !== "tooling" || e.pointerType !== "mouse") return;
+		this.gesture.lastMove = e;
+		if (!tool.shouldLockPointer?.()) {
+			this.releasePointerLock();
+			return;
+		}
+		if (this.gesture.isPointerLockRequested) return;
+		this.gesture.isPointerLockRequested = true;
+		// A refused lock leaves the drag following the pointer.
+		Promise.resolve(this.canvas.requestPointerLock?.()).catch(() => {});
+	}
+
+	private releasePointerLock(): void {
+		this.lockedPointer = null;
+		if (document.pointerLockElement === this.canvas) {
+			document.exitPointerLock();
+		}
+	}
+
+	private handlePointerLockChange(): void {
+		const lastMove =
+			this.gesture.type === "tooling" ? this.gesture.lastMove : null;
+		if (document.pointerLockElement === this.canvas) {
+			// The lock is granted some time after the request, by when the drag
+			// may already be over.
+			if (!lastMove || !this.callbacks.getTool()?.shouldLockPointer?.()) {
+				this.releasePointerLock();
+				return;
+			}
+			this.lockedPointer = { x: lastMove.clientX, y: lastMove.clientY };
+			return;
+		}
+		// The browser can end the lock on its own, as on Escape. The drag ends
+		// there like on a release, since the pointer jumps back.
+		if (!this.lockedPointer) return;
+		if (lastMove) this.endTooling(lastMove);
+		this.lockedPointer = null;
+	}
+
+	/** End the drag of the tool without a release of the pointer. */
+	private endTooling(e: PointerEvent): void {
+		this.callbacks.setDrawing(false);
+		this.gesture = { type: "idle" };
+
+		const rect = this.canvas.getBoundingClientRect();
+		this.callbacks
+			.getTool()
+			?.onPointerUp(
+				this.createPointerEventData(e, rect),
+				this.callbacks.getViewport(),
+				rect.width,
+				rect.height,
+			);
 	}
 
 	private handlePointerCancel(e: PointerEvent): void {
@@ -972,6 +1059,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 
 			const tool = this.callbacks.getTool();
 			tool?.onCancel();
+			this.releasePointerLock();
 		}
 
 		if (this.gesture.type === "tool-gesture") {
@@ -1015,6 +1103,9 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 	}
 
 	private handlePointerLeave(e: PointerEvent): void {
+		// Locking drops the pointer capture, which can report a leave.
+		if (document.pointerLockElement === this.canvas) return;
+
 		this.activePointers.delete(e.pointerId);
 
 		if (e.pointerType === "pen" && this.activePenPointerId === e.pointerId) {
@@ -1037,16 +1128,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 			this.gesture.type === "tooling" &&
 			this.gesture.pointerId === e.pointerId
 		) {
-			this.callbacks.setDrawing(false);
-			this.gesture = { type: "idle" };
-
-			const tool = this.callbacks.getTool();
-			if (tool) {
-				const rect = this.canvas.getBoundingClientRect();
-				const viewport = this.callbacks.getViewport();
-				const eventData = this.createPointerEventData(e, rect);
-				tool.onPointerUp(eventData, viewport, rect.width, rect.height);
-			}
+			this.endTooling(e);
 		}
 
 		if (
@@ -1083,10 +1165,11 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 				? this.callbacks.transformPressure(raw)
 				: raw;
 		const touchOffsetY = this.touchDrawOffsetY(e);
+		const position = this.lockedPointer ?? { x: e.clientX, y: e.clientY };
 
 		const data: PointerEventData = {
-			x: e.clientX - rect.left,
-			y: e.clientY - rect.top - touchOffsetY,
+			x: position.x - rect.left,
+			y: position.y - rect.top - touchOffsetY,
 			pressure: transformPressure(e.pressure),
 			tiltX: e.tiltX,
 			tiltY: e.tiltY,
@@ -1122,6 +1205,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 		// Raw input samples between frames (drawing tools append them all).
 		if (
 			e.type === "pointermove" &&
+			!this.lockedPointer &&
 			typeof e.getCoalescedEvents === "function"
 		) {
 			const events = e.getCoalescedEvents();
@@ -1248,6 +1332,7 @@ export class PaplicoUI extends Emitter<PaplicoUIEvents> {
 
 	/** Restore selection state that was saved before tool.onPointerDown. */
 	private restorePreToolingSnapshot(tool: Tool): void {
+		this.releasePointerLock();
 		if (!this.preToolingSnapshot) return;
 		const snap = this.preToolingSnapshot;
 		this.preToolingSnapshot = null;

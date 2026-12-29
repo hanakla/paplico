@@ -4,12 +4,10 @@ import { subscribe } from "valtio/vanilla";
 import { subscribeKey } from "valtio/vanilla/utils";
 import { computePerspectiveGuides } from "./perspective/vanishingPoints";
 import { isScene3DElement } from "./scene3dData";
-import { SCENE3D_TYPE } from "./schema";
 
 /**
- * Show the vanishing points of the 3D scene that is edited or selected as the
- * perspective guides of `paplico`, which pen strokes snap to. Switching from
- * the 3D tool to another one keeps them. Returns how to stop.
+ * Show the vanishing points of the selected 3D scene as the perspective guides
+ * of `paplico`, which pen strokes snap to. Returns how to stop.
  */
 export function connectScene3DPerspectiveGuides(paplico: Paplico): () => void {
 	const { uiState } = paplico;
@@ -55,17 +53,12 @@ export function connectScene3DPerspectiveGuides(paplico: Paplico): () => void {
 	};
 
 	const subscriptions = [
-		// The tool in use is compared, so both have to be read as they change.
 		subscribeKey(
 			uiState,
 			"isolatedEdit",
 			(edit) => {
-				if (edit) {
-					// The editor view covers the element that the guides belong to.
-					show(edit.editorView ? null : edit.elementId);
-				} else if (paplico.tools.state.currentTool === SCENE3D_TYPE) {
-					show(null);
-				}
+				// The editor covers the element that the guides belong to.
+				if (edit) show(null);
 			},
 			true,
 		),
@@ -73,7 +66,6 @@ export function connectScene3DPerspectiveGuides(paplico: Paplico): () => void {
 			uiState,
 			"selectedElementIds",
 			(ids) => {
-				if (uiState.isolatedEdit) return;
 				const { objects } = uiState.document;
 				show(ids.find((id) => isScene3DElement(objects[id])) ?? null);
 			},

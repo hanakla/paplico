@@ -17,6 +17,7 @@ import {
 	type UIPrimitive,
 	type Viewport,
 	type WheelEventData,
+	worldToScreen,
 } from "@paplico/core/custom-element";
 import {
 	type CustomElement,
@@ -27,6 +28,12 @@ import {
 import { clamp } from "@paplico/core/utils";
 import { proxy, ref } from "valtio/vanilla";
 import { deepClone } from "valtio/vanilla/utils";
+import {
+	AXIS_VIEW_ANGLES,
+	buildCameraControls,
+	type CameraControlHandle,
+	isAxisViewHandle,
+} from "./cameraControls";
 import { buildEditorView, followEditorView } from "./editorView";
 import {
 	getScene3DServiceSync,
@@ -87,10 +94,8 @@ import { PRESET_POSES } from "./vrm/presetPoses";
 const GIZMO_OVERLAY_KEY = "ext:paplico/scene3d/gizmo";
 /** Overlay channel key for pose-mode bone handles. */
 const POSE_OVERLAY_KEY = "ext:paplico/scene3d/pose";
-/** Overlay channel key for the camera zoom/pan button strip. */
-const CAMERA_UI_OVERLAY_KEY = "ext:paplico/scene3d/camera-ui";
-/** Overlay channel key for the edited element's bounding-box outline (selection is cleared while editing). */
-const EDIT_BOUNDS_OVERLAY_KEY = "ext:paplico/scene3d/edit-bounds";
+/** Overlay channel key for the view ball and the camera buttons. */
+const CAMERA_CONTROLS_OVERLAY_KEY = "ext:paplico/scene3d/camera-controls";
 /** Overlay channel key for the drag-to-size rectangle while creating an element. */
 const CREATE_PREVIEW_OVERLAY_KEY = "ext:paplico/scene3d/create-preview";
 
@@ -110,6 +115,10 @@ const CREATE_MIN_SIZE = 10;
 const ORBIT_SPEED = 0.008;
 /** How close to straight up or down an orbit may bring the view (radians). */
 const ORBIT_POLE_MARGIN = 0.05;
+/** Screen-pixel movement that turns a click into a camera drag. */
+const CAMERA_DRAG_THRESHOLD_PX = 3;
+/** Dolly speed of a drag, per screen pixel. */
+const DOLLY_DRAG_SPEED = 0.008;
 /** Dolly speed per wheel deltaY unit. */
 const DOLLY_SPEED = 0.002;
 /** Pinch (ctrl+wheel) deltas are tiny and continuous — boost, then clamp the
@@ -123,10 +132,6 @@ const DOLLY_MAX_DISTANCE = 150;
 const GIZMO_AXIS_SCREEN_PX = 60;
 /** On-screen radius of the rotation rings (outside the move arrows). */
 const GIZMO_RING_SCREEN_PX = 78;
-/** Camera axis-drag handles: arrow length, gap between handles, and margin above the bbox (pixels). */
-const CAMERA_UI_AXIS_LENGTH_PX = 20;
-const CAMERA_UI_AXIS_GAP_PX = 14;
-const CAMERA_UI_MARGIN_PX = 14;
 
 type MoveGizmoHandle = "axis-x" | "axis-y" | "axis-z" | "plane";
 type RotateGizmoHandle = "rotate-x" | "rotate-y" | "rotate-z";
@@ -136,9 +141,6 @@ type GizmoHandle =
 	| RotateGizmoHandle
 	| AxisScaleGizmoHandle
 	| "scale";
-
-/** Camera UI: drag handles for the camera's own local X/Y/Z axes (right/up/forward). */
-type CameraUiHandle = "cam-axis-x" | "cam-axis-y" | "cam-axis-z";
 
 type FigureNode = Extract<Scene3DNode, { kind: "figure" }>;
 
@@ -174,12 +176,12 @@ const POSE_HANDLES: Record<string, PoseHandleDef> = {
 const HEAD_FORWARD: Vec3 = [0, 0, 1];
 const HEAD_MAX_ANGLE_DEG = 60;
 
-interface EditState {
+interface SceneState {
 	elementId: string;
 	element: Scene3DElement;
-	/** Whether the session runs in the scene editor instead of the element's frame. */
+	/** Whether the scene is open in the editor. Otherwise it is only selected. */
 	inEditor: boolean;
-	/** Camera the session views the scene through: the editor's, or the element's own. */
+	/** Camera the scene is seen through: the editor's, or the element's own. */
 	camera: Scene3DCamera;
 	/**
 	 * The element's rect, in the local space the two mappings below convert.
@@ -198,11 +200,11 @@ interface EditState {
 
 interface CameraDragState {
 	type: "camera";
-	/**
-	 * "axis-x"/"axis-y" pan along a single camera-local axis (the camera UI's
-	 * X/Y handles); "axis-z" dollies along the view axis (its Z handle).
-	 */
-	mode: "orbit" | "pan" | "axis-x" | "axis-y" | "axis-z";
+	mode: "orbit" | "pan" | "dolly";
+	/** The camera control that was pressed. Null for a drag of the scene. */
+	control: CameraControlHandle | null;
+	/** Runs when the pointer is released without a drag. */
+	onClick: (() => void) | null;
 	startX: number;
 	startY: number;
 	/** Pointer position in element-local coordinates at drag start (pan). */
@@ -327,10 +329,12 @@ type DragState =
 	| PoseDragState;
 
 /**
- * Scene3D editing tool: enter-to-edit on a Scene3DElement, camera
- * orbit / pan / dolly, primitive insertion, node selection via service
- * raycast, and a move gizmo (3 axes + screen plane) plus world-axis
- * rotation rings, both driven by the declarative overlay hit-test.
+ * Tool for 3D scenes. A click selects a scene, whose camera is then moved on
+ * the canvas. A double click opens the scene editor, which moves a camera of
+ * its own and never that of the element. The editor offers primitive insertion,
+ * node selection via service raycast, and a move gizmo (3 axes + screen plane)
+ * plus world-axis rotation rings, both driven by the declarative overlay
+ * hit-test.
  *
  * All pixel↔scene math runs in element-local coordinates: canvas points are
  * pulled through the inverse of the composed element transform, and gizmo
@@ -341,15 +345,15 @@ type DragState =
  * Camera and node drags do not write to the document while in progress. They
  * show previews, and the final state is committed once on pointer-up.
  *
- * Mode ladder: object → pose. Escape climbs back down one step at a time
- * (pose → object → end edit).
+ * Mode ladder: selected → object → pose. Escape climbs back down one step at
+ * a time.
  */
 export class Scene3DTool implements Tool {
 	public readonly name = SCENE3D_TYPE;
 	/** What the controls of the host app follow. Written only by the tool. */
 	public readonly state = proxy<{
 		selectedNodeId: string | null;
-		/** The scene editor's camera; null while the element's own is edited. */
+		/** The scene editor's camera; null while no scene is edited. */
 		editorCamera: Scene3DCamera | null;
 	}>({ selectedNodeId: null, editorCamera: null });
 
@@ -364,12 +368,9 @@ export class Scene3DTool implements Tool {
 	private dragState: DragState | null = null;
 	/** Gizmo handle under the cursor (highlight + rebuilt on change). */
 	private hoveredGizmoHandle: GizmoHandle | null = null;
-	/** Camera pinned at the start of an ActionsPanel axis-move drag (see moveCameraAlongAxis). */
-	private axisMoveBase: {
-		axis: "x" | "y" | "z";
-		camera: Scene3DCamera;
-	} | null = null;
-
+	/** The next press is the second one of a double click beside every node. */
+	private isDoublePressOnEmpty = false;
+	private hoveredCameraControl: CameraControlHandle | null = null;
 	public constructor(private readonly context: ToolContext) {
 		// The first click on a scene picks its nodes, which needs the runtime.
 		loadScene3DService().catch((error) => {
@@ -379,10 +380,9 @@ export class Scene3DTool implements Tool {
 
 	// --- Edit lifecycle ---
 
-	public enterEditModeForElement(element: Scene3DElement): void {
-		this.endEdit();
-		this.context.setIsolatedEdit({ elementId: element.id });
-		this.context.selectionClear();
+	/** Select the scene, which puts the controls of its camera on the canvas. */
+	private selectScene(elementId: string): void {
+		this.context.selectionSelectMultiple([elementId]);
 		this.refreshUI();
 	}
 
@@ -411,6 +411,10 @@ export class Scene3DTool implements Tool {
 		this.refreshUI();
 	}
 
+	public onSelectionHandedOver(): void {
+		this.refreshUI();
+	}
+
 	public onElementOpened(element: CustomElement): void {
 		if (isScene3DElement(element)) this.enterEditorForElement(element);
 	}
@@ -421,6 +425,8 @@ export class Scene3DTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
+		const closesEditor = this.isDoublePressOnEmpty;
+		this.isDoublePressOnEmpty = false;
 		if (this.context.isReadonly()) return;
 
 		const world = screenToWorld(
@@ -431,91 +437,92 @@ export class Scene3DTool implements Tool {
 			canvasHeight,
 		);
 
-		if (!this.isEditing()) {
-			const hitElement = this.context.findElementAtPoint(world.x, world.y);
-			if (hitElement && isScene3DElement(hitElement)) {
-				this.enterEditModeForElement(hitElement);
-				return;
-			}
-			if (this.context.isCurrentLayerLocked()) {
-				this.context.onLayerLockedDrawAttempt();
-				return;
-			}
-			// Empty canvas: decide on pointer-up — a click creates a
-			// default-size element, a drag defines the element's rect.
-			this.dragState = {
-				type: "create",
-				startWorld: world,
-				startScreen: { x: event.x, y: event.y },
-				currentWorld: null,
-			};
+		const state = this.getSceneState();
+		const hit = state && this.context.uiHitTest({ x: event.x, y: event.y });
+
+		// The camera controls lie above everything else.
+		if (state && hit?.overlayKey === CAMERA_CONTROLS_OVERLAY_KEY) {
+			this.beginCameraControlDrag(
+				state,
+				hit.hitId as CameraControlHandle,
+				event,
+				state.toLocal(world),
+			);
+			return;
+		}
+		if (!state?.inEditor) {
+			this.pressOutsideEditor(state, event, world);
+			return;
+		}
+		const local = state.toLocal(world);
+
+		if (hit?.overlayKey === POSE_OVERLAY_KEY && this.poseNodeId) {
+			this.beginPoseDrag(state, hit.hitId, local);
+			return;
+		}
+		if (hit?.overlayKey === GIZMO_OVERLAY_KEY && !this.poseNodeId) {
+			this.beginGizmoDrag(state, hit.hitId as GizmoHandle, world, event.altKey);
 			return;
 		}
 
-		const state = this.getEditState();
-		if (!state) return;
-
-		const hit = this.context.uiHitTest({ x: event.x, y: event.y });
-		const local = state.toLocal(world);
-
-		// Pose mode: bone handles first, empty space orbits the camera.
-		if (this.poseNodeId) {
-			if (hit?.overlayKey === POSE_OVERLAY_KEY) {
-				this.beginPoseDrag(state, hit.hitId, local);
-				return;
-			}
-		} else {
-			// 1. Camera axis-drag handles (checked before the move gizmo — they
-			// sit above the scene, outside where a gizmo handle could be).
-			if (hit?.overlayKey === CAMERA_UI_OVERLAY_KEY) {
-				this.beginCameraAxisDrag(
-					state,
-					hit.hitId as CameraUiHandle,
-					event,
-					local,
-				);
-				return;
-			}
-
-			// 2. Gizmo handles (declarative overlay hit-test).
-			if (hit?.overlayKey === GIZMO_OVERLAY_KEY) {
-				this.beginGizmoDrag(
-					state,
-					hit.hitId as GizmoHandle,
-					world,
-					event.altKey,
-				);
-				return;
-			}
-
-			// 3. Scene node raycast (element-local NDC through the camera).
-			const nodeId = this.raycastNodeAt(state, local);
-			if (nodeId) {
-				this.state.selectedNodeId = nodeId;
-				this.refreshGizmo();
+		// A drag moves the camera wherever it starts, so that a node that fills
+		// the view leaves room to turn it. A click selects the node under it.
+		this.beginCameraDrag(
+			state,
+			event.shiftKey || event.button === 2 ? "pan" : "orbit",
+			null,
+			event,
+			local,
+			() => {
+				if (closesEditor) {
+					this.closeEditor(state.elementId);
+					return;
+				}
+				if (this.poseNodeId) return;
+				this.state.selectedNodeId = this.raycastNodeAt(state, local);
 				this.context.requestRender("selection");
-				return;
-			}
+			},
+		);
+	}
 
-			// 4. Empty space: a camera gesture. The selection stays through a
-			// drag, which turns around the selected node, and is cleared by a
-			// plain click (see onPointerUp).
+	/** A press while no scene is open in the editor. */
+	private pressOutsideEditor(
+		selected: SceneState | null,
+		event: PointerEventData,
+		world: { x: number; y: number },
+	): void {
+		const hitElement = this.context.findElementAtPoint(world.x, world.y);
+		if (isScene3DElement(hitElement) && hitElement.id !== selected?.elementId) {
+			this.selectScene(hitElement.id);
+			return;
 		}
-		const camera = state.camera;
+
+		// Drawings that lie over the selected scene do not get in the way.
+		const local = selected?.toLocal(world);
+		if (selected && local && isInsideRect(local, selected.localRect)) {
+			this.beginCameraDrag(
+				selected,
+				event.shiftKey || event.button === 2 ? "pan" : "orbit",
+				null,
+				event,
+				local,
+				null,
+			);
+			return;
+		}
+
+		if (this.context.isCurrentLayerLocked()) {
+			if (selected) this.context.selectionClear();
+			else this.context.onLayerLockedDrawAttempt();
+			return;
+		}
+		// Empty canvas: decide on pointer-up. A drag defines the rect of a new
+		// element. A click drops the selection, or creates a default-size element.
 		this.dragState = {
-			type: "camera",
-			mode: event.shiftKey || event.button === 2 ? "pan" : "orbit",
-			startX: event.x,
-			startY: event.y,
-			startPointerLocal: local,
-			startCamera: camera,
-			pivot: this.orbitPivot(state),
-			worldPerLocalUnit: worldPerLocalUnitAt(
-				camera.target,
-				camera,
-				state.localRect.height,
-			),
-			currentCamera: null,
+			type: "create",
+			startWorld: world,
+			startScreen: { x: event.x, y: event.y },
+			currentWorld: null,
 		};
 	}
 
@@ -527,7 +534,7 @@ export class Scene3DTool implements Tool {
 	): void {
 		const drag = this.dragState;
 		if (!drag) {
-			this.updateGizmoHover(event);
+			this.updateHover(event);
 			return;
 		}
 
@@ -567,7 +574,7 @@ export class Scene3DTool implements Tool {
 			return;
 		}
 
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 
 		const pointerLocal = state.toLocal(
@@ -575,6 +582,13 @@ export class Scene3DTool implements Tool {
 		);
 
 		if (drag.type === "camera") {
+			if (
+				!drag.currentCamera &&
+				Math.hypot(event.x - drag.startX, event.y - drag.startY) <
+					CAMERA_DRAG_THRESHOLD_PX
+			) {
+				return;
+			}
 			// Shift pressed during an orbit of the scene editor snaps to the six
 			// axis views. Shift held from the press is a pan (see onPointerDown).
 			const camera = computeCameraDrag(
@@ -585,8 +599,7 @@ export class Scene3DTool implements Tool {
 			);
 			drag.currentCamera = camera;
 			this.previewCamera(state, camera);
-			this.refreshGizmo(camera);
-			this.refreshPoseOverlay(camera);
+			this.refreshViewOverlays(camera);
 			return;
 		}
 
@@ -659,6 +672,10 @@ export class Scene3DTool implements Tool {
 		if (drag.type === "create") {
 			this.context.uiSetOverlay(CREATE_PREVIEW_OVERLAY_KEY, null);
 			const end = drag.currentWorld;
+			if (!end && this.getSceneState()) {
+				this.context.selectionClear();
+				return;
+			}
 			const created = this.createScene(
 				end
 					? {
@@ -675,24 +692,22 @@ export class Scene3DTool implements Tool {
 						}
 					: { ...drag.startWorld, ...CREATE_DEFAULT_SIZE },
 			);
-			if (created) this.enterEditModeForElement(created);
+			if (created) this.selectScene(created.id);
 			return;
 		}
 
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 
 		if (drag.type === "camera") {
 			if (drag.currentCamera) {
 				// Single Yjs write per gesture = one undo step.
 				this.commitCamera(state, drag.currentCamera);
-			} else if (!this.poseNodeId) {
-				// A click on empty space that never became a drag.
-				this.state.selectedNodeId = null;
+			} else {
+				drag.onClick?.();
 			}
 			this.previewCamera(state, null);
-			this.refreshGizmo();
-			this.refreshPoseOverlay();
+			this.refreshViewOverlays();
 			return;
 		}
 
@@ -757,16 +772,21 @@ export class Scene3DTool implements Tool {
 		this.refreshGizmo();
 	}
 
-	/** Enter pose mode when double-clicking a figure node in object mode. */
+	/**
+	 * Open the selected scene in the editor. In the editor, open the pose mode of
+	 * the figure under the pointer, or close the editor when nothing is there.
+	 */
 	public onDoubleClick(
 		event: PointerEventData,
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		if (!this.isEditing() || this.poseNodeId) return;
-		const state = this.getEditState();
+		if (this.context.isReadonly()) return;
+		const state = this.getSceneState();
 		if (!state) return;
+		const hit = this.context.uiHitTest({ x: event.x, y: event.y });
+		if (hit?.overlayKey === CAMERA_CONTROLS_OVERLAY_KEY) return;
 
 		const world = screenToWorld(
 			event.x,
@@ -775,11 +795,23 @@ export class Scene3DTool implements Tool {
 			canvasWidth,
 			canvasHeight,
 		);
-		const nodeId = this.raycastNodeAt(state, state.toLocal(world));
-		const node = nodeId
-			? state.def.nodes.find((n) => n.id === nodeId)
-			: undefined;
-		if (!node || node.kind !== "figure") return;
+		const local = state.toLocal(world);
+		if (!state.inEditor) {
+			if (isInsideRect(local, state.localRect)) {
+				this.enterEditorForElement(state.element);
+			}
+			return;
+		}
+		const nodeId = this.raycastNodeAt(state, local);
+		if (!nodeId) {
+			// The press that follows closes the editor on release. Closed here, the
+			// press would count as a click on the canvas and drop the selection.
+			this.isDoublePressOnEmpty = !hit;
+			return;
+		}
+		if (this.poseNodeId) return;
+		const node = state.def.nodes.find((n) => n.id === nodeId);
+		if (node?.kind !== "figure") return;
 
 		this.state.selectedNodeId = node.id;
 		this.poseNodeId = node.id;
@@ -795,8 +827,7 @@ export class Scene3DTool implements Tool {
 		canvasHeight: number,
 	): boolean {
 		if (this.context.isReadonly()) return false;
-		if (!this.isEditing()) return false;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return false;
 
 		const local = state.toLocal(
@@ -816,96 +847,90 @@ export class Scene3DTool implements Tool {
 
 		// Discrete wheel ticks commit directly; the Yjs captureTimeout groups
 		// a burst of ticks into a single undo step.
-		this.commitCamera(state, dollyCamera(state.camera, effectiveDelta));
-		this.refreshGizmo();
+		this.commitCamera(
+			state,
+			dollyCameraByFactor(state.camera, Math.exp(effectiveDelta * DOLLY_SPEED)),
+		);
+		this.refreshViewOverlays();
 		return true;
 	}
 
-	/** Set the camera-to-target distance to an absolute value. For ActionsPanel and the camera UI overlay. */
+	/** Set the camera-to-target distance to an absolute value. */
 	public setCameraZoom(distance: number): void {
 		if (this.context.isReadonly()) return;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 		this.commitCamera(
 			state,
 			setCameraDistance(this.currentCamera(state), distance),
 		);
-		this.refreshGizmo();
+		this.refreshViewOverlays();
 	}
 
-	/** Set the camera's orbit angles around the target to absolute values. For ActionsPanel. */
+	/**
+	 * Turn the camera to absolute angles, around the point that a drag turns it
+	 * around.
+	 */
 	public setCameraOrbit(yawDeg: number, pitchDeg: number): void {
 		if (this.context.isReadonly()) return;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 		this.commitCamera(
 			state,
-			setCameraOrbitAngles(this.currentCamera(state), yawDeg, pitchDeg),
+			turnCamera(
+				this.currentCamera(state),
+				yawDeg / DEG_PER_RAD,
+				(90 - pitchDeg) / DEG_PER_RAD,
+				this.orbitPivot(state),
+			),
 		);
-		this.refreshGizmo();
+		this.refreshViewOverlays();
 	}
 
 	/**
-	 * Move the camera along one of its own local axes to an absolute offset
-	 * from where the drag started: "x"/"y" pan (position and target move
-	 * together along right/up, so the view direction doesn't change); "z"
-	 * dollies (target stays put, so a positive offset moves the camera
-	 * closer). For the ActionsPanel's move sliders, which fire continuously
-	 * during a drag with the *total* offset since drag start (an InfiniteSlider
-	 * pinned at 0) — the first call each drag pins the base camera so
-	 * subsequent calls replace rather than compound on top of it. Call
-	 * `endCameraAxisMove` once the drag ends (pointerup) to unpin it.
+	 * Set the vertical field of view. The camera moves along its view so that
+	 * what is at the target keeps its size and only the perspective changes.
 	 */
-	public moveCameraAlongAxis(axis: "x" | "y" | "z", offset: number): void {
+	public setCameraFov(fovDeg: number): void {
 		if (this.context.isReadonly()) return;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
-		if (this.axisMoveBase?.axis !== axis) {
-			this.axisMoveBase = { axis, camera: this.currentCamera(state) };
-		}
-		const baseCamera = this.axisMoveBase.camera;
-
-		if (axis === "z") {
-			this.commitCamera(
-				state,
-				setCameraDistance(baseCamera, getCameraDistance(baseCamera) - offset),
-			);
-			this.refreshGizmo();
-			return;
-		}
-
-		const basis = cameraBasis(baseCamera);
-		const axisOffset = scale3(axis === "x" ? basis.right : basis.up, offset);
+		const camera = this.currentCamera(state);
+		const scale =
+			Math.tan(camera.fovDeg / DEG_PER_RAD / 2) /
+			Math.tan(fovDeg / DEG_PER_RAD / 2);
 		this.commitCamera(state, {
-			...baseCamera,
-			position: add3(baseCamera.position, axisOffset),
-			target: add3(baseCamera.target, axisOffset),
+			...setCameraDistance(camera, getCameraDistance(camera) * scale),
+			fovDeg,
 		});
-		this.refreshGizmo();
+		this.refreshViewOverlays();
 	}
 
-	/** Unpin the base camera captured by moveCameraAlongAxis. Call on drag end (pointerup). */
-	public endCameraAxisMove(): void {
-		this.axisMoveBase = null;
+	/** Place the camera at a point of the scene. The direction it looks in stays. */
+	public setCameraPosition(position: Vec3): void {
+		if (this.context.isReadonly()) return;
+		const state = this.getSceneState();
+		if (!state) return;
+		const camera = this.currentCamera(state);
+		this.commitCamera(state, {
+			...camera,
+			position,
+			target: add3(position, sub3(camera.target, camera.position)),
+		});
+		this.refreshViewOverlays();
 	}
 
 	/**
-	 * Aim the camera at the selected node and pull it back or in until the
-	 * node fills the view. The view direction stays. For ActionsPanel.
+	 * Aim the camera at the selected node, or at the whole scene when none is
+	 * selected, at the distance where it fills the view. The view direction stays.
 	 */
-	public frameSelectedNode(): void {
-		const nodeId = this.state.selectedNodeId;
-		if (nodeId) this.frameNodes(nodeId);
-	}
-
-	/** Like frameSelectedNode, for every node of the scene. For ActionsPanel. */
-	public frameScene(): void {
-		this.frameNodes();
+	public frameSelectionOrScene(): void {
+		this.frameNodes(this.state.selectedNodeId ?? undefined);
 	}
 
 	private frameNodes(nodeId?: string): void {
 		if (this.context.isReadonly()) return;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 		const bounds = getScene3DServiceSync()?.getNodeBounds({
 			sceneId: state.def.id,
@@ -921,32 +946,28 @@ export class Scene3DTool implements Tool {
 				state.localRect.width / state.localRect.height,
 			),
 		);
-		this.refreshGizmo();
-		this.refreshPoseOverlay();
+		this.refreshViewOverlays();
 	}
 
-	/** Start dragging a camera UI axis handle (see CameraDragState's axis-x/y/z modes). */
-	private beginCameraAxisDrag(
-		state: EditState,
-		handle: CameraUiHandle,
+	private beginCameraDrag(
+		state: SceneState,
+		mode: CameraDragState["mode"],
+		control: CameraControlHandle | null,
 		event: PointerEventData,
 		local: { x: number; y: number },
+		onClick: (() => void) | null,
 	): void {
-		const camera = this.currentCamera(state);
-		const mode =
-			handle === "cam-axis-x"
-				? "axis-x"
-				: handle === "cam-axis-y"
-					? "axis-y"
-					: "axis-z";
+		const { camera } = state;
 		this.dragState = {
 			type: "camera",
 			mode,
+			control,
+			onClick,
 			startX: event.x,
 			startY: event.y,
 			startPointerLocal: local,
 			startCamera: camera,
-			pivot: camera.target,
+			pivot: this.orbitPivot(state),
 			worldPerLocalUnit: worldPerLocalUnitAt(
 				camera.target,
 				camera,
@@ -956,9 +977,30 @@ export class Scene3DTool implements Tool {
 		};
 	}
 
+	/** Press on the view ball or on a camera button. */
+	private beginCameraControlDrag(
+		state: SceneState,
+		handle: CameraControlHandle,
+		event: PointerEventData,
+		local: { x: number; y: number },
+	): void {
+		const mode = handle === "pan" || handle === "dolly" ? handle : "orbit";
+		this.beginCameraDrag(state, mode, handle, event, local, () => {
+			if (handle === "frame") this.frameSelectionOrScene();
+			if (!isAxisViewHandle(handle)) return;
+			const { yawDeg, pitchDeg } = AXIS_VIEW_ANGLES[handle];
+			this.setCameraOrbit(
+				yawDeg ?? getCameraOrbitAngles(state.camera).yawDeg,
+				pitchDeg,
+			);
+		});
+		this.refreshCameraControls();
+		this.context.requestRender("selection");
+	}
+
 	/**
-	 * Two-finger gesture starting inside the edited scene: the centroid pans
-	 * the camera and the pinch dollies it, so pen/touch users get viewpoint
+	 * Two-finger gesture starting inside the scene: the centroid pans the
+	 * camera and the pinch dollies it, so pen/touch users get viewpoint
 	 * control without a wheel or middle button.
 	 */
 	public onTouchGesture(
@@ -968,8 +1010,7 @@ export class Scene3DTool implements Tool {
 		canvasHeight: number,
 	): boolean {
 		if (this.context.isReadonly()) return false;
-		if (!this.isEditing()) return false;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return false;
 
 		if (event.phase === "start") {
@@ -1029,8 +1070,7 @@ export class Scene3DTool implements Tool {
 			);
 			drag.currentCamera = camera;
 			this.previewCamera(state, camera);
-			this.refreshGizmo(camera);
-			this.refreshPoseOverlay(camera);
+			this.refreshViewOverlays(camera);
 			return true;
 		}
 
@@ -1040,8 +1080,7 @@ export class Scene3DTool implements Tool {
 			this.commitCamera(state, drag.currentCamera);
 		}
 		this.previewCamera(state, null);
-		this.refreshGizmo();
-		this.refreshPoseOverlay();
+		this.refreshViewOverlays();
 		return true;
 	}
 
@@ -1051,10 +1090,12 @@ export class Scene3DTool implements Tool {
 		_canvasWidth: number,
 		_canvasHeight: number,
 	): boolean {
-		if (!this.isEditing()) return false;
+		const state = this.getSceneState();
+		if (!state) return false;
 
 		if (event.code === "Escape") {
-			// Mode ladder: cancel drag → pose→object → deselect node → exit.
+			// Mode ladder: cancel drag → pose→object → deselect node → close the
+			// editor → leave the tool.
 			if (this.dragState) {
 				this.cancelActiveDrag();
 				return true;
@@ -1072,8 +1113,10 @@ export class Scene3DTool implements Tool {
 				this.context.requestRender("selection");
 				return true;
 			}
-			this.endEdit();
-			this.refreshUI();
+			if (state.inEditor) {
+				this.closeEditor(state.elementId);
+				return true;
+			}
 			this.context.complete();
 			return true;
 		}
@@ -1095,7 +1138,7 @@ export class Scene3DTool implements Tool {
 
 	/** Apply a built-in preset pose to the figure being posed (one undo step). */
 	private applyPresetPose(presetIndex: number): void {
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		const nodeId = this.poseNodeId;
 		const preset = PRESET_POSES[presetIndex];
 		if (!state || !nodeId || !preset) return;
@@ -1107,10 +1150,10 @@ export class Scene3DTool implements Tool {
 		this.context.requestRender("document");
 	}
 
-	/** Add a primitive node at the scene origin and select it. */
+	/** Add a primitive node at the origin of the edited scene and select it. */
 	public addPrimitive(shape: Scene3DPrimitiveShape): void {
-		const state = this.getEditState();
-		if (!state) return;
+		const state = this.getSceneState();
+		if (!state?.inEditor) return;
 
 		const node = createPrimitiveNode(shape);
 		this.commitNodes(state, (nodes) => [...nodes, node]);
@@ -1133,8 +1176,8 @@ export class Scene3DTool implements Tool {
 			fileName,
 			"model/gltf-binary",
 		);
-		const state = this.getEditState();
-		if (!state || this.context.isReadonly()) return false;
+		const state = this.getSceneState();
+		if (!state?.inEditor || this.context.isReadonly()) return false;
 		const base = { id: generateUid("node"), transform: createNodeTransform() };
 		this.context.transact((commands) => {
 			const resourceUid = commands.addEmbeddedFile(file);
@@ -1151,7 +1194,7 @@ export class Scene3DTool implements Tool {
 
 	/** Copy the selected node a little beside it and select the copy. */
 	public duplicateSelectedNode(): void {
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		const source = state?.def.nodes.find(
 			(node) => node.id === this.state.selectedNodeId,
 		);
@@ -1168,7 +1211,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	public deleteSelectedNode(): void {
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		const { selectedNodeId } = this.state;
 		if (!state || !selectedNodeId || this.context.isReadonly()) return;
 		this.poseNodeId = null;
@@ -1182,10 +1225,10 @@ export class Scene3DTool implements Tool {
 	public onCancel(): void {
 		this.cancelActiveDrag();
 		this.hoveredGizmoHandle = null;
+		this.hoveredCameraControl = null;
 		this.context.uiSetOverlay(GIZMO_OVERLAY_KEY, null);
 		this.context.uiSetOverlay(POSE_OVERLAY_KEY, null);
-		this.context.uiSetOverlay(CAMERA_UI_OVERLAY_KEY, null);
-		this.context.uiSetOverlay(EDIT_BOUNDS_OVERLAY_KEY, null);
+		this.context.uiSetOverlay(CAMERA_CONTROLS_OVERLAY_KEY, null);
 	}
 
 	/**
@@ -1194,6 +1237,13 @@ export class Scene3DTool implements Tool {
 	 */
 	public dispose(): void {
 		this.endEdit();
+	}
+
+	/** A camera drag has no end on screen, so it must not stop at the edge. */
+	public shouldLockPointer(): boolean {
+		return (
+			this.dragState?.type === "camera" && this.dragState.currentCamera !== null
+		);
 	}
 
 	public getCursor(): string {
@@ -1211,33 +1261,34 @@ export class Scene3DTool implements Tool {
 		) {
 			return "grabbing";
 		}
-		return this.isEditing() ? "grab" : "default";
+		return this.getSceneState() ? "grab" : "default";
 	}
 
 	public refreshUI(): void {
-		const nodes = this.getEditState()?.def.nodes;
+		const nodes = this.getSceneState()?.def.nodes;
 		// The scene can be swapped, and a node removed by undo or a peer.
 		if (nodes?.every((node) => node.id !== this.state.selectedNodeId)) {
 			this.state.selectedNodeId = null;
 			this.poseNodeId = null;
 		}
 		this.refreshEditorView();
-		this.refreshGizmo();
-		this.refreshPoseOverlay();
-		this.refreshCameraUi();
-		this.refreshEditBoundsOverlay();
+		this.refreshViewOverlays();
+		this.context.uiRefreshSelectionUI(false);
 	}
 
 	// --- Private helpers ---
 
-	/** Resolve the editing element, its composed transform, and the def. */
-	private getEditState(): EditState | null {
-		const elementId = this.context.getIsolatedEdit()?.elementId;
+	/** The scene that is edited or selected, its composed transform, and the def. */
+	private getSceneState(): SceneState | null {
+		const editedId = this.context.getIsolatedEdit()?.elementId;
+		const selectedIds = this.context.getSelectedElementIds();
+		const elementId =
+			editedId ?? (selectedIds.length === 1 ? selectedIds[0] : null);
 		if (!elementId) return null;
 
 		const element = this.context.getElement(elementId);
-		if (!element || !isScene3DElement(element)) {
-			this.endEdit();
+		if (!isScene3DElement(element)) {
+			if (editedId) this.endEdit();
 			return null;
 		}
 
@@ -1257,7 +1308,7 @@ export class Scene3DTool implements Tool {
 		return {
 			elementId,
 			element,
-			inEditor: editorCamera !== null,
+			inEditor: editedId !== undefined,
 			camera: editorCamera ?? element.data.camera,
 			localRect: {
 				cx: element.x,
@@ -1277,7 +1328,7 @@ export class Scene3DTool implements Tool {
 	 * The scene point an orbit turns around: the selected node, so a figure
 	 * being arranged or posed stays put on screen, or the camera's target.
 	 */
-	private orbitPivot(state: EditState): Vec3 {
+	private orbitPivot(state: SceneState): Vec3 {
 		const nodeId = this.state.selectedNodeId;
 		const node = state.def.nodes.find((n) => n.id === nodeId);
 		return node?.transform.position ?? state.camera.target;
@@ -1288,7 +1339,7 @@ export class Scene3DTool implements Tool {
 	 * The scene editor has no document value to preview over, so its camera
 	 * simply moves.
 	 */
-	private previewCamera(state: EditState, camera: Scene3DCamera | null): void {
+	private previewCamera(state: SceneState, camera: Scene3DCamera | null): void {
 		if (!state.inEditor) {
 			this.context.previewCustomElement(
 				state.elementId,
@@ -1300,10 +1351,10 @@ export class Scene3DTool implements Tool {
 	}
 
 	/**
-	 * Settle the session's camera: the scene editor keeps it to itself, the
-	 * frame edit writes it to the element as one undo step.
+	 * Settle the camera: the scene editor keeps it to itself. That of a selected
+	 * scene is written to the element as one undo step.
 	 */
-	private commitCamera(state: EditState, camera: Scene3DCamera): void {
+	private commitCamera(state: SceneState, camera: Scene3DCamera): void {
 		if (state.inEditor) {
 			this.setEditorCamera(camera);
 			return;
@@ -1322,7 +1373,7 @@ export class Scene3DTool implements Tool {
 	/** Show the scene editor through its camera of now, over the canvas of now. */
 	private refreshEditorView(): void {
 		if (!this.editorView) return;
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		const canvas = this.context.getViewport();
 		if (!state || !canvas) return;
 		this.context.setIsolatedEdit({
@@ -1338,8 +1389,10 @@ export class Scene3DTool implements Tool {
 		});
 	}
 
-	private isEditing(): boolean {
-		return this.context.getIsolatedEdit() !== null;
+	/** Go back to the canvas with the scene selected. */
+	private closeEditor(elementId: string): void {
+		this.endEdit();
+		this.selectScene(elementId);
 	}
 
 	private endEdit(): void {
@@ -1348,7 +1401,7 @@ export class Scene3DTool implements Tool {
 		this.poseNodeId = null;
 		this.state.selectedNodeId = null;
 		this.state.editorCamera = null;
-		if (this.isEditing()) this.context.setIsolatedEdit(null);
+		if (this.context.getIsolatedEdit()) this.context.setIsolatedEdit(null);
 	}
 
 	/** Create a scene with one box and an element that shows it, as one undo step. */
@@ -1380,7 +1433,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private previewNodes(
-		state: EditState,
+		state: SceneState,
 		nodes: readonly Scene3DNode[] | null,
 	): void {
 		this.context.previewCustomElementSharedData(
@@ -1391,7 +1444,7 @@ export class Scene3DTool implements Tool {
 
 	/** Write the nodes of the edited scene as one undo step and drop their preview. */
 	private commitNodes(
-		{ def: { id } }: EditState,
+		{ def: { id } }: SceneState,
 		update: (nodes: readonly Scene3DNode[]) => readonly Scene3DNode[],
 	): void {
 		this.context.previewCustomElementSharedData(id, null);
@@ -1419,7 +1472,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private commitNode(
-		state: EditState,
+		state: SceneState,
 		nodeId: string,
 		patch: Partial<Scene3DNode>,
 	): void {
@@ -1431,7 +1484,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private beginGizmoDrag(
-		state: EditState,
+		state: SceneState,
 		handle: GizmoHandle,
 		pointerWorld: { x: number; y: number },
 		duplicate: boolean,
@@ -1518,7 +1571,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private beginGizmoRotateDrag(
-		state: EditState,
+		state: SceneState,
 		handle: RotateGizmoHandle,
 		pointerWorld: { x: number; y: number },
 	): void {
@@ -1555,19 +1608,29 @@ export class Scene3DTool implements Tool {
 	}
 
 	/** Highlight the gizmo handle under the cursor (hover, no active drag). */
-	private updateGizmoHover(event: PointerEventData): void {
-		if (!this.isEditing()) return;
+	private updateHover(event: PointerEventData): void {
 		const hit = this.context.uiHitTest({ x: event.x, y: event.y });
 		const hovered =
 			hit?.overlayKey === GIZMO_OVERLAY_KEY ? (hit.hitId as GizmoHandle) : null;
-		if (hovered === this.hoveredGizmoHandle) return;
+		const hoveredControl =
+			hit?.overlayKey === CAMERA_CONTROLS_OVERLAY_KEY
+				? (hit.hitId as CameraControlHandle)
+				: null;
+		if (
+			hovered === this.hoveredGizmoHandle &&
+			hoveredControl === this.hoveredCameraControl
+		) {
+			return;
+		}
 		this.hoveredGizmoHandle = hovered;
+		this.hoveredCameraControl = hoveredControl;
 		this.refreshGizmo();
+		this.refreshCameraControls();
 		this.context.requestRender("selection");
 	}
 
 	private beginGizmoScaleDrag(
-		state: EditState,
+		state: SceneState,
 		pointerWorld: { x: number; y: number },
 		handle: AxisScaleGizmoHandle | "scale",
 	): void {
@@ -1627,7 +1690,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private moveScaleDrag(
-		state: EditState,
+		state: SceneState,
 		drag: GizmoScaleDragState,
 		pointerLocal: { x: number; y: number },
 	): void {
@@ -1659,7 +1722,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private moveRotateDrag(
-		state: EditState,
+		state: SceneState,
 		drag: GizmoRotateDragState,
 		pointerLocal: { x: number; y: number },
 	): void {
@@ -1688,7 +1751,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	/** Ring radius in element-local units for a fixed on-screen size. */
-	private ringRadiusLocal(state: EditState): number {
+	private ringRadiusLocal(state: SceneState): number {
 		return GIZMO_RING_SCREEN_PX / state.screenPxPerLocalUnit;
 	}
 
@@ -1700,7 +1763,7 @@ export class Scene3DTool implements Tool {
 			this.context.uiSetOverlay(CREATE_PREVIEW_OVERLAY_KEY, null);
 			return;
 		}
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state) return;
 		if (drag.type === "camera" || drag.type === "camera-gesture") {
 			// The editor has no preview layer: the drag moved its camera itself.
@@ -1709,15 +1772,13 @@ export class Scene3DTool implements Tool {
 		} else {
 			this.previewNodes(state, null);
 		}
-		this.refreshGizmo();
-		this.refreshPoseOverlay();
+		this.refreshViewOverlays();
 	}
 
 	private raycastNodeAt(
-		state: EditState,
+		state: SceneState,
 		local: { x: number; y: number },
 	): string | null {
-		if (!state.inEditor && !isInsideRect(local, state.localRect)) return null;
 		const ndcX = (local.x - state.localRect.cx) / (state.localRect.width / 2);
 		const ndcY = (local.y - state.localRect.cy) / (state.localRect.height / 2);
 		return (
@@ -1733,7 +1794,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	/** Camera to use for projection math (live drag preview wins). */
-	private currentCamera(state: EditState): Scene3DCamera {
+	private currentCamera(state: SceneState): Scene3DCamera {
 		const drag = this.dragState;
 		if (
 			(drag?.type === "camera" || drag?.type === "camera-gesture") &&
@@ -1744,84 +1805,64 @@ export class Scene3DTool implements Tool {
 		return state.camera;
 	}
 
-	/**
-	 * Show the edited element's bounding-box outline. Entering edit mode
-	 * clears the document selection (so ordinary clicks orbit the camera
-	 * instead of dragging a resize handle), which also removes its normal
-	 * selection frame — this stands in for that frame while editing.
-	 */
-	private refreshEditBoundsOverlay(): void {
-		const state = this.getEditState();
-		const bounds =
-			state && !state.inEditor ? this.context.getBounds(state.elementId) : null;
-		if (!bounds) {
-			this.context.uiSetOverlay(EDIT_BOUNDS_OVERLAY_KEY, null);
+	/** Refresh every overlay that depends on the camera. */
+	private refreshViewOverlays(cameraOverride?: Scene3DCamera): void {
+		this.refreshGizmo(cameraOverride);
+		this.refreshPoseOverlay(cameraOverride);
+		this.refreshCameraControls(cameraOverride);
+	}
+
+	/** Rebuild (or clear) the view ball and the camera buttons. */
+	private refreshCameraControls(cameraOverride?: Scene3DCamera): void {
+		const state = this.getSceneState();
+		const canvas = this.context.getViewport();
+		if (!state || !canvas || this.context.isReadonly()) {
+			this.context.uiSetOverlay(CAMERA_CONTROLS_OVERLAY_KEY, null);
 			return;
 		}
-		this.context.uiSetOverlay(EDIT_BOUNDS_OVERLAY_KEY, {
-			primitives: [
+
+		// A pen or a finger presses without hovering first.
+		const pressed =
+			this.dragState?.type === "camera" ? this.dragState.control : null;
+		const { cx, cy, width, height } = state.localRect;
+		const corners = [
+			[-1, -1],
+			[1, -1],
+			[1, 1],
+			[-1, 1],
+		].map(([x, y]) => {
+			const corner = state.toCanvas({
+				x: cx + (x * width) / 2,
+				y: cy + (y * height) / 2,
+			});
+			return worldToScreen(
+				corner.x,
+				corner.y,
+				canvas.viewport,
+				canvas.canvasWidth,
+				canvas.canvasHeight,
+			);
+		});
+		const xs = corners.map(({ x }) => x);
+		const ys = corners.map(({ y }) => y);
+		this.context.uiSetOverlay(
+			CAMERA_CONTROLS_OVERLAY_KEY,
+			buildCameraControls(
+				cameraOverride ?? this.currentCamera(state),
 				{
-					kind: "rect",
-					cx: (bounds.minX + bounds.maxX) / 2,
-					cy: (bounds.minY + bounds.maxY) / 2,
-					width: bounds.maxX - bounds.minX,
-					height: bounds.maxY - bounds.minY,
-					stroke: {
-						color: UI_THEME.colors.selectionBounds,
-						width: UI_THEME.strokeWidth.default,
-					},
+					left: Math.max(Math.min(...xs), 0),
+					top: Math.max(Math.min(...ys), 0),
+					right: Math.min(Math.max(...xs), canvas.canvasWidth),
+					bottom: Math.min(Math.max(...ys), canvas.canvasHeight),
 				},
-			],
-		});
+				canvas,
+				pressed ?? this.hoveredCameraControl,
+			),
+		);
 	}
 
-	/**
-	 * Rebuild (or clear) the three camera axis-drag handles anchored above
-	 * the scene's bounding box. Its position only depends on `localRect`
-	 * (the element's own placement) and the viewport zoom, not the camera,
-	 * so camera-changing methods don't need to call this.
-	 */
-	private refreshCameraUi(): void {
-		const state = this.getEditState();
-		if (!state || state.inEditor || this.poseNodeId) {
-			this.context.uiSetOverlay(CAMERA_UI_OVERLAY_KEY, null);
-			return;
-		}
-
-		const topCenterLocal = {
-			x: state.localRect.cx,
-			y: state.localRect.cy + state.localRect.height / 2,
-		};
-		const topCenter = state.toCanvas(topCenterLocal);
-
-		// Handle positions are in world units, so target-on-screen sizes are
-		// divided by zoom (same approach as the move-gizmo arrows above).
-		const zoom = this.context.getViewport()?.viewport.zoom ?? 1;
-		const toWorld = (px: number) => px / zoom;
-
-		const originY = topCenter.y + toWorld(CAMERA_UI_MARGIN_PX);
-		const length = toWorld(CAMERA_UI_AXIS_LENGTH_PX);
-		const step = toWorld(CAMERA_UI_AXIS_LENGTH_PX + CAMERA_UI_AXIS_GAP_PX);
-
-		const handles: CameraUiHandle[] = [
-			"cam-axis-x",
-			"cam-axis-y",
-			"cam-axis-z",
-		];
-		const totalWidth = step * (handles.length - 1);
-
-		const primitives: UIPrimitive[] = [];
-		handles.forEach((handle, i) => {
-			const originX = topCenter.x - totalWidth / 2 + step * i;
-			primitives.push(...cameraUiAxisHandle(handle, originX, originY, length));
-		});
-
-		this.context.uiSetOverlay(CAMERA_UI_OVERLAY_KEY, { primitives });
-	}
-
-	/** Rebuild (or clear) the move gizmo overlay for the selected node. */
 	private refreshGizmo(cameraOverride?: Scene3DCamera): void {
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		const nodeId = this.state.selectedNodeId;
 		const node = state?.def.nodes.find((n) => n.id === nodeId);
 		if (!state || !node || this.poseNodeId) {
@@ -1958,7 +1999,7 @@ export class Scene3DTool implements Tool {
 	// --- Pose mode (VRM figures) ---
 
 	/** Rig + root transform + figure node of the current pose session. */
-	private getPoseState(state: EditState): {
+	private getPoseState(state: SceneState): {
 		node: FigureNode;
 		rig: IKRigData;
 		root: RootTransform;
@@ -1979,7 +2020,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private beginPoseDrag(
-		state: EditState,
+		state: SceneState,
 		handleId: string,
 		pointerLocal: { x: number; y: number },
 	): void {
@@ -2019,7 +2060,7 @@ export class Scene3DTool implements Tool {
 	}
 
 	private movePoseDrag(
-		state: EditState,
+		state: SceneState,
 		drag: PoseDragState,
 		deltaLocal: { x: number; y: number },
 	): void {
@@ -2057,7 +2098,7 @@ export class Scene3DTool implements Tool {
 
 	/** Rebuild (or clear) the pose-mode bone handle overlay. */
 	private refreshPoseOverlay(cameraOverride?: Scene3DCamera): void {
-		const state = this.getEditState();
+		const state = this.getSceneState();
 		if (!state || !this.poseNodeId) {
 			this.context.uiSetOverlay(POSE_OVERLAY_KEY, null);
 			return;
@@ -2192,9 +2233,8 @@ function worldPerLocalUnitAt(
 }
 
 /**
- * Orbit around `pivot`: yaw around +Y, pitch clamped off the poles. The
- * camera and its target turn together, so the pivot keeps its place on
- * screen. `snap` settles on the nearest of the six axis views.
+ * Orbit by a drag. The scene turns with the pointer. `snap` settles on the
+ * nearest of the six axis views.
  */
 function orbitCamera(
 	camera: Scene3DCamera,
@@ -2203,36 +2243,41 @@ function orbitCamera(
 	pivot: Vec3,
 	snap: boolean,
 ): Scene3DCamera {
-	const offset = sub3(camera.position, camera.target);
-	const radius = Math.max(length3(offset), 1e-6);
-	const startTheta = Math.atan2(offset[0], offset[2]);
-	const startPhi = Math.acos(clamp(offset[1] / radius, -1, 1));
-
-	// Dragging right swings the camera counter-clockwise (seen from above),
-	// so the scene turns with the pointer instead of against it.
-	let theta = startTheta + dxPx * ORBIT_SPEED;
-	let phi = clamp(
-		startPhi + dyPx * ORBIT_SPEED,
-		ORBIT_POLE_MARGIN,
-		Math.PI - ORBIT_POLE_MARGIN,
+	const start = getOrbitAngles(camera);
+	const theta = start.theta - dxPx * ORBIT_SPEED;
+	const phi = start.phi - dyPx * ORBIT_SPEED;
+	if (!snap) return turnCamera(camera, theta, phi, pivot);
+	const quarter = Math.PI / 2;
+	return turnCamera(
+		camera,
+		Math.round(theta / quarter) * quarter,
+		Math.round(phi / quarter) * quarter,
+		pivot,
 	);
-	if (snap) {
-		theta = Math.round(theta / (Math.PI / 2)) * (Math.PI / 2);
-		// Top and bottom stop at the pole margin, where the turntable still
-		// has a horizon to keep level.
-		phi =
-			phi < Math.PI / 4
-				? ORBIT_POLE_MARGIN
-				: phi > (Math.PI * 3) / 4
-					? Math.PI - ORBIT_POLE_MARGIN
-					: Math.PI / 2;
-	}
+}
 
+/**
+ * Turn the camera around `pivot` until it is at the angle `theta` around +Y and
+ * `phi` away from it, clamped off the poles, where the turntable still has a
+ * horizon to keep level. The camera and its target turn together, so the pivot
+ * keeps its place on screen.
+ */
+function turnCamera(
+	camera: Scene3DCamera,
+	theta: number,
+	phi: number,
+	pivot: Vec3,
+): Scene3DCamera {
+	const start = getOrbitAngles(camera);
+	const clampedPhi = clamp(phi, ORBIT_POLE_MARGIN, Math.PI - ORBIT_POLE_MARGIN);
 	// Yaw first, then pitch around the horizontal axis square to the yawed
 	// view direction, which raises phi for a positive angle.
 	const turn = quatMultiply(
-		quatFromAxisAngle([Math.cos(theta), 0, -Math.sin(theta)], phi - startPhi),
-		quatFromAxisAngle([0, 1, 0], theta - startTheta),
+		quatFromAxisAngle(
+			[Math.cos(theta), 0, -Math.sin(theta)],
+			clampedPhi - start.phi,
+		),
+		quatFromAxisAngle([0, 1, 0], theta - start.theta),
 	);
 	const turned = (point: Vec3) =>
 		add3(pivot, rotateVec3(turn, sub3(point, pivot)));
@@ -2240,6 +2285,16 @@ function orbitCamera(
 		...camera,
 		position: turned(camera.position),
 		target: turned(camera.target),
+	};
+}
+
+/** Angles of the camera around its target, in radians. */
+function getOrbitAngles(camera: Scene3DCamera): { theta: number; phi: number } {
+	const offset = sub3(camera.position, camera.target);
+	const radius = Math.max(length3(offset), 1e-6);
+	return {
+		theta: Math.atan2(offset[0], offset[2]),
+		phi: Math.acos(clamp(offset[1] / radius, -1, 1)),
 	};
 }
 
@@ -2303,18 +2358,7 @@ function panCamera(
 	};
 }
 
-/** Dolly along the view axis, clamped to sane distances. */
-function dollyCamera(camera: Scene3DCamera, deltaY: number): Scene3DCamera {
-	return dollyCameraByFactor(camera, Math.exp(deltaY * DOLLY_SPEED));
-}
-
-/**
- * Resolve a `CameraDragState`'s current pointer position into a camera.
- * "axis-x"/"axis-y" reuse `panCamera` with the other delta axis zeroed out
- * (same "content follows the pointer" feel, constrained to one camera-local
- * axis); "axis-z" dollies, since a view-axis drag has no 2D screen
- * projection to follow.
- */
+/** Resolve a camera drag's current pointer position into a camera. */
 function computeCameraDrag(
 	drag: CameraDragState,
 	event: { x: number; y: number },
@@ -2336,20 +2380,11 @@ function computeCameraDrag(
 			);
 		case "pan":
 			return panCamera(drag.startCamera, deltaLocal, drag.worldPerLocalUnit);
-		case "axis-x":
-			return panCamera(
+		case "dolly":
+			return dollyCameraByFactor(
 				drag.startCamera,
-				{ x: deltaLocal.x, y: 0 },
-				drag.worldPerLocalUnit,
+				Math.exp((event.y - drag.startY) * DOLLY_DRAG_SPEED),
 			);
-		case "axis-y":
-			return panCamera(
-				drag.startCamera,
-				{ x: 0, y: deltaLocal.y },
-				drag.worldPerLocalUnit,
-			);
-		case "axis-z":
-			return dollyCamera(drag.startCamera, event.y - drag.startY);
 	}
 }
 
@@ -2369,7 +2404,7 @@ function dollyCameraByFactor(
 
 const DEG_PER_RAD = 180 / Math.PI;
 
-/** Camera-to-target distance, in meters. For ActionsPanel and the camera UI overlay. */
+/** Camera-to-target distance, in meters. */
 export function getCameraDistance(camera: Scene3DCamera): number {
 	return length3(sub3(camera.position, camera.target));
 }
@@ -2378,23 +2413,19 @@ export function getCameraDistance(camera: Scene3DCamera): number {
  * Camera orbit angles around the target, in degrees, using the same
  * convention as the light direction controls: yaw is the horizontal swing,
  * pitch is elevation off the horizon (0 = level, 90 = straight down).
- * For ActionsPanel.
  */
 export function getCameraOrbitAngles(camera: Scene3DCamera): {
 	yawDeg: number;
 	pitchDeg: number;
 } {
-	const offset = sub3(camera.position, camera.target);
-	const radius = Math.max(length3(offset), 1e-6);
-	const theta = Math.atan2(offset[0], offset[2]);
-	const phi = Math.acos(clamp(offset[1] / radius, -1, 1));
+	const { theta, phi } = getOrbitAngles(camera);
 	return {
 		yawDeg: theta * DEG_PER_RAD,
 		pitchDeg: 90 - phi * DEG_PER_RAD,
 	};
 }
 
-/** Set the camera-to-target distance to an absolute value, clamped to sane range. For ActionsPanel and the camera UI overlay. */
+/** Set the camera-to-target distance to an absolute value, clamped to sane range. */
 function setCameraDistance(
 	camera: Scene3DCamera,
 	distance: number,
@@ -2405,71 +2436,6 @@ function setCameraDistance(
 		...camera,
 		position: add3(camera.target, scale3(normalize3(offset), clamped)),
 	};
-}
-
-/** Set the camera's orbit angles around the target to absolute values (see getCameraOrbitAngles). For ActionsPanel. */
-function setCameraOrbitAngles(
-	camera: Scene3DCamera,
-	yawDeg: number,
-	pitchDeg: number,
-): Scene3DCamera {
-	const offset = sub3(camera.position, camera.target);
-	const radius = Math.max(length3(offset), 1e-6);
-	const theta = yawDeg / DEG_PER_RAD;
-	const phi = clamp((90 - pitchDeg) / DEG_PER_RAD, 0.05, Math.PI - 0.05);
-	const sinPhi = Math.sin(phi);
-	return {
-		...camera,
-		position: add3(camera.target, [
-			radius * sinPhi * Math.sin(theta),
-			radius * Math.cos(phi),
-			radius * sinPhi * Math.cos(theta),
-		]),
-	};
-}
-
-/**
- * Camera axis-drag handle glyph, anchored at (originX, originY): an arrow
- * along the handle's own local axis for X (right) and Y (up); Z (forward)
- * has no 2D screen projection to draw as an arrow, so it's a dolly dot
- * instead — same axis coloring as the move gizmo's arrows.
- */
-function cameraUiAxisHandle(
-	handle: CameraUiHandle,
-	originX: number,
-	originY: number,
-	length: number,
-): UIPrimitive[] {
-	if (handle === "cam-axis-z") {
-		return [
-			{
-				kind: "circle",
-				cx: originX,
-				cy: originY,
-				radius: { screen: CAMERA_UI_AXIS_LENGTH_PX * 0.4 },
-				fill: { color: UI_THEME.colors.gizmoAxisZ },
-				stroke: { color: UI_THEME.colors.gizmoPlaneOutline, width: 1 },
-				hitId: handle,
-				hitPadding: { screen: 4 },
-			},
-		];
-	}
-	const isX = handle === "cam-axis-x";
-	return [
-		{
-			kind: "arrow",
-			x1: originX,
-			y1: originY,
-			x2: originX + (isX ? length : 0),
-			y2: originY + (isX ? 0 : -length),
-			color: isX ? UI_THEME.colors.gizmoAxisX : UI_THEME.colors.gizmoAxisY,
-			width: 2,
-			headLength: { screen: 8 },
-			headWidth: { screen: 6 },
-			hitId: handle,
-			hitPadding: { screen: 6 },
-		},
-	];
 }
 
 function isInsideRect(

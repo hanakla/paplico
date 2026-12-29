@@ -26,17 +26,9 @@ describe("connectScene3DPerspectiveGuides", () => {
 		expect(getShownElementId()).toBeNull();
 	});
 
-	it("should keep the guides when another tool ends the edit", () => {
+	it("should hide the guides while the editor covers the scene", () => {
+		host.uiState.selectedElementIds = ["scene"];
 		host.uiState.isolatedEdit = { elementId: "scene" };
-		host.tools.state.currentTool = "pen";
-		host.uiState.isolatedEdit = null;
-
-		expect(getShownElementId()).toBe("scene");
-	});
-
-	it("should hide the guides when the edit ends within the 3D tool", () => {
-		host.uiState.isolatedEdit = { elementId: "scene" };
-		host.uiState.isolatedEdit = null;
 
 		expect(getShownElementId()).toBeNull();
 	});
@@ -94,7 +86,6 @@ function createHost() {
 			selectedElementIds: [] as string[],
 			isolatedEdit: null as IsolatedEdit | null,
 		}),
-		tools: { state: { currentTool: SCENE3D_TYPE as string } },
 		spatialIndex: { getAncestorTransform: () => null },
 		setPerspectiveGuides:
 			vi.fn<(guides: { elementId: string } | null) => void>(),

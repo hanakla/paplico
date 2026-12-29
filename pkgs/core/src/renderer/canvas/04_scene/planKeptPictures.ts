@@ -1001,13 +1001,10 @@ function planUsedDefs({
 	);
 }
 
-/** The element whose content is drawn over a dimmed picture without it. */
+/** The element that a dimmed picture leaves out. */
 function findEditedScopeId({ plan, options }: ScenePlanning): string | null {
-	const { editingScopeStack, isolatedEdit } = options?.editing ?? {};
-	const scopeId = editingScopeStack?.at(-1)?.id;
-	return scopeId && !isolatedEdit && plan.transient.elementsMap.has(scopeId)
-		? scopeId
-		: null;
+	const scopeId = getRedrawnScopeId(options?.editing);
+	return scopeId && plan.transient.elementsMap.has(scopeId) ? scopeId : null;
 }
 
 function containsElement(

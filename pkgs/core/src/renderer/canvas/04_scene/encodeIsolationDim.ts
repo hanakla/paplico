@@ -30,6 +30,7 @@ import {
 	DrawNodeMode,
 	findClipStrokeNode,
 	findNodeById,
+	getRedrawnScopeId,
 	isLayerContent,
 	type StaticDrawNode,
 } from "./planScene";
@@ -102,15 +103,16 @@ export function resolveIsolationDim(
 	}
 
 	// The dimmed picture leaves out the edited scope, which is drawn over it.
-	// Otherwise a glass solid in the scope would refract its own dimmed copy. An
-	// isolated element stays in the picture.
-	const hiddenNodes =
-		scopeElement && !isolatedElementId
-			? selectLayerContent(
-					render,
-					collectNodesWithClipStrokes(render, [scopeElement.id]),
-				)
-			: [];
+	// Otherwise a glass solid in the scope would refract its own dimmed copy. It
+	// also leaves out an element that an editor view shows from another side. Any
+	// other isolated element stays in the picture.
+	const hiddenId = getRedrawnScopeId(request);
+	const hiddenNodes = hiddenId
+		? selectLayerContent(
+				render,
+				collectNodesWithClipStrokes(render, [hiddenId]),
+			)
+		: [];
 	const editedElement = isolatedElement ?? scopeElement;
 	// The UI overlay draws a guide and everything inside one.
 	if (!editedElement || isInsideGuide(render, editedElement)) {
@@ -120,8 +122,6 @@ export function resolveIsolationDim(
 	const scopeOpacity = computeOuterScopeOpacity(render, request);
 	const redraws: IsolationRedraw[] = [];
 	if (isolatedElement) {
-		// An editor view covers the canvas and shows the element itself, so the
-		// element stays dimmed beneath it.
 		if (!editorView) {
 			redraws.push({
 				nodes: collectNodes(render, [isolatedElement.id]),

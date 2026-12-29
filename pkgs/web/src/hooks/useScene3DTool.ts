@@ -1,14 +1,20 @@
 import { Scene3DTool } from "@paplico/ext-scene3d";
-import { proxy, useSnapshot } from "valtio";
+import { useSyncExternalStore } from "react";
+import { proxy, subscribe, useSnapshot } from "valtio";
 import { usePaplico } from "@/contexts/PaplicoContext";
 
 const NO_TOOL_STATE = proxy({ selectedNodeId: null, editorCamera: null });
 
-/** The 3D tool while it edits a scene, or null. */
+/** The 3D tool while it is in use, or null. */
 export function useScene3DTool(): Scene3DTool | null {
-	const paplico = usePaplico();
-	const { isolatedEdit } = useSnapshot(paplico.uiState);
-	const tool = isolatedEdit && paplico.tools.getCurrentTool();
+	const { tools } = usePaplico();
+	// The engine makes the tool after `currentTool` has changed, so the instance
+	// itself is followed. The engine subscribed first and has made it by then.
+	const tool = useSyncExternalStore(
+		(onChange) => subscribe(tools.state, onChange),
+		() => tools.getCurrentTool(),
+		() => null,
+	);
 	return tool instanceof Scene3DTool ? tool : null;
 }
 

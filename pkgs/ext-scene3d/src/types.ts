@@ -23,6 +23,8 @@ export interface Scene3DRenderRequest {
 	/** Rasterization scale (texels per world px). Scales the lineart edge
 	 *  kernel radius so line weight stays constant in world space. */
 	rasterScale: number;
+	/** Draw the world axes and the grid of the floor behind the objects. */
+	showsWorldGuides: boolean;
 	/** Byte access for figure node files; absent = figures render empty. */
 	getFileBytes?: Scene3DFileResolver;
 	/** The device that draws the document. The picture is made on it. */

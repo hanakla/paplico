@@ -188,6 +188,13 @@ export interface Tool {
 	onCancel(): void;
 
 	/**
+	 * Asked after each move of a pressed mouse. While it returns true, the
+	 * cursor is hidden and the drag goes on past the edge of the screen. The
+	 * positions in the events then leave the canvas.
+	 */
+	shouldLockPointer?(): boolean;
+
+	/**
 	 * Returns the CSS cursor string for this tool
 	 */
 	getCursor(): string;
