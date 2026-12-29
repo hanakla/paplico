@@ -10,7 +10,7 @@ import {
 import {
 	evalEdge,
 	getBoundarySegmentInfo,
-	getBoundarySubcurve,
+	getEffectiveMeshEdgeCurve,
 } from "../measure/meshTopology";
 import { evalCubicBezier } from "../primitives/bezier";
 import { findClosestCurveT } from "./meshHitTest";
@@ -28,7 +28,7 @@ import { findClosestCurveT } from "./meshHitTest";
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Edge-lock drag scenario: dragging a boundary derived vertex constrains it
-// to the root cubic via findClosestCurveT + getBoundarySubcurve.
+// to the root cubic via findClosestCurveT + getEffectiveMeshEdgeCurve.
 // ---------------------------------------------------------------------------
 describe("Spec A scenario: edge-locked drag via findClosestCurveT", () => {
 	it("findClosestCurveT on the boundary subcurve constrains to root cubic", () => {
@@ -36,18 +36,17 @@ describe("Spec A scenario: edge-locked drag via findClosestCurveT", () => {
 		const A = { x: vertices[0].x, y: vertices[0].y };
 		const B = { x: vertices[1].x, y: vertices[1].y };
 
-		const sub = getBoundarySubcurve(vertices, faces, 0, 4);
-		expect(sub).not.toBeNull();
+		const sub = getEffectiveMeshEdgeCurve(vertices, faces, 0, 4);
 
 		// Simulate dragging vertex 4 to an arbitrary point off the curve
 		const dragTarget = { x: 0.3, y: -0.8 };
 		// findClosestCurveT finds the nearest point on the subcurve
-		const closestT = findClosestCurveT(sub!, dragTarget.x, dragTarget.y);
+		const closestT = findClosestCurveT(sub, dragTarget.x, dragTarget.y);
 		const snappedPos = evalCubicBezier(
-			sub![0],
-			sub![1],
-			sub![2],
-			sub![3],
+			sub[0],
+			sub[1],
+			sub[2],
+			sub[3],
 			closestT,
 		);
 

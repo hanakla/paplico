@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -16,7 +15,10 @@ import type {
 	StrokeColor,
 } from "../../../../schema";
 import { BUILTIN_BRUSH_IDS } from "../../../../schema";
-import { addLayerOnTop } from "../../../../testUtils/mockElements";
+import {
+	addLayerOnTop,
+	createArtboard,
+} from "../../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,

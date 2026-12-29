@@ -107,6 +107,7 @@ export class DefIndex {
 	}
 
 	/** Reverse lookup: which def (if any) owns this element. */
+	// lint-unused-ignore: lets tests read the state
 	public getDefIdOf(elementId: string): string | null {
 		return this.byElementId.get(elementId) ?? null;
 	}

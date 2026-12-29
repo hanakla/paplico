@@ -4007,11 +4007,13 @@ export class PaplicoCommands {
 	// to go through addObjectOnly / updateElement / deleteElements — defs only
 	// own the rootElementIds list and the def metadata.
 
+	// lint-unused-exclude-public-api
 	public createDef(entry: DefEntry): void {
 		if (this.cannotMutate()) return;
 		this.ctx.yjsProvider.createDef(entry, this.getMutationOrigin());
 	}
 
+	// lint-unused-exclude-public-api
 	public deleteDef(defId: string): void {
 		if (this.cannotMutate()) return;
 		this.ctx.yjsProvider.deleteDef(defId, this.getMutationOrigin());
@@ -4311,6 +4313,7 @@ export class PaplicoCommands {
 
 	// --- Brush Preset Operations ---
 
+	// lint-unused-exclude-public-api
 	public addBrushPreset(preset: BrushPreset): void {
 		if (this.cannotMutate()) return;
 		this.ctx.yjsProvider.addBrushPreset(preset);
@@ -5815,7 +5818,7 @@ export class PaplicoCommands {
 		else this.ctx.yjsProvider.stopUndoCapture();
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/**
 	 * Make every edit until endUndoGroup one undo step, however far apart in
 	 * time, for a host whose single operation reaches Paplico as several, such
@@ -5831,7 +5834,7 @@ export class PaplicoCommands {
 		this.undoGroupHistory = history;
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/** Close the group beginUndoGroup opened. No-op when none is open. */
 	public endUndoGroup(): void {
 		this.undoGroupHistory?.endUndoGroup();

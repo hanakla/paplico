@@ -1,5 +1,5 @@
-import { evaluateBrushProperty } from "../../../brush/curves";
 import { BUILTIN_BRUSH_IDS } from "../../../schema";
+import { evalPropertyConfig } from "../../../testUtils/brushProperty";
 import { migrateBrushSettingsToV2 } from "./convert";
 import { DEFAULT_CALLIGRAPHY_SPACING, type WetInkSettings } from "./v1";
 
@@ -31,8 +31,8 @@ describe("migrateBrushSettingsToV2", () => {
 			const v2 = migrateBrushSettingsToV2(v1);
 			for (const p of [0, 0.3, 0.7, 1]) {
 				expect(
-					evaluateBrushProperty("size", v2.properties.size, { pressure: p }),
-				).toBeCloseTo(12 * (1 - 0.4 + 0.4 * p), 10);
+					evalPropertyConfig("size", v2.properties.size, { pressure: p }),
+				).toBeCloseTo(12 * (1 - 0.4 + 0.4 * p), 5);
 			}
 		});
 
@@ -40,8 +40,8 @@ describe("migrateBrushSettingsToV2", () => {
 			const v2 = migrateBrushSettingsToV2(v1);
 			for (const p of [0, 0.5, 1]) {
 				expect(
-					evaluateBrushProperty("flow", v2.properties.flow, { pressure: p }),
-				).toBeCloseTo(0.9 * (1 - 0.2 + 0.2 * p), 10);
+					evalPropertyConfig("flow", v2.properties.flow, { pressure: p }),
+				).toBeCloseTo(0.9 * (1 - 0.2 + 0.2 * p), 5);
 			}
 		});
 	});
@@ -100,15 +100,15 @@ describe("migrateBrushSettingsToV2", () => {
 				stampRotation: "random",
 			});
 			expect(
-				evaluateBrushProperty("angle", v2.properties.angle, {
+				evalPropertyConfig("angle", v2.properties.angle, {
 					randomPerDab: 0,
 				}),
-			).toBeCloseTo(-Math.PI, 10);
+			).toBeCloseTo(-Math.PI, 5);
 			expect(
-				evaluateBrushProperty("angle", v2.properties.angle, {
+				evalPropertyConfig("angle", v2.properties.angle, {
 					randomPerDab: 1,
 				}),
-			).toBeCloseTo(Math.PI, 10);
+			).toBeCloseTo(Math.PI, 5);
 		});
 
 		it("should convert stampAngle degrees to the angle base in radians", () => {
@@ -124,10 +124,10 @@ describe("migrateBrushSettingsToV2", () => {
 			});
 			for (const m of [0, 0.5, 1]) {
 				expect(
-					evaluateBrushProperty("ratio", v2.properties.ratio, {
+					evalPropertyConfig("ratio", v2.properties.ratio, {
 						tiltMagnitude: m,
 					}),
-				).toBeCloseTo(1 - 0.7 * k * m, 10);
+				).toBeCloseTo(1 - 0.7 * k * m, 5);
 			}
 		});
 
@@ -138,15 +138,15 @@ describe("migrateBrushSettingsToV2", () => {
 				rotationByTilt: k,
 			});
 			expect(
-				evaluateBrushProperty("angle", v2.properties.angle, {
+				evalPropertyConfig("angle", v2.properties.angle, {
 					tiltAzimuth: 0,
 				}),
-			).toBeCloseTo(-Math.PI * k, 10);
+			).toBeCloseTo(-Math.PI * k, 5);
 			expect(
-				evaluateBrushProperty("angle", v2.properties.angle, {
+				evalPropertyConfig("angle", v2.properties.angle, {
 					tiltAzimuth: 1,
 				}),
-			).toBeCloseTo(Math.PI * k, 10);
+			).toBeCloseTo(Math.PI * k, 5);
 		});
 
 		it("should translate the pooling formulas into speedFine curves", () => {
@@ -158,27 +158,27 @@ describe("migrateBrushSettingsToV2", () => {
 				poolingSizeRatio: r,
 			});
 			expect(
-				evaluateBrushProperty("spacing", v2.properties.spacing, {
+				evalPropertyConfig("spacing", v2.properties.spacing, {
 					speedFine: 0,
 				}),
-			).toBeCloseTo(0.12 * (1 - 0.6 * p), 10);
+			).toBeCloseTo(0.12 * (1 - 0.6 * p), 5);
 			expect(
-				evaluateBrushProperty("spacing", v2.properties.spacing, {
+				evalPropertyConfig("spacing", v2.properties.spacing, {
 					speedFine: 1,
 				}),
-			).toBeCloseTo(0.12, 10);
+			).toBeCloseTo(0.12, 5);
 			expect(
-				evaluateBrushProperty("size", v2.properties.size, {
+				evalPropertyConfig("size", v2.properties.size, {
 					speedFine: 0,
 					pressure: 1,
 				}),
-			).toBeCloseTo(20 * (1 + 0.3 * p * r), 10);
+			).toBeCloseTo(20 * (1 + 0.3 * p * r), 5);
 			expect(
-				evaluateBrushProperty("flow", v2.properties.flow, {
+				evalPropertyConfig("flow", v2.properties.flow, {
 					speedFine: 0,
 					pressure: 1,
 				}),
-			).toBeCloseTo(0.8 * 0.6 * (1 + 0.5 * p * (1 - r)), 10);
+			).toBeCloseTo(0.8 * 0.6 * (1 + 0.5 * p * (1 - r)), 5);
 		});
 
 		it("should map scatter offset and size variation", () => {
@@ -190,17 +190,17 @@ describe("migrateBrushSettingsToV2", () => {
 			});
 			expect(v2.properties.scatterOffset?.base).toBeCloseTo(0.3, 10);
 			expect(
-				evaluateBrushProperty("size", v2.properties.size, {
+				evalPropertyConfig("size", v2.properties.size, {
 					randomPerDab: 0,
 					pressure: 1,
 				}),
-			).toBeCloseTo(20 * (1 - v), 10);
+			).toBeCloseTo(20 * (1 - v), 5);
 			expect(
-				evaluateBrushProperty("size", v2.properties.size, {
+				evalPropertyConfig("size", v2.properties.size, {
 					randomPerDab: 1,
 					pressure: 1,
 				}),
-			).toBeCloseTo(20 * (1 + v), 10);
+			).toBeCloseTo(20 * (1 + v), 5);
 		});
 
 		it("should carry scatter variants and start/end sources into the tip", () => {
@@ -299,8 +299,8 @@ describe("migrateBrushSettingsToV2", () => {
 			if (v2.tip?.kind !== "procedural") throw new Error("unreachable");
 			expect(v2.tip.angleMode).toBe("fixed");
 			expect(
-				evaluateBrushProperty("angle", v2.properties.angle, { tiltAzimuth: 1 }),
-			).toBeCloseTo(Math.PI / 4 + Math.PI, 10);
+				evalPropertyConfig("angle", v2.properties.angle, { tiltAzimuth: 1 }),
+			).toBeCloseTo(Math.PI / 4 + Math.PI, 5);
 		});
 
 		it("should fill the default calligraphy spacing", () => {

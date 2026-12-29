@@ -96,6 +96,7 @@ export class CanvasTargetCaches {
 		this.scene3d = new Scene3DTextureCache(options.device);
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get boundDocumentId(): string | null {
 		return this.currentDocumentId;
 	}

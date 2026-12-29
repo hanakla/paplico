@@ -683,7 +683,6 @@ describe("SpatialIndex", () => {
 			const layer = makeLayer("layer-1", ["img-1"]);
 			const store = makeStore([layer], { "img-1": img });
 			const idx = new SpatialIndex(store);
-			idx.createLayerIndex("layer-1");
 
 			idx.insertElement("layer-1", img);
 
@@ -695,7 +694,6 @@ describe("SpatialIndex", () => {
 			const layer = makeLayer("layer-1", ["img-1"]);
 			const store = makeStore([layer], { "img-1": img });
 			const idx = new SpatialIndex(store);
-			idx.createLayerIndex("layer-1");
 			idx.insertElement("layer-1", img);
 
 			idx.removeElement("layer-1", "img-1");
@@ -709,7 +707,6 @@ describe("SpatialIndex", () => {
 			const layer = makeLayer("layer-1", ["group-1"]);
 			const store = makeStore([layer], { "group-1": group, "child-1": child });
 			const idx = new SpatialIndex(store);
-			idx.createLayerIndex("layer-1");
 			idx.insertElement("layer-1", group);
 
 			expect(idx.getParentGroupId("child-1")).toBe("group-1");

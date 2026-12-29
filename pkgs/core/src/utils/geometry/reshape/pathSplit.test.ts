@@ -7,7 +7,6 @@ import { readStoredBrushSize } from "../../../brush/access";
 import { localAppearances } from "../../../document/appearancePresets";
 import { createIdentityTransform } from "../../../document/factory";
 import type {
-	BezierPoint,
 	CubicBezierSegment,
 	FillAppearance,
 	Path,
@@ -19,21 +18,15 @@ import {
 	threeSegmentPath,
 } from "../../../testUtils/segmentFactory";
 import { createPathsFromRuns } from "../generate/pathOps";
-import { evalCubicBezier } from "../primitives/bezier";
 import { resolveSegment } from "../primitives/segment";
 import { measureSegmentsLength } from "../primitives/strokeRange";
 import {
 	closePathAtEndpoints,
 	mergePathsAtEndpoints,
 	splitPathAtAnchor,
-	splitPathByEraser,
 	splitPathByNormalizedRanges,
 	subtractEraserFromFilledPath,
 } from "./pathSplit";
-
-// ============================================================================
-// splitPathByEraser
-// ============================================================================
 
 /** Straight-line path: world(0,0) → world(100,0) */
 function straightPath(overrides?: Partial<Path>): Path {
@@ -208,34 +201,6 @@ function squarePath(): Path {
 	};
 }
 
-/** Get start and end X coordinates of a path */
-function getPathExtents(path: Path): { startX: number; endX: number } {
-	const firstSeg = path.segments[0];
-	const lastSeg = path.segments[path.segments.length - 1];
-	const prevEnd =
-		path.segments.length > 1
-			? path.segments[path.segments.length - 2].end
-			: undefined;
-
-	const resolvedFirst = resolveSegment(firstSeg);
-	const resolvedLast = resolveSegment(lastSeg, prevEnd);
-
-	return {
-		startX: resolvedFirst.start.x,
-		endX: resolvedLast.end.x,
-	};
-}
-
-/** Verify all segment start/end Y coordinates are approximately 0 */
-function expectPathOnXAxis(path: Path) {
-	for (let i = 0; i < path.segments.length; i++) {
-		const prevEnd = i > 0 ? path.segments[i - 1].end : undefined;
-		const resolved = resolveSegment(path.segments[i], prevEnd);
-		expect(Math.abs(resolved.start.y)).toBeLessThan(1);
-		expect(Math.abs(resolved.end.y)).toBeLessThan(1);
-	}
-}
-
 // ============================================================================
 // Test helpers — after all test cases
 // ============================================================================
@@ -312,38 +277,6 @@ function figure8Path(): Path {
 	};
 }
 
-function approximateArcFractionAtPoint(
-	segment: CubicBezierSegment,
-	point: BezierPoint,
-): number {
-	const { start, cp1, cp2, end } = resolveSegment(segment);
-	const samples = 10_000;
-	let nearestIndex = 0;
-	let nearestDistance = Number.POSITIVE_INFINITY;
-
-	for (let i = 0; i <= samples; i++) {
-		const sample = evalCubicBezier(start, cp1, cp2, end, i / samples);
-		const distance = Math.hypot(sample.x - point.x, sample.y - point.y);
-		if (distance < nearestDistance) {
-			nearestIndex = i;
-			nearestDistance = distance;
-		}
-	}
-
-	let totalLength = 0;
-	let targetLength = 0;
-	let previous = start;
-	for (let i = 1; i <= samples; i++) {
-		const sample = evalCubicBezier(start, cp1, cp2, end, i / samples);
-		const length = Math.hypot(sample.x - previous.x, sample.y - previous.y);
-		totalLength += length;
-		if (i <= nearestIndex) targetLength += length;
-		previous = sample;
-	}
-
-	return targetLength / totalLength;
-}
-
 /** The profile point nearest to `t`, when one lies within 0.01 of it. */
 function pointAt(
 	profile: Path["strokeWidths"],
@@ -352,390 +285,20 @@ function pointAt(
 	return profile?.find((point) => Math.abs(point.t - t) < 0.01);
 }
 
-describe("splitPathByEraser", () => {
-	it("should return the original path reference for an empty eraser stroke", () => {
-		const path = straightPath();
-		const result = splitPathByEraser(path, [], 20);
-
-		expect(result).toHaveLength(1);
-		expect(result[0]).toBe(path);
-	});
-
-	it("should return one path with the original extent when the eraser stroke is far from the path", () => {
-		const path = straightPath();
-		// The path lies on y=0. The eraser runs along y=500 with radius 20, so it never reaches the path
-		const eraserStroke = [
-			{ x: 0, y: 500 },
-			{ x: 100, y: 500 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 20);
-
-		expect(result).toHaveLength(1);
-		const ext = getPathExtents(result[0]);
-		expect(ext.startX).toBeCloseTo(0, 0);
-		expect(ext.endX).toBeCloseTo(100, 0);
-	});
-
-	it("should split into two paths around 0-40 and 60-100 when the eraser crosses the middle vertically", () => {
-		const path = straightPath();
-		// The eraser crosses vertically at x=50. With radius 10 it erases about x=40-60
-		const eraserStroke = [
-			{ x: 50, y: -30 },
-			{ x: 50, y: 30 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result).toHaveLength(2);
-
-		const [first, second] = result;
-		const extFirst = getPathExtents(first);
-		const extSecond = getPathExtents(second);
-
-		// First half: starts near 0 and ends near 40
-		expect(extFirst.startX).toBeCloseTo(0, -1);
-		expect(extFirst.endX).toBeLessThan(50);
-		expect(extFirst.endX).toBeGreaterThan(20);
-
-		// Second half: starts near 60 and ends near 100
-		expect(extSecond.startX).toBeGreaterThan(50);
-		expect(extSecond.startX).toBeLessThan(80);
-		expect(extSecond.endX).toBeCloseTo(100, -1);
-
-		// Both lie on the line y≈0
-		expectPathOnXAxis(first);
-		expectPathOnXAxis(second);
-
-		// The first segment of each piece has a start point and isMoved=true
-		for (const p of result) {
-			expect(p.segments.length).toBeGreaterThan(0);
-			expect(p.segments[0].start).toBeDefined();
-			expect(p.segments[0].isMoved).toBe(true);
-		}
-	});
-
-	it("should return only the rest of the path, with startX > 0, when the start near x=0 is erased", () => {
-		const path = straightPath();
-		// Erasing x=0 with radius 25 removes about x=0-25
-		const eraserStroke = [{ x: 0, y: 0 }];
-		const result = splitPathByEraser(path, eraserStroke, 25);
-
-		expect(result).toHaveLength(1);
-
-		const ext = getPathExtents(result[0]);
-		// The start is erased, so the remaining startX is beyond about 25
-		expect(ext.startX).toBeGreaterThan(10);
-		// The end is unchanged
-		expect(ext.endX).toBeCloseTo(100, -1);
-	});
-
-	it("should return only the first part, with endX < 100, when the end near x=100 is erased", () => {
-		const path = straightPath();
-		// Erasing x=100 with radius 25 removes about x=75-100
-		const eraserStroke = [{ x: 100, y: 0 }];
-		const result = splitPathByEraser(path, eraserStroke, 25);
-
-		expect(result).toHaveLength(1);
-
-		const ext = getPathExtents(result[0]);
-		// The start is unchanged
-		expect(ext.startX).toBeCloseTo(0, -1);
-		// The end is erased, so the remaining endX is below about 90
-		expect(ext.endX).toBeLessThan(90);
-	});
-
-	it("should return an empty array when the eraser stroke covers the whole path", () => {
-		const path = straightPath();
-		const eraserStroke = [
-			{ x: 0, y: 0 },
-			{ x: 50, y: 0 },
-			{ x: 100, y: 0 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 60);
-
-		expect(result).toHaveLength(0);
-	});
-
-	it("should split the path in two around a single-point eraser at x=50 with radius 15", () => {
-		const path = straightPath();
-		const eraserStroke = [{ x: 50, y: 0 }];
-		const result = splitPathByEraser(path, eraserStroke, 15);
-
-		expect(result).toHaveLength(2);
-
-		const [first, second] = result;
-		const extFirst = getPathExtents(first);
-		const extSecond = getPathExtents(second);
-
-		// The first piece ends before 50 and the second starts after 50
-		expect(extFirst.endX).toBeLessThan(50);
-		expect(extSecond.startX).toBeGreaterThan(50);
-	});
-
-	it("should split a two-segment path into x<50 and x>50-200 pieces when the middle of the first segment is erased", () => {
-		const path = twoSegmentPath();
-		const eraserStroke = [
-			{ x: 50, y: -20 },
-			{ x: 50, y: 20 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result.length).toBeGreaterThanOrEqual(2);
-
-		// Sort the results by startX
-		const sorted = [...result].sort(
-			(a, b) => getPathExtents(a).startX - getPathExtents(b).startX,
-		);
-
-		const extFirst = getPathExtents(sorted[0]);
-		const extLast = getPathExtents(sorted[sorted.length - 1]);
-
-		// The first piece starts near 0 and ends before 50
-		expect(extFirst.startX).toBeCloseTo(0, -1);
-		expect(extFirst.endX).toBeLessThan(50);
-
-		// The last piece ends near 200, the end of the second segment
-		expect(extLast.endX).toBeCloseTo(200, -1);
-	});
-
-	it("should carry the filters, strokeColor and brushSettings, over to the split paths", () => {
-		const path = straightPath({
-			filters: [
-				{
-					uid: "stroke-1",
-					processor: "stroke",
-					opacity: 1,
-					blendMode: "normal",
-					paramData: {
-						version: "1",
-						params: {
-							strokeColor: {
-								type: "solid",
-								color: { type: "rgb", r: 0, g: 0, b: 0, a: 1 },
-							},
-							brushSettings: {
-								version: 2,
-								engine: "dab",
-								strokeOpacity: 0.8,
-								paintMode: "buildup",
-								properties: {
-									size: { base: 10 },
-									spacing: { base: 0.08 },
-									flow: { base: 0.8 },
-								},
-								tip: {
-									kind: "image",
-									sources: [
-										{ kind: "file", resourceUid: "builtin-brush-pencil" },
-									],
-									selection: "random",
-									angleMode: "fixed",
-								},
-								randomSeed: 42,
-							},
-						},
-					},
-				} satisfies StrokeAppearance,
-			],
-		});
-		const eraserStroke = [
-			{ x: 50, y: -20 },
-			{ x: 50, y: 20 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result.length).toBeGreaterThanOrEqual(2);
-		for (const p of result) {
-			expect(p.filters).toEqual(path.filters);
-		}
-	});
-});
-
-// ============================================================================
-// splitPathByEraser — distanceStart/distanceEnd
-// ============================================================================
-
-describe("splitPathByEraser — distanceStart/distanceEnd", () => {
-	// straightPath runs 100 units along y=0.
-	it("should store the length left after the first fragment and before the second when the middle is erased", () => {
-		const path = straightPath();
-		const eraserStroke = [
-			{ x: 50, y: -30 },
-			{ x: 50, y: 30 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result).toHaveLength(2);
-		const [frag1, frag2] = result;
-
-		expect(frag1.distanceStart).toBeUndefined();
-		expect(frag1.distanceEnd!).toBeCloseTo(
-			100 - frag1.segments.at(-1)!.end.x,
-			1,
-		);
-		expect(frag2.distanceStart!).toBeCloseTo(frag2.segments[0].start!.x, 1);
-		expect(frag2.distanceEnd).toBeUndefined();
-	});
-
-	it("should store the erased length as distanceStart when the head is erased", () => {
-		const path = straightPath();
-		const eraserStroke = [{ x: 0, y: 0 }];
-		const result = splitPathByEraser(path, eraserStroke, 25);
-
-		expect(result).toHaveLength(1);
-		expect(result[0].distanceStart!).toBeCloseTo(
-			result[0].segments[0].start!.x,
-			1,
-		);
-	});
-
-	it("should store the erased length as distanceEnd when the tail is erased", () => {
-		const path = straightPath();
-		const eraserStroke = [{ x: 100, y: 0 }];
-		const result = splitPathByEraser(path, eraserStroke, 25);
-
-		expect(result).toHaveLength(1);
-		expect(result[0].distanceEnd!).toBeCloseTo(
-			100 - result[0].segments.at(-1)!.end.x,
-			1,
-		);
-	});
-
-	it("should leave both distances undefined when nothing is erased", () => {
-		const path = straightPath();
-		const eraserStroke = [
-			{ x: 0, y: 500 },
-			{ x: 100, y: 500 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 20);
-
-		expect(result).toHaveLength(1);
-		expect(result[0].distanceStart).toBeUndefined();
-		expect(result[0].distanceEnd).toBeUndefined();
-	});
-
+describe("splitPathByNormalizedRanges", () => {
 	it("should add to the distances a fragment already carries when it is split again", () => {
-		const eraserStroke = [
-			{ x: 50, y: -30 },
-			{ x: 50, y: 30 },
-		];
-		const localResult = splitPathByEraser(straightPath(), eraserStroke, 10);
-		const result = splitPathByEraser(
-			{ ...straightPath(), distanceStart: 40, distanceEnd: 70 },
-			eraserStroke,
-			10,
+		const result = splitPathByNormalizedRanges(
+			straightPath({ distanceStart: 40, distanceEnd: 70 }),
+			[{ start: 0.4, end: 0.6 }],
 		);
 
 		expect(result).toHaveLength(2);
 		expect(result[0].distanceStart).toBeCloseTo(40);
-		expect(result[0].distanceEnd).toBeCloseTo(70 + localResult[0].distanceEnd!);
-		expect(result[1].distanceStart).toBeCloseTo(
-			40 + localResult[1].distanceStart!,
-		);
+		expect(result[0].distanceEnd).toBeCloseTo(70 + 60);
+		expect(result[1].distanceStart).toBeCloseTo(40 + 60);
 		expect(result[1].distanceEnd).toBeCloseTo(70);
 	});
 
-	it("uses arc-length positions for curved fragment ranges", () => {
-		const path = straightPath();
-		path.segments = [
-			{
-				...path.segments[0],
-				cp1: { x: 160, y: 180 },
-				cp2: { x: -80, y: 60 },
-			},
-		];
-		const resolved = resolveSegment(path.segments[0]);
-		const eraserPoint = evalCubicBezier(
-			resolved.start,
-			resolved.cp1,
-			resolved.cp2,
-			resolved.end,
-			0.55,
-		);
-		const result = splitPathByEraser(path, [eraserPoint], 3);
-
-		expect(result).toHaveLength(2);
-		const firstEnd = result[0].segments.at(-1)!.end;
-		const secondStart = result[1].segments[0].start!;
-		const length = measureSegmentsLength(path.segments);
-		expect(result[0].distanceEnd! / length).toBeCloseTo(
-			1 - approximateArcFractionAtPoint(path.segments[0], firstEnd),
-			2,
-		);
-		expect(result[1].distanceStart! / length).toBeCloseTo(
-			approximateArcFractionAtPoint(path.segments[0], secondStart),
-			2,
-		);
-	});
-});
-
-// ============================================================================
-// splitPathByEraser — pressure preservation
-// ============================================================================
-
-describe("splitPathByEraser — pressure preservation", () => {
-	it("split fragments retain interpolated startPressure/endPressure", () => {
-		const path = pressurePath();
-		// Erase near the middle
-		const eraserStroke = [
-			{ x: 50, y: -30 },
-			{ x: 50, y: 30 },
-		];
-		const result = splitPathByEraser(path, eraserStroke, 10);
-
-		expect(result).toHaveLength(2);
-		const [frag1, frag2] = result;
-
-		// Fragment 1: starts at ~0.2, ends somewhere below 0.5
-		const seg1 = frag1.segments[0];
-		expect(seg1.startPressure).toBeCloseTo(0.2, 1);
-		expect(seg1.endPressure).toBeDefined();
-		expect(seg1.endPressure!).toBeLessThan(0.6);
-		expect(seg1.endPressure!).toBeGreaterThan(0.2);
-
-		// Fragment 2: starts somewhere above 0.4, ends at ~0.8
-		const seg2 = frag2.segments[0];
-		expect(seg2.startPressure).toBeDefined();
-		expect(seg2.startPressure!).toBeGreaterThan(0.4);
-		expect(seg2.endPressure).toBeCloseTo(0.8, 1);
-	});
-
-	it("unsplit path retains original pressure unchanged", () => {
-		const path = pressurePath();
-		// Miss the path entirely
-		const eraserStroke = [{ x: 0, y: 500 }];
-		const result = splitPathByEraser(path, eraserStroke, 20);
-
-		expect(result).toHaveLength(1);
-		const seg = result[0].segments[0];
-		expect(seg.startPressure).toBe(0.2);
-		expect(seg.endPressure).toBe(0.8);
-	});
-
-	/** Straight path with pressure ramp from 0.2 to 0.8. */
-	function pressurePath(): Path {
-		return straightPath({
-			segments: [
-				{
-					start: { x: 0, y: 0 },
-					cp1: { x: 33, y: 0 },
-					cp2: { x: -33, y: 0 },
-					end: { x: 100, y: 0 },
-					isMoved: true,
-					startPressure: 0.2,
-					endPressure: 0.8,
-					startTiltX: 0,
-					startTiltY: 0,
-					endTiltX: 0,
-					endTiltY: 0,
-					startDeltaTime: 0,
-					endDeltaTime: 0,
-				},
-			],
-		});
-	}
-});
-
-describe("splitPathByNormalizedRanges", () => {
 	it("should preserve subpath boundaries and closure only for untouched subpaths", () => {
 		const path: Path = {
 			id: "multiple-subpaths",

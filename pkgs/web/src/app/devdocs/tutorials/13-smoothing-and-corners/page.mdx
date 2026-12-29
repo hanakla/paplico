@@ -94,9 +94,9 @@ anchorY = anchorY + (diffY ÷ distance) × moveAmount
 つまり **`dotRatio < cos(しきい値の角度)` になった場所が折れ角** です！
 
 > [!IMPORTANT]
-> **生の点列で折れ角を探すときの工夫（`detectRawCorners`）**
+> **生の点列で折れ角を探すときの工夫（`IncrementalStrokeFitter`）**
 > 手ぶれ補正をする前の生の点列で「すぐ隣の点」との角度を測ると、0.5ピクセルの手ぶれでも `90°` 曲がったことになってしまい、偽のカドだらけになります。
-> そこで Paplico の `detectRawCorners` では、すぐ隣の点ではなく **前後にある程度の直線距離（`3` 単位ほど）だけ離れた点同士** を結んで角度を測り、さらに「前後の端を結んだ直線からしっかり横に膨らんでいるか」もチェックすることで、本物の折れ角だけを見抜いています。
+> そこで Paplico の `IncrementalStrokeFitter` では、すぐ隣の点ではなく **前後にある程度の直線距離（`3` 単位ほど）だけ離れた点同士** を結んで角度を測り、さらに「前後の端を結んだ直線からしっかり横に膨らんでいるか」もチェックすることで、本物の折れ角だけを見抜いています。
 
 ---
 
@@ -135,8 +135,8 @@ anchorY = anchorY + (diffY ÷ distance) × moveAmount
 
 | 役割 | ファイル | 関数・クラス名 | 実際のコードでの工夫 |
 | --- | --- | --- | --- |
-| 3種類の手ぶれ補正（平均・引き紐・慣性） | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `gaussianSmoothSections`, `pulledStringSmooth`, `inertiaSmooth` | 重みつき平均では折れ角ごとに区間を分けて平均し、カドが丸くつぶれないようにしています。 |
-| 手ぶれに強い折れ角の自動検出 | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `detectRawCorners`, `detectCorners` | 少し離れた点同士の直線距離で角度を測り、近い候補の中でいちばん鋭い頂点だけを残します。 |
+| 3種類の手ぶれ補正（平均・引き紐・慣性） | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `IncrementalStrokeFitter` | 重みつき平均では折れ角ごとに区間を分けて平均し、カドが丸くつぶれないようにしています。 |
+| 手ぶれに強い折れ角の自動検出 | `pkgs/core/src/utils/geometry/generate/strokeFitting.ts` | `IncrementalStrokeFitter`, `detectCorners` | 少し離れた点同士の直線距離で角度を測り、近い候補の中でいちばん鋭い頂点だけを残します。 |
 | 描き始めの筆圧スパイク補正とセッション管理 | `pkgs/core/src/brush/BrushStrokeSession.ts` | `BrushStrokeSession`, `suppressImpactSpike` | ペンが着地してから100ミリ秒以内の衝撃による筆圧の跳ね上がりを抑え、線の先頭が膨らむのを防ぎます。 |
 | 手書き中の差分スタンプ蓄積と GPU 転送 | `pkgs/core/src/renderer/canvas/02_primitives/brush/LiveDabAccumulator.ts` | `LiveDabAccumulator` | 確定した前半のスタンプ列を使い回し、変化するペン先付近（Tail）だけを再評価して高速表示します。 |
 

@@ -146,9 +146,9 @@ describe("text variation editing", () => {
 
 	it("clears font-specific coordinates when changing font", () => {
 		tool.selectAll();
-		tool.changeSelectionFontFamily("Other", {
-			loaderId: "local",
-			fontId: "Other",
+		tool.applyStyleToSelection({
+			fontFamily: "Other",
+			fontSource: { loaderId: "local", fontId: "Other" },
 		});
 		expect(element.content.paragraphs[0].runs).toHaveLength(1);
 		expect(

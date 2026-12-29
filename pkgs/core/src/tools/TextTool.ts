@@ -24,7 +24,6 @@ import type { MarqueeSelectionUIData } from "../renderer/ui/types";
 import {
 	type BlendMode,
 	type CharOverride,
-	type FontSource,
 	generateUid,
 	hsvToRgb,
 	type TextAxisBinding,
@@ -3386,23 +3385,6 @@ export class TextTool implements Tool {
 			// 隣接する同一スタイルRunを結合
 			mergeAdjacentRuns(para.runs);
 		}
-	}
-
-	/**
-	 * 選択範囲のフォントファミリーを変更
-	 */
-	public changeSelectionFontFamily(
-		family: string,
-		fontSource: FontSource,
-	): void {
-		this.applyStyleToSelection({ fontFamily: family, fontSource });
-	}
-
-	/**
-	 * 選択範囲のフォントサイズを変更
-	 */
-	public changeSelectionFontSize(fontSize: number): void {
-		this.applyStyleToSelection({ fontSize });
 	}
 
 	/**

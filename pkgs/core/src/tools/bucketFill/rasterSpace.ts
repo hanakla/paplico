@@ -23,6 +23,7 @@ export interface FillRasterSpace extends WorldRegion {
 
 // --- Functions ---
 
+// lint-unused-ignore: builds test input
 export function createRasterSpace(
 	region: WorldRegion,
 	scale: number,

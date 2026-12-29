@@ -9,11 +9,7 @@
  * because RDP optimizes for polyline simplification, not Bézier curve fitting.
  */
 
-import type {
-	BezierPoint,
-	CubicBezierSegment,
-	Viewport,
-} from "../../../schema";
+import type { BezierPoint, CubicBezierSegment } from "../../../schema";
 import { lerp } from "../../math";
 
 // Bézier Path Simplification
@@ -655,27 +651,6 @@ export type SmoothingMethod = "smooth" | "pulled-string" | "inertia";
 // 1. Gaussian-weighted moving average (hand-tremor correction)
 // ---------------------------------------------------------------------------
 
-/**
- * Smooths a sequence of points using a Gaussian-weighted moving average.
- * The stabilization parameter controls smoothing strength (0 = none, 1 = strong).
- *
- * First and last points are always preserved to maintain stroke endpoint accuracy.
- * Pressure, tilt, and deltaTime are smoothed with the same kernel.
- *
- * @see https://github.com/KDE/krita/blob/master/libs/ui/tool/kis_tool_freehand_helper.cpp
- *      (Krita's "Weighted" smoothing mode uses Gaussian weighting)
- */
-function gaussianSmooth(
-	points: BezierPoint[],
-	stabilization: number,
-): BezierPoint[] {
-	if (stabilization <= 0 || points.length <= 2) return points;
-
-	const weights = gaussianKernelWeights(stabilization);
-	const last = points.length - 1;
-	return points.map((_point, i) => kernelMean(points, i, 0, last, weights));
-}
-
 /** Kernel weights by sample distance, `weights[d]` for d in 0..radius. */
 function gaussianKernelWeights(stabilization: number): number[] {
 	const sigma = stabilization * 4.0;
@@ -739,73 +714,6 @@ function kernelMean(
 		twist: ((twistDeg % 360) + 360) % 360,
 		deltaTime: sumDeltaTime / totalWeight,
 	};
-}
-
-/** `smoothed` with its first and last points replaced by `raw`'s. */
-function withRawEnds(
-	smoothed: BezierPoint[],
-	raw: BezierPoint[],
-): BezierPoint[] {
-	if (smoothed === raw || smoothed.length === 0) return smoothed;
-	const result = [...smoothed];
-	result[0] = raw[0];
-	result[result.length - 1] = raw[raw.length - 1];
-	return result;
-}
-
-/**
- * Applies gaussianSmooth independently to each section between the given
- * corner indices ([0, ...interior, last]) so corner geometry survives:
- * section endpoints keep their raw values and the kernel window never
- * crosses a corner. Length-preserving like gaussianSmooth itself.
- */
-function gaussianSmoothSections(
-	points: BezierPoint[],
-	cornerIdxs: number[],
-	stabilization: number,
-): BezierPoint[] {
-	if (stabilization <= 0) return points;
-	// Where the pen landed and lifted is not up for smoothing, whether the
-	// run has corners or not.
-	if (cornerIdxs.length <= 2) {
-		return withRawEnds(gaussianSmooth(points, stabilization), points);
-	}
-
-	// Each section is smoothed on its own, so no kernel averages across a
-	// corner and the turn there stays as sharp as the hand made it. The
-	// corner point itself is not pinned to its raw sample, though: the pen
-	// jitters at a turn like anywhere else, and a raw corner between two
-	// smoothed legs stands out as a spike the fitted path travels out to and
-	// back from. Each side's kernel reads its own leg continued past the
-	// corner, which leaves a straight leg's endpoint exactly where it was and
-	// pulls a wavering one onto its trend; the two sides then agree on one
-	// position for the shared corner.
-	const sections: BezierPoint[][] = [];
-	for (let c = 0; c < cornerIdxs.length - 1; c++) {
-		sections.push(
-			gaussianSmooth(
-				points.slice(cornerIdxs[c], cornerIdxs[c + 1] + 1),
-				stabilization,
-			),
-		);
-	}
-
-	const result: BezierPoint[] = [];
-	for (let c = 0; c < sections.length; c++) {
-		const section = sections[c];
-		if (c > 0) {
-			// The corner was pushed as the previous section's last point;
-			// settle it where the two sides agree, then continue past it.
-			result[result.length - 1] = averagePoints(
-				result[result.length - 1],
-				section[0],
-			);
-		}
-		for (let k = c === 0 ? 0 : 1; k < section.length; k++) {
-			result.push(section[k]);
-		}
-	}
-	return withRawEnds(result, points);
 }
 
 /** Midpoint of two samples, every per-point value included. */
@@ -881,135 +789,6 @@ function extendedSample(
 }
 
 // ---------------------------------------------------------------------------
-// 1b. Pulled-string smoothing
-// ---------------------------------------------------------------------------
-
-/**
- * Smooths points using the "pulled string" method.
- * The brush position follows the cursor like a string being pulled —
- * it only moves when the cursor exceeds a fixed distance (string length).
- * Produces sharp corners cleanly because the brush snaps to direction changes.
- *
- * String length = stabilization × 20 world units.
- * When stabilization is 0, returns original points unchanged.
- *
- * @see https://lazynezumi.com (Lazy Nezumi Pro's "Pulled String" mode)
- */
-function pulledStringSmooth(
-	points: BezierPoint[],
-	stabilization: number,
-): BezierPoint[] {
-	if (stabilization <= 0 || points.length <= 2) return points;
-
-	const stringLength = stabilization * 20.0;
-	const result: BezierPoint[] = [points[0]];
-
-	let anchorX = points[0].x;
-	let anchorY = points[0].y;
-
-	for (let i = 1; i < points.length; i++) {
-		const dx = points[i].x - anchorX;
-		const dy = points[i].y - anchorY;
-		const dist = Math.sqrt(dx * dx + dy * dy);
-
-		if (dist > stringLength) {
-			// Move anchor along the string direction by (dist - stringLength)
-			const move = dist - stringLength;
-			anchorX += (dx / dist) * move;
-			anchorY += (dy / dist) * move;
-
-			result.push({
-				x: anchorX,
-				y: anchorY,
-				pressure: points[i].pressure,
-				tiltX: points[i].tiltX,
-				tiltY: points[i].tiltY,
-				twist: points[i].twist,
-				deltaTime: points[i].deltaTime,
-			});
-		}
-	}
-
-	// Always include the endpoint for stroke completeness
-	const last = points[points.length - 1];
-	const lastResult = result[result.length - 1];
-	if (lastResult.x !== last.x || lastResult.y !== last.y) {
-		result.push(last);
-	}
-
-	return result;
-}
-
-// ---------------------------------------------------------------------------
-// 1c. Inertia (spring-damper) smoothing
-// ---------------------------------------------------------------------------
-
-/**
- * Smooths points using a spring-damper (inertia) model.
- * The brush has mass and is pulled toward the cursor by a spring force,
- * with critical damping to prevent oscillation.
- * Preserves momentum from fast strokes, producing flowing calligraphic lines.
- *
- * Spring stiffness = 1 - stabilization (higher stabilization = weaker spring = more inertia).
- * When stabilization is 0, returns original points unchanged.
- *
- * @see https://lazynezumi.com (Lazy Nezumi Pro's "Inertia" mode)
- */
-function inertiaSmooth(
-	points: BezierPoint[],
-	stabilization: number,
-): BezierPoint[] {
-	if (stabilization <= 0 || points.length <= 2) return points;
-
-	// Spring parameters: higher stabilization = weaker spring = more inertia
-	const stiffness = 4.0 * (1 - stabilization * 0.8); // range [0.8, 4.0]
-	const damping = 2 * Math.sqrt(stiffness); // critical damping
-
-	const result: BezierPoint[] = [points[0]];
-
-	let posX = points[0].x;
-	let posY = points[0].y;
-	let velX = 0;
-	let velY = 0;
-
-	for (let i = 1; i < points.length; i++) {
-		const dt = Math.min(
-			((points[i].deltaTime ?? 0) - (points[i - 1].deltaTime ?? 0)) / 1000,
-			0.1, // Cap dt to prevent instability
-		);
-		if (dt <= 0) {
-			// No time delta — use simple interpolation fallback
-			posX = posX + (points[i].x - posX) * 0.5;
-			posY = posY + (points[i].y - posY) * 0.5;
-		} else {
-			// Spring-damper: F = -k*(pos - target) - c*vel
-			const fx = stiffness * (points[i].x - posX) - damping * velX;
-			const fy = stiffness * (points[i].y - posY) - damping * velY;
-
-			velX += fx * dt;
-			velY += fy * dt;
-			posX += velX * dt;
-			posY += velY * dt;
-		}
-
-		result.push({
-			x: posX,
-			y: posY,
-			pressure: points[i].pressure,
-			tiltX: points[i].tiltX,
-			tiltY: points[i].tiltY,
-			twist: points[i].twist,
-			deltaTime: points[i].deltaTime,
-		});
-	}
-
-	// Snap final point to actual endpoint
-	result[result.length - 1] = points[points.length - 1];
-
-	return result;
-}
-
-// ---------------------------------------------------------------------------
 // 2. Schneider's algorithm — cubic Bézier curve fitting
 // ---------------------------------------------------------------------------
 
@@ -1071,10 +850,8 @@ const CORNER_MAX_SPAN_POINTS = 24;
  * may trail the apex. Measured from the best candidate rather than the last:
  * a run where every sample scores as a candidate would otherwise keep the
  * cluster open for its whole length. Counting samples rather than distance
- * keeps the closing final, which the incremental fitter needs — a chord test
- * could be reopened by a stroke wandering back — and the batch detector
- * closes on the same count so both agree on where each corner lands. It is
- * also the bound on how late a corner is decided after its apex, which the
+ * keeps the closing final, which the incremental fitter needs: a chord test
+ * could be reopened by a stroke wandering back. It is also the bound on how late a corner is decided after its apex, which the
  * smoothing settlement waits out.
  */
 const CORNER_CLUSTER_CLOSE_POINTS = 8;
@@ -1083,13 +860,13 @@ const CORNER_MIN_DEVIATION = 0.75;
 const CORNER_ANGLE_THRESHOLD_DEG = 45;
 
 interface RawCornerOptions {
-	/** One-sided arc-length span for turn measurement (world units). */
-	spanDistance?: number;
+	/** One-sided chord span for turn measurement (world units). */
+	spanDistance: number;
 	/** Index cap for span walks (bounds the data a decision depends on). */
-	maxSpanPoints?: number;
-	angleThresholdDeg?: number;
+	maxSpanPoints: number;
+	angleThresholdDeg: number;
 	/** Minimum apex deviation from the window chord (world units). */
-	minDeviation?: number;
+	minDeviation: number;
 }
 
 /** Open non-max-suppression cluster of corner candidates. */
@@ -1104,9 +881,7 @@ interface CornerCandidateGroup {
  * stronger the requested smoothing, the larger a wiggle must be to count as
  * an intentional corner.
  */
-function rawCornerOptionsFor(
-	stabilization: number,
-): Required<RawCornerOptions> {
+function rawCornerOptionsFor(stabilization: number): RawCornerOptions {
 	return {
 		spanDistance: CORNER_SPAN_DIST,
 		maxSpanPoints: CORNER_MAX_SPAN_POINTS,
@@ -1116,79 +891,16 @@ function rawCornerOptionsFor(
 }
 
 /**
- * Detects intentional corners on raw (pre-smoothing) input.
- *
- * detectCorners cannot run before smoothing (adjacent-triplet angles are
- * dominated by pointer jitter) nor after it (gaussian smoothing spreads a
- * corner's turn across the kernel window until it drops under the
- * threshold). This variant is jitter-tolerant by construction:
- *
- * 1. The turn angle at a point is measured between chords spanning
- *    `spanDistance` of arc length on each side.
- * 2. A candidate must deviate from the straight chord across its window by
- *    `minDeviation` — jitter on a straight run turns sharply but stays near
- *    the chord.
- * 3. Non-max suppression keeps only the deepest point of each candidate
- *    cluster, which is also what locates the apex.
- *
- * Returns indices shaped like detectCorners: [0, ...interior corners, last].
- */
-export function detectRawCorners(
-	points: BezierPoint[],
-	options?: RawCornerOptions,
-): number[] {
-	const opts = { ...rawCornerOptionsFor(0), ...options };
-	const corners: number[] = [0];
-	if (points.length > 2) {
-		let group: CornerCandidateGroup | null = null;
-		for (let i = 1; i < points.length - 1; i++) {
-			// A cluster is over once the walk is CORNER_CLUSTER_CLOSE_POINTS past
-			// its best member; the incremental fitter closes on the same count,
-			// so the two agree on where each corner lands. Counting from the
-			// best member, not the last, is what bounds a cluster: candidates
-			// that keep arriving would otherwise keep it open indefinitely.
-			if (group && i - group.bestIdx > CORNER_CLUSTER_CLOSE_POINTS) {
-				corners.push(group.bestIdx);
-				group = null;
-			}
-			const score = rawCornerScoreAt(points, i, opts);
-			if (score < 0) continue;
-			// Cluster on CHORD distance, the same measure the scoring walks use.
-			// A turn doubles the stroke back on itself, so the way in and the
-			// way out are metres apart in arc while sitting on top of each
-			// other in space — clustering on arc leaves one anchor per side and
-			// the corner ends up carrying a pair.
-			if (
-				group &&
-				chordDistance(points, i, group.lastIdx) <= opts.spanDistance
-			) {
-				if (score > group.bestScore) {
-					group.bestIdx = i;
-					group.bestScore = score;
-				}
-				group.lastIdx = i;
-			} else {
-				if (group) corners.push(group.bestIdx);
-				group = { bestIdx: i, bestScore: score, lastIdx: i };
-			}
-		}
-		if (group) corners.push(group.bestIdx);
-	}
-	corners.push(points.length - 1);
-	return corners;
-}
-
-/**
  * Turn-angle score (radians) of a span-based corner candidate at index i, or
  * -1 when the point is no candidate (angle or apex-deviation gate failed).
  * Walks are capped at `maxSpanPoints` indices so the result depends only on a
- * bounded neighborhood (required for incremental confirmation to match batch
- * detection).
+ * bounded neighborhood, which lets a corner be confirmed while the stroke is
+ * still being drawn.
  */
 function rawCornerScoreAt(
 	points: BezierPoint[],
 	i: number,
-	opts: Required<RawCornerOptions>,
+	opts: RawCornerOptions,
 ): number {
 	if (i <= 0 || i >= points.length - 1) return -1;
 
@@ -1767,7 +1479,7 @@ function fitCubicBeziersImpl(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Main pipeline
+// 3. Point metadata lookup
 // ---------------------------------------------------------------------------
 
 /**
@@ -1780,95 +1492,6 @@ function findNearestPoint(
 	y: number,
 ): BezierPoint {
 	return points[nearestIndex(points, x, y)];
-}
-
-/**
- * Processes raw stroke points into optimized cubic Bézier segments.
- *
- * Pipeline:
- * 1. Gaussian smoothing (hand-tremor correction)
- * 2. Corner detection (split at sharp angles)
- * 3. Schneider's algorithm (least-squares cubic Bézier fitting per section)
- *
- * @param points Raw input points in world space
- * @param stabilization Smoothing strength (0 = none, 1 = maximum)
- * @param viewport Current viewport (zoom used to scale tolerance)
- * @returns Array of CubicBezierSegments with relative control point offsets
- */
-export function processStroke(
-	points: BezierPoint[],
-	stabilization: number,
-	viewport: Viewport,
-	smoothingMethod: SmoothingMethod = "smooth",
-): CubicBezierSegment[] {
-	if (points.length < 2) return [];
-
-	// Step 0: Remove consecutive near-duplicate points.
-	// onPointerDown and the first onPointerMove often produce points at
-	// nearly identical positions, creating degenerate micro-segments at the
-	// stroke start.
-	const minDistSq = 0.5 * 0.5; // 0.5 world units
-	const deduped: BezierPoint[] = [points[0]];
-	for (let i = 1; i < points.length; i++) {
-		const prev = deduped[deduped.length - 1];
-		const dx = points[i].x - prev.x;
-		const dy = points[i].y - prev.y;
-		if (dx * dx + dy * dy >= minDistSq) {
-			deduped.push(points[i]);
-		}
-	}
-	// Always keep the last point so the stroke reaches the pen-up position
-	if (deduped[deduped.length - 1] !== points[points.length - 1]) {
-		deduped.push(points[points.length - 1]);
-	}
-	if (deduped.length < 2) return [];
-
-	// Steps 1-2: Smoothing + corner detection (method-dependent).
-	// The gaussian method detects corners on the raw input first — smoothing
-	// spreads a corner's turn across the kernel window, which both hides it
-	// from detection and rounds the geometry — then smooths each section
-	// independently so corners survive as sharp anchors (where lineJoin
-	// applies).
-	let smoothed: BezierPoint[];
-	let corners: number[];
-	switch (smoothingMethod) {
-		case "pulled-string":
-			smoothed = pulledStringSmooth(deduped, stabilization);
-			corners = detectCorners(smoothed, 45);
-			break;
-		case "inertia":
-			smoothed = inertiaSmooth(deduped, stabilization);
-			corners = detectCorners(smoothed, 45);
-			break;
-		default:
-			corners = detectRawCorners(deduped, rawCornerOptionsFor(stabilization));
-			smoothed = gaussianSmoothSections(deduped, corners, stabilization);
-			break;
-	}
-
-	// Step 3: Fit cubic Béziers to each section between corners
-	// Scale tolerance by stabilization so that stabilization=0 produces near-raw input.
-	const baseTolerance = stabilization <= 0 ? 0.5 : 1.0 + stabilization * 3.0;
-	const tolerance = baseTolerance / viewport.zoom;
-	const allBeziers: Array<
-		[number, number, number, number, number, number, number, number]
-	> = [];
-
-	for (let c = 0; c < corners.length - 1; c++) {
-		const section = smoothed.slice(corners[c], corners[c + 1] + 1);
-		if (section.length < 2) continue;
-
-		const tHat1 = computeLeftTangent(section);
-		const tHat2 = computeRightTangent(section);
-		fitCubicBeziersImpl(section, tHat1, tHat2, tolerance, allBeziers);
-	}
-
-	// Step 4: Merge what one cubic can carry, across the corner splits.
-	const simplified = simplifyFittedPath(allBeziers, smoothed, tolerance);
-
-	// Step 5: Convert absolute Bézier control points to CubicBezierSegments
-	// (cp1/cp2 stored as relative offsets from anchors)
-	return convertBeziersToSegments(simplified, smoothed, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1889,7 +1512,7 @@ const FITTER_TAIL_HOLDBACK = 16;
 const FITTER_DEDUPE_DIST_PX = 0.5;
 
 /**
- * Incremental variant of processStroke for live drawing: sections behind the
+ * Stroke fitting for live drawing: sections behind the
  * last settled corner (or beyond the tail window) are fitted once and frozen;
  * every push only re-smooths and re-fits the tail. It serves both the live
  * preview (getSegments) and the committed brush stroke (getPlainSegments),
@@ -1907,7 +1530,7 @@ export class IncrementalStrokeFitter {
 	/** Kernel weights by sample distance (see gaussianKernelWeights). */
 	private readonly kernelWeights: readonly number[];
 	/** Corner detection options; fixed for the stroke's stabilization. */
-	private readonly rawCornerOptions: Required<RawCornerOptions>;
+	private readonly rawCornerOptions: RawCornerOptions;
 
 	/** Deduped raw input. */
 	private readonly deduped: BezierPoint[] = [];
@@ -1937,7 +1560,7 @@ export class IncrementalStrokeFitter {
 	/** Highest smoothed index already checked for a freezable corner. */
 	private cornerCheckedUpTo = 0;
 
-	// Raw-corner state (gaussian method only; mirrors detectRawCorners).
+	// Raw-corner state (gaussian method only).
 	/** Confirmed raw-corner indices (deduped index space), ascending. */
 	private readonly rawCorners: number[] = [];
 	/** Highest deduped index whose corner candidacy is decided. */
@@ -1967,6 +1590,7 @@ export class IncrementalStrokeFitter {
 		this.rawCornerOptions = rawCornerOptionsFor(options.stabilization);
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get frozenSegmentCount(): number {
 		return this.frozen.length;
 	}
@@ -2143,7 +1767,7 @@ export class IncrementalStrokeFitter {
 		if (i === 0 || i === last) return points[i];
 
 		// The section between confirmed corners that holds i, and the corner
-		// before it (mirrors gaussianSmoothSections).
+		// before it.
 		let sectionLo = 0;
 		let sectionHi = last;
 		let previousLo = 0;
@@ -2160,7 +1784,7 @@ export class IncrementalStrokeFitter {
 		// A corner belongs to both of its sections. Each side smooths it with
 		// its own leg only — a straight leg leaves it where it is, a wavering
 		// one pulls it onto the leg's trend — and the two sides then agree on
-		// one position, as gaussianSmoothSections does for the batch fit.
+		// one position.
 		if (i === sectionLo && i > 0) {
 			return averagePoints(
 				kernelMean(points, i, previousLo, i, this.kernelWeights),
@@ -2174,8 +1798,20 @@ export class IncrementalStrokeFitter {
 
 	/**
 	 * Advance raw-corner detection over indices whose bounded lookahead
-	 * window is fully available, mirroring detectRawCorners' candidate and
-	 * non-max-suppression logic so confirmed corners match the batch result.
+	 * window is fully available.
+	 *
+	 * detectCorners cannot run before smoothing (adjacent-triplet angles are
+	 * dominated by pointer jitter) nor after it (gaussian smoothing spreads a
+	 * corner's turn across the kernel window until it drops under the
+	 * threshold). This detection is jitter-tolerant by construction:
+	 *
+	 * 1. The turn angle at a point is measured between chords spanning
+	 *    `spanDistance` of net displacement on each side.
+	 * 2. A candidate must deviate from the straight chord across its window by
+	 *    `minDeviation` — jitter on a straight run turns sharply but stays near
+	 *    the chord.
+	 * 3. Non-max suppression keeps only the sharpest turn of each candidate
+	 *    cluster, which is also what locates the apex.
 	 */
 	private confirmRawCorners(): void {
 		const opts = this.rawCornerOptions;
@@ -2185,8 +1821,6 @@ export class IncrementalStrokeFitter {
 			i <= decidableUpTo;
 			i++
 		) {
-			// Same closing rule as detectRawCorners, so preview and commit
-			// place each corner at the same sample.
 			if (
 				this.pendingCornerGroup &&
 				i - this.pendingCornerGroup.bestIdx > CORNER_CLUSTER_CLOSE_POINTS
@@ -2275,8 +1909,7 @@ export class IncrementalStrokeFitter {
 		const tail = this.smoothed.slice(this.tailStart);
 
 		if (this.method === "smooth" && this.stabilization > 0) {
-			// Re-smooth the unsettled window; the raw endpoint stays exact
-			// (processStroke preserves endpoints the same way).
+			// Re-smooth the unsettled window; the raw endpoint stays exact.
 			const len = this.deduped.length;
 			for (let k = 0; k < tail.length; k++) {
 				const i = this.tailStart + k;
@@ -2285,8 +1918,8 @@ export class IncrementalStrokeFitter {
 				this.lastProcessedPoints += 1;
 			}
 		} else if (this.method === "inertia" && tail.length > 0) {
-			// Snap the visible endpoint to the raw position (processStroke's
-			// final-point behavior) without disturbing the smoother state.
+			// Snap the visible endpoint to the raw position without disturbing
+			// the smoother state.
 			const rawLast = this.deduped[this.deduped.length - 1];
 			if (rawLast) tail[tail.length - 1] = rawLast;
 		} else if (this.method === "pulled-string") {
@@ -2651,7 +2284,7 @@ function isCornerAt(points: BezierPoint[], i: number): boolean {
 }
 
 /**
- * Corner-split + Schneider fit for one point run (processStroke steps 2-3),
+ * Corner-split + Schneider fit for one point run,
  * converted with section-scoped metadata.
  */
 function fitPointSequence(
@@ -2678,143 +2311,6 @@ function fitPointSequence(
 	return convertBeziersToSegments(beziers, points, isFirstOfPath);
 }
 
-type AbsoluteCubic = [
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-];
-
-/**
- * Final pass over the fitted path: merge neighbouring cubics wherever one
- * cubic can carry both within the fit's own tolerance.
- *
- * Two things put anchors on a stroke that its shape does not call for. The
- * corner detector reads a hand wavering into a turn as several corners, and
- * every corner is a forced section boundary — on a wavy line the crests come
- * out studded with anchors. Then Schneider splits a section whenever it
- * misses the tolerance and never reconsiders, so a stretch that needed three
- * curves early in the recursion keeps all three once the later splits have
- * left each one nearly straight.
- *
- * This pass decides by geometry alone, across section boundaries: a merge is
- * kept when the merged curve stays within tolerance of the input points it
- * spans, unless the two cubics meet at a corner-sized turn (mergeAllowed).
- * The tolerance test on its own cannot tell a deliberate corner from a
- * wobble once the legs are short enough for one cubic to pass within
- * tolerance of both, so the turn the smoothing preserved is what decides.
- * The error is always measured against the original input, never against
- * the curves being replaced, so repeated merges cannot drift.
- *
- * Every surviving anchor is still an input point, so pressure, tilt, twist
- * and time at the anchors are read back from the input exactly (see
- * convertBeziersToSegments). Between anchors the width profile is what
- * carries pressure and speed, and PenTool bakes that from the raw points
- * independently of how many segments the geometry ends up with.
- */
-function simplifyFittedPath(
-	beziers: AbsoluteCubic[],
-	points: BezierPoint[],
-	tolerance: number,
-): AbsoluteCubic[] {
-	if (beziers.length < 2) return beziers;
-
-	// Schneider interpolates its endpoints, so every anchor is one of the
-	// input points and each cubic covers a contiguous index range of them.
-	const result = [...beziers];
-	const ranges = result.map((cubic) => [
-		nearestIndex(points, cubic[0], cubic[1]),
-		nearestIndex(points, cubic[6], cubic[7]),
-	]);
-
-	let merged = true;
-	while (merged) {
-		merged = false;
-		for (let i = 0; i < result.length - 1; ) {
-			const [aStart, aEnd] = ranges[i];
-			const [bStart, bEnd] = ranges[i + 1];
-			const contiguous = aStart < aEnd && aEnd === bStart && bStart < bEnd;
-			const candidate =
-				contiguous && mergeAllowed(result[i], result[i + 1])
-					? fitAcross(points, aStart, bEnd, result[i], result[i + 1], tolerance)
-					: null;
-			if (!candidate) {
-				i++;
-				continue;
-			}
-			result.splice(i, 2, candidate);
-			ranges.splice(i, 2, [aStart, bEnd]);
-			merged = true;
-		}
-	}
-
-	return result;
-}
-
-/**
- * One cubic through `points[from..to]` carrying `a`'s start tangent and
- * `b`'s end tangent, or null when none stays within `tolerance`. Keeping the
- * outer tangents means the merged curve meets its neighbours exactly as the
- * pair it replaces did.
- */
-function fitAcross(
-	points: BezierPoint[],
-	from: number,
-	to: number,
-	a: AbsoluteCubic,
-	b: AbsoluteCubic,
-	tolerance: number,
-): AbsoluteCubic | null {
-	const tHat1 = unitVector(a[2] - a[0], a[3] - a[1]);
-	const tHat2 = unitVector(b[4] - b[6], b[5] - b[7]);
-	if (!tHat1 || !tHat2) return null;
-
-	const section = points.slice(from, to + 1);
-	const toleranceSq = tolerance * tolerance;
-
-	let u = chordLengthParameterize(section);
-	let bezier = generateBezier(section, u, tHat1, tHat2);
-	let [maxErr] = computeMaxError(section, ...bezier, u);
-	if (maxErr <= toleranceSq) return bezier;
-
-	// Same second chance the fit itself gives a near miss.
-	if (maxErr > toleranceSq * 4) return null;
-	for (let i = 0; i < MAX_ITERATIONS; i++) {
-		u = reparameterizeNewton(section, u, ...bezier);
-		bezier = generateBezier(section, u, tHat1, tHat2);
-		[maxErr] = computeMaxError(section, ...bezier, u);
-		if (maxErr <= toleranceSq) return bezier;
-	}
-	return null;
-}
-
-/**
- * Whether a pair may merge across the anchor they share.
- *
- * The tolerance test alone is not enough to keep a corner: a corner whose
- * legs are short deviates from a single cubic by less than the tolerance,
- * and merging it rounds a turn the hand made into a curve. What tells such
- * a corner from a wobble the detector promoted is what the smoothing left
- * behind — a section-preserved corner still turns sharply where its two
- * cubics meet, a wobble no longer does. A turn at the corner threshold or
- * beyond therefore refuses the merge, whatever the tolerance would allow.
- */
-function mergeAllowed(a: AbsoluteCubic, b: AbsoluteCubic): boolean {
-	const inX = a[6] - a[4];
-	const inY = a[7] - a[5];
-	const outX = b[2] - b[0];
-	const outY = b[3] - b[1];
-	const lenIn = Math.hypot(inX, inY);
-	const lenOut = Math.hypot(outX, outY);
-	if (lenIn < 1e-9 || lenOut < 1e-9) return true;
-	const cos = (inX * outX + inY * outY) / (lenIn * lenOut);
-	return cos >= Math.cos((CORNER_ANGLE_THRESHOLD_DEG * Math.PI) / 180);
-}
-
 function nearestIndex(points: BezierPoint[], x: number, y: number): number {
 	let best = Number.POSITIVE_INFINITY;
 	let at = 0;
@@ -2826,11 +2322,6 @@ function nearestIndex(points: BezierPoint[], x: number, y: number): number {
 		}
 	}
 	return at;
-}
-
-function unitVector(x: number, y: number): [number, number] | null {
-	const len = Math.hypot(x, y);
-	return len < 1e-9 ? null : [x / len, y / len];
 }
 
 /**

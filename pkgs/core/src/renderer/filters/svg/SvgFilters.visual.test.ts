@@ -1,6 +1,5 @@
 import { describe, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -14,7 +13,7 @@ import {
 	type PathSegment,
 	type StrokeAppearance,
 } from "../../../schema";
-import { flatLayerList } from "../../../testUtils/mockElements";
+import { createArtboard, flatLayerList } from "../../../testUtils/mockElements";
 import {
 	createTestRenderer,
 	expectVisualMatch,

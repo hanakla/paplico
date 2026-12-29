@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -13,7 +12,7 @@ import type {
 	PathSegment,
 	RawRGBA,
 } from "../../../schema";
-import { flatLayerList } from "../../../testUtils/mockElements";
+import { createArtboard, flatLayerList } from "../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,

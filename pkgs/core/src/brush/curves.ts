@@ -1,11 +1,3 @@
-import type {
-	BrushInputId,
-	BrushPropertyConfig,
-	BrushPropertyId,
-} from "../schema";
-import { clamp } from "../utils/math";
-import { BRUSH_PROPERTY_REGISTRY, MAX_SCALE_FACTOR } from "./properties";
-
 /** LUT resolution for curve evaluation (Krita floatTransfer(256) equivalent). */
 export const CURVE_LUT_BINS = 256;
 
@@ -57,40 +49,4 @@ export function sampleCurveLut(lut: Float32Array, x: number): number {
 	const a = lut[i];
 	const b = lut[Math.min(i + 1, lut.length - 1)];
 	return a + (b - a) * frac;
-}
-
-/**
- * Evaluate one property against the curve matrix.
- * Missing config falls back to the registry base; missing inputs read as 0.
- */
-export function evaluateBrushProperty(
-	id: BrushPropertyId,
-	config: BrushPropertyConfig | undefined,
-	inputs: Readonly<Partial<Record<BrushInputId, number>>>,
-): number {
-	const spec = BRUSH_PROPERTY_REGISTRY[id];
-	const base = config?.base ?? spec.base;
-	const curves = config?.curves ?? [];
-
-	if (spec.domain === "scale") {
-		const sumsByInput = new Map<BrushInputId, number>();
-		for (const curve of curves) {
-			const val = evaluatePiecewiseLinear(
-				curve.points,
-				inputs[curve.input] ?? 0,
-			);
-			sumsByInput.set(curve.input, (sumsByInput.get(curve.input) ?? 0) + val);
-		}
-		let factor = 1;
-		for (const sum of sumsByInput.values()) {
-			factor *= Math.max(1 + sum, 0);
-		}
-		return clamp(base * Math.min(factor, MAX_SCALE_FACTOR), spec.min, spec.max);
-	}
-
-	let sum = 0;
-	for (const curve of curves) {
-		sum += evaluatePiecewiseLinear(curve.points, inputs[curve.input] ?? 0);
-	}
-	return clamp(base + sum, spec.min, spec.max);
 }

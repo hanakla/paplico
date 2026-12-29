@@ -132,7 +132,7 @@ function insertEdgeMidVertex<V extends MeshVertexLike>(
 	const midIdx = vertices.push(mid) - 1;
 
 	// Wire handles to preserve the curve shape. Root→root handles are
-	// intentionally preserved (not deleted) so that getBoundarySubcurve can
+	// intentionally preserved (not deleted) so that getEffectiveMeshEdgeCurve can
 	// read them via getEdgeCurve(rootStart, rootEnd). Matches prototype's
 	// applySplitHandles (page.tsx L458-471).
 	vertices[i].handles[midIdx] = { x: left[1].x, y: left[1].y };

@@ -1154,6 +1154,7 @@ export class RenderOrchestrator {
 	 * With `liveTarget`, the picture is drawn as that canvas draws its frames,
 	 * with its caches. Without it, the picture has full quality.
 	 */
+	// lint-unused-ignore: renders frames for visual tests
 	public async renderViewportToTexture(
 		viewport: Viewport,
 		document: Document,

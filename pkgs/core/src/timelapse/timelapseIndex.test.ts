@@ -3,7 +3,8 @@ import * as Y from "yjs";
 import { objectToStoredFields } from "../collaboration/YjsProvider";
 import { createIdentityTransform } from "../document/factory";
 import type { AnyArtObject, BoundingBox, Path } from "../schema";
-import { buildTimelapseIndex, TimelapseBoundsLedger } from "./timelapseIndex";
+import { buildTimelapseIndex } from "../testUtils/timelapse";
+import { TimelapseBoundsLedger } from "./timelapseIndex";
 import type { TimelapseEntry } from "./types";
 
 describe("TimelapseBoundsLedger", () => {
@@ -136,7 +137,7 @@ describe("TimelapseBoundsLedger", () => {
 	});
 });
 
-describe("buildTimelapseIndex", () => {
+describe("TimelapseIndexBuilder", () => {
 	it("should derive a rect for each recorded update", () => {
 		const doc = new Y.Doc();
 		const entries = recordEntries(doc, [

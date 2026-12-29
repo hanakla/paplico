@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
 } from "../../../../document/factory";
 import type { BrushSettings, Document, Path } from "../../../../schema";
-import { addLayerOnTop } from "../../../../testUtils/mockElements";
+import {
+	addLayerOnTop,
+	createArtboard,
+} from "../../../../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,

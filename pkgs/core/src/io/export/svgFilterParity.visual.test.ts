@@ -1,6 +1,5 @@
 import { describe, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createStrokeBrushSettings,
 } from "../../document/factory";
@@ -13,7 +12,11 @@ import {
 	generateUid,
 	type StrokeAppearance,
 } from "../../schema";
-import { expectLayer, layerNodeAt } from "../../testUtils/mockElements";
+import {
+	createArtboard,
+	expectLayer,
+	layerNodeAt,
+} from "../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../testUtils/svgFixtures";
 import { expectSvgMatchesGpu } from "../../testUtils/svgGpuParity";
 import { createTestRenderer } from "../../testUtils/visualRegression";

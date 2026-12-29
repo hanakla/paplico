@@ -179,7 +179,7 @@ function computeEraserBounds(
 }
 
 /**
- * splitPathByEraserの結果が
+ * 分割の結果が
  * 元パスから変化したかを判定する。
  *
  * - 結果が0本 → 全消去で交差あり
@@ -629,6 +629,7 @@ export class EraserTool implements Tool {
 		return "none";
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public getCurrentStroke(): Point[] | null {
 		return this.currentStroke;
 	}

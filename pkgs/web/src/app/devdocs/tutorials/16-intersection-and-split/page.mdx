@@ -77,10 +77,11 @@ pointY = startY + (endY − startY) × ratio
 
 交点や距離の計算ができるようになると、お絵かきソフトの便利な編集ツールが次々に作れるようになります。
 
-### ① 消しゴムでパスを切り離す（`splitPathByEraser`）
+### ① 消しゴムでパスを切り離す（`splitPathByNormalizedRanges`）
 
-消しゴムの丸い範囲が曲線の上を通ったとき、曲線上の点を順番に調べて「ここからここまでの割合 `startT` 〜 `endT` が消しゴムの中に入った！」という区間を見つけます。
-あとは第5章で学んだ曲線の分割（`splitBezierAtT`）でその境界を切り離し、消しゴムに入った区間だけを捨てれば、1本のパスがきれいに2本のパスに分かれます。
+消しゴムの丸い範囲が線の上を通ると、Paplico はまず、触れたところの線の太さを削ります。軽くなぞっただけなら、線は細くなるだけで切れません。
+太さがすっかり無くなった区間があれば、それを「ここからここまでの割合 `start` 〜 `end`」として取り出します。
+あとは第5章で学んだ曲線の分割（`splitBezierAtT`）でその境界を切り離し、太さの無くなった区間だけを捨てれば、1本のパスがきれいに2本のパスに分かれます。
 Paplico では、切ったあとも **元の線の太さの変化（筆圧）が自然につながるように**、残った部分が元の長さの何パーセント目にあったかを記録して引き継いでいます。
 
 逆に、離れた2本の線の端と端をつないで1本に戻すときは `mergePathsAtEndpoints` が使われます。
@@ -135,7 +136,7 @@ Paplico では、切ったあとも **元の線の太さの変化（筆圧）が
 | 役割 | ファイル | 関数・クラス名 | 実際のコードでの工夫 |
 | --- | --- | --- | --- |
 | 線分・3次ベジェ曲線の交差判定 (CPU) | `pkgs/core/src/utils/geometry/query/segmentIntersection.ts` | `segmentsIntersect`, `SegmentLine`, `SegmentCurve` | 線分同士は1次式、線分と曲線は3次方程式、曲線同士は AABB と再帰2分割で交点の `t` ペアを求めます。 |
-| 消しゴム分割・アンカー分割・結合 | `pkgs/core/src/utils/geometry/reshape/pathSplit.ts` | `splitPathByEraser`, `splitPathByNormalizedRanges`, `splitPathAtAnchor`, `mergePathsAtEndpoints` | 分割したあとの各ピースに元の道のりの範囲を記録し、筆圧による太さの変化が崩れないようにしています。 |
+| 消しゴム分割・アンカー分割・結合 | `pkgs/core/src/utils/geometry/reshape/pathSplit.ts` | `splitPathByNormalizedRanges`, `splitPathAtAnchor`, `mergePathsAtEndpoints` | 分割したあとの各ピースに元の道のりの範囲を記録し、筆圧による太さの変化が崩れないようにしています。 |
 | 1セグメントの分割と向きの反転 | `pkgs/core/src/utils/geometry/reshape/segment.ts` | `splitSegmentAtIndex`, `reverseSubPath` | ベジェ曲線の相対ハンドル（始点・終点からのズレ）を保ったまま分割や逆向き変換を行います。 |
 | フリーハンド線によるパスのスカルプト | `pkgs/core/src/utils/geometry/reshape/pathSculpt.ts` | `sculptPath`, `carryProfile` | なぞった線で輪郭や開いたパスをなめらかに変形し、`carryProfile` で元の太さプロファイルを一番近い場所へ引き継ぎます。 |
 | 空間変形によるパスの書き換え | `pkgs/core/src/utils/geometry/reshape/pointDeform.ts` | `deformPathSegments`, `createLocalPointDeformer` | メッシュ変形などで計算した座標の移動量を、パスのすべてのアンカーとハンドルにまとめて反映します。 |

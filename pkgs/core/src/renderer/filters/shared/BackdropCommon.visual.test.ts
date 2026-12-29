@@ -2,7 +2,6 @@ import pixelmatch from "pixelmatch";
 import { describe, expect, it } from "vitest";
 import { localAppearances } from "../../../document/appearancePresets";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -15,6 +14,7 @@ import {
 	type PathSegment,
 } from "../../../schema";
 import {
+	createArtboard,
 	expectLayer,
 	flatLayerList,
 	layerNodeAt,

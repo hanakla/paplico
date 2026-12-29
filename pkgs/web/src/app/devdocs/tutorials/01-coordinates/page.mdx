@@ -116,7 +116,7 @@ World 座標から NDC への変換は、画面の半分のサイズ `(width / 2
 
 | 役割 | ファイル | 関数・シェーダー名 | 実際のコードでの工夫 |
 | --- | --- | --- | --- |
-| 画面 ⇄ 絵の世界・NDC の変換 (CPU) | `pkgs/core/src/utils/geometry/space/coordinates.ts` | `screenToWorld`, `worldToScreen`, `worldToNDC` | キャンバスの回転角度（`rotation`）も含めて変換できるようになっています。 |
+| 画面 ⇄ 絵の世界の変換 (CPU) | `pkgs/core/src/utils/geometry/space/coordinates.ts` | `screenToWorld`, `worldToScreen` | キャンバスの回転角度（`rotation`）も含めて変換できるようになっています。 |
 | いま画面に映っている範囲の計算 | `pkgs/core/src/utils/geometry/space/coordinates.ts` | `getVisibleWorldBounds` | 画面の4つのかどを `screenToWorld` で変換し、画面外の図形を描かずにスキップするために使います。 |
 | 頂点ごとの一斉変換 (GPU) | `pkgs/core/src/renderer/shaders/unified.wgsl.ts` | `vertexMain` | `viewportX`, `viewportY`, `zoom`, `rotSin`, `rotCos` を Uniform で受け取り、すべての図形頂点を一気に NDC へ変換しています。 |
 

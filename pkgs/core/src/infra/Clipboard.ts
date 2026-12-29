@@ -94,7 +94,7 @@ export const Clipboard = {
 
 			const htmlBlob = await item.getType("text/html");
 			const html = await htmlBlob.text();
-			const decoded = decodeFromHTML(html);
+			const decoded = decodePayloadFromHTML(html);
 
 			if (!decoded) {
 				result.push(item);
@@ -118,7 +118,7 @@ export const Clipboard = {
 	fromDataTransfer(clipboardData: DataTransfer): ClipboardItem[] {
 		const html = clipboardData.getData("text/html");
 		if (!html) return [];
-		const decoded = decodeFromHTML(html);
+		const decoded = decodePayloadFromHTML(html);
 		if (!decoded) return [];
 		const decodedBlob = new Blob([decoded.data.slice()], {
 			type: decoded.mime,
@@ -268,12 +268,6 @@ export function encodePayloadToHTML(payload: Uint8Array): string {
 }
 
 export function decodePayloadFromHTML(
-	html: string,
-): { mime: string; data: Uint8Array } | null {
-	return decodeFromHTML(html);
-}
-
-function decodeFromHTML(
 	html: string,
 ): { mime: string; data: Uint8Array } | null {
 	const attrStart = html.indexOf(PAPL_ATTR_PREFIX);

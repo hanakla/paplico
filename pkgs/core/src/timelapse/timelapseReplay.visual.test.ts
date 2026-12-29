@@ -3,13 +3,13 @@ import * as Y from "yjs";
 import { extractDocumentFromYDoc } from "../collaboration/extractDocumentFromYDoc";
 import { YjsProvider } from "../collaboration/YjsProvider";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultTransform,
 	createStrokeBrushSettings,
 } from "../document/factory";
 import type { AnyArtObject, Artboard, Document, Path } from "../schema";
 import {
+	createArtboard,
 	expectLayer,
 	layerNodeAt,
 	listTopLevelLayerNodes,

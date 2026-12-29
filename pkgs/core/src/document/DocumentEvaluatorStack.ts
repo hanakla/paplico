@@ -149,6 +149,7 @@ export class DocumentEvaluatorStack {
 		return this.authoringDoc;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public getEvaluatedDocument(): Document {
 		return this.evaluatedDoc;
 	}

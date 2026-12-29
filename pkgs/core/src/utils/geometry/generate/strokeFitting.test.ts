@@ -1,4 +1,5 @@
-import type { BezierPoint, Viewport } from "../../../schema";
+import type { BezierPoint, CubicBezierSegment } from "../../../schema";
+import { fitStroke } from "../../../testUtils/strokeFit";
 import {
 	anchorTurns,
 	maxChordBackTravel,
@@ -6,13 +7,7 @@ import {
 } from "../../../testUtils/strokeGeometry";
 import { evalCubicBezier } from "../primitives/bezier";
 import { resolveSegment } from "../primitives/segment";
-import {
-	detectRawCorners,
-	IncrementalStrokeFitter,
-	processStroke,
-} from "./strokeFitting";
-
-const viewport: Viewport = { x: 0, y: 0, zoom: 1, rotation: 0 };
+import { IncrementalStrokeFitter } from "./strokeFitting";
 
 function linePoints(
 	twistOf: (index: number) => number,
@@ -29,12 +24,11 @@ function linePoints(
 	}));
 }
 
-describe("processStroke twist propagation", () => {
+describe("stroke fit twist propagation", () => {
 	it("should carry twist endpoints into every fitted segment", () => {
-		const segments = processStroke(
+		const segments = fitStroke(
 			linePoints((i) => 10 + i * 2),
 			0.5,
-			viewport,
 			"smooth",
 		);
 		expect(segments.length).toBeGreaterThan(0);
@@ -53,10 +47,9 @@ describe("processStroke twist propagation", () => {
 	it("should average twist across the 0/360 wrap without collapsing to 180", () => {
 		// Alternating 350 and 10 degrees: the angular mean is 0 (or 360), and a
 		// naive linear average would land at 180.
-		const segments = processStroke(
+		const segments = fitStroke(
 			linePoints((i) => (i % 2 === 0 ? 350 : 10)),
 			0.8,
-			viewport,
 			"smooth",
 		);
 		for (const segment of segments) {
@@ -69,34 +62,29 @@ describe("processStroke twist propagation", () => {
 	});
 });
 
-describe("processStroke corner preservation (smooth)", () => {
+describe("stroke fit corner preservation (smooth)", () => {
 	it("should keep a sharp anchor at a hand-drawn 90° corner", () => {
-		const segments = processStroke(cornerStroke(90), 0.5, viewport, "smooth");
+		const segments = fitStroke(cornerStroke(90), 0.5, "smooth");
 		expect(maxTurnNear(segments, 100, 0, 1.0)).toBeGreaterThanOrEqual(60);
 	});
 
 	it("should keep a sharp anchor at a 120° turn (60° interior angle)", () => {
-		const segments = processStroke(cornerStroke(120), 0.5, viewport, "smooth");
+		const segments = fitStroke(cornerStroke(120), 0.5, "smooth");
 		expect(maxTurnNear(segments, 100, 0, 1.0)).toBeGreaterThanOrEqual(90);
 	});
 
 	it("should keep the corner on jittered input", () => {
-		const segments = processStroke(
-			cornerStroke(90, 0.4),
-			0.5,
-			viewport,
-			"smooth",
-		);
+		const segments = fitStroke(cornerStroke(90, 0.4), 0.5, "smooth");
 		expect(maxTurnNear(segments, 100, 0, 2.5)).toBeGreaterThanOrEqual(45);
 	});
 
 	it("should keep the corner when stabilization is 0", () => {
-		const segments = processStroke(cornerStroke(90), 0, viewport, "smooth");
+		const segments = fitStroke(cornerStroke(90), 0, "smooth");
 		expect(maxTurnNear(segments, 100, 0, 1.0)).toBeGreaterThanOrEqual(60);
 	});
 
 	it("should not create sharp anchors on a semicircle", () => {
-		const segments = processStroke(semicircle(), 0.5, viewport, "smooth");
+		const segments = fitStroke(semicircle(), 0.5, "smooth");
 		expect(segments.length).toBeGreaterThan(0);
 		for (const turn of anchorTurns(segments)) {
 			expect(turn.turnDeg).toBeLessThan(20);
@@ -104,7 +92,15 @@ describe("processStroke corner preservation (smooth)", () => {
 	});
 
 	it("should not create sharp anchors on a jittered straight line", () => {
-		const segments = processStroke(jitteredLine(0.4), 0.5, viewport, "smooth");
+		const segments = fitStroke(jitteredLine(0.4), 0.5, "smooth");
+		expect(segments.length).toBeGreaterThan(0);
+		for (const turn of anchorTurns(segments)) {
+			expect(turn.turnDeg).toBeLessThan(20);
+		}
+	});
+
+	it("should not create sharp anchors when the pen dwells on a straight line", () => {
+		const segments = fitStroke(lineWithDwell(0.8, 8), 0.5, "smooth");
 		expect(segments.length).toBeGreaterThan(0);
 		for (const turn of anchorTurns(segments)) {
 			expect(turn.turnDeg).toBeLessThan(20);
@@ -112,10 +108,9 @@ describe("processStroke corner preservation (smooth)", () => {
 	});
 
 	it("should keep a single clean corner when the pen dwells at the apex", () => {
-		const segments = processStroke(
+		const segments = fitStroke(
 			cornerStrokeWithDwell(90, 0.8, 8),
 			0.5,
-			viewport,
 			"smooth",
 		);
 
@@ -143,12 +138,7 @@ describe("fold-back on strokes drawn in one direction", () => {
 
 	it("should not fold back for any stabilization strength", () => {
 		for (const stabilization of [0, 0.02, 0.06, 0.1, 0.5, 1]) {
-			const fitted = processStroke(
-				jitteredDrag(400, 3),
-				stabilization,
-				viewport,
-				"smooth",
-			);
+			const fitted = fitStroke(jitteredDrag(400, 3), stabilization, "smooth");
 			expect(
 				maxChordBackTravel(fitted),
 				`stabilization ${stabilization}`,
@@ -159,12 +149,7 @@ describe("fold-back on strokes drawn in one direction", () => {
 	it("should not fold back at any drawing speed or jitter amplitude", () => {
 		for (const speed of [20, 150, 400, 900]) {
 			for (const jitter of [0.6, 1.5, 3]) {
-				const fitted = processStroke(
-					jitteredDrag(speed, jitter),
-					0.06,
-					viewport,
-					"smooth",
-				);
+				const fitted = fitStroke(jitteredDrag(speed, jitter), 0.06, "smooth");
 				expect(
 					maxChordBackTravel(fitted),
 					`speed ${speed}, jitter ${jitter}`,
@@ -191,58 +176,14 @@ describe("fold-back on strokes drawn in one direction", () => {
 	});
 });
 
-describe("anchor count after simplification", () => {
+describe("fitted anchors", () => {
 	// A hand-drawn wave: five crests, 120 Hz, with the jitter a hand adds.
 	// The corner detector reads the waver at each crest as a run of corners,
 	// and every corner is a forced section boundary.
 	const wave = wavyLine(5, 3);
 
-	it("should keep far fewer anchors than the corner detector proposes", () => {
-		const fitted = processStroke(wave, 0.5, viewport, "smooth");
-		// The corner detector proposes 56 segments for this wave, one per
-		// detected corner. Five crests and five troughs need about a dozen;
-		// merging is refused wherever two cubics still meet at a corner-sized
-		// turn, which leaves 31 here. The bound keeps most of the reduction
-		// without pinning the exact count.
-		expect(fitted.length).toBeLessThanOrEqual(36);
-	});
-
-	it("should keep a deliberate corner however short its legs", () => {
-		// Two straight legs meeting at `angle`, legs short enough that one
-		// cubic stays within tolerance of both — the tolerance test alone
-		// would merge them and round the corner away. 45° sits on the
-		// detection threshold itself.
-		for (const [leg, angle, stabilization] of [
-			[40, 45, 0.5],
-			[8, 60, 0.5],
-			[15, 75, 0.5],
-			[20, 90, 0.5],
-			[40, 75, 1.0],
-			[40, 90, 1.0],
-		] as const) {
-			const fitted = processStroke(
-				corneredLegs(leg, angle),
-				stabilization,
-				viewport,
-				"smooth",
-			);
-			const sharpest = anchorTurns(fitted).reduce(
-				(max, turn) => Math.max(max, turn.turnDeg),
-				0,
-			);
-			expect(
-				fitted.length,
-				`leg ${leg}px, ${angle}°, stabilization ${stabilization}`,
-			).toBeGreaterThanOrEqual(2);
-			expect(
-				sharpest,
-				`leg ${leg}px, ${angle}°, stabilization ${stabilization}`,
-			).toBeGreaterThanOrEqual(angle - 15);
-		}
-	});
-
 	it("should not leave two anchors within a few px of each other", () => {
-		const fitted = processStroke(wave, 0.5, viewport, "smooth");
+		const fitted = fitStroke(wave, 0.5, "smooth");
 		let px = fitted[0].start?.x ?? 0;
 		let py = fitted[0].start?.y ?? 0;
 		for (const segment of fitted) {
@@ -254,16 +195,14 @@ describe("anchor count after simplification", () => {
 		}
 	});
 
-	it("should stay within tolerance of the input after merging", () => {
+	it("should stay within tolerance of the input", () => {
 		// No jitter and no smoothing, so the input points are exactly what the
-		// fit must reproduce: merging measures its error against them and may
-		// not stray further than the fit's own 0.5px tolerance allows. The fit
-		// measures that error at each point's chord parameter rather than at
-		// the true nearest point of the curve, which lets the nearest distance
-		// run a hair over — 0.5512px here — so the bound carries that slack
-		// rather than the merge's.
+		// fit must reproduce. The fit measures its error at each point's chord
+		// parameter rather than at the true nearest point of the curve, which
+		// lets the nearest distance run a hair over its 0.5px tolerance, so the
+		// bound carries that slack.
 		const clean = wavyLine(5, 0);
-		const fitted = processStroke(clean, 0, viewport, "smooth");
+		const fitted = fitStroke(clean, 0, "smooth");
 		const curve = samplePath(fitted, 64);
 		for (const p of clean) {
 			let best = Number.POSITIVE_INFINITY;
@@ -274,8 +213,8 @@ describe("anchor count after simplification", () => {
 		}
 	});
 
-	it("should read pressure and time at every surviving anchor from the input", () => {
-		const fitted = processStroke(wave, 0.5, viewport, "smooth");
+	it("should read pressure and time at every anchor from the input", () => {
+		const fitted = fitStroke(wave, 0.5, "smooth");
 		let previousTime = Number.NEGATIVE_INFINITY;
 		for (const segment of fitted) {
 			// Anchors are input points; their metadata must be that point's,
@@ -292,7 +231,7 @@ describe("anchor count after simplification", () => {
 		}
 	});
 
-	it("should keep a deliberate 90° corner through the merge pass", () => {
+	it("should keep a deliberate 90° corner without stabilization", () => {
 		const cornered: BezierPoint[] = [];
 		for (let i = 0; i <= 50; i++) {
 			cornered.push({ x: i * 2, y: 0, pressure: 0.5, deltaTime: i * 8 });
@@ -305,7 +244,7 @@ describe("anchor count after simplification", () => {
 				deltaTime: (50 + i) * 8,
 			});
 		}
-		const fitted = processStroke(cornered, 0, viewport, "smooth");
+		const fitted = fitStroke(cornered, 0, "smooth");
 		// No single cubic gets through a right angle within 0.5px, so the two
 		// legs must stay two segments meeting at the apex.
 		expect(fitted.length).toBeGreaterThanOrEqual(2);
@@ -316,41 +255,6 @@ describe("anchor count after simplification", () => {
 				: best,
 		);
 		expect(Math.hypot(nearest.end.x - 100, nearest.end.y)).toBeLessThan(1.5);
-	});
-});
-
-describe("detectRawCorners", () => {
-	it("should report exactly one interior corner at the apex of a 90° polyline", () => {
-		const interior = detectRawCorners(cornerStroke(90)).slice(1, -1);
-		expect(interior).toHaveLength(1);
-		expect(Math.abs(interior[0] - 50)).toBeLessThanOrEqual(2);
-	});
-
-	it("should report exactly one interior corner on a jittered 90° polyline", () => {
-		const interior = detectRawCorners(cornerStroke(90, 0.4)).slice(1, -1);
-		expect(interior).toHaveLength(1);
-		expect(Math.abs(interior[0] - 50)).toBeLessThanOrEqual(2);
-	});
-
-	it("should report no interior corners on a jittered straight line", () => {
-		expect(detectRawCorners(jitteredLine(0.4)).slice(1, -1)).toHaveLength(0);
-	});
-
-	it("should report no interior corners on a semicircle", () => {
-		expect(detectRawCorners(semicircle()).slice(1, -1)).toHaveLength(0);
-	});
-
-	it("should report exactly one interior corner when the pen dwells at the apex", () => {
-		const points = cornerStrokeWithDwell(90, 0.8, 8);
-		const interior = detectRawCorners(points).slice(1, -1);
-		expect(interior).toHaveLength(1);
-		const corner = points[interior[0]];
-		expect(Math.hypot(corner.x - 100, corner.y)).toBeLessThanOrEqual(3);
-	});
-
-	it("should report no interior corners when the pen dwells on a straight line", () => {
-		const interior = detectRawCorners(lineWithDwell(0.8, 8)).slice(1, -1);
-		expect(interior).toHaveLength(0);
 	});
 });
 
@@ -545,34 +449,9 @@ function wavyLine(crests: number, jitter: number): BezierPoint[] {
 	});
 }
 
-/** Two straight legs of `legPx` meeting at `angleDeg`, sampled every 2px. */
-function corneredLegs(legPx: number, angleDeg: number): BezierPoint[] {
-	const samples = Math.max(2, Math.round(legPx / 2));
-	const heading = ((180 - angleDeg) * Math.PI) / 180;
-	const points: BezierPoint[] = [];
-	for (let i = 0; i <= samples; i++) {
-		points.push({
-			x: (i / samples) * legPx,
-			y: 0,
-			pressure: 0.5,
-			deltaTime: i * 8,
-		});
-	}
-	for (let i = 1; i <= samples; i++) {
-		const along = (i / samples) * legPx;
-		points.push({
-			x: legPx + Math.cos(heading) * along,
-			y: Math.sin(heading) * along,
-			pressure: 0.5,
-			deltaTime: (samples + i) * 8,
-		});
-	}
-	return points;
-}
-
 /** Points along a fitted path, `per` per segment. */
 function samplePath(
-	segments: ReturnType<typeof processStroke>,
+	segments: CubicBezierSegment[],
 	per: number,
 ): Array<{ x: number; y: number }> {
 	const out: Array<{ x: number; y: number }> = [];

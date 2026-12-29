@@ -95,7 +95,7 @@ export class RenderOutputTarget extends Emitter<RenderOutputTargetEventMap> {
 		};
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/**
 	 * Show another region, draw at another pixel size, or both. What is left
 	 * out stays as it is. Changing both in one call lets the aspect ratio

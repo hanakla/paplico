@@ -21,7 +21,7 @@ import {
 	calculateElementBounds,
 	type LocalBoundsCache,
 } from "../../../utils/geometry/elementBounds";
-import { boundsIntersectViewport } from "../../../utils/geometry/query/viewport";
+import { getVisibleWorldBounds } from "../../../utils/geometry/space/coordinates";
 import { DocumentCaches } from "../01_caches/DocumentCaches";
 import { DrawNodeMode } from "./planScene";
 
@@ -189,7 +189,7 @@ describe.runIf(process.env.PAPLICO_BENCH === "1")(
 
 			// Measure a per-element culling walk as the baseline on the exact same
 			// pre-warmed `elementsMap` + `localBoundsCache` (a bounds
-			// lookup and a `boundsIntersectViewport` check per element).
+			// lookup and a viewport check per element).
 			const baselineBoundsCache: LocalBoundsCache = new Map(localBoundsCache);
 			const baselineElementsMap = new Map<string, AnyArtObject>(
 				initialPlan.structure.elementsMap,
@@ -470,7 +470,7 @@ function createDeterministicHierarchicalDocument(
 /**
  * Baseline that culls without a plan: per-element hierarchy walk +
  * `calculateElementBounds` (with pre-warmed `localBoundsCache`) +
- * `boundsIntersectViewport` culling check across all shown layers.
+ * a viewport culling check across all shown layers.
  */
 function runPerElementCullingWalk(
 	document: Document,
@@ -488,16 +488,12 @@ function runPerElementCullingWalk(
 			elementsMap,
 			localBoundsCache,
 		);
+		const view = getVisibleWorldBounds(viewport, canvasWidth, canvasHeight);
 		if (
-			!boundsIntersectViewport(
-				bounds.minX,
-				bounds.minY,
-				bounds.maxX,
-				bounds.maxY,
-				viewport,
-				canvasWidth,
-				canvasHeight,
-			)
+			bounds.maxX < view.left ||
+			bounds.minX > view.right ||
+			bounds.maxY < view.bottom ||
+			bounds.minY > view.top
 		) {
 			return;
 		}

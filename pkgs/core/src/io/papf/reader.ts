@@ -14,10 +14,8 @@ import {
 import { DEFAULT_LENGTH_UNIT } from "../../document/units";
 import { PaplicoError } from "../../errors";
 import {
-	type BinaryDocumentResource,
 	type Document,
 	type DocumentResource,
-	isBinaryResource,
 	isBleedMargins,
 	normalizeAppearanceFields,
 } from "../../schema";
@@ -394,6 +392,7 @@ export class PapfFile {
 		return this._meta;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get toc(): ParsedToc {
 		return this._toc;
 	}
@@ -511,20 +510,6 @@ export class PapfFile {
 	}
 
 	/**
-	 * Lazy-load a single binary resource (`file` or `linked`) by UID.
-	 */
-	public async getEmbeddedFile(uid: string): Promise<BinaryDocumentResource> {
-		const res = await this.getResource(uid);
-		if (!isBinaryResource(res)) {
-			throw new PaplicoError(
-				"PAPF_MISSING_FILE_ENTRY",
-				`PAPF: resource "${uid}" is external and has no binary FILE section`,
-			);
-		}
-		return res;
-	}
-
-	/**
 	 * Read the timelapse recording, or null if this file has none.
 	 * Every block but the last stays packed, and playback expands one at a
 	 * time. The last block is expanded so a continued recording picks up from
@@ -595,9 +580,8 @@ export class PapfFile {
 	 * from a newer build throws, since this build would misread its values.
 	 *
 	 * All embedded files are loaded eagerly via Promise.all(), which may cause
-	 * memory spikes for documents with many or large files. For memory-sensitive
-	 * use cases, prefer getEmbeddedFile() to load files on demand. The timelapse
-	 * stays packed as getTimelapseData leaves it.
+	 * memory spikes for documents with many or large files. The timelapse stays
+	 * packed as getTimelapseData leaves it.
 	 */
 	public async readUnmigratedDocument(): Promise<Document> {
 		const { document: docMeta } = this._meta;

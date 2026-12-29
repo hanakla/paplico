@@ -7,6 +7,7 @@ import {
 	Node,
 	Project,
 	type ReferencedSymbol,
+	type ReferencedSymbolEntry,
 	Scope,
 	type SourceFile,
 	SyntaxKind,
@@ -17,6 +18,8 @@ const __dir = import.meta.dirname ?? dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
 const WEB = resolve(REPO_ROOT, "pkgs/web");
 const CORE = resolve(REPO_ROOT, "pkgs/core");
+/** Not linted itself, but its use of core counts. */
+const POLKA_WEB = resolve(REPO_ROOT, "pkgs/polka-web");
 /** Workspaces analyzed together, so usage across the package boundary counts. */
 const PACKAGES = [
 	{ dir: WEB, workspace: "pap" },
@@ -53,14 +56,38 @@ function shouldSkipFile(filePath: string): boolean {
 	return SKIP_FILE_PATTERNS.some((pattern) => pattern.test(filePath));
 }
 
-const IGNORE_COMMENT = "lint-unused-ignore";
+const TEST_FILE_PATTERNS = [
+	/\.test\.tsx?$/,
+	/\/test(?!Document)[A-Z]\w*\.ts$/,
+	/\.fixtures\.ts$/,
+	/\/testUtils\//,
+	/\/vitest\.[^/]*\.ts$/,
+];
+
+function isTestFile(filePath: string): boolean {
+	return TEST_FILE_PATTERNS.some((pattern) => pattern.test(filePath));
+}
+
+/** Whether a reference in `refFile` is a test of what `declFile` declares. What
+ *  test helpers declare is there for tests, so tests do use it. */
+function isTestReference(refFile: string, declFile: string): boolean {
+	return isTestFile(refFile) && !isTestFile(declFile);
+}
+
+const IGNORE_COMMENTS = [
+	"lint-unused-ignore",
+	// Public API that nothing inside Paplico calls
+	"lint-unused-exclude-public-api",
+];
 
 function hasIgnoreComment(node: {
 	getLeadingCommentRanges(): Array<{ getText(): string }>;
 }): boolean {
 	return node
 		.getLeadingCommentRanges()
-		.some((c) => c.getText().includes(IGNORE_COMMENT));
+		.some((c) =>
+			IGNORE_COMMENTS.some((marker) => c.getText().includes(marker)),
+		);
 }
 
 function canUnexport(node: {
@@ -84,7 +111,8 @@ function isContractMember(cls: ClassDeclaration, name: string): boolean {
 	return false;
 }
 
-type Usage = "unused" | "private-only" | "used";
+/** `test-only`: nothing but tests refers to it, not even its own file. */
+type Usage = "unused" | "test-only" | "private-only" | "used";
 type PropertyAccessIndex = Map<string, Set<string>>;
 
 type ReferenceSite = { file: string; classStart: number };
@@ -145,14 +173,69 @@ function resolveDeclarations(
 	return symbol?.getDeclarations() ?? [];
 }
 
+/** Usage that the references to a declaration in `declFile` amount to. */
+function classifyUsage<T>(
+	references: Iterable<T>,
+	declFile: string,
+	getFile: (reference: T) => string,
+	isExternal: (reference: T) => boolean,
+): Usage {
+	let hasTestReference = false;
+	let hasOwnReference = false;
+	for (const reference of references) {
+		if (isTestReference(getFile(reference), declFile)) hasTestReference = true;
+		else if (isExternal(reference)) return "used";
+		else hasOwnReference = true;
+	}
+	// A test needs the export of what is otherwise used in its own file.
+	if (hasOwnReference) return hasTestReference ? "used" : "private-only";
+	return hasTestReference ? "test-only" : "unused";
+}
+
 function indexedUsage(
 	index: ReferenceIndex,
 	decl: ts.Node,
+	declFile: string,
 	isExternal: (site: ReferenceSite) => boolean,
 ): Usage {
-	const sites = index.get(decl);
-	if (!sites) return "unused";
-	return sites.some(isExternal) ? "used" : "private-only";
+	return classifyUsage(
+		index.get(decl) ?? [],
+		declFile,
+		({ file }) => file,
+		isExternal,
+	);
+}
+
+/** Resolves `@/` to the `src` of the package that the importing file is in. */
+function createResolutionHost(
+	host: ts.ModuleResolutionHost,
+	getOptions: () => ts.CompilerOptions,
+) {
+	const createResolver = (options: ts.CompilerOptions) => {
+		const cache = ts.createModuleResolutionCache(
+			REPO_ROOT,
+			(name) => name,
+			options,
+		);
+		return (name: string, containingFile: string) =>
+			ts.resolveModuleName(name, containingFile, options, host, cache)
+				.resolvedModule;
+	};
+	const options = getOptions();
+	const resolveDefault = createResolver(options);
+	const resolveInPolkaWeb = createResolver({
+		...options,
+		paths: { "@/*": [`${POLKA_WEB}/src/*`] },
+	});
+
+	return {
+		resolveModuleNames: (names: string[], containingFile: string) => {
+			const resolveName = containingFile.startsWith(`${POLKA_WEB}/`)
+				? resolveInPolkaWeb
+				: resolveDefault;
+			return names.map((name) => resolveName(name, containingFile));
+		},
+	};
 }
 
 function buildPropertyAccessIndex(files: SourceFile[]): PropertyAccessIndex {
@@ -202,9 +285,21 @@ function hasExternalPropertyAccess(
 	const files = index.get(name);
 	if (!files) return false;
 	for (const filePath of files) {
-		if (filePath !== declFilePath) return true;
+		if (filePath !== declFilePath && !isTestReference(filePath, declFilePath)) {
+			return true;
+		}
 	}
 	return false;
+}
+
+function hasTestPropertyAccess(
+	index: PropertyAccessIndex,
+	name: string,
+	declFilePath: string,
+): boolean {
+	return [...(index.get(name) ?? [])].some((filePath) =>
+		isTestReference(filePath, declFilePath),
+	);
 }
 
 /**
@@ -225,29 +320,18 @@ function analyzeUsage(
 	const indexed = indexedUsage(
 		index,
 		node.compilerNode,
+		declFile,
 		(site) => site.file !== declFile,
 	);
 	if (indexed === "used") return "used";
 	if (indexed === "private-only" && privateOnlyIsFinal) return "private-only";
 
-	let hasAnyRef = false;
-	let allRefsLocal = true;
-
-	for (const group of node.findReferences()) {
-		for (const ref of group.getReferences()) {
-			if (ref.isDefinition()) continue;
-			hasAnyRef = true;
-			if (ref.getSourceFile().getFilePath() !== declFile) {
-				allRefsLocal = false;
-				break;
-			}
-		}
-		if (!allRefsLocal) break;
-	}
-
-	if (!hasAnyRef) return "unused";
-	if (allRefsLocal) return "private-only";
-	return "used";
+	return classifyUsage(
+		listReferences(node),
+		declFile,
+		(ref) => ref.getSourceFile().getFilePath(),
+		(ref) => ref.getSourceFile().getFilePath() !== declFile,
+	);
 }
 
 function analyzeMemberUsage(
@@ -265,38 +349,35 @@ function analyzeMemberUsage(
 	const indexed = indexedUsage(
 		index,
 		node.compilerNode,
+		classFile,
 		(site) => site.file !== classFile || site.classStart !== classStart,
 	);
 	if (indexed === "used") return "used";
 	if (indexed === "private-only" && privateOnlyIsFinal) return "private-only";
 
-	let hasAnyRef = false;
-	let allRefsInsideOwningClass = true;
-
-	for (const group of node.findReferences()) {
-		for (const ref of group.getReferences()) {
-			if (ref.isDefinition()) continue;
-			hasAnyRef = true;
-
+	return classifyUsage(
+		listReferences(node),
+		classFile,
+		(ref) => ref.getSourceFile().getFilePath(),
+		(ref) => {
 			const refClass = ref
 				.getNode()
 				.getFirstAncestorByKind(SyntaxKind.ClassDeclaration);
-			if (
-				!refClass ||
-				refClass.getSourceFile().getFilePath() !==
-					owningClass.getSourceFile().getFilePath() ||
-				refClass.getStart() !== owningClass.getStart()
-			) {
-				allRefsInsideOwningClass = false;
-				break;
-			}
-		}
-		if (!allRefsInsideOwningClass) break;
-	}
+			return (
+				refClass?.getSourceFile().getFilePath() !== classFile ||
+				refClass.getStart() !== classStart
+			);
+		},
+	);
+}
 
-	if (!hasAnyRef) return "unused";
-	if (allRefsInsideOwningClass) return "private-only";
-	return "used";
+function listReferences(node: {
+	findReferences(): ReferencedSymbol[];
+}): ReferencedSymbolEntry[] {
+	return node
+		.findReferences()
+		.flatMap((group) => group.getReferences())
+		.filter((ref) => !ref.isDefinition());
 }
 
 function runTypecheck(phase: "before" | "after"): void {
@@ -321,10 +402,12 @@ async function main() {
 	// tests and web-unreachable modules are added on top.
 	const project = new Project({
 		tsConfigFilePath: `${WEB}/tsconfig.json`,
+		resolutionHost: createResolutionHost,
 	});
 	project.addSourceFilesAtPaths([
 		`${CORE}/src/**/*.ts`,
 		`!${CORE}/src/assets/_update.deno.ts`,
+		`${POLKA_WEB}/src/**/*.{ts,tsx}`,
 	]);
 
 	const projectFiles = project
@@ -333,9 +416,18 @@ async function main() {
 			PACKAGES.some(({ dir }) => sf.getFilePath().startsWith(`${dir}/`)),
 		);
 	const files = projectFiles.filter((sf) => !shouldSkipFile(sf.getFilePath()));
-	const propertyAccessIndex = buildPropertyAccessIndex(files);
+	const polkaFiles = project
+		.getSourceFiles()
+		.filter((sf) => sf.getFilePath().startsWith(`${POLKA_WEB}/`));
+	const propertyAccessIndex = buildPropertyAccessIndex([
+		...files,
+		...polkaFiles,
+	]);
 	// Skipped files still reference the lint targets, so index all of them.
-	const referenceIndex = buildReferenceIndex(project, projectFiles);
+	const referenceIndex = buildReferenceIndex(project, [
+		...projectFiles,
+		...polkaFiles,
+	]);
 
 	const result: Record<string, string[]> = {};
 	const originalSources = new Map<string, string>();
@@ -360,6 +452,12 @@ async function main() {
 			if (hasIgnoreComment(iface)) continue;
 
 			const usage = analyzeUsage(iface, referenceIndex, !canUnexport(iface));
+			if (usage === "test-only") {
+				entries.push(
+					`[used by tests only] interface ${iface.getName()}: L${iface.getStartLineNumber()}`,
+				);
+				continue;
+			}
 			if (usage === "unused") {
 				if (APPLY_MODE) {
 					rememberOriginal(sf);
@@ -388,6 +486,12 @@ async function main() {
 			if (hasIgnoreComment(ta)) continue;
 
 			const usage = analyzeUsage(ta, referenceIndex, !canUnexport(ta));
+			if (usage === "test-only") {
+				entries.push(
+					`[used by tests only] type ${ta.getName()}: L${ta.getStartLineNumber()}`,
+				);
+				continue;
+			}
 			if (usage === "unused") {
 				if (APPLY_MODE) {
 					rememberOriginal(sf);
@@ -417,6 +521,13 @@ async function main() {
 
 			const className = cls.getName() ?? "(anonymous)";
 			const clsUsage = analyzeUsage(cls, referenceIndex, !canUnexport(cls));
+
+			if (clsUsage === "test-only") {
+				entries.push(
+					`[used by tests only] class ${className}: L${cls.getStartLineNumber()}`,
+				);
+				continue;
+			}
 
 			if (clsUsage === "unused") {
 				if (APPLY_MODE) {
@@ -477,6 +588,18 @@ async function main() {
 				const stat = member.isStatic() ? "static " : "";
 				const line = member.getStartLineNumber();
 
+				// A test that casts to `any` leaves no reference to find.
+				if (
+					usage === "test-only" ||
+					(usage === "unused" &&
+						hasTestPropertyAccess(propertyAccessIndex, name, sf.getFilePath()))
+				) {
+					entries.push(
+						`[used by tests only] ${scope} ${stat}${className}.${name}: L${line}`,
+					);
+					continue;
+				}
+
 				if (usage === "private-only" && scope !== "private") {
 					if (APPLY_MODE) {
 						rememberOriginal(sf);
@@ -507,6 +630,12 @@ async function main() {
 			const name = fn.getName();
 			if (!name) continue;
 			const usage = analyzeUsage(fn, referenceIndex, !canUnexport(fn));
+			if (usage === "test-only") {
+				entries.push(
+					`[used by tests only] function ${name}: L${fn.getStartLineNumber()}`,
+				);
+				continue;
+			}
 			if (usage === "unused") {
 				if (APPLY_MODE) {
 					rememberOriginal(sf);
@@ -540,6 +669,7 @@ async function main() {
 					2,
 				),
 			);
+			reportEntries(result);
 			return;
 		}
 
@@ -566,23 +696,36 @@ async function main() {
 				2,
 			),
 		);
+		// What only tests use is left for a person to decide on.
+		reportEntries(result);
 		return;
 	}
 
+	reportEntries(result);
+}
+
+/** Prints the entries, and fails the run when one of them is an error. */
+function reportEntries(result: Record<string, string[]>): void {
 	for (const [file, entries] of Object.entries(result)) {
 		console.log(`\n${file}:`);
 		for (const entry of entries) {
-			const prefix = entry.startsWith("[unused]") ? "error:" : "warn: ";
+			const prefix = isError(entry) ? "error:" : "warn: ";
 			console.log(`  ${prefix} ${entry}`);
 		}
 	}
 
 	const allEntries = Object.values(result).flat();
 	const total = allEntries.length;
-	const unusedCount = allEntries.filter((e) => e.startsWith("[unused]")).length;
+	const errorCount = allEntries.filter(isError).length;
 	console.log(`\n${total} entries in ${Object.keys(result).length} files`);
 
-	if (unusedCount > 0) process.exit(1);
+	if (errorCount > 0) process.exitCode = 1;
+}
+
+function isError(entry: string): boolean {
+	return (
+		entry.startsWith("[unused]") || entry.startsWith("[used by tests only]")
+	);
 }
 
 main().catch((error) => {

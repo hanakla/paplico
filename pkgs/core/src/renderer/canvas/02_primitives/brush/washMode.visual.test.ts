@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -8,6 +7,7 @@ import {
 import type { BrushSettings, Document, Path } from "../../../../schema";
 import {
 	addLayerOnTop,
+	createArtboard,
 	expectLayer,
 	layerNodeAt,
 } from "../../../../testUtils/mockElements";

@@ -421,9 +421,6 @@ screenToWorld(screenX, screenY, viewport, canvasWidth, canvasHeight);
 
 // World → Screen (for cursor display, UI overlay)
 worldToScreen(worldX, worldY, viewport, canvasWidth, canvasHeight);
-
-// World → NDC (for WebGPU rendering)
-worldToNDC(worldX, worldY, viewport, canvasWidth, canvasHeight);
 ```
 
 Key formulas:

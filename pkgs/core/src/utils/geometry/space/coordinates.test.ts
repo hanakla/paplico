@@ -14,11 +14,9 @@ import {
 	inverseTransformVector,
 	keepPointInPlace,
 	linearMatrixToTransform,
-	mirrorTransform,
 	screenToWorld,
 	solveChildTransform,
 	transformLinearMatrix,
-	worldToNDC,
 	worldToScreen,
 } from "./coordinates";
 
@@ -51,27 +49,6 @@ describe("inverseTransformPoint", () => {
 		const zero = { ...t, scaleX: 0 };
 		expect(inverseTransformPoint(3, 4, zero)).toEqual({ x: 3, y: 4 });
 		expect(inverseTransformVector(3, 4, zero)).toEqual({ x: 3, y: 4 });
-	});
-});
-
-describe("mirrorTransform", () => {
-	it("should mirror points around the local origin on the X axis", () => {
-		const t = { x: 0, y: 0, rotation: Math.PI / 6, scaleX: 2, scaleY: 0.5 };
-		const local = { x: 44, y: 9 };
-		const before = applyTransformToPoint(local.x, local.y, t);
-		const after = applyTransformToPoint(
-			local.x,
-			local.y,
-			mirrorTransform(t, true, false),
-		);
-
-		expect(after.x).toBeCloseTo(-before.x);
-		expect(after.y).toBeCloseTo(before.y);
-	});
-
-	it("should return the same transform when no axis is mirrored", () => {
-		const t = { x: 3, y: 4, rotation: 1, scaleX: 2, scaleY: 2 };
-		expect(mirrorTransform(t, false, false)).toBe(t);
 	});
 });
 
@@ -513,20 +490,6 @@ describe("coordinates", () => {
 			);
 			expect(result.x).toBeCloseTo(600);
 			expect(result.y).toBeCloseTo(300);
-		});
-	});
-
-	describe("worldToNDC", () => {
-		it("should convert world origin to center NDC", () => {
-			const result = worldToNDC(0, 0, viewport, canvasWidth, canvasHeight);
-			expect(result.x).toBeCloseTo(0);
-			expect(result.y).toBeCloseTo(0);
-		});
-
-		it("should convert to NDC range -1 to 1", () => {
-			const result = worldToNDC(400, 300, viewport, canvasWidth, canvasHeight);
-			expect(result.x).toBeCloseTo(1);
-			expect(result.y).toBeCloseTo(1);
 		});
 	});
 

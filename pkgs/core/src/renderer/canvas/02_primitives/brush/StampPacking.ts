@@ -6,7 +6,7 @@
 export const STAMP_META_INDEX_BITS = 21;
 export const STAMP_META_INDEX_MASK = (1 << STAMP_META_INDEX_BITS) - 1;
 export const STAMP_TEXTURE_LAYER_SHIFT = STAMP_META_INDEX_BITS;
-export const STAMP_TEXTURE_LAYER_MASK =
+const STAMP_TEXTURE_LAYER_MASK =
 	(0xffff_ffff << STAMP_TEXTURE_LAYER_SHIFT) >>> 0;
 
 export function packStampPathIndex(
@@ -16,14 +16,5 @@ export function packStampPathIndex(
 	return (
 		((textureLayer << STAMP_TEXTURE_LAYER_SHIFT) & STAMP_TEXTURE_LAYER_MASK) |
 		(pathIndex & STAMP_META_INDEX_MASK)
-	);
-}
-
-export function replaceStampPathIndex(
-	packed: number,
-	pathIndex: number,
-): number {
-	return (
-		(packed & STAMP_TEXTURE_LAYER_MASK) | (pathIndex & STAMP_META_INDEX_MASK)
 	);
 }

@@ -103,6 +103,7 @@ export class TransformTable {
 		return this.parents;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get composedTransforms(): ReadonlyMap<string, ElementTransform> {
 		return this.composedByElementId;
 	}

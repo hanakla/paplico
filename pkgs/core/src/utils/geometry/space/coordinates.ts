@@ -78,30 +78,6 @@ export function worldToScreen(
 }
 
 /**
- * World coordinates to NDC (Normalized Device Coordinates)
- */
-export function worldToNDC(
-	worldX: number,
-	worldY: number,
-	viewport: Viewport,
-	canvasWidth: number,
-	canvasHeight: number,
-): { x: number; y: number } {
-	const screen = worldToScreen(
-		worldX,
-		worldY,
-		viewport,
-		canvasWidth,
-		canvasHeight,
-	);
-
-	const ndcX = (screen.x / canvasWidth) * 2 - 1;
-	const ndcY = 1 - (screen.y / canvasHeight) * 2; // Flip the Y axis
-
-	return { x: ndcX, y: ndcY };
-}
-
-/**
  * Visible area of the viewport in world coordinates
  */
 export function getVisibleWorldBounds(
@@ -541,27 +517,6 @@ export function applyWorldAffineToTransform(
 		L.m10 * base.x + L.m11 * base.y + ty,
 	);
 	return ancestorT ? solveChildTransform(ancestorT, newBase) : newBase;
-}
-
-/**
- * Fold an axis mirror into an element transform. A reflection does not commute
- * with rotation or shear, so it is composed on the matrix and decomposed back
- * rather than applied by negating the scale factors.
- */
-export function mirrorTransform(
-	t: ElementTransform,
-	flipX: boolean,
-	flipY: boolean,
-): ElementTransform {
-	if (!flipX && !flipY) return t;
-	return linearMatrixToTransform(
-		multiplyLinearMatrix(
-			{ m00: flipX ? -1 : 1, m01: 0, m10: 0, m11: flipY ? -1 : 1 },
-			transformLinearMatrix(t),
-		),
-		t.x,
-		t.y,
-	);
 }
 
 /**

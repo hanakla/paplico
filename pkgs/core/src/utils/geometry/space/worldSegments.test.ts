@@ -15,7 +15,6 @@ import { resolveSegment } from "../primitives/segment";
 import {
 	getWorldSegments,
 	toWorldPath,
-	transformWorldSegments,
 	translateSegments,
 } from "./worldSegments";
 
@@ -340,32 +339,5 @@ describe("toWorldPath", () => {
 			expect(worldPath.strokeWidths).toEqual(sides.strokeWidths);
 			expect(worldPath.strokeErasure).toEqual(sides.strokeErasure);
 		});
-	});
-});
-
-describe("transformWorldSegments", () => {
-	it("should place world segments where the transform would have placed the path", () => {
-		const transform = {
-			x: 15,
-			y: -30,
-			rotation: Math.PI / 7,
-			scaleX: 1.4,
-			scaleY: 0.6,
-			skewX: Math.PI / 8,
-		};
-		const untransformed = getWorldSegments(
-			createPath(createIdentityTransform()),
-		);
-
-		const carried = transformWorldSegments(untransformed, transform);
-		const expected = getWorldSegments(createPath(transform));
-
-		expect(carried).toHaveLength(expected.length);
-		for (let i = 0; i < expected.length; i++) {
-			assertPointClose(carried[i].start, expected[i].start);
-			assertPointClose(carried[i].cp1, expected[i].cp1);
-			assertPointClose(carried[i].cp2, expected[i].cp2);
-			assertPointClose(carried[i].end, expected[i].end);
-		}
 	});
 });

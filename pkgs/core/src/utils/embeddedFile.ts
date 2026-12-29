@@ -52,6 +52,7 @@ export async function createBrushTextureFile(
 	};
 }
 
+// lint-unused-ignore: not called by the app yet
 export function normalizeBrushTextureMaskInPlace(
 	data: Uint8ClampedArray,
 	width?: number,

@@ -106,7 +106,7 @@ interface BrushDrawBindings {
 | 22 | `grainAmount` | wet紙目量 |
 | 23 | `packedWetCoefficients` | wet場発展係数5種を6bitずつパック |
 
-pathIndex/テクスチャレイヤのビット詰めは`StampPacking.ts`の純関数（`packStampPathIndex` / `replaceStampPathIndex`）が担う。この24 float ABIは固定である。wet無効のブラシもwet系4スロット（`wetness` / `directionality` / `grainAmount` / `packedWetCoefficients`）を0で運ぶが、これは固定ABIの意図的な代償である。
+pathIndex/テクスチャレイヤのビット詰めは`StampPacking.ts`の純関数（`packStampPathIndex`）が担う。この24 float ABIは固定である。wet無効のブラシもwet系4スロット（`wetness` / `directionality` / `grainAmount` / `packedWetCoefficients`）を0で運ぶが、これは固定ABIの意図的な代償である。
 
 ## DabEvaluator
 

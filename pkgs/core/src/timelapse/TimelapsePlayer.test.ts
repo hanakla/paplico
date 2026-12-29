@@ -22,12 +22,12 @@ import {
 	flatLayerList,
 	layerNodeAt,
 } from "../testUtils/mockElements";
+import { buildTimelapseIndex } from "../testUtils/timelapse";
 import {
 	applyTransformToPoint,
 	composeTransforms,
 } from "../utils/geometry/space/coordinates";
 import { TimelapsePlayer } from "./TimelapsePlayer";
-import { buildTimelapseIndex } from "./timelapseIndex";
 import type {
 	TimelapseData,
 	TimelapseEntry,

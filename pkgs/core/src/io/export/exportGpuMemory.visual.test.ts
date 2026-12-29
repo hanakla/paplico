@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createArtboard } from "../../document/factory";
 import type { CanvasTarget } from "../../renderer/CanvasTarget";
 import type { BlurFilter } from "../../renderer/filters/BlurFilter/BlurFilter";
 import type { RenderOrchestrator } from "../../renderer/RenderOrchestrator";
 import type { Document, FillAppearance, Path, RawRGBA } from "../../schema";
 import {
+	createArtboard,
 	mockDocument,
 	mockLayer,
 	mockPath,

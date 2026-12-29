@@ -144,18 +144,19 @@ worldToScreen(worldX, worldY, viewport, canvasW, canvasH) ->
   rotX = relX * cos - relY * sin
   rotY = relX * sin + relY * cos
   return { x: canvasW / 2 + rotX, y: canvasH / 2 + rotY }
-
-# ワールド座標 → NDC
-worldToNDC(worldX, worldY, viewport, canvasW, canvasH) ->
-  s = worldToScreen(worldX, worldY, viewport, canvasW, canvasH)
-  return { x: (s.x / canvasW) * 2 - 1, y: 1 - (s.y / canvasH) * 2 }
 ```
 
-同じファイルに、可視範囲を判定する関数もある。
+ワールド座標から NDC への変換は、頂点シェーダーが行う。ビューポートの値は uniform で受け取る。結果は、次の式と同じになる。
+
+```coffee
+# ワールド座標 → NDC
+s = worldToScreen(worldX, worldY, viewport, canvasW, canvasH)
+ndc = { x: (s.x / canvasW) * 2 - 1, y: 1 - (s.y / canvasH) * 2 }
+```
+
+`coordinates.ts` には、可視範囲を判定する関数もある。
 
 - `getVisibleWorldBounds`：画面に見えているワールド範囲を返す。回転が0なら、近道で計算する。回転があれば、画面の4隅をワールド座標に変換する。返すのは、その4点を囲む矩形である。
-- `isInViewport`
-- `boundsIntersectViewport`
 
 ## データ構造
 
@@ -1046,8 +1047,6 @@ interface Tool {
 入力中は、`IncrementalStrokeFitter` が、点が届くたびにフィットする。確定時は、input knot を入れる前のフィット結果を保存する。
 
 input knot は、入力中のプレビューのために足すアンカーである。入力の時刻や筆圧が、セグメントの中で一様に変わるという見込みから外れる位置に足す。足すときは、セグメントを分割するだけである。そのため、形は変わらない。これで、プレビューの Dab が、実際の速度と筆圧を受け取れる。確定したパスには本物のアンカーだけが残る。そのため、パス編集で input knot は見えない。
-
-`processStroke()` は、同じパイプラインを、全 raw points に一括で掛ける。こちらは、フィットの後に `simplifyFittedPath` を通す。`simplifyFittedPath` は、1本の三次曲線で表せる隣り合った区間をマージする。`processStroke()` を呼ぶのはテストだけである。
 
 パイプラインは次の順に進む。
 

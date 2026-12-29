@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createArtboard, createDefaultDocument } from "../../document/factory";
+import { createDefaultDocument } from "../../document/factory";
 import { BASE_DPI, unitToWorld } from "../../document/units";
+import { createArtboard } from "../../testUtils/mockElements";
 import { createTestRenderer } from "../../testUtils/visualRegression";
 
 /**

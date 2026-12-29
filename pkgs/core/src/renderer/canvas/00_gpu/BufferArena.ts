@@ -89,10 +89,12 @@ export class BufferArena {
 		return this.uniformCursor;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get usedStorageSlots(): number {
 		return this.storageCursor;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get usedViewportSlots(): number {
 		return this.viewportCursor;
 	}
@@ -297,6 +299,7 @@ export class BufferArena {
 		this.scratchFloatCount = needed;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get unifiedVertexCount(): number {
 		return this.scratchFloatCount / UNIFIED_VERTEX_FLOATS;
 	}

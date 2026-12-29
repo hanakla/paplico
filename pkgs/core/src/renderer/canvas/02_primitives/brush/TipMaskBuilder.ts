@@ -42,6 +42,7 @@ export function buildFalloffLut(hardness: number): Float32Array {
  * 1 - curve(distance), curve domain is LINEAR distance) into a squared-
  * distance indexed LUT so the shader can share one sampling path.
  */
+// lint-unused-ignore: not called by the app yet
 export function buildFalloffLutFromCurve(
 	points: readonly (readonly [number, number])[],
 ): Float32Array {

@@ -7,11 +7,7 @@ import {
 	isContainer,
 } from "../schema";
 import { calculateElementBounds } from "../utils/geometry/elementBounds";
-import type {
-	TimelapseDirtyRect,
-	TimelapseEntry,
-	TimelapseIndex,
-} from "./types";
+import type { TimelapseDirtyRect } from "./types";
 
 /** Object ids touched by a single recorded update. */
 export interface TimelapseChangeSet {
@@ -211,16 +207,6 @@ export class TimelapseIndexBuilder {
 		this.parentMap = parents;
 		return parents;
 	}
-}
-
-/** Rebuild the whole index in one pass. Used when no keyframe pass is running. */
-export function buildTimelapseIndex(
-	entries: readonly TimelapseEntry[],
-): TimelapseIndex {
-	const builder = new TimelapseIndexBuilder();
-	const rects = entries.map((entry) => builder.step(entry.u));
-	builder.destroy();
-	return { rects };
 }
 
 interface MutableRect {

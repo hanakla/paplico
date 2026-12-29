@@ -356,21 +356,6 @@ export function getLocalEdgeTFromBoundaryT(
 	return Math.max(0, Math.min(1, (boundaryT - info.t0) / (info.t1 - info.t0)));
 }
 
-export function getBoundarySubcurve(
-	vertices: readonly MeshVertexLike[],
-	faces: readonly MeshFace[],
-	i: number,
-	j: number,
-): CubicCurve | null {
-	const info = getBoundarySegmentInfo(vertices, faces, i, j);
-	if (!info) return null;
-	// Read root→root handles directly. Root handles are preserved after
-	// subdivision (insertEdgeMidVertex does not delete them), matching the
-	// prototype's getBoundarySubcurve (page.tsx L325-333).
-	const rootCurve = getEdgeCurve(vertices, info.rootEdge[0], info.rootEdge[1]);
-	return getCurveInterval(rootCurve, info.t0, info.t1);
-}
-
 /**
  * Returns the curve that should drive edge rendering / packing for edge (i→j).
  * Any edge that lies on a derived root segment resolves to that segment's

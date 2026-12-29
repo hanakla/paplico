@@ -1013,7 +1013,7 @@ describe("TextTool caret-pending style via IME", () => {
 		tool.enterEditModeForElement(element);
 
 		// Caret only: stage a size, then type through the IME
-		tool.changeSelectionFontSize(30);
+		tool.applyStyleToSelection({ fontSize: 30 });
 		tool.startComposition();
 		tool.updateComposition("\u304b");
 		tool.endComposition("\u304b");

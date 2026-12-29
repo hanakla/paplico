@@ -41,7 +41,7 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
   >
     <title id="coordinate-spaces-title">Paplico coordinate transform</title>
     <desc id="coordinate-spaces-desc">
-      同じ点Pが Screen Space, World Space, NDC でどう表現されるかと、screenToWorld / worldToNDC の変換の流れを示す図
+      同じ点Pが Screen Space, World Space, NDC でどう表現されるかと、screenToWorld と頂点シェーダーの変換の流れを示す図
     </desc>
     <defs>
       <marker id="arrow-head" markerHeight="8" markerWidth="8" orient="auto-start-reverse" refX="7" refY="4">
@@ -148,7 +148,7 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
       zoom / rotation を戻す
     </text>
     <text fill="#0F172A" fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize="17" fontWeight="700" x="624" y="184">
-      worldToNDC()
+      頂点シェーダー
     </text>
     <text fill="#475569" fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize="13" x="624" y="220">
       screen へ投影してから正規化
@@ -184,7 +184,7 @@ Paplicoはブラウザ上で動作する無限キャンバスのドローイン�
 
 1. **入力**: ツールは Pointer Event の `screenX / screenY` を `screenToWorld()` に通す。この関数は画面中心基準への移動、逆回転、`zoom` の除算、Y軸反転を行い、ワールド座標を返す。
 2. **保存**: ドキュメント、要素、選択、同期データはワールド座標で保持する。これによりズームやスクロールが変わってもデータそのものは不変になる。
-3. **描画**: 頂点シェーダーが、ビューポートの uniform を使ってワールド座標をNDCへ変換する。CPU側で同じ変換が要るときは `worldToScreen()` と `worldToNDC()` を使う。
+3. **描画**: 頂点シェーダーが、ビューポートの uniform を使ってワールド座標をNDCへ変換する。CPU側で画面上の位置が要るときは `worldToScreen()` を使う。
 
 代表的な式は次のとおりである。実装は次のファイルにある。
 
@@ -201,7 +201,7 @@ ndcX = (screenX / canvasWidth) * 2 - 1;
 ndcY = 1 - (screenY / canvasHeight) * 2;
 ```
 
-`Screen Space` だけがY軸下向きで、`World Space` と `NDC` はY軸上向きで揃っている点が重要である。この差分があるため、`screenToWorld()` と `worldToNDC()` ではY軸反転が入る。ビューポート回転がある場合は、スクリーンとワールドの変換の途中で、画面中心まわりの回転を適用または打ち消す。
+`Screen Space` だけがY軸下向きで、`World Space` と `NDC` はY軸上向きで揃っている点が重要である。この差分があるため、`screenToWorld()` と頂点シェーダーのNDC変換ではY軸反転が入る。ビューポート回転がある場合は、スクリーンとワールドの変換の途中で、画面中心まわりの回転を適用または打ち消す。
 
 ## 設計原則
 

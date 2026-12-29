@@ -222,6 +222,7 @@ export class DocumentCaches {
 		);
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public getElementSlot(elementId: string): number {
 		return this.elementSlots.get(elementId) ?? 0;
 	}

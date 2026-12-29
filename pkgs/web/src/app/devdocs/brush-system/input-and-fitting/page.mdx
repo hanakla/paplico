@@ -94,8 +94,6 @@ dedupeは直前に採用した点との距離で判定する。距離が0.5 worl
 
 ライブプレビューは除外した最新点を `floatingLast` として保持する。`floatingLast` はtailの終点へ戻す。これにより、細かな点を増やさずに現在のペン位置を表示へ反映する。
 
-`processStroke` は同じ処理を全点へ一括で行う関数である。消しゴムツールが軌跡をsegmentへ変換するために使う。ブラシツールの確定では使わない。`processStroke` も0.5 world unitを閾値に使う。先頭点は常に残す。最後のraw pointも必ず残す。
-
 ## 点列を安定化する
 
 `smoothingMethod` には `smooth`、`pulled-string`、`inertia` の3方式がある。`stabilization` は0から1の範囲を取る。初期値は0.5である。
@@ -182,8 +180,6 @@ handle lengthはchord lengthを上限にclampする。least-squaresはsample点�
 clampした後に曲線の折り返しを検査する。両方のhandleがchordと同じ向きで、chord方向の速度が途中で負になる解は、chord lengthの3分の1へfallbackする。chordと逆向きのhandleは、次のどちらかに当てはまるとき同じfallbackを使う。chord lengthが6 world units未満である。または、handleのchord方向の成分がchord lengthの4分の1未満である。
 
 生成した曲線と入力点の最大誤差がtolerance以内なら、その曲線を採用する。誤差がtoleranceの2倍未満なら、Newton-Raphson法でparameterを最大4回更新する。許容誤差へ収まらない場合は、最大誤差点でsectionを分割して左右を再帰的にfitする。
-
-`processStroke` は全sectionをfitした後に、隣り合うcubicを1本へまとめる。まとめた曲線が、その範囲の平滑化点からtolerance以内に収まることが条件である。接続点で45度を超えて曲がる組はまとめない。増分fitはこの処理を行わない。
 
 absolute control pointsは `CubicBezierSegment[]` へ変換する。`cp1` と `cp2` は各anchorからのrelative offsetとして格納する。pressure、tilt、twist、`deltaTime` は近い平滑化点からsegment端へ付与する。最後のsegmentは最後の入力点のmetadataを使う。
 

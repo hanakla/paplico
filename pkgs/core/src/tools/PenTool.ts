@@ -437,6 +437,7 @@ export class PenTool implements Tool {
 		return this.lastStroke;
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public getCurrentStroke(): BezierPoint[] | null {
 		return this.dragState.mode === "drawing"
 			? this.dragState.session.rawPoints

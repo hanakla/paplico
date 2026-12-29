@@ -65,13 +65,6 @@ export function pqOetf(nits: number): number {
 	return ((PQ_C1 + PQ_C2 * yPow) / (1 + PQ_C3 * yPow)) ** PQ_M2;
 }
 
-/** PQ EOTF (SMPTE ST 2084): PQ signal [0,1] → absolute luminance [0, 10000] cd/m² */
-export function pqEotf(pq: number): number {
-	const pqPow = Math.max(pq, 0) ** (1 / PQ_M2);
-	const num = Math.max(pqPow - PQ_C1, 0);
-	const den = PQ_C2 - PQ_C3 * pqPow;
-	return 10000 * (num / den) ** (1 / PQ_M1);
-}
 // ============================================================
 // Types
 // ============================================================

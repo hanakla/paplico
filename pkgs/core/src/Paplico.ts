@@ -1936,7 +1936,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.canvasTargets.get(targetId)?.target ?? null;
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/**
 	 * Draw the document into `canvas` for another app to compose, such as the
 	 * texture of a 3D surface. The canvas need not be on the page. See
@@ -1997,7 +1997,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return output;
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/** Stop drawing into a render output target and release its GPU resources. */
 	public removeRenderOutputTarget(id: string): void {
 		const entry = this.renderOutputTargets.get(id);
@@ -2852,7 +2852,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.yjsProvider;
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
 	/**
 	 * The authoring document (Y.Doc source of truth, before any stacked
 	 * `DocumentEvaluator`s) as a plain cloned object. `uiState.document` holds
@@ -3243,7 +3242,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 	// ===== Tool Management =====
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/**
 	 * Draw with the pen or eraser tool from input positioned on the document,
 	 * for hosts whose pointer never reaches a Paplico canvas. While a stroke
@@ -3261,7 +3260,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		return this.documentPointer.dispatch(phase, input);
 	}
 
-	// lint-unused-ignore: called by hosts outside this repository
+	// lint-unused-exclude-public-api
 	/** Drop the stroke started by dispatchDocumentPointer without committing it. */
 	public cancelDocumentPointer(): void {
 		this.documentPointer.cancel();

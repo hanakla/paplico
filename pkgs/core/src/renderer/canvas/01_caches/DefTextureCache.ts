@@ -184,6 +184,7 @@ export class DefTextureCache {
 		return this.get(defId, undefined, size?.width, size?.height);
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public getCommitted(
 		defId: string,
 		expectedRevision?: string | number,

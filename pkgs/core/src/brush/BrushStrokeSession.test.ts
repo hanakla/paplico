@@ -1,5 +1,5 @@
 import type { BezierPoint } from "../schema";
-import { processStroke } from "../utils/geometry/generate/strokeFitting";
+import { fitStroke } from "../testUtils/strokeFit";
 import { BrushStrokeSession } from "./BrushStrokeSession";
 
 function point(
@@ -28,17 +28,6 @@ describe("BrushStrokeSession", () => {
 		const segments = session.getPreviewSegments();
 		expect(segments.length).toBeGreaterThan(0);
 		expect(segments[0].start).toBeDefined();
-	});
-
-	it("should accept coalesced point batches", () => {
-		const session = makeSession();
-		session.appendCoalesced([
-			point(0, 0, 0),
-			point(2, 0, 4),
-			point(4, 0, 8),
-			point(6, 0, 12),
-		]);
-		expect(session.pointCount).toBe(4);
 	});
 
 	describe("impact spike at pen-down", () => {
@@ -216,7 +205,7 @@ describe("BrushStrokeSession", () => {
 			session.injectHold(200);
 
 			// The hold point is part of the raw point record, so a replay
-			// (commit -> full processStroke) sees the same timing.
+			// (commit -> full stroke fit) sees the same timing.
 			expect(session.pointCount).toBe(3);
 			const segments = session.getPreviewSegments();
 			const last = segments[segments.length - 1];
@@ -240,14 +229,7 @@ describe("BrushStrokeSession", () => {
 			expect(session.outcome).toBe("committed");
 			expect(committed).toHaveLength(3);
 			// The commit result feeds the exact full-fit pipeline.
-			expect(
-				processStroke(
-					committed,
-					0.5,
-					{ x: 0, y: 0, zoom: 1, rotation: 0 },
-					"smooth",
-				).length,
-			).toBeGreaterThan(0);
+			expect(fitStroke(committed, 0.5, "smooth").length).toBeGreaterThan(0);
 
 			session.append(point(20, 0, 24));
 			expect(session.pointCount).toBe(3);

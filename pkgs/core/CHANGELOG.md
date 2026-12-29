@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- Remove `TextTool.changeSelectionFontFamily` and `TextTool.changeSelectionFontSize`. Use `TextTool.applyStyleToSelection` instead.
+- Remove `YjsProvider.addFile`. Use `YjsProvider.addResource` instead.
+- Remove `YjsProvider.deleteScene3D`.
+- Remove `SpatialIndex.createLayerIndex`. `SpatialIndex.insertElement` creates the index of a layer.
+- Remove `PapfFile.getEmbeddedFile`.
+
 ### Features
 
 - **Filters**

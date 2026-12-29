@@ -1,11 +1,10 @@
 import { describe, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 } from "../../../document/factory";
 import { type Filter, generateUid } from "../../../schema";
-import { flatLayerList } from "../../../testUtils/mockElements";
+import { createArtboard, flatLayerList } from "../../../testUtils/mockElements";
 import { rectPath, solidFillAppearance } from "../../../testUtils/svgFixtures";
 import {
 	createTestRenderer,

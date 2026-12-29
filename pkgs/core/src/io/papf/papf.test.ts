@@ -684,21 +684,6 @@ describe("PAPF format", () => {
 			expect(papf.meta.resourceManifest![0].uid).toBe("lazy-test");
 		});
 
-		it("getEmbeddedFile loads a specific file by UID", async () => {
-			const doc = makeMinimalDoc({
-				resources: {
-					a: makeFile("a", new Uint8Array([1])),
-					b: makeFile("b", new Uint8Array([2])),
-				},
-			});
-			const blob = await serializeDocument(doc);
-			const papf = await openPapf(blob);
-
-			const fileB = await papf.getEmbeddedFile("b");
-			expect(fileB.uid).toBe("b");
-			expect(fileB.bin).toEqual(new Uint8Array([2]));
-		});
-
 		it("getTimelapseData returns null when no timelapse exists", async () => {
 			const doc = makeMinimalDoc();
 			const blob = await serializeDocument(doc);
@@ -1126,19 +1111,6 @@ describe("PAPF format", () => {
 			expect("valueOf" in restored.resources).toBe(false);
 			expect(restored.objects[objectKey]?.id).toBe(objectKey);
 			expect(restored.resources[resourceKey]?.uid).toBe(resourceKey);
-		});
-
-		it("should reject getEmbeddedFile with PAPF_UNSUPPORTED_VERSION before toDocument on newer-schema files", async () => {
-			const file = makeFile("f1", new Uint8Array([1, 2, 3]));
-			const doc = makeMinimalDoc({
-				resources: { [file.uid]: file },
-				schemaVersion: LATEST_SCHEMA_VERSION + 1,
-			});
-
-			const papf = await openPapf(await serializeDocument(doc));
-			await expect(papf.getEmbeddedFile("f1")).rejects.toMatchObject({
-				code: "PAPF_UNSUPPORTED_VERSION",
-			});
 		});
 	});
 });

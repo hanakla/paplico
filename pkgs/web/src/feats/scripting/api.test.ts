@@ -1,12 +1,14 @@
 import { createScriptHost, LanguageService } from "@paplico/syrup";
 import { describe, expect, it } from "vitest";
+import type {
+	AutomationDirectory,
+	AutomationFile,
+} from "@/infra/automationFileSystem";
 import {
 	createScriptPrompt,
 	registerPaplicoScriptingApi,
 	type ScriptArtObject,
-	type ScriptAutomationFile,
 	type ScriptDocument,
-	type ScriptDocumentDirectory,
 } from "./api";
 
 describe("registerPaplicoScriptingApi", () => {
@@ -46,7 +48,7 @@ describe("registerPaplicoScriptingApi", () => {
 		const lines: string[] = [];
 		const written: string[] = [];
 		const host = createScriptHost({ stdout: (text) => lines.push(text) });
-		const savedFile: ScriptAutomationFile = {
+		const savedFile: AutomationFile = {
 			name: "export.txt",
 			readText: async () => "",
 			readBytes: async () => [],
@@ -86,7 +88,7 @@ describe("registerPaplicoScriptingApi", () => {
 		const created: string[] = [];
 		const written: Array<[string, string]> = [];
 		const host = createScriptHost({ stdout: (text) => lines.push(text) });
-		const makeDirectory = (prefix: string): ScriptDocumentDirectory => ({
+		const makeDirectory = (prefix: string): AutomationDirectory => ({
 			file: async (path, create) =>
 				create
 					? {

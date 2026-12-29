@@ -48,6 +48,7 @@ export class BrushStrokeSession {
 		this.fitter = new IncrementalStrokeFitter(options);
 	}
 
+	// lint-unused-ignore: lets tests read the state
 	public get outcome(): BrushStrokeSessionOutcome {
 		return this.sessionOutcome;
 	}
@@ -88,11 +89,6 @@ export class BrushStrokeSession {
 		this.fitter = new IncrementalStrokeFitter(this.options);
 		for (const sample of this.points) this.fitter.push(sample);
 		if (settled) this.held = null;
-	}
-
-	/** Append a pointermove's coalesced batch in event order. */
-	public appendCoalesced(points: readonly BezierPoint[]): void {
-		for (const p of points) this.append(p);
 	}
 
 	/**

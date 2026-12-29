@@ -13,7 +13,6 @@ import {
 	bilinearUV,
 	evalEdge,
 	getBoundarySegmentInfo,
-	getBoundarySubcurve,
 	getDisplayedMeshHandle,
 	getEffectiveMeshEdgeCurve,
 	getLocalEdgeTFromBoundaryT,
@@ -357,7 +356,7 @@ describe("getRootBoundaryCurves", () => {
 
 // ---------------------------------------------------------------------------
 // Spec A: boundary-derived vertices are constrained to the root cubic curve.
-// evalEdge on a boundary sub-edge uses getBoundarySubcurve, NOT stored handles.
+// evalEdge on a boundary sub-edge uses the subcurve, NOT stored handles.
 // ---------------------------------------------------------------------------
 describe("Spec A: boundary edge-locked evaluation (evalEdge)", () => {
 	it("should evaluate a boundary sub-edge using the root cubic, not stored handles", () => {
@@ -419,17 +418,16 @@ describe("Spec A: boundary edge-locked evaluation (evalEdge)", () => {
 // CPs, not vertex-stored handles. getMeshEdgeHandle / getDisplayedMeshHandle.
 // ---------------------------------------------------------------------------
 describe("Spec B: boundary subcurve CPs replace stored handles", () => {
-	it("getBoundarySubcurve returns root cubic interval for boundary edge", () => {
+	it("getEffectiveMeshEdgeCurve returns root cubic interval for boundary edge", () => {
 		const { vertices, faces, P1, P2 } = makeSplitMeshFixture();
 		const A = { x: vertices[0].x, y: vertices[0].y };
 
-		const sub04 = getBoundarySubcurve(vertices, faces, 0, 4);
-		expect(sub04).not.toBeNull();
+		const sub04 = getEffectiveMeshEdgeCurve(vertices, faces, 0, 4);
 		// Sub-edge (0→4) should start at A and end at M
-		expect(sub04![0].x).toBeCloseTo(A.x, 5);
-		expect(sub04![0].y).toBeCloseTo(A.y, 5);
-		expect(sub04![3].x).toBeCloseTo(vertices[4].x, 4);
-		expect(sub04![3].y).toBeCloseTo(vertices[4].y, 4);
+		expect(sub04[0].x).toBeCloseTo(A.x, 5);
+		expect(sub04[0].y).toBeCloseTo(A.y, 5);
+		expect(sub04[3].x).toBeCloseTo(vertices[4].x, 4);
+		expect(sub04[3].y).toBeCloseTo(vertices[4].y, 4);
 
 		// The CP of the subcurve must NOT equal the stored handle vertex[0].handles[4]
 		// when the root cubic is curved.
@@ -438,8 +436,7 @@ describe("Spec B: boundary subcurve CPs replace stored handles", () => {
 		// In our fixture the stored handle IS Q0, so the subcurve[1] should match.
 		// The key test is that for the derived→root sub-edge (4→1), the CP differs
 		// from stored handles.
-		const sub41 = getBoundarySubcurve(vertices, faces, 4, 1);
-		expect(sub41).not.toBeNull();
+		const sub41 = getEffectiveMeshEdgeCurve(vertices, faces, 4, 1);
 		// Stored: vertex[4].handles[1] = R1 (de Casteljau). Subcurve CP is the
 		// result of getCurveInterval([A, P1, P2, B], 0.4, 1.0)[1].
 		// These should match because the reconstruction recovers the original root
@@ -448,20 +445,19 @@ describe("Spec B: boundary subcurve CPs replace stored handles", () => {
 		// tampered with — let's verify by intentionally corrupting a stored handle.
 	});
 
-	it("getBoundarySubcurve produces a curve tracing the root cubic, not the direct edge", () => {
+	it("getEffectiveMeshEdgeCurve produces a curve tracing the root cubic, not the direct edge", () => {
 		const { vertices, faces, P1, P2 } = makeSplitMeshFixture();
 		const A = { x: vertices[0].x, y: vertices[0].y };
 		const B = { x: vertices[1].x, y: vertices[1].y };
 
 		// Edge (4→1) is the second half of the split root cubic [0.4, 1.0].
 		// Evaluating the subcurve at t=0.5 should give the root cubic at t=0.7.
-		const sub41 = getBoundarySubcurve(vertices, faces, 4, 1);
-		expect(sub41).not.toBeNull();
+		const sub41 = getEffectiveMeshEdgeCurve(vertices, faces, 4, 1);
 		const midpoint = evalCubicBezier(
-			sub41![0],
-			sub41![1],
-			sub41![2],
-			sub41![3],
+			sub41[0],
+			sub41[1],
+			sub41[2],
+			sub41[3],
 			0.5,
 		);
 		const rootT = 0.4 + 0.5 * 0.6;
@@ -470,40 +466,28 @@ describe("Spec B: boundary subcurve CPs replace stored handles", () => {
 		expect(midpoint.y).toBeCloseTo(expected.y, 4);
 	});
 
-	it("getBoundarySubcurve reads root→root handles, not derived vertex handles", () => {
+	it("getEffectiveMeshEdgeCurve reads root→root handles, not derived vertex handles", () => {
 		const { vertices, faces, P1, P2 } = makeSplitMeshFixture();
 		const A = { x: vertices[0].x, y: vertices[0].y };
 		const B = { x: vertices[1].x, y: vertices[1].y };
 
-		// Corrupt ALL of derived vertex 4's handles. If getBoundarySubcurve
+		// Corrupt ALL of derived vertex 4's handles. If getEffectiveMeshEdgeCurve
 		// depended on derived handles, the result would be wrong.
 		vertices[4].handles[0] = { x: 999, y: 999 };
 		vertices[4].handles[1] = { x: 999, y: 999 };
 
-		const sub41 = getBoundarySubcurve(vertices, faces, 4, 1);
-		expect(sub41).not.toBeNull();
+		const sub41 = getEffectiveMeshEdgeCurve(vertices, faces, 4, 1);
 		const midpoint = evalCubicBezier(
-			sub41![0],
-			sub41![1],
-			sub41![2],
-			sub41![3],
+			sub41[0],
+			sub41[1],
+			sub41[2],
+			sub41[3],
 			0.5,
 		);
 		const rootT = 0.4 + 0.5 * 0.6;
 		const expected = evalCubicBezier(A, P1, P2, B, rootT);
 		expect(midpoint.x).toBeCloseTo(expected.x, 4);
 		expect(midpoint.y).toBeCloseTo(expected.y, 4);
-	});
-
-	it("getBoundarySubcurve returns null for interior edges", () => {
-		const { vertices, faces } = makeSplitMeshFixture();
-		// Edge (4→5) is interior — crosses the split line between two quads
-		expect(getBoundarySubcurve(vertices, faces, 4, 5)).toBeNull();
-		// Edge (0→3) is a root boundary edge (root→root), which also should
-		// return a subcurve (the entire root edge trivially)
-		const sub03 = getBoundarySubcurve(vertices, faces, 0, 3);
-		// 0→3 is root→root, so info.t0=0, info.t1=1, subcurve = full edge
-		expect(sub03).not.toBeNull();
 	});
 
 	it("getMeshEdgeHandle returns subcurve CP, not derived stored handle", () => {
@@ -519,10 +503,9 @@ describe("Spec B: boundary subcurve CPs replace stored handles", () => {
 		expect(handle.y).not.toBeCloseTo(999, 0);
 
 		// Verify the CP traces the root cubic interval [0.4, 1.0]
-		const sub = getBoundarySubcurve(vertices, faces, 4, 1);
-		expect(sub).not.toBeNull();
-		expect(handle.x).toBeCloseTo(sub![1].x, 5);
-		expect(handle.y).toBeCloseTo(sub![1].y, 5);
+		const sub = getEffectiveMeshEdgeCurve(vertices, faces, 4, 1);
+		expect(handle.x).toBeCloseTo(sub[1].x, 5);
+		expect(handle.y).toBeCloseTo(sub[1].y, 5);
 	});
 
 	it("getDisplayedMeshHandle returns root handle for root→first-derived edge", () => {
@@ -686,10 +669,16 @@ describe("getEffectiveMeshEdgeCurve", () => {
 		vertices[4].handles[0] = { x: -4, y: -4 };
 
 		const curve = getEffectiveMeshEdgeCurve(vertices, faces, 0, 4);
-		const boundary = getBoundarySubcurve(vertices, faces, 0, 4);
-
-		expect(boundary).not.toBeNull();
-		expect(curve).toEqual(boundary);
+		// Edge (0→4) is the first 0.4 of the root cubic.
+		const { P1 } = makeSplitMeshFixture();
+		expect(curve[1].x).toBeCloseTo(
+			vertices[0].x + (P1.x - vertices[0].x) * 0.4,
+			5,
+		);
+		expect(curve[1].y).toBeCloseTo(
+			vertices[0].y + (P1.y - vertices[0].y) * 0.4,
+			5,
+		);
 		expect(curve[1]).not.toEqual(vertices[0].handles[4]);
 	});
 

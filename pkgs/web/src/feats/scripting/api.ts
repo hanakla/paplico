@@ -20,11 +20,7 @@ import type {
 	AutomationPromptRequest,
 	AutomationPromptResponse,
 } from "@/feats/automation/types";
-import type {
-	AutomationDirectory,
-	AutomationFile,
-	AutomationFileSystem,
-} from "@/infra/automationFileSystem";
+import type { AutomationFileSystem } from "@/infra/automationFileSystem";
 
 export const PAPLICO_SCRIPTING_DECLARATIONS = `
 declare type Transform {
@@ -401,8 +397,6 @@ export interface ScriptEditor {
 	clearSelection(): void;
 }
 
-export type ScriptAutomationFile = AutomationFile;
-export type ScriptDocumentDirectory = AutomationDirectory;
 export type ScriptFileSystem = AutomationFileSystem;
 
 interface ScriptPrompt {

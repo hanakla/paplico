@@ -5,7 +5,6 @@ import { createTestTextElement } from "../testUtils/typographyFixtures";
 import {
 	buildElementColorUpdates,
 	collectElementColors,
-	pqEotf,
 	pqOetf,
 	srgbEotf,
 	srgbOetf,
@@ -68,23 +67,13 @@ describe("pqOetf", () => {
 	});
 });
 
-describe("pqEotf", () => {
-	it("should return ~0 for PQ signal 0", () => {
-		expect(pqEotf(0)).toBeCloseTo(0, 4);
-	});
-
-	it("should return 10000 for PQ signal 1", () => {
-		expect(pqEotf(1)).toBeCloseTo(10000, 0);
-	});
-
-	it("should be the inverse of pqOetf", () => {
+describe("PQ 10-bit quantize roundtrip", () => {
+	it("should be inverted by the PQ EOTF", () => {
 		for (const nits of [0, 10, 100, 203, 500, 1000, 1600, 5000, 10000]) {
 			expect(pqEotf(pqOetf(nits))).toBeCloseTo(nits, 2);
 		}
 	});
-});
 
-describe("PQ 10-bit quantize roundtrip", () => {
 	it("should preserve SDR white within 0.1% after 10-bit quantization", () => {
 		const linear = 1.0;
 		const pq = pqOetf(linear * HDR_MAX_NITS);
@@ -229,4 +218,12 @@ function createPaintedText(): TextElement {
 	runStyle.fill = { type: "solid", color: GREEN };
 	runStyle.stroke = { type: "solid", color: RED };
 	return text;
+}
+
+/** PQ EOTF (SMPTE ST 2084), as the display decodes what `pqOetf` encodes. */
+function pqEotf(pq: number): number {
+	const pow = Math.max(pq, 0) ** (32 / 2523);
+	const num = Math.max(pow - 107 / 128, 0);
+	const den = 2413 / 128 - (2392 / 128) * pow;
+	return 10_000 * (num / den) ** (16_384 / 2610);
 }

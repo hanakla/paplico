@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createBuiltinBrushPresets } from "../../../../brush/presets";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createDefaultTransform,
@@ -13,7 +12,11 @@ import type {
 	Path,
 	Viewport,
 } from "../../../../schema";
-import { addLayerOnTop, mockGroup } from "../../../../testUtils/mockElements";
+import {
+	addLayerOnTop,
+	createArtboard,
+	mockGroup,
+} from "../../../../testUtils/mockElements";
 import { closedRectSegments } from "../../../../testUtils/segmentFactory";
 import {
 	captureTexturePixels,

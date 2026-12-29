@@ -2484,11 +2484,6 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 		return resource.uid;
 	}
 
-	/** Add a binary (`file` or `linked`) resource. */
-	public addFile(file: BinaryDocumentResource): string {
-		return this.addResource(file);
-	}
-
 	/** Where a binary resource is linked from on this device, or `null`. */
 	public getFileSourcePath(uid: string): string | null {
 		return this.fileSourcePaths.get(uid) ?? null;
@@ -2937,17 +2932,6 @@ export class YjsProvider extends Emitter<YjsProviderEventMap> {
 			const yScene = this.yScenes3d.get(sceneId);
 			if (!yScene) return;
 			yScene.set("nodes", JSON.stringify(nodes));
-		}, origin);
-	}
-
-	/**
-	 * Delete a scene definition. Scene3DElements referencing the id are left
-	 * untouched (they render nothing until repointed or deleted), and figure
-	 * VRM binaries stay in `Document.resources` — binary resources are shared assets.
-	 */
-	public deleteScene3D(sceneId: string, origin?: unknown): void {
-		this.ydoc.transact(() => {
-			this.yScenes3d.delete(sceneId);
 		}, origin);
 	}
 

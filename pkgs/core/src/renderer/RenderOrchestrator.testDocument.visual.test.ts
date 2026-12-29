@@ -2,7 +2,6 @@ import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
-	createArtboard,
 	createDefaultBrushSettings,
 	createDefaultDocument,
 	createDefaultLayer,
@@ -17,7 +16,11 @@ import type {
 	StrokeWidthPoint,
 } from "../schema";
 import { loadTestDocument } from "../testUtils/loadTestDocument";
-import { addLayerOnTop, expectLayer } from "../testUtils/mockElements";
+import {
+	addLayerOnTop,
+	createArtboard,
+	expectLayer,
+} from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,

@@ -4,6 +4,7 @@ import {
 } from "../document/factory";
 import {
 	type AnyArtObject,
+	type Artboard,
 	type CompoundPath,
 	type Document,
 	type ElementTransform,
@@ -166,4 +167,22 @@ export function mockTextElement(id: string): TextElement {
 			wordWrap: false,
 		},
 	};
+}
+
+/**
+ * Create a new artboard with the given parameters.
+ * @param x - Center X position in world coordinates
+ * @param y - Center Y position in world coordinates
+ * @param width - Width in world units
+ * @param height - Height in world units
+ */
+export function createArtboard(
+	id: string,
+	name: string,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+): Artboard {
+	return { id, name, x, y, width, height };
 }

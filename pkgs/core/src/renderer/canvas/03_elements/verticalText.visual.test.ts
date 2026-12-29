@@ -1,6 +1,5 @@
 import { describe, it } from "vitest";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultLayer,
 	createIdentityTransform,
@@ -12,7 +11,7 @@ import type {
 	TextStyle,
 } from "../../../schema";
 import { NOTO_SANS_JP_POST_SCRIPT_NAME } from "../../../testUtils/fontSetup";
-import { addLayerOnTop } from "../../../testUtils/mockElements";
+import { addLayerOnTop, createArtboard } from "../../../testUtils/mockElements";
 import {
 	createTestRenderer,
 	expectVisualMatch,

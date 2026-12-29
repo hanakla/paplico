@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createArtboard } from "../../../document/factory";
 import type { Document, FillAppearance, Filter, Path } from "../../../schema";
 import {
+	createArtboard,
 	mockDocument,
 	mockLayer,
 	mockPath,

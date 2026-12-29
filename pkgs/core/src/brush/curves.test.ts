@@ -1,16 +1,10 @@
-import type { BrushSettings } from "../schema";
+import { evalPropertyConfig } from "../testUtils/brushProperty";
 import {
 	buildCurveLut,
 	CURVE_LUT_BINS,
-	evaluateBrushProperty,
 	evaluatePiecewiseLinear,
 	sampleCurveLut,
 } from "./curves";
-import {
-	bakeBrushProperties,
-	createBrushInputs,
-	evalBrushProperty,
-} from "./evaluateProperties";
 
 describe("evaluatePiecewiseLinear", () => {
 	it("should interpolate linearly between points", () => {
@@ -112,7 +106,7 @@ describe("buildCurveLut / sampleCurveLut", () => {
 	});
 });
 
-describe("evaluateBrushProperty", () => {
+describe("evalBrushProperty", () => {
 	it("should scale the size linearly with pressure via a two-point curve", () => {
 		const k = 0.7;
 		const config = {
@@ -128,9 +122,10 @@ describe("evaluateBrushProperty", () => {
 			],
 		};
 		for (const p of [0, 0.25, 0.5, 1]) {
-			expect(
-				evaluateBrushProperty("size", config, { pressure: p }),
-			).toBeCloseTo(10 * (1 - k + k * p), 10);
+			expect(evalPropertyConfig("size", config, { pressure: p })).toBeCloseTo(
+				10 * (1 - k + k * p),
+				5,
+			);
 		}
 	});
 
@@ -147,7 +142,7 @@ describe("evaluateBrushProperty", () => {
 				},
 			],
 		};
-		expect(evaluateBrushProperty("size", config, { pressure: 0.5 })).toBe(0);
+		expect(evalPropertyConfig("size", config, { pressure: 0.5 })).toBe(0);
 	});
 
 	it("should multiply scale factors across distinct inputs", () => {
@@ -171,21 +166,8 @@ describe("evaluateBrushProperty", () => {
 			],
 		};
 		expect(
-			evaluateBrushProperty("size", config, { pressure: 0.5, speedFine: 0.5 }),
-		).toBeCloseTo(22.5, 10);
-
-		const baked = bakeBrushProperties({
-			version: 2,
-			engine: "dab",
-			strokeOpacity: 1,
-			paintMode: "buildup",
-			properties: { size: config },
-			randomSeed: 0,
-		} satisfies BrushSettings);
-		const inputs = createBrushInputs();
-		inputs.pressure = 0.5;
-		inputs.speedFine = 0.5;
-		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(22.5, 5);
+			evalPropertyConfig("size", config, { pressure: 0.5, speedFine: 0.5 }),
+		).toBeCloseTo(22.5, 5);
 	});
 
 	it("should preserve low-pressure gradation under full speed thinning", () => {
@@ -209,24 +191,8 @@ describe("evaluateBrushProperty", () => {
 			],
 		};
 		expect(
-			evaluateBrushProperty("size", config, { pressure: 0.2, speedFine: 1 }),
-		).toBeCloseTo(10 * (1 - 0.85 * 0.8) * 0.5, 10);
-
-		const baked = bakeBrushProperties({
-			version: 2,
-			engine: "dab",
-			strokeOpacity: 1,
-			paintMode: "buildup",
-			properties: { size: config },
-			randomSeed: 0,
-		} satisfies BrushSettings);
-		const inputs = createBrushInputs();
-		inputs.pressure = 0.2;
-		inputs.speedFine = 1;
-		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(
-			10 * (1 - 0.85 * 0.8) * 0.5,
-			3,
-		);
+			evalPropertyConfig("size", config, { pressure: 0.2, speedFine: 1 }),
+		).toBeCloseTo(10 * (1 - 0.85 * 0.8) * 0.5, 5);
 	});
 
 	it("should sum multiple scale curves that share the same input", () => {
@@ -249,48 +215,15 @@ describe("evaluateBrushProperty", () => {
 				},
 			],
 		};
-		expect(
-			evaluateBrushProperty("size", config, { speedFine: 0.5 }),
-		).toBeCloseTo(10 * (1 - 0.25 + 0.1), 10);
-
-		const baked = bakeBrushProperties({
-			version: 2,
-			engine: "dab",
-			strokeOpacity: 1,
-			paintMode: "buildup",
-			properties: { size: config },
-			randomSeed: 0,
-		} satisfies BrushSettings);
-		const inputs = createBrushInputs();
-		inputs.speedFine = 0.5;
-		expect(evalBrushProperty(baked, "size", inputs)).toBeCloseTo(
+		expect(evalPropertyConfig("size", config, { speedFine: 0.5 })).toBeCloseTo(
 			10 * (1 - 0.25 + 0.1),
-			2,
+			5,
 		);
 	});
 
 	it("should fall back to the registry base when config is missing", () => {
-		expect(evaluateBrushProperty("flow", undefined, {})).toBe(1);
-		expect(evaluateBrushProperty("wetness", undefined, {})).toBeCloseTo(
-			0.7,
-			10,
-		);
-	});
-
-	it("should treat a missing input value as 0", () => {
-		const config = {
-			base: 10,
-			curves: [
-				{
-					input: "pressure" as const,
-					points: [
-						[0, -0.5],
-						[1, 0],
-					] as [number, number][],
-				},
-			],
-		};
-		expect(evaluateBrushProperty("size", config, {})).toBeCloseTo(5, 10);
+		expect(evalPropertyConfig("flow", undefined, {})).toBe(1);
+		expect(evalPropertyConfig("wetness", undefined, {})).toBeCloseTo(0.7, 10);
 	});
 
 	it("should clamp wetness to the 0..1.5 offset range", () => {
@@ -318,11 +251,11 @@ describe("evaluateBrushProperty", () => {
 				},
 			],
 		};
-		expect(evaluateBrushProperty("wetness", up, { pressure: 0.5 })).toBeCloseTo(
+		expect(evalPropertyConfig("wetness", up, { pressure: 0.5 })).toBeCloseTo(
 			1.5,
 			10,
 		);
-		expect(evaluateBrushProperty("wetness", down, { pressure: 0.5 })).toBe(0);
+		expect(evalPropertyConfig("wetness", down, { pressure: 0.5 })).toBe(0);
 	});
 
 	it("should evaluate offset domain as base plus sum", () => {
@@ -338,9 +271,9 @@ describe("evaluateBrushProperty", () => {
 				},
 			],
 		};
-		expect(evaluateBrushProperty("angle", config, { twist: 0.75 })).toBeCloseTo(
+		expect(evalPropertyConfig("angle", config, { twist: 0.75 })).toBeCloseTo(
 			Math.PI / 2,
-			10,
+			5,
 		);
 	});
 });

@@ -1,5 +1,4 @@
 import {
-	type Artboard,
 	type BrushSettings,
 	type BrushStroking,
 	BUILTIN_BRUSH_IDS,
@@ -186,24 +185,6 @@ export function createDefaultDocument(id: string): Document {
 		defs: createNullProtoRecord(),
 		units: "px",
 	};
-}
-
-/**
- * Create a new artboard with the given parameters.
- * @param x - Center X position in world coordinates
- * @param y - Center Y position in world coordinates
- * @param width - Width in world units
- * @param height - Height in world units
- */
-export function createArtboard(
-	id: string,
-	name: string,
-	x: number,
-	y: number,
-	width: number,
-	height: number,
-): Artboard {
-	return { id, name, x, y, width, height };
 }
 
 export function createImageObject(

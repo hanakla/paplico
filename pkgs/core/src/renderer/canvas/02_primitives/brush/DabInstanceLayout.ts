@@ -57,6 +57,7 @@ type DabFieldName = keyof typeof DAB_FIELD_OFFSETS;
 export const DAB_INSTANCE_FLOATS = 24;
 export const DAB_INSTANCE_STRIDE_BYTES = DAB_INSTANCE_FLOATS * 4;
 
+// lint-unused-ignore: builds test input
 export function writeDabField(
 	data: Float32Array,
 	dabIndex: number,

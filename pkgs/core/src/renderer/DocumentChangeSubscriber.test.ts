@@ -1,12 +1,13 @@
 import { proxy, ref } from "valtio";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { YjsProvider } from "../collaboration/YjsProvider";
-import { createArtboard, createIdentityTransform } from "../document/factory";
+import { createIdentityTransform } from "../document/factory";
 import type { ObjectsChangeDelta } from "../document/objectsChangeDelta";
 import { SpatialIndex } from "../document/SpatialIndex";
 import type { AnyArtObject, BlendObject, Layer } from "../schema";
 import { loadTestDocument } from "../testUtils/loadTestDocument";
 import {
+	createArtboard,
 	expectLayer,
 	flatLayerList,
 	layerNodeAt,

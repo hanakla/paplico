@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import * as Y from "yjs";
 import {
-	createArtboard,
 	createDefaultLayer,
 	createDefaultLayerFolder,
 	createIdentityTransform,
@@ -22,6 +21,7 @@ import {
 	type Scene3DDef,
 } from "../schema";
 import {
+	createArtboard,
 	expectLayer,
 	flatLayerList,
 	layerNodeAt,
@@ -2588,7 +2588,7 @@ describe("YjsProvider", () => {
 			});
 		});
 
-		it("should trigger full sync for addFile updates", () => {
+		it("should trigger full sync for added files", () => {
 			const mockOnObjectsChange = vi.fn();
 			const mockOnSyncApplied = vi.fn();
 			const provider = new YjsProvider({
@@ -2602,7 +2602,7 @@ describe("YjsProvider", () => {
 			mockOnDocumentUpdate.mockClear();
 			mockOnObjectsChange.mockClear();
 
-			provider.addFile({
+			provider.addResource({
 				uid: "file-1",
 				type: "file",
 				name: "brush-1",
@@ -2711,7 +2711,7 @@ describe("YjsProvider", () => {
 
 		it("should store file bin in Yjs as Uint8Array", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile({
+			provider.addResource({
 				uid: "file-typed",
 				type: "file",
 				name: "typed",
@@ -2739,7 +2739,7 @@ describe("YjsProvider", () => {
 
 		it("should keep the source path of a linked file in the document", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile(linkedFile);
+			provider.addResource(linkedFile);
 
 			const first =
 				mockOnDocumentUpdate.mock.lastCall?.[0].resources["file-linked"];
@@ -2750,7 +2750,7 @@ describe("YjsProvider", () => {
 
 		it("should keep the source path out of the state collaborators receive", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile(linkedFile);
+			provider.addResource(linkedFile);
 
 			const received = new Y.Doc();
 			Y.applyUpdate(received, Y.encodeStateAsUpdate(provider.ydoc));
@@ -2765,7 +2765,7 @@ describe("YjsProvider", () => {
 
 		it("should replace and remove the source path of a file", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile(linkedFile);
+			provider.addResource(linkedFile);
 
 			provider.setFileSourcePath("file-linked", "img/ref.png");
 			const updated =
@@ -2805,7 +2805,7 @@ describe("YjsProvider", () => {
 
 		it("should forget every source path when they are cleared", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile(linkedFile);
+			provider.addResource(linkedFile);
 
 			provider.clearFileSourcePaths();
 
@@ -2818,13 +2818,13 @@ describe("YjsProvider", () => {
 		it("should keep a linked file apart from an embedded file with the same bytes", () => {
 			const provider = new YjsProvider({ callbacks });
 			const { sourcePath: _, ...embeddedBase } = linkedFile;
-			provider.addFile({
+			provider.addResource({
 				...embeddedBase,
 				uid: "file-embedded",
 				type: "file",
 			});
 
-			const uid = provider.addFile(linkedFile);
+			const uid = provider.addResource(linkedFile);
 
 			expect(uid).toBe("file-linked");
 			const lastResources: Document["resources"] =
@@ -2842,9 +2842,9 @@ describe("YjsProvider", () => {
 
 		it("should reuse a file with the same bytes and the same link", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.addFile(linkedFile);
+			provider.addResource(linkedFile);
 
-			expect(provider.addFile({ ...linkedFile, uid: "file-again" })).toBe(
+			expect(provider.addResource({ ...linkedFile, uid: "file-again" })).toBe(
 				"file-linked",
 			);
 		});
@@ -3251,26 +3251,21 @@ describe("YjsProvider", () => {
 			provider.destroy();
 		});
 
-		it("deleteScene3D removes the scene definition", () => {
+		it("undo restores the nodes of a scene (yScenes3d is part of UndoManager scope)", () => {
 			const provider = new YjsProvider({ callbacks });
-			provider.setScene3D(makeSceneDef());
-
-			provider.deleteScene3D("scene-1");
-
-			expect(provider.ydoc.getMap("scenes3d").has("scene-1")).toBe(false);
-			provider.destroy();
-		});
-
-		it("undo restores a deleted scene (yScenes3d is part of UndoManager scope)", () => {
-			const provider = new YjsProvider({ callbacks });
-			provider.setScene3D(makeSceneDef());
+			const def = makeSceneDef();
+			provider.setScene3D(def);
 			provider.undoManager.stopCapturing();
 
-			provider.deleteScene3D("scene-1");
-			expect(provider.ydoc.getMap("scenes3d").has("scene-1")).toBe(false);
+			provider.updateScene3DNodes("scene-1", []);
+			expect(
+				extractDocumentFromYDoc(provider.ydoc).scenes3d?.["scene-1"].nodes,
+			).toEqual([]);
 
 			provider.undo();
-			expect(provider.ydoc.getMap("scenes3d").has("scene-1")).toBe(true);
+			expect(
+				extractDocumentFromYDoc(provider.ydoc).scenes3d?.["scene-1"].nodes,
+			).toEqual(def.nodes);
 
 			provider.destroy();
 		});

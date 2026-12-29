@@ -752,10 +752,6 @@ export class SpatialIndex {
 		);
 	}
 
-	public createLayerIndex(layerId: string): void {
-		this.getOrCreateLayerQuadtree(layerId);
-	}
-
 	public rebuildAllIndices(): void {
 		this.layerQuadtrees.clear();
 

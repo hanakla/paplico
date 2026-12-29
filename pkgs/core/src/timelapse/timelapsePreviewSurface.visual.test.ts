@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { extractDocumentFromYDoc } from "../collaboration/extractDocumentFromYDoc";
 import { YjsProvider } from "../collaboration/YjsProvider";
 import {
-	createArtboard,
 	createDefaultDocument,
 	createDefaultTransform,
 	createStrokeBrushSettings,
 } from "../document/factory";
 import type { AnyArtObject, Artboard, Document, Path } from "../schema";
+import { createArtboard } from "../testUtils/mockElements";
 import {
 	captureTexturePixels,
 	createTestRenderer,

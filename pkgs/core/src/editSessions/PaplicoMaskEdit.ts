@@ -230,6 +230,7 @@ export class PaplicoMaskEdit {
 	 *
 	 * @returns the number of layers removed.
 	 */
+	// lint-unused-ignore: not called by the app yet
 	public garbageCollectStaleLayers(
 		activeClientIds: ReadonlySet<string>,
 	): number {
