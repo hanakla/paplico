@@ -82,6 +82,12 @@ Each version section of the desktop app's release notes becomes the body of its 
 - Keep the tone approachable and concrete without overhyping:
   - Avoid developer or internal jargon (e.g., use `Connect Other Devices / 他の端末とつなぐ` instead of internal names, and `共有元の端末 / つないだ端末` instead of `ホスト側 / ゲスト側`).
   - Write Japanese entries as what changed in this release (`〜できるようになりました` / `〜られるようになりました` / `〜に対応しました` / `〜を追加しました`), not static manual phrasing (`〜できます` / `〜られます`).
+  - Name what each noun and verb is about. Japanese lets you drop it, and the reader cannot fill it in. What the English line names, the Japanese line names too.
+    - ✗ `読み込みが終わる前に` → ✓ `スナップショット一覧の読み込みが終わる前に`
+  - End a Japanese title on a noun or a complete phrase, never in the middle of a sentence.
+    - ✗ `スナップショット一覧の表示が速く` → ✓ `スナップショット一覧の表示を高速化`
+  - Leave out the conditions you measured or reproduced under, unless the change applies only under them.
+    - ✗ `大きなファイルのスナップショット一覧が早く表示される` → ✓ `スナップショット一覧が早く表示される`
 - Fixes follow the Fixes entry form below.
 - The version is `YY.M.N`: the year's last two digits, the month without zero-padding (e.g. `27.1.0`, never `27.01.0` — Tauri requires valid SemVer without leading zeros), and the count of releases in that month from 0, such as `26.12.0`. It lives in the root `package.json` only.
 - A release renames `## [Unreleased]` to `## [YY.M.N] - YYYY-MM-DD` and sets the same version in the root `package.json` in the same commit. A version without its section fails the release workflow.
@@ -112,3 +118,11 @@ Keep a second sentence or a nested bullet only when it says what the first canno
 - Why the change was made
 
 Symptoms of one operation go in one entry. Two symptoms of the same Alt+drag are one `Fix`, not two.
+
+## Before committing
+
+Read each sentence you wrote, in both languages, as someone who has not seen the change. Rewrite it when one of these has no answer in the entry itself:
+
+1. Which screen or feature is it about?
+2. What was loading, slow, closed or broken?
+3. What does the reader lose if this word is removed? If nothing, remove it.
