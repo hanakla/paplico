@@ -1104,7 +1104,7 @@ export default function Page() {
 		window.addEventListener("contextmenu", handler);
 
 		return () => {
-			window.addEventListener("contextmenu", handler);
+			window.removeEventListener("contextmenu", handler);
 		};
 	}, []);
 
