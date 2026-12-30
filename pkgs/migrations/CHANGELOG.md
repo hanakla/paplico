@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-31
+
+### Misc
+
+- **Package**
+  - The version follows `@paplico/core`. Nothing else changed.
+
 ## [0.27.0] - 2026-12-30
 
 ### Features

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [26.12.11] - 2026-12-31
+
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
 ### 🛠️ Fixes / 不具合修正
