@@ -11,13 +11,13 @@ import {
 	type TextGlyphPathsResolver,
 } from "../../../document/elementGeometry/groupGeometry";
 import { createIdentityTransform } from "../../../document/factory";
+import { splitAroundContent } from "../../../document/groupPaintOrder";
 import {
 	type AnyArtObject,
 	type CubicBezierSegment,
 	type Filter,
 	type Group,
 	hasGroupAppearances,
-	isFilterEnabled,
 	type Path,
 } from "../../../schema";
 import {
@@ -180,22 +180,4 @@ function partitionGeometryFilters(
 		);
 	}
 	return [geometry, others];
-}
-
-/** Fills and strokes before and after the entry that stands for the children.
- *  Without that entry the children are drawn first. */
-function splitAroundContent(filters: readonly Filter[]): {
-	before: Filter[];
-	after: Filter[];
-} {
-	const contentIndex = filters.findIndex(
-		(filter) => filter.processor === "content" && isFilterEnabled(filter),
-	);
-	const isPaint = (filter: Filter) =>
-		(filter.processor === "fill" || filter.processor === "stroke") &&
-		isFilterEnabled(filter);
-	return {
-		before: filters.slice(0, Math.max(contentIndex, 0)).filter(isPaint),
-		after: filters.slice(contentIndex + 1).filter(isPaint),
-	};
 }

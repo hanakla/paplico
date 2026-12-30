@@ -7,6 +7,7 @@ import {
 	applyAffineToPoint,
 	composeAffine,
 	elementTransformToAffine,
+	extractOrientation,
 	reflectionAffine,
 } from "./affine";
 
@@ -72,5 +73,37 @@ describe("reflectionAffine", () => {
 		const p = applyAffineToPoint(m, onLine);
 		expect(p.x).toBeCloseTo(onLine.x);
 		expect(p.y).toBeCloseTo(onLine.y);
+	});
+});
+
+describe("extractOrientation", () => {
+	it("should keep the rotation and drop the scale and the offset", () => {
+		const m = extractOrientation(
+			elementTransformToAffine({
+				x: 5,
+				y: 7,
+				rotation: Math.PI / 2,
+				scaleX: 3,
+				scaleY: 3,
+			}),
+		);
+		const p = applyAffineToPoint(m, { x: 1, y: 0 });
+		expect(p.x).toBeCloseTo(0);
+		expect(p.y).toBeCloseTo(1);
+	});
+
+	it("should keep a mirroring", () => {
+		const m = extractOrientation(
+			elementTransformToAffine({
+				x: 0,
+				y: 0,
+				rotation: 0,
+				scaleX: -2,
+				scaleY: 2,
+			}),
+		);
+		const p = applyAffineToPoint(m, { x: 1, y: 1 });
+		expect(p.x).toBeCloseTo(-1);
+		expect(p.y).toBeCloseTo(1);
 	});
 });

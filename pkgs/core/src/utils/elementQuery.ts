@@ -11,7 +11,6 @@ import {
 	type BlendMode,
 	type FillAppearance,
 	type FillColor,
-	type Filter,
 	type FilterEntry,
 	getContainerChildIds,
 	isAppearancePresetRef,
@@ -88,8 +87,6 @@ export function replaceFillOf(
 export interface ExtractedAppearance {
 	strokeAppearance: StrokeAppearance | null;
 	fillAppearance: FillAppearance | null;
-	/** All filters except "content" processor (includes stroke, fill, effects) */
-	allFilters: Filter[];
 	opacity: number;
 	blendMode: BlendMode;
 	textStyle: TextStyle | null;
@@ -103,13 +100,9 @@ export interface ExtractedAppearance {
 export function extractAppearance(element: AnyArtObject): ExtractedAppearance {
 	const strokeAppearance = getTopStroke(element.filters) ?? null;
 	const fillAppearance = getTopFill(element.filters) ?? null;
-	const allFilters = localAppearances(element.filters).filter(
-		(f) => f.processor !== "content",
-	);
 	return {
 		strokeAppearance,
 		fillAppearance,
-		allFilters,
 		opacity: element.opacity,
 		blendMode: element.blendMode,
 		textStyle: element.type === "text" ? element.defaultStyle : null,

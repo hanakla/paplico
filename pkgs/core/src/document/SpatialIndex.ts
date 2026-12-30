@@ -15,6 +15,7 @@ import {
 	getTransform,
 	IDENTITY_TRANSFORM,
 	type ImageObject,
+	isAppearancePresetRef,
 	isBlend,
 	isCompoundPath,
 	isContainer,
@@ -100,7 +101,6 @@ import {
 import {
 	type AppearancePresetMap,
 	createAppearancePresetsMap,
-	localAppearances,
 	resolveElementAppearance,
 } from "./appearancePresets";
 import { ClipPathStrokeCache } from "./clipPathStroke";
@@ -1672,9 +1672,9 @@ export class SpatialIndex {
 	): ElementHit[] {
 		return this.collectHitsAtPoint(layerId, x, y, tolerance, {
 			listsContainer: (container) =>
-				localAppearances(container.filters).some(
-					(f) => f.processor !== "content",
-				),
+				container.filters?.some(
+					(e) => isAppearancePresetRef(e) || e.processor !== "content",
+				) ?? false,
 			listsGuides: false,
 			listsClipShapes: false,
 		});
@@ -2119,7 +2119,7 @@ export class SpatialIndex {
 	 * ancestor chain composed with the element's own transform, applied around
 	 * the element's own origin as the renderer places it.
 	 */
-	private resolveElementWorldTransform(
+	public resolveElementWorldTransform(
 		elementId: string,
 		element: AnyArtObject,
 	): ElementTransform {

@@ -1,8 +1,11 @@
-import type {
-	AnyArtObject,
-	FillAppearance,
-	StrokeAppearance,
-	Viewport,
+import { localAppearances } from "../document/appearancePresets";
+import { splitAroundContent } from "../document/groupPaintOrder";
+import {
+	type AnyArtObject,
+	type FillAppearance,
+	isGroup,
+	type StrokeAppearance,
+	type Viewport,
 } from "../schema";
 import {
 	type ExtractedAppearance,
@@ -169,8 +172,16 @@ export class EyedropperTool implements Tool {
 
 	/** Pick the frontmost painted element, or the backdrop when none is hit. */
 	private pickAt(world: { x: number; y: number }): void {
-		const target = this.context.findLeafElementAtPoint(world.x, world.y);
-		if (target) {
+		const leaf = this.context.findLeafElementAtPoint(world.x, world.y);
+		if (leaf) {
+			// A group that fills over its children is what shows at the point
+			const target =
+				this.context
+					.findPaintedElementsAtPoint(world.x, world.y)
+					.find(
+						({ element }) =>
+							element.id === leaf.id || this.fillsOverChildren(element),
+					)?.element ?? leaf;
 			this.pickElement(target);
 			return;
 		}
@@ -190,6 +201,14 @@ export class EyedropperTool implements Tool {
 		});
 	}
 
+	private fillsOverChildren(element: AnyArtObject): boolean {
+		if (!isGroup(element)) return false;
+		const { filters } = this.context.resolveElementAppearance(element);
+		return splitAroundContent(localAppearances(filters)).after.some(
+			(f) => f.processor === "fill",
+		);
+	}
+
 	/** Copy the element's appearance onto the selection, or into tool settings. */
 	private pickElement(target: AnyArtObject): void {
 		const selectedIds = this.context.getSelectedElementIds();
@@ -198,7 +217,9 @@ export class EyedropperTool implements Tool {
 			return;
 		}
 
-		const appearance = extractAppearance(target);
+		const appearance = extractAppearance(
+			this.context.resolveElementAppearance(target),
+		);
 		this.callbacks.onPick({
 			strokeAppearance: appearance.strokeAppearance,
 			fillAppearance: appearance.fillAppearance,

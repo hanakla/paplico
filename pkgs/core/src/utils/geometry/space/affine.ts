@@ -43,6 +43,24 @@ export function affineToElementTransform(m: Affine2D): ElementTransform {
 	);
 }
 
+/** The rotation and the mirroring of an affine, without its scale and skew. */
+export function extractOrientation(m: Affine2D): Affine2D {
+	const mirrored = m.a * m.d - m.b * m.c < 0;
+	const angle = mirrored
+		? Math.atan2(m.b + m.c, m.a - m.d)
+		: Math.atan2(m.b - m.c, m.a + m.d);
+	const cos = Math.cos(angle);
+	const sin = Math.sin(angle);
+	return {
+		a: cos,
+		b: sin,
+		c: mirrored ? sin : -sin,
+		d: mirrored ? -cos : cos,
+		e: 0,
+		f: 0,
+	};
+}
+
 /**
  * The mirror across the line through `origin` that runs at `angle` radians
  * from the X axis.

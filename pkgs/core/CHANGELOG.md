@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- **Tools**
+  - Fix the eyedropper removing the fill of the selection when the source takes it from an appearance preset.
+  - Fix a gradient copied with the eyedropper pointing another way when the source is rotated or mirrored.
+  - Fix the eyedropper picking the fill of a child hidden under the fill of its group.
+  - Fix the eyedropper changing locked elements.
+  - Fix the eyedropper reordering fills and strokes when a copy target is turned off.
+- **Elements**
+  - Fix a group painted only by an appearance preset missing from the elements listed under a long press.
+
 ## [0.27.0] - 2026-12-30
 
 ### Breaking API Changes

@@ -63,6 +63,30 @@ describe("EyedropperTool", () => {
 		});
 	});
 
+	describe("on a child of a painted group", () => {
+		it("should pick the group when its fill lies over the children", () => {
+			ctx.findPaintedElementsAtPoint.mockReturnValue([
+				{ element: makeFilledGroup("group", "fill"), depth: 0 },
+				{ element: front, depth: 1 },
+			]);
+
+			toolClick(tool, 400, 300);
+
+			expect(pickedFillRed(callbacks)).toBe(0.25);
+		});
+
+		it("should pick the child when the group only strokes over it", () => {
+			ctx.findPaintedElementsAtPoint.mockReturnValue([
+				{ element: makeFilledGroup("group", "stroke"), depth: 0 },
+				{ element: front, depth: 1 },
+			]);
+
+			toolClick(tool, 400, 300);
+
+			expect(pickedFillRed(callbacks)).toBe(1);
+		});
+	});
+
 	describe("long press", () => {
 		it("should list the candidates without picking anything", () => {
 			press(tool, 400, 300);
@@ -290,6 +314,18 @@ function makeFilledElement(id: string, red: number): AnyArtObject {
 		opacity: 1,
 		blendMode: "normal",
 		filters: [fill],
+	} as unknown as AnyArtObject;
+}
+
+function makeFilledGroup(id: string, processor: string): AnyArtObject {
+	return {
+		...makeFilledElement(id, 0.25),
+		type: "group",
+		childIds: ["front"],
+		filters: makeFilledElement(id, 0.25).filters?.map((f) => ({
+			...f,
+			processor,
+		})),
 	} as unknown as AnyArtObject;
 }
 

@@ -17,7 +17,8 @@ import { buildSoftProofLut } from "./color/ColorEngine";
 import type { BuiltinIccProfileId, ProofProfileRef } from "./color/types";
 import { CustomElementRegistry } from "./customElement/CustomElementRegistry";
 import type { CustomElementDefinition } from "./customElement/defineCustomElement";
-import { localAppearances } from "./document/appearancePresets";
+import { copyAppearanceStack } from "./document/appearanceCopy";
+import { createAppearancePresetsMap } from "./document/appearancePresets";
 import { PAPLICO_MIN_ZOOM_SCALE } from "./document/constants";
 import { DefIndex } from "./document/DefIndex";
 import {
@@ -126,10 +127,8 @@ import {
 	type FillAppearance,
 	type FillColor,
 	type Filter,
-	generateUid,
 	getArtboardBounds,
 	getTransform,
-	isAppearancePresetRef,
 	isBinaryResource,
 	isText,
 	type Layer,
@@ -192,6 +191,7 @@ import {
 	getGradientTargetFill,
 } from "./utils/elementQuery";
 import { Emitter } from "./utils/emitter";
+import { calculateLocalElementBounds } from "./utils/geometry/elementBounds";
 import { arcLengthOfNearestSpinePoint } from "./utils/geometry/generate/blendInterpolation";
 import {
 	collectSelectionOutlines,
@@ -199,11 +199,22 @@ import {
 } from "./utils/geometry/generate/selectionOutlines";
 import { buildArcLengthTable } from "./utils/geometry/measure/arcLength";
 import { brandWorldBBox } from "./utils/geometry/primitives/box";
+import { boundsRelativeMap } from "./utils/geometry/reshape/resize";
+import {
+	type Affine2D,
+	affineToElementTransform,
+	composeAffine,
+	elementTransformToAffine,
+	extractOrientation,
+	invertAffine,
+	isIdentityAffine,
+} from "./utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
 	clientToWorld,
 	composeTransforms,
 	screenToWorld,
+	transformBounds,
 } from "./utils/geometry/space/coordinates";
 import { resolveSelectionFrame } from "./utils/geometry/space/selectionFrame";
 import { assertNonNull, createNullProtoRecord, deepClone } from "./utils/lang";
@@ -4483,64 +4494,39 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 	): void {
 		const source = extractAppearanceFromArtObject(target);
 		const copyTargets = this.toolSettings.eyedropperCopyTargets;
+		const presets = createAppearancePresetsMap(this.rendererStore.document);
+		const sourceFilters = target.filters ?? [];
+		const sourceTurn = this.resolveOrientation(target);
+		const sourceBounds =
+			this.spatialIndex.getLocalBounds(target.id) ??
+			calculateLocalElementBounds(target);
 
 		this.yjsProvider.transact(() => {
 			for (const id of selectedIds) {
 				const element = this.rendererStore.document.objects[id];
-				if (!element) continue;
+				if (!element || this.spatialIndex.isElementLocked(id)) continue;
 
 				const updates: Partial<AnyArtObject> = {};
 
-				// Copy filters (stroke, fill, effects) except "content",
-				// preserving existing uids where processor types match
 				if (copyTargets.stroke || copyTargets.fill || copyTargets.filters) {
-					const existingEntries = element.filters ?? [];
-					const presetRefs = existingEntries.filter(isAppearancePresetRef);
-					const existingFilters = localAppearances(existingEntries);
-					const contentFilters = existingFilters.filter(
-						(f) => f.processor === "content",
+					// Turn the gradients by how far the two elements are turned apart
+					const turn = composeAffine(
+						invertAffine(this.resolveOrientation(element)),
+						sourceTurn,
 					);
-
-					const isEffectFilter = (f: Filter) =>
-						f.processor !== "stroke" &&
-						f.processor !== "fill" &&
-						f.processor !== "content";
-
-					// Build new non-content filters from source, reusing existing uids
-					const existingByProcessor = Object.groupBy(
-						existingFilters,
-						(f) => f.processor,
+					updates.filters = copyAppearanceStack(
+						sourceFilters,
+						element.filters ?? [],
+						copyTargets,
+						presets,
+						isIdentityAffine(turn)
+							? null
+							: boundsRelativeMap(
+									turn,
+									sourceBounds,
+									transformBounds(sourceBounds, affineToElementTransform(turn)),
+								),
 					);
-					const usedIndexByProcessor = new Map<string, number>();
-					const copiedFilters = source.allFilters
-						.filter((f) => {
-							if (f.processor === "stroke" && !copyTargets.stroke) return false;
-							if (f.processor === "fill" && !copyTargets.fill) return false;
-							if (isEffectFilter(f) && !copyTargets.filters) return false;
-							return true;
-						})
-						.map((f) => {
-							const idx = usedIndexByProcessor.get(f.processor) ?? 0;
-							usedIndexByProcessor.set(f.processor, idx + 1);
-							const existing = existingByProcessor[f.processor]?.at(idx);
-							return { ...f, uid: existing?.uid ?? generateUid("app") };
-						});
-
-					// Keep non-content filters from element that weren't in copy targets
-					const keptFilters = existingFilters.filter((f) => {
-						if (f.processor === "content") return false;
-						if (f.processor === "stroke" && copyTargets.stroke) return false;
-						if (f.processor === "fill" && copyTargets.fill) return false;
-						if (isEffectFilter(f) && copyTargets.filters) return false;
-						return !copiedFilters.some((c) => c.processor === f.processor);
-					});
-
-					updates.filters = [
-						...contentFilters,
-						...presetRefs,
-						...keptFilters,
-						...copiedFilters,
-					];
 				}
 
 				if (copyTargets.appearance) {
@@ -4574,6 +4560,15 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				this.yjsProvider.updateElement("", id, updates);
 			}
 		});
+	}
+
+	/** The rotation and mirroring an element is drawn with, ancestors included. */
+	private resolveOrientation(element: AnyArtObject): Affine2D {
+		return extractOrientation(
+			elementTransformToAffine(
+				this.spatialIndex.resolveElementWorldTransform(element.id, element),
+			),
+		);
 	}
 
 	/**

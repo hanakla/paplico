@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix the eyedropper removing the fill of the selected objects when the object you click gets its fill from an appearance preset.
+  塗りにアピアランスプリセットを使っているオブジェクトをスポイトでクリックすると、選択中のオブジェクトの塗りが消える問題を修正しました。
+- 🛠️ Fix the eyedropper copying a gradient in a different direction from the rotated or flipped object you click.
+  回転・反転したオブジェクトをスポイトでクリックすると、グラデーションが違う向きでコピーされる問題を修正しました。
+- 🛠️ Fix the eyedropper picking the color of an object inside a group instead of the fill of the group that covers it.
+  グループの塗りをスポイトでクリックすると、塗りに隠れている中のオブジェクトの色を取る問題を修正しました。
+- 🛠️ Fix the eyedropper changing locked objects.
+  スポイトがロック中のオブジェクトの見た目も変える問題を修正しました。
+- 🛠️ Fix the eyedropper changing the order of the fill and stroke when some of its copy targets are off.
+  スポイトの「コピー対象」の一部をオフにしていると、塗りと線の重なる順番が変わる問題を修正しました。
+
 ## [26.12.10] - 2026-12-30
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
