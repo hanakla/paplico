@@ -1554,12 +1554,21 @@ export class PathEditTool implements Tool {
 				event.shiftKey,
 			);
 
+			// cp1/cp2 live in the path's local space, so the pointer offset must
+			// be pulled through the inverse of the composed linear transform.
+			const ancestorT = this.pathAncestorTransforms.get(pathId) ?? null;
+			const t = getTransform(path);
+			const delta = inverseTransformVector(
+				dx,
+				dy,
+				ancestorT ? composeTransforms(ancestorT, t) : t,
+			);
 			const newSegments = applyAnchorCPDrag(
 				path.segments,
 				segmentIndex,
 				pointType,
-				dx,
-				dy,
+				delta.x,
+				delta.y,
 			);
 
 			this.setEditedSegments(pathId, newSegments);

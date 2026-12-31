@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
+
+### 🛠️ Fixes / 不具合修正
+
+- 🛠️ Fix the handles you pull out of a vertex with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
+  パスツールとパス編集ツールで、反転・回転したパスの頂点をAlt+ドラッグすると、ハンドルがドラッグと違う向きに伸びる問題を修正しました。
+
 ## [26.12.11] - 2026-12-31
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ

@@ -42,6 +42,7 @@ import {
 	applyTransformToPoint,
 	composeTransforms,
 } from "../utils/geometry/space/coordinates";
+import { getWorldSegments } from "../utils/geometry/space/worldSegments";
 import { PathEditTool } from "./PathEditTool";
 
 const HANDLES_KEY = "path-edit/handles";
@@ -1413,6 +1414,65 @@ describe("PathEditTool", () => {
 			);
 
 			expect(ctx.duplicateElementsByIds).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("Alt+drag tangent creation on a transformed path", () => {
+		const flipped = { ...createIdentityTransform(), scaleX: -1 };
+		const turned = { ...createIdentityTransform(), rotation: Math.PI / 2 };
+
+		it.each([
+			{ placement: "a flipped path", own: flipped, ancestor: null },
+			{ placement: "a turned path", own: turned, ancestor: null },
+			{
+				placement: "a path in a flipped group",
+				own: createIdentityTransform(),
+				ancestor: flipped,
+			},
+		])("should pull the handle to the pointer on $placement", ({
+			own,
+			ancestor,
+		}) => {
+			const path: Path = { ...cloneTestPath(), transform: own };
+			ctx.getAncestorTransform.mockReturnValue(ancestor);
+			tool.initWithSelectedPaths(
+				[path],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const anchor = getWorldSegments(path, ancestor ?? undefined)[0].end;
+			const screenX = 400 + anchor.x;
+			const screenY = 300 - anchor.y;
+			tool.onPointerDown(
+				ev(screenX, screenY, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			// World delta (40, 20)
+			tool.onPointerMove(
+				ev(screenX + 40, screenY - 20, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(screenX + 40, screenY - 20, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const [first, second] = getWorldSegments(
+				{ ...path, segments: getCommittedSegments(ctx, path.id)! },
+				ancestor ?? undefined,
+			);
+			expect(second.cp1.x).toBeCloseTo(anchor.x + 40);
+			expect(second.cp1.y).toBeCloseTo(anchor.y + 20);
+			expect(first.cp2.x).toBeCloseTo(anchor.x - 40);
+			expect(first.cp2.y).toBeCloseTo(anchor.y - 20);
 		});
 	});
 

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- **Tools**
+  - Fix the handles pulled out of an anchor with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
+
 ## [0.27.1] - 2026-12-31
 
 ### Fixes

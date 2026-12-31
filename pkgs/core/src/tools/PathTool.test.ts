@@ -17,6 +17,7 @@ import {
 	toolClick,
 	toolDrag,
 } from "../testUtils/pointerEvent";
+import { getWorldSegments } from "../utils/geometry/space/worldSegments";
 import { PathTool } from "./PathTool";
 
 const HANDLES_KEY = "path/handles";
@@ -1266,6 +1267,64 @@ describe("PathTool", () => {
 			expect(segments[0].cp2.y).toBeCloseTo(-50);
 			expect(segments[1].cp1.x).toBeCloseTo(0);
 			expect(segments[1].cp1.y).toBeCloseTo(50);
+		});
+
+		it.each([
+			{
+				placement: "a flipped path",
+				own: { ...createIdentityTransform(), scaleX: -1 },
+				ancestor: null,
+			},
+			{
+				placement: "a turned path",
+				own: { ...createIdentityTransform(), rotation: Math.PI / 2 },
+				ancestor: null,
+			},
+			{
+				placement: "a path in a flipped group",
+				own: createIdentityTransform(),
+				ancestor: { ...createIdentityTransform(), scaleX: -1 },
+			},
+		])("should pull the alt+drag handle to the pointer on $placement", ({
+			own,
+			ancestor,
+		}) => {
+			setupSelectedPath();
+			const path = { ...selectedPath, transform: own };
+			ctx.getPathById.mockReturnValue(path);
+			ctx.getAncestorTransform.mockReturnValue(ancestor);
+
+			const anchor = getWorldSegments(path, ancestor ?? undefined)[0].end;
+			const screenX = 400 + anchor.x;
+			const screenY = 300 - anchor.y;
+			tool.onPointerDown(
+				ev(screenX, screenY, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			// World delta (40, 20)
+			tool.onPointerMove(
+				ev(screenX + 40, screenY - 20, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(screenX + 40, screenY - 20, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const [first, second] = getWorldSegments(
+				{ ...path, segments: ctx.pathUpdate.mock.calls[0][1] },
+				ancestor ?? undefined,
+			);
+			expect(second.cp1.x).toBeCloseTo(anchor.x + 40);
+			expect(second.cp1.y).toBeCloseTo(anchor.y + 20);
+			expect(first.cp2.x).toBeCloseTo(anchor.x - 40);
+			expect(first.cp2.y).toBeCloseTo(anchor.y - 20);
 		});
 
 		it("should keep alt+drag handles level while shift is held", () => {

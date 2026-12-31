@@ -37,6 +37,7 @@ import {
 	applyTransformToPoint,
 	composeTransforms,
 	inverseTransform,
+	inverseTransformVector,
 	screenToWorld,
 	worldToScreen,
 } from "../utils/geometry/space/coordinates";
@@ -408,12 +409,19 @@ export class PathTool implements Tool {
 		// Curve-edit drag (alt+drag on an existing vertex): pull tangent handles
 		if (this.curveEditDrag) {
 			const edit = this.curveEditDrag;
+			const path = this.context.getPathById(edit.pathId);
+			if (!path) return;
 			const anchorWorld = { x: edit.anchorWorldX, y: edit.anchorWorldY };
 			const handle = event.shiftKey
 				? constrainAround(anchorWorld, worldPos)
 				: worldPos;
-			const dx = handle.x - anchorWorld.x;
-			const dy = handle.y - anchorWorld.y;
+			// cp1/cp2 live in the path's local space, so the pointer offset must
+			// be pulled through the inverse of the path's world transform.
+			const delta = inverseTransformVector(
+				handle.x - anchorWorld.x,
+				handle.y - anchorWorld.y,
+				this.getWorldTransform(path),
+			);
 			const segments = applyAnchorCPDrag(
 				resetAnchorSegmentCPs(
 					edit.originalSegments,
@@ -422,17 +430,12 @@ export class PathTool implements Tool {
 				),
 				edit.segmentIndex,
 				edit.pointType,
-				dx,
-				dy,
+				delta.x,
+				delta.y,
 			);
 			edit.segments = segments;
 			this.context.previewSegments(edit.pathId, segments);
-			const path = this.context.getPathById(edit.pathId);
-			if (path)
-				this.emitPathEditUIForPath(
-					{ ...path, segments },
-					edit.ancestorTransform,
-				);
+			this.emitPathEditUIForPath({ ...path, segments }, edit.ancestorTransform);
 			return;
 		}
 
