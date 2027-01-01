@@ -47,6 +47,15 @@ rendering PR, a migration-safety perspective for a schema/format PR).
 
 Look for:
 
+- More added code than the problem needs. Name the root cause, then the
+  smallest change that removes it, and compare its size with the non-test
+  lines the diff adds. For each remaining part of the diff, ask what breaks
+  without it. A part that nothing depends on once the root cause is fixed is
+  a finding: guards against a state that can no longer occur, the same check
+  repeated at every reader instead of once at the writer, rewrites unrelated
+  to the problem. When the smaller change is cheap to try, apply it in a
+  scratch copy and run the PR's own tests against it. Report the line counts
+  of both and any behaviour the smaller change gives up.
 - New machinery that an existing mechanism already covers. Before accepting
   any new pipeline, cache, dispatch path, or overlay plumbing, name the
   existing counterpart (the blit family, the cache classes in
