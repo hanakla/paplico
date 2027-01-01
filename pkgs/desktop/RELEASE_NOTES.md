@@ -8,6 +8,8 @@
 
 ### ✨ Highlights / ハイライト
 
+🎍 Happy new year!
+
 - 🎉 **Transform Again / 「変形の繰り返し」を追加**
 
   Press `Cmd+D` (`Ctrl+D` on Windows) or choose `Edit` → `Transform Again` to repeat the last move, rotation, resize, flip, skew or reflection on the selected objects. Hold `Alt` while dragging to move, rotate or reflect a copy, then press `Cmd+D` to place more copies with the same step.
