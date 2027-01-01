@@ -7,6 +7,7 @@
  */
 
 import { createBuiltinBrushFiles } from "./brush/presets";
+import { UNDO_CAPTURE_TIMEOUT_MS } from "./collaboration/undoGroup";
 import type { YjsProvider } from "./collaboration/YjsProvider";
 import {
 	captureAppearancePreset,
@@ -142,6 +143,7 @@ import {
 	type TextElement,
 	type Vec2,
 } from "./schema";
+import type { SkewPivot } from "./tools/SkewTool";
 import type { ToolSettings } from "./tools/toolSettings";
 import type { TextRenderer } from "./typography/TextRenderer";
 import { splitTextContentAt } from "./typography/textContent";
@@ -246,6 +248,7 @@ import {
 	inverseTransformVector,
 	keepPointInPlace,
 	placeElement,
+	shearTransformInWorld,
 	solveChildTransform,
 	transformBounds,
 } from "./utils/geometry/space/coordinates";
@@ -255,6 +258,7 @@ import {
 } from "./utils/geometry/space/homography";
 import { quadOfBounds } from "./utils/geometry/space/quadProjection";
 import {
+	frameCenter,
 	frameSize,
 	type SelectionFrame,
 	worldSelectionFrame,
@@ -291,6 +295,38 @@ export type MeshWarpFromShapeFailure =
 type MeshWarpFromShapeResult =
 	| { ok: true; meshId: string }
 	| { ok: false; reason: MeshWarpFromShapeFailure };
+
+type TransformAnchor =
+	| { kind: "frame" }
+	| { kind: "world"; x: number; y: number }
+	| { kind: "each" };
+
+type TransformCoalesceMode = "none" | "timed" | "untimed";
+
+type RepeatableTransformOp =
+	| { kind: "move"; dx: number; dy: number }
+	| { kind: "rotate"; angleDeg: number; anchor: TransformAnchor }
+	| {
+			kind: "resize";
+			uMinX: number;
+			uMinY: number;
+			sx: number;
+			sy: number;
+			flip: AxisFlip;
+			frameSpace: "selection" | "world";
+			pinWorldTopLeft: boolean;
+	  }
+	| { kind: "skew"; skewX: number; skewY: number; anchor: TransformAnchor }
+	| {
+			kind: "reflect";
+			angle: number;
+			anchor: { kind: "frame" } | { kind: "world"; x: number; y: number };
+	  };
+
+interface RepeatableTransform {
+	op: RepeatableTransformOp;
+	copy: boolean;
+}
 
 interface CommandContext {
 	/** Reads clipboard elements an older version of Paplico copied. */
@@ -352,6 +388,12 @@ export class PaplicoCommands {
 	/** The history the open undo group is in, so endUndoGroup closes it there
 	 *  even after an editing session began or ended. */
 	private undoGroupHistory: { endUndoGroup: () => void } | null = null;
+	private lastTransform: RepeatableTransform | null = null;
+	private previousLastTransform: RepeatableTransform | null = null;
+	private lastTransformCoalesceMode: TransformCoalesceMode = "none";
+	private lastTransformIdsKey = "";
+	private lastTransformAt = 0;
+	private suppressTransformRecordDepth = 0;
 
 	public constructor(private ctx: CommandContext) {
 		this.filterLookup = {
@@ -599,38 +641,43 @@ export class PaplicoCommands {
 		const element = this.ctx.store.document.objects[elementId];
 		if (!element) return;
 
-		// The sync chain drops a text's measured layout for the estimate, so it
-		// is read before the update and put back after: a move or a transform
-		// edit leaves the layout as it was, and the renderer measures it again
-		// once the content, style or layout changed.
-		const before =
-			element.type === "text"
-				? {
-						measured: this.ctx.spatial.getLocalBounds(elementId),
-						x: element.x,
-						y: element.y,
-					}
-				: null;
+		this.keepMeasuredTextBounds([elementId], () => {
+			this.ctx.yjsProvider.updateElement(
+				layerId,
+				elementId,
+				updates,
+				this.getMutationOrigin(),
+			);
+		});
+	}
 
-		this.ctx.yjsProvider.updateElement(
-			layerId,
-			elementId,
-			updates,
-			this.getMutationOrigin(),
-		);
+	/**
+	 * Run `write` and put the measured layouts of the texts among `elementIds`
+	 * back after it. The sync chain drops a measured layout for the estimate,
+	 * while a move or a transform edit leaves the layout as it was. The renderer
+	 * measures it again once the content, style or layout changed.
+	 */
+	private keepMeasuredTextBounds(
+		elementIds: readonly string[],
+		write: () => void,
+	): void {
+		const texts = elementIds.flatMap((id) => {
+			const element = this.ctx.store.document.objects[id];
+			if (element?.type !== "text") return [];
+			const measured = this.ctx.spatial.getLocalBounds(id);
+			return measured ? [{ id, measured, x: element.x, y: element.y }] : [];
+		});
 
-		const updated = this.ctx.store.document.objects[elementId];
-		if (!before?.measured || updated?.type !== "text") return;
-		this.ctx.spatial.setMeasuredTextBounds(
-			updated,
-			brandLocalBBox(
-				translateBounds(
-					before.measured,
-					updated.x - before.x,
-					updated.y - before.y,
-				),
-			),
-		);
+		write();
+
+		for (const { id, measured, x, y } of texts) {
+			const updated = this.ctx.store.document.objects[id];
+			if (updated?.type !== "text") continue;
+			this.ctx.spatial.setMeasuredTextBounds(
+				updated,
+				brandLocalBBox(translateBounds(measured, updated.x - x, updated.y - y)),
+			);
+		}
 	}
 
 	public deleteElements(elementIds: string[]): void {
@@ -3017,12 +3064,19 @@ export class PaplicoCommands {
 		const layerId = this.ctx.store.currentLayerId;
 		if (!layerId) return;
 
+		let recordedOp: RepeatableTransformOp | null = null;
+		const updatedIds: string[] = [];
+
 		this.transact(() => {
 			for (const { elementId, transform } of updates) {
 				const element = this.ctx.store.document.objects[elementId];
 				const bounds = this.ctx.spatial.getLocalBounds(elementId);
 				if (!element || !bounds) continue;
+				const locked = this.isElementLocked(elementId);
 				const current = getTransform(element);
+				if (!recordedOp && !locked) {
+					recordedOp = inferElementTransformDeltaOp(current, transform);
+				}
 				const pivoted = keepPointInPlace(current, transform, {
 					x: (bounds.minX + bounds.maxX) / 2,
 					y: (bounds.minY + bounds.maxY) / 2,
@@ -3034,8 +3088,20 @@ export class PaplicoCommands {
 						y: pivoted.y + transform.y - current.y,
 					},
 				});
+				if (!locked) {
+					updatedIds.push(elementId);
+					recordedOp ??= inferElementMoveOp(
+						current,
+						transform,
+						this.ctx.spatial.getAncestorTransform(elementId),
+					);
+				}
 			}
 		});
+
+		if (recordedOp && updatedIds.length > 0) {
+			this.recordTransform(updatedIds, recordedOp, false, "untimed");
+		}
 	}
 
 	/**
@@ -3051,6 +3117,7 @@ export class PaplicoCommands {
 		angleDeg: number,
 		cx: number,
 		cy: number,
+		options?: { copy?: boolean; anchor?: TransformAnchor },
 	): void {
 		if (this.cannotMutate()) return;
 
@@ -3086,6 +3153,22 @@ export class PaplicoCommands {
 		}
 
 		this.batchUpdateElements(updates);
+
+		const unlockedIds = updates
+			.map((u) => u.elementId)
+			.filter((id) => !this.isElementLocked(id));
+		if (unlockedIds.length > 0) {
+			this.recordTransform(
+				unlockedIds,
+				{
+					kind: "rotate",
+					angleDeg,
+					anchor: options?.anchor ?? { kind: "world", x: cx, y: cy },
+				},
+				options?.copy ?? false,
+				"none",
+			);
+		}
 	}
 
 	/**
@@ -3098,12 +3181,22 @@ export class PaplicoCommands {
 		frame: SelectionFrame,
 		newBounds: BoundingBox,
 		flip: AxisFlip = { x: false, y: false },
+		frameSpace: "selection" | "world" = "selection",
 	): void {
 		this.mapElementsInFrame(
 			elementIds,
 			frame,
 			createResizeAffine(frame.bounds, newBounds, flip),
 		);
+		const unlockedIds = this.collectUnlockedTransformTargets(elementIds);
+		if (unlockedIds.length > 0) {
+			this.recordTransform(
+				unlockedIds,
+				normalizedResizeOp(frame.bounds, newBounds, flip, frameSpace, false),
+				false,
+				"none",
+			);
+		}
 	}
 
 	/**
@@ -3115,7 +3208,9 @@ export class PaplicoCommands {
 		const frame = worldSelectionFrame(elementIds, (id) =>
 			this.ctx.spatial.getWorldGeometryBounds(id),
 		);
-		if (frame) this.resizeElements(elementIds, frame, frame.bounds, flip);
+		if (frame) {
+			this.resizeElements(elementIds, frame, frame.bounds, flip, "world");
+		}
 	}
 
 	/**
@@ -3137,6 +3232,7 @@ export class PaplicoCommands {
 			elementIds.map((elementId) => ({ layerId, elementId })),
 			(topLeft.minX ?? box.minX) - box.minX,
 			(topLeft.maxY ?? box.maxY) - box.maxY,
+			{ coalesceMode: "untimed" },
 		);
 		for (const id of elementIds) {
 			this.ctx.spatial.invalidateBounds(id);
@@ -3173,21 +3269,39 @@ export class PaplicoCommands {
 			current.height,
 			size.height,
 		);
-		this.resizeElements(elementIds, frame, {
+		const newBounds: BoundingBox = {
 			minX,
 			maxY,
 			maxX: minX + width,
 			minY: maxY - height,
 			width,
 			height,
+		};
+		this.withTransformRecordSuppressed(() => {
+			this.resizeElements(elementIds, frame, newBounds);
+			for (const id of elementIds) this.ctx.spatial.invalidateBounds(id);
+			// A tilted frame grows away from its own corner, which carries the
+			// world-axis box with it.
+			this.moveElementsWorldBoxTo(elementIds, {
+				minX: anchor.minX,
+				maxY: anchor.maxY,
+			});
 		});
-		for (const id of elementIds) this.ctx.spatial.invalidateBounds(id);
-		// A tilted frame grows away from its own corner, which carries the
-		// world-axis box with it.
-		this.moveElementsWorldBoxTo(elementIds, {
-			minX: anchor.minX,
-			maxY: anchor.maxY,
-		});
+		const unlockedIds = this.collectUnlockedTransformTargets(elementIds);
+		if (unlockedIds.length > 0) {
+			this.recordTransform(
+				unlockedIds,
+				normalizedResizeOp(
+					frame.bounds,
+					newBounds,
+					{ x: false, y: false },
+					"selection",
+					true,
+				),
+				false,
+				"untimed",
+			);
+		}
 	}
 
 	/**
@@ -3199,6 +3313,7 @@ export class PaplicoCommands {
 		elementIds: string[],
 		origin: Point,
 		angle: number,
+		options?: { copy?: boolean; explicitOrigin?: boolean },
 	): void {
 		const frame = worldSelectionFrame(elementIds, (id) =>
 			this.ctx.spatial.getWorldGeometryBounds(id),
@@ -3209,7 +3324,98 @@ export class PaplicoCommands {
 				frame,
 				reflectionAffine(origin, angle),
 			);
+			const unlockedIds = this.collectUnlockedTransformTargets(elementIds);
+			if (unlockedIds.length > 0) {
+				const explicitOrigin = options?.explicitOrigin ?? true;
+				this.recordTransform(
+					unlockedIds,
+					{
+						kind: "reflect",
+						angle,
+						anchor: explicitOrigin
+							? { kind: "world", x: origin.x, y: origin.y }
+							: { kind: "frame" },
+					},
+					options?.copy ?? false,
+					"none",
+				);
+			}
 		}
+	}
+
+	public recordSkewTransform(
+		elementIds: string[],
+		skewX: number,
+		skewY: number,
+		pivot: SkewPivot,
+	): void {
+		const unlockedIds = this.collectUnlockedTransformTargets(elementIds);
+		if (unlockedIds.length === 0) return;
+		this.recordTransform(
+			unlockedIds,
+			{
+				kind: "skew",
+				skewX,
+				skewY,
+				anchor: pivot === "selection" ? { kind: "frame" } : { kind: "each" },
+			},
+			false,
+			"none",
+		);
+	}
+
+	public clearLastTransform(): void {
+		this.lastTransform = null;
+		this.previousLastTransform = null;
+		this.lastTransformCoalesceMode = "none";
+		this.lastTransformIdsKey = "";
+		this.lastTransformAt = 0;
+	}
+
+	/**
+	 * Repeat the last committed transform on the current selection (Illustrator's
+	 * Cmd+D / Transform Again). When the recorded transform duplicated its
+	 * targets (Alt+drag), the current selection is duplicated in front first and
+	 * the new copies become selected before taking the transform.
+	 */
+	public repeatLastTransform(): boolean {
+		if (this.cannotMutate() || !this.lastTransform) return false;
+		const targetIds = this.collectUnlockedTransformTargets(
+			this.ctx.store.selectedElementIds,
+		);
+		if (targetIds.length === 0) return false;
+
+		const { op, copy } = this.lastTransform;
+		let ids = targetIds;
+		let applied = false;
+
+		this.beginUndoGroup();
+		try {
+			this.withTransformRecordSuppressed(() => {
+				if (copy) {
+					const newIds = this.duplicateElementsByIds(targetIds, { x: 0, y: 0 });
+					if (newIds.length === 0) return;
+					ids = newIds;
+				}
+				const apply = () => {
+					applied = this.applyRepeatableTransformOp(ids, op);
+				};
+				// A resize and a reflection rewrite the type itself, so the text has
+				// to be measured again.
+				if (op.kind === "resize" || op.kind === "reflect") apply();
+				else this.keepMeasuredTextBounds(ids, apply);
+			});
+		} finally {
+			this.endUndoGroup();
+		}
+
+		if (applied) {
+			// A tool with a selection of its own selects the originals again when
+			// the writes above refresh it.
+			if (copy) this.ctx.selection?.selectMultiple(ids);
+			this.ctx.selection?.updateSelectionBounds();
+		}
+		return applied;
 	}
 
 	/**
@@ -3482,6 +3688,7 @@ export class PaplicoCommands {
 		elements: Array<{ layerId: string; elementId: string }>,
 		deltaX: number,
 		deltaY: number,
+		options?: { copy?: boolean; coalesceMode?: TransformCoalesceMode },
 	): void {
 		if (this.cannotMutate()) return;
 		const targetIds = new Set(
@@ -3490,16 +3697,23 @@ export class PaplicoCommands {
 				this.ctx.store.document.objects,
 			),
 		);
+		const unlockedTargets = elements.filter(
+			({ elementId }) =>
+				targetIds.has(elementId) && !this.isElementLocked(elementId),
+		);
 		const updates = this.collectElementMoveUpdates(
-			elements.filter(
-				({ elementId }) =>
-					targetIds.has(elementId) && !this.isElementLocked(elementId),
-			),
+			unlockedTargets,
 			deltaX,
 			deltaY,
 		);
 		if (updates.length === 0) return;
 		this.ctx.yjsProvider.batchUpdateElements(updates, this.getMutationOrigin());
+		this.recordTransform(
+			unlockedTargets.map((e) => e.elementId),
+			{ kind: "move", dx: deltaX, dy: deltaY },
+			options?.copy ?? false,
+			options?.coalesceMode ?? "none",
+		);
 	}
 
 	/**
@@ -5405,6 +5619,8 @@ export class PaplicoCommands {
 			}
 		}, origin);
 
+		this.ctx.spatial.rebuildParentGroupMap?.();
+
 		if (opt?.select !== false) {
 			if (this.ctx.selection) this.ctx.selection.selectMultiple(newTopLevelIds);
 			else this.ctx.store.selectedElementIds = newTopLevelIds;
@@ -5514,6 +5730,7 @@ export class PaplicoCommands {
 
 	public undo(): void {
 		if (this.cannotMutate()) return;
+		this.lastTransformCoalesceMode = "none";
 		const session = this.ctx.getSessionHistory?.();
 		if (session) {
 			session.undo();
@@ -5524,6 +5741,7 @@ export class PaplicoCommands {
 
 	public redo(): void {
 		if (this.cannotMutate()) return;
+		this.lastTransformCoalesceMode = "none";
 		const session = this.ctx.getSessionHistory?.();
 		if (session) {
 			session.redo();
@@ -5693,6 +5911,7 @@ export class PaplicoCommands {
 
 	/** Close the open history entry, in the editing session when one is open. */
 	public stopUndoCapture(): void {
+		this.lastTransformCoalesceMode = "none";
 		const session = this.ctx.getSessionHistory?.();
 		if (session) session.stopCapture();
 		else this.ctx.yjsProvider.stopUndoCapture();
@@ -5708,6 +5927,7 @@ export class PaplicoCommands {
 	 * step. Always call endUndoGroup, or every later edit joins the step.
 	 */
 	public beginUndoGroup(): void {
+		this.lastTransformCoalesceMode = "none";
 		this.endUndoGroup();
 		const history = this.ctx.getSessionHistory?.() ?? this.ctx.yjsProvider;
 		history.beginUndoGroup();
@@ -5717,8 +5937,240 @@ export class PaplicoCommands {
 	// lint-unused-exclude-public-api
 	/** Close the group beginUndoGroup opened. No-op when none is open. */
 	public endUndoGroup(): void {
+		this.lastTransformCoalesceMode = "none";
 		this.undoGroupHistory?.endUndoGroup();
 		this.undoGroupHistory = null;
+	}
+
+	private collectUnlockedTransformTargets(
+		elementIds: readonly string[],
+	): string[] {
+		return filterOutContainerDescendants(
+			[...elementIds],
+			this.ctx.store.document.objects,
+		).filter(
+			(id) =>
+				Boolean(this.ctx.store.document.objects[id]) &&
+				!this.isElementLocked(id),
+		);
+	}
+
+	private withTransformRecordSuppressed<T>(fn: () => T): T {
+		this.suppressTransformRecordDepth++;
+		try {
+			return fn();
+		} finally {
+			this.suppressTransformRecordDepth--;
+		}
+	}
+
+	private recordTransform(
+		elementIds: readonly string[],
+		op: RepeatableTransformOp,
+		copy: boolean,
+		coalesceMode: TransformCoalesceMode,
+	): void {
+		if (this.suppressTransformRecordDepth > 0 || elementIds.length === 0) {
+			return;
+		}
+		const now = Date.now();
+		const idsKey = [...elementIds].sort().join("\0");
+
+		if (
+			coalesceMode !== "none" &&
+			!copy &&
+			this.lastTransform &&
+			!this.lastTransform.copy &&
+			this.lastTransformCoalesceMode === coalesceMode &&
+			this.lastTransformIdsKey === idsKey &&
+			(coalesceMode === "untimed" ||
+				now - this.lastTransformAt < UNDO_CAPTURE_TIMEOUT_MS)
+		) {
+			const composed = composeTransformOps(this.lastTransform.op, op);
+			if (composed) {
+				if (isNoOpTransformOp(composed)) {
+					this.lastTransform = this.previousLastTransform;
+					this.lastTransformCoalesceMode = "none";
+				} else {
+					this.lastTransform = { op: composed, copy: false };
+					this.lastTransformAt = now;
+				}
+				return;
+			}
+		}
+
+		if (!copy && isNoOpTransformOp(op)) return;
+
+		this.previousLastTransform = this.lastTransform;
+		this.lastTransform = { op, copy };
+		this.lastTransformCoalesceMode = copy ? "none" : coalesceMode;
+		this.lastTransformIdsKey = idsKey;
+		this.lastTransformAt = now;
+	}
+
+	private applyRepeatableTransformOp(
+		ids: string[],
+		op: RepeatableTransformOp,
+	): boolean {
+		switch (op.kind) {
+			case "move": {
+				const layerId = this.ctx.store.currentLayerId;
+				if (!layerId) return false;
+				this.moveElements(
+					ids.map((elementId) => ({ layerId, elementId })),
+					op.dx,
+					op.dy,
+				);
+				for (const id of ids) {
+					this.ctx.spatial.invalidateBounds(id);
+					this.rebuildBlendSpineIfKey(id);
+				}
+				return true;
+			}
+			case "rotate": {
+				if (op.anchor.kind === "each") {
+					const deltaRad = (op.angleDeg * Math.PI) / 180;
+					this.updateElementTransforms(
+						ids.flatMap((elementId) => {
+							const element = this.ctx.store.document.objects[elementId];
+							if (!element) return [];
+							const current = getTransform(element);
+							return [
+								{
+									elementId,
+									transform: {
+										...current,
+										rotation: current.rotation + deltaRad,
+									},
+								},
+							];
+						}),
+					);
+				} else {
+					let cx: number;
+					let cy: number;
+					if (op.anchor.kind === "world") {
+						cx = op.anchor.x;
+						cy = op.anchor.y;
+					} else {
+						const frame = this.ctx.spatial.getSelectionFrame(ids);
+						if (!frame) return false;
+						({ x: cx, y: cy } = frameCenter(frame));
+					}
+					this.rotateElements(ids, op.angleDeg, cx, cy);
+				}
+				for (const id of ids) this.ctx.spatial.invalidateBounds(id);
+				return true;
+			}
+			case "resize": {
+				const frame =
+					op.frameSpace === "world"
+						? worldSelectionFrame(ids, (id) =>
+								this.ctx.spatial.getWorldGeometryBounds(id),
+							)
+						: this.ctx.spatial.getSelectionFrame(ids);
+				if (!frame) return false;
+				const anchor = op.pinWorldTopLeft
+					? worldSelectionFrame(ids, (id) =>
+							this.ctx.spatial.getWorldGeometryBounds(id),
+						)?.bounds
+					: null;
+				if (op.pinWorldTopLeft && !anchor) return false;
+
+				const b = frame.bounds;
+				const minX = b.minX + op.uMinX * b.width;
+				const minY = b.minY + op.uMinY * b.height;
+				const width = b.width * op.sx;
+				const height = b.height * op.sy;
+				this.resizeElements(
+					ids,
+					frame,
+					{
+						minX,
+						minY,
+						maxX: minX + width,
+						maxY: minY + height,
+						width,
+						height,
+					},
+					op.flip,
+				);
+				for (const id of ids) this.ctx.spatial.invalidateBounds(id);
+				if (anchor) {
+					this.moveElementsWorldBoxTo(ids, {
+						minX: anchor.minX,
+						maxY: anchor.maxY,
+					});
+				}
+				return true;
+			}
+			case "skew": {
+				if (op.anchor.kind === "frame") {
+					const frame = worldSelectionFrame(ids, (id) =>
+						this.ctx.spatial.getWorldGeometryBounds(id),
+					);
+					if (!frame) return false;
+					const center = frameCenter(frame);
+					this.batchUpdateElements(
+						ids.flatMap((elementId) => {
+							const element = this.ctx.store.document.objects[elementId];
+							if (!element) return [];
+							return [
+								{
+									elementId,
+									updates: {
+										transform: shearTransformInWorld(
+											getTransform(element),
+											this.ctx.spatial.getAncestorTransform(elementId),
+											op.skewX,
+											op.skewY,
+											center,
+										),
+									} as Partial<AnyArtObject>,
+								},
+							];
+						}),
+					);
+				} else {
+					this.updateElementTransforms(
+						ids.flatMap((elementId) => {
+							const element = this.ctx.store.document.objects[elementId];
+							if (!element) return [];
+							const current = getTransform(element);
+							return [
+								{
+									elementId,
+									transform: {
+										...current,
+										skewX: (current.skewX ?? 0) + op.skewX,
+										skewY: (current.skewY ?? 0) + op.skewY,
+									},
+								},
+							];
+						}),
+					);
+				}
+				for (const id of ids) this.ctx.spatial.invalidateBounds(id);
+				return true;
+			}
+			case "reflect": {
+				let origin: Point;
+				if (op.anchor.kind === "world") {
+					origin = { x: op.anchor.x, y: op.anchor.y };
+				} else {
+					const frame = worldSelectionFrame(ids, (id) =>
+						this.ctx.spatial.getWorldGeometryBounds(id),
+					);
+					if (!frame) return false;
+					origin = frameCenter(frame);
+				}
+				this.reflectElements(ids, origin, op.angle);
+				for (const id of ids) this.ctx.spatial.invalidateBounds(id);
+				return true;
+			}
+			default:
+				return neverReached(op);
+		}
 	}
 
 	public addPaths(
@@ -6360,4 +6812,176 @@ function preparePastedExternalResources(
 		}
 	}
 	return toAdd;
+}
+
+function normalizedResizeOp(
+	oldBounds: BoundingBox,
+	newBounds: BoundingBox,
+	flip: AxisFlip,
+	frameSpace: "selection" | "world",
+	pinWorldTopLeft: boolean,
+): Extract<RepeatableTransformOp, { kind: "resize" }> {
+	const hasWidth = oldBounds.width > 1e-9;
+	const hasHeight = oldBounds.height > 1e-9;
+	return {
+		kind: "resize",
+		uMinX: hasWidth ? (newBounds.minX - oldBounds.minX) / oldBounds.width : 0,
+		uMinY: hasHeight ? (newBounds.minY - oldBounds.minY) / oldBounds.height : 0,
+		sx: hasWidth ? newBounds.width / oldBounds.width : 1,
+		sy: hasHeight ? newBounds.height / oldBounds.height : 1,
+		flip: { x: flip.x, y: flip.y },
+		frameSpace,
+		pinWorldTopLeft,
+	};
+}
+
+function inferElementTransformDeltaOp(
+	current: ElementTransform,
+	next: ElementTransform,
+): RepeatableTransformOp | null {
+	const eps = 1e-9;
+	if (
+		Math.abs(next.x - current.x) >= eps ||
+		Math.abs(next.y - current.y) >= eps ||
+		Math.abs(next.scaleX - current.scaleX) >= eps ||
+		Math.abs(next.scaleY - current.scaleY) >= eps
+	) {
+		return null;
+	}
+	const dRot = next.rotation - current.rotation;
+	const dSkewX = (next.skewX ?? 0) - (current.skewX ?? 0);
+	const dSkewY = (next.skewY ?? 0) - (current.skewY ?? 0);
+	if (
+		Math.abs(dSkewX) < eps &&
+		Math.abs(dSkewY) < eps &&
+		Math.abs(dRot) >= eps
+	) {
+		return {
+			kind: "rotate",
+			angleDeg: (dRot * 180) / Math.PI,
+			anchor: { kind: "each" },
+		};
+	}
+	if (
+		Math.abs(dRot) < eps &&
+		(Math.abs(dSkewX) >= eps || Math.abs(dSkewY) >= eps)
+	) {
+		return {
+			kind: "skew",
+			skewX: dSkewX,
+			skewY: dSkewY,
+			anchor: { kind: "each" },
+		};
+	}
+	return null;
+}
+
+/** The move in the world when `next` differs from `current` in its place only. */
+function inferElementMoveOp(
+	current: ElementTransform,
+	next: ElementTransform,
+	ancestorT: ElementTransform | null,
+): RepeatableTransformOp | null {
+	const eps = 1e-9;
+	if (
+		Math.abs(next.rotation - current.rotation) >= eps ||
+		Math.abs(next.scaleX - current.scaleX) >= eps ||
+		Math.abs(next.scaleY - current.scaleY) >= eps ||
+		Math.abs((next.skewX ?? 0) - (current.skewX ?? 0)) >= eps ||
+		Math.abs((next.skewY ?? 0) - (current.skewY ?? 0)) >= eps
+	) {
+		return null;
+	}
+	const dx = next.x - current.x;
+	const dy = next.y - current.y;
+	const delta = ancestorT
+		? applyTransformToPoint(dx, dy, { ...ancestorT, x: 0, y: 0 })
+		: { x: dx, y: dy };
+	return { kind: "move", dx: delta.x, dy: delta.y };
+}
+
+function anchorsMatch(a: TransformAnchor, b: TransformAnchor): boolean {
+	if (a.kind !== b.kind) return false;
+	if (a.kind === "world" && b.kind === "world") {
+		return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+	}
+	return true;
+}
+
+function isNoOpTransformOp(op: RepeatableTransformOp): boolean {
+	const eps = 1e-9;
+	switch (op.kind) {
+		case "move":
+			return Math.abs(op.dx) < eps && Math.abs(op.dy) < eps;
+		case "rotate":
+			return Math.abs(op.angleDeg) < eps;
+		case "resize":
+			return (
+				!op.flip.x &&
+				!op.flip.y &&
+				Math.abs(op.sx - 1) < eps &&
+				Math.abs(op.sy - 1) < eps &&
+				Math.abs(op.uMinX) < eps &&
+				Math.abs(op.uMinY) < eps
+			);
+		case "skew":
+			return Math.abs(op.skewX) < eps && Math.abs(op.skewY) < eps;
+		case "reflect":
+			return false;
+		default:
+			return neverReached(op);
+	}
+}
+
+function composeTransformOps(
+	prev: RepeatableTransformOp,
+	next: RepeatableTransformOp,
+): RepeatableTransformOp | null {
+	if (prev.kind === "move" && next.kind === "move") {
+		return { kind: "move", dx: prev.dx + next.dx, dy: prev.dy + next.dy };
+	}
+	if (
+		prev.kind === "rotate" &&
+		next.kind === "rotate" &&
+		anchorsMatch(prev.anchor, next.anchor)
+	) {
+		return {
+			kind: "rotate",
+			angleDeg: prev.angleDeg + next.angleDeg,
+			anchor: prev.anchor,
+		};
+	}
+	if (
+		prev.kind === "skew" &&
+		next.kind === "skew" &&
+		anchorsMatch(prev.anchor, next.anchor)
+	) {
+		return {
+			kind: "skew",
+			skewX: prev.skewX + next.skewX,
+			skewY: prev.skewY + next.skewY,
+			anchor: prev.anchor,
+		};
+	}
+	if (
+		prev.kind === "resize" &&
+		next.kind === "resize" &&
+		prev.frameSpace === next.frameSpace &&
+		prev.pinWorldTopLeft === next.pinWorldTopLeft
+	) {
+		return {
+			kind: "resize",
+			uMinX: prev.uMinX + prev.sx * next.uMinX,
+			uMinY: prev.uMinY + prev.sy * next.uMinY,
+			sx: prev.sx * next.sx,
+			sy: prev.sy * next.sy,
+			flip: {
+				x: prev.flip.x !== next.flip.x,
+				y: prev.flip.y !== next.flip.y,
+			},
+			frameSpace: prev.frameSpace,
+			pinWorldTopLeft: prev.pinWorldTopLeft,
+		};
+	}
+	return null;
 }

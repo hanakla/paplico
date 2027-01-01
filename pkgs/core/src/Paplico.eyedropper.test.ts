@@ -79,7 +79,10 @@ async function setup(objects: Record<string, AnyArtObject>) {
 		trimIdle: vi.fn(),
 	};
 	internals.selection = { clear: vi.fn(), updateSelectionBounds: vi.fn() };
-	internals.commands = { updateUndoRedoState: vi.fn() };
+	internals.commands = {
+		updateUndoRedoState: vi.fn(),
+		clearLastTransform: vi.fn(),
+	};
 	internals.patternEdit = { refreshSessionVisuals: vi.fn() };
 	internals.spatialIndex = {
 		applyObjectsDelta: vi.fn(),

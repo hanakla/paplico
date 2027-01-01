@@ -108,6 +108,7 @@ describe("SelectTool", () => {
 
 	it("moves the alt+drag duplicate by the whole drag from the press point", () => {
 		const { context, tool } = setupSelectedElementDrag();
+		context.duplicateElementsByIds.mockReturnValue(["path-copy"]);
 
 		tool.onPointerDown(
 			ev(400, 300, { altKey: true }),
@@ -136,9 +137,91 @@ describe("SelectTool", () => {
 
 		const [, offset] = context.duplicateElementsByIds.mock.calls[0];
 		expect(offset).toEqual({ x: 0, y: 0 });
-		const [, deltaX, deltaY] = context.elementsMove.mock.calls[0];
+		const [, deltaX, deltaY, moveOpts] = context.elementsMove.mock.calls[0];
 		expect(deltaX).toBe(100);
 		expect(deltaY).toBe(0);
+		expect(moveOpts).toEqual({ copy: true });
+	});
+
+	it("does not leave an orphan duplicate when an alt+drag move is cancelled", () => {
+		const { context, tool } = setupSelectedElementDrag();
+
+		tool.onPointerDown(
+			ev(400, 300, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(500, 300, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onCancel();
+
+		expect(context.duplicateElementsByIds).not.toHaveBeenCalled();
+		expect(context.elementsMove).not.toHaveBeenCalled();
+	});
+
+	it("moves without duplicating when Alt is released before pointerup", () => {
+		const { context, tool } = setupSelectedElementDrag();
+
+		tool.onPointerDown(
+			ev(400, 300, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(500, 300, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerUp(
+			ev(500, 300, { altKey: false }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(context.duplicateElementsByIds).not.toHaveBeenCalled();
+		expect(context.elementsMove).toHaveBeenCalledTimes(1);
+		expect(context.elementsMove.mock.calls[0][3]).toBeUndefined();
+	});
+
+	it("duplicates and rotates when Alt is held on rotation release", () => {
+		const { context, tool } = setupSelectedElementDrag();
+		context.duplicateElementsByIds.mockReturnValue(["path-copy"]);
+
+		// Outside top-right corner (100, 100) → world(110, 110) = screen(510, 190)
+		tool.onPointerDown(
+			ev(510, 190, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(290, 190, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerUp(
+			ev(290, 190, { altKey: true }),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+
+		expect(context.duplicateElementsByIds).toHaveBeenCalledTimes(1);
+		expect(context.elementsRotate).toHaveBeenCalledTimes(1);
+		const [rotIds, angleDeg, , , rotOpts] =
+			context.elementsRotate.mock.calls[0];
+		expect(rotIds).toEqual(["path-copy"]);
+		expect(angleDeg).toBeCloseTo(90, 1);
+		expect(rotOpts).toEqual({ copy: true });
 	});
 });
 

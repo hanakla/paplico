@@ -922,7 +922,7 @@ describe("PathEditTool", () => {
 	});
 
 	describe("Shape integrity", () => {
-		it("face drag translates all anchors by same delta and preserves cp relative offsets", () => {
+		it("should move the whole path by the drag when its face is dragged", () => {
 			tool.initWithSelectedPaths(
 				[cloneTestPath()],
 				testViewport,
@@ -954,25 +954,10 @@ describe("PathEditTool", () => {
 				testCanvasHeight,
 			);
 
-			const segs = getCommittedSegments(ctx, "path-1")!;
-
-			// All anchors translated by (+30,+40)
-			expect(segs[0].start?.x).toBeCloseTo(30);
-			expect(segs[0].start?.y).toBeCloseTo(40);
-			expect(segs[0].end.x).toBeCloseTo(130);
-			expect(segs[0].end.y).toBeCloseTo(40);
-			expect(segs[1].end.x).toBeCloseTo(230);
-			expect(segs[1].end.y).toBeCloseTo(40);
-
-			// Shape preserved: cp1/cp2 relative offsets are unchanged
-			expect(segs[0].cp1.x).toBeCloseTo(33);
-			expect(segs[0].cp1.y).toBeCloseTo(0);
-			expect(segs[0].cp2.x).toBeCloseTo(-34);
-			expect(segs[0].cp2.y).toBeCloseTo(0);
-			expect(segs[1].cp1.x).toBeCloseTo(33);
-			expect(segs[1].cp1.y).toBeCloseTo(0);
-			expect(segs[1].cp2.x).toBeCloseTo(-34);
-			expect(segs[1].cp2.y).toBeCloseTo(0);
+			const [ids, deltaX, deltaY] = ctx.elementsMove.mock.calls[0];
+			expect(ids).toEqual(["path-1"]);
+			expect(deltaX).toBeCloseTo(30);
+			expect(deltaY).toBeCloseTo(40);
 		});
 
 		it("single-anchor drag moves only that anchor, leaves other anchors unchanged", () => {
@@ -1116,56 +1101,6 @@ describe("PathEditTool", () => {
 	});
 
 	describe("Face drag", () => {
-		it("should translate all segments when dragging face of selected path", () => {
-			tool.initWithSelectedPaths(
-				[cloneTestPath()],
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-
-			// Click on face of selected path at screen(450,300) -> world(50,0)
-			ctx.findPathAtPoint.mockReturnValue(
-				(tool as any).selectedPaths.get("path-1")!,
-			);
-
-			tool.onPointerDown(
-				ev(450, 300),
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-			// Drag to screen(480,280) -> world(80,20), delta = (30, 20)
-			tool.onPointerMove(
-				ev(480, 280),
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-			tool.onPointerUp(
-				ev(480, 280),
-				testViewport,
-				testCanvasWidth,
-				testCanvasHeight,
-			);
-
-			expect(ctx.batchPathUpdate).toHaveBeenCalled();
-
-			const updatedSegments = getCommittedSegments(ctx, "path-1")!;
-
-			// seg0.start was (0,0), should move by delta (30,20) -> (30,20)
-			expect(updatedSegments[0].start?.x).toBeCloseTo(30);
-			expect(updatedSegments[0].start?.y).toBeCloseTo(20);
-
-			// seg0.end was (100,0), should move to (130,20)
-			expect(updatedSegments[0].end.x).toBeCloseTo(130);
-			expect(updatedSegments[0].end.y).toBeCloseTo(20);
-
-			// seg1.end was (200,0), should move to (230,20)
-			expect(updatedSegments[1].end.x).toBeCloseTo(230);
-			expect(updatedSegments[1].end.y).toBeCloseTo(20);
-		});
-
 		it("should not translate the path when a mouse travels 3px or less on screen", () => {
 			tool.initWithSelectedPaths(
 				[cloneTestPath()],
@@ -1260,16 +1195,11 @@ describe("PathEditTool", () => {
 				testCanvasHeight,
 			);
 
-			expect(ctx.batchPathUpdate).toHaveBeenCalled();
-			const segs = getCommittedSegments(ctx, "path-rot-face")!;
-
-			// World drag was (0, +200): every anchor lands 200 higher.
-			const place = (p: { x: number; y: number }) =>
-				applyTransformToPoint(p.x, p.y, rotatedPath.transform);
-			expect(place(segs[0].start!).x).toBeCloseTo(100, 5);
-			expect(place(segs[0].start!).y).toBeCloseTo(100, 5);
-			expect(place(segs[1].end).x).toBeCloseTo(100, 5);
-			expect(place(segs[1].end).y).toBeCloseTo(300, 5);
+			// The world drag was (0, +200), whatever the path is turned by.
+			const [ids, deltaX, deltaY] = ctx.elementsMove.mock.calls[0];
+			expect(ids).toEqual(["path-rot-face"]);
+			expect(deltaX).toBeCloseTo(0, 5);
+			expect(deltaY).toBeCloseTo(200, 5);
 		});
 	});
 
@@ -1302,7 +1232,7 @@ describe("PathEditTool", () => {
 				testCanvasWidth,
 				testCanvasHeight,
 			);
-			// First move promotes to faceDrag and duplicates in place
+			// First move promotes to faceDrag
 			tool.onPointerMove(
 				ev(480, 300, { altKey: true }),
 				testViewport,
@@ -1327,12 +1257,40 @@ describe("PathEditTool", () => {
 				x: 0,
 				y: 0,
 			});
-			// The copy is committed, moved by the whole drag delta.
-			const copySegs = getCommittedSegments(ctx, "path-copy")!;
-			expect(copySegs).toBeDefined();
-			expect(copySegs[0].start?.x).toBeCloseTo(50);
-			expect(copySegs[1].end.x).toBeCloseTo(250);
+			// The copy moves by the whole drag delta, as a move that can be repeated.
+			const [ids, deltaX, deltaY, options] = ctx.elementsMove.mock.calls[0];
+			expect(ids).toEqual(["path-copy"]);
+			expect(deltaX).toBeCloseTo(50);
+			expect(deltaY).toBeCloseTo(0);
+			expect(options).toEqual({ copy: true });
 			// The original path is never mutated.
+			expect(getCommittedSegments(ctx, "path-1")).toBeUndefined();
+		});
+
+		it("should leave no duplicate behind when an alt+drag is cancelled", () => {
+			tool.initWithSelectedPaths(
+				[cloneTestPath()],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			ctx.findPathAtPoint.mockReturnValue(cloneTestPath());
+
+			tool.onPointerDown(
+				ev(450, 300, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(500, 300, { altKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onCancel();
+
+			expect(ctx.duplicateElementsByIds).not.toHaveBeenCalled();
 			expect(getCommittedSegments(ctx, "path-1")).toBeUndefined();
 		});
 
@@ -1602,9 +1560,10 @@ describe("PathEditTool", () => {
 			// Free move by world(30,10), then Shift locks the same total delta
 			shiftDrag([450, 300], [480, 290, false], [480, 290, true]);
 
-			const segs = getCommittedSegments(ctx, "path-1")!;
-			expect(segs[0].start?.x).toBeCloseTo(Math.hypot(30, 10));
-			expect(segs[0].start?.y).toBeCloseTo(0);
+			const [ids, deltaX, deltaY] = ctx.elementsMove.mock.calls[0];
+			expect(ids).toEqual(["path-1"]);
+			expect(deltaX).toBeCloseTo(Math.hypot(30, 10));
+			expect(deltaY).toBeCloseTo(0);
 		});
 
 		it("should lock a whole-element drag", () => {
@@ -5889,10 +5848,10 @@ describe("PathEditTool", () => {
 			// world(20,20) is inside the triangle, 20 units from every edge
 			drag([420, 280], [430, 270]);
 
-			const segments = getCommittedSegments(ctx, "path-c")!;
-			expect(segments[0].start).toEqual({ x: 10, y: 10 });
-			expect(segments[0].end).toEqual({ x: 110, y: 10 });
-			expect(segments[0].cp1).toEqual({ x: 0, y: 0 });
+			const [ids, deltaX, deltaY] = ctx.elementsMove.mock.calls[0];
+			expect(ids).toEqual(["path-c"]);
+			expect(deltaX).toBeCloseTo(10);
+			expect(deltaY).toBeCloseTo(10);
 		});
 
 		it("should not commit anything when the pointer is released without moving", () => {

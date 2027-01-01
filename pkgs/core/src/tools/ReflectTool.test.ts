@@ -239,6 +239,25 @@ describe("ReflectTool", () => {
 		expect(ctx.elementSelect.mock.calls[0][0]).toBe(ELEMENT_ID);
 		expect(ctx.elementsReflect).not.toHaveBeenCalled();
 	});
+
+	it("should duplicate and mirror the copy when Alt is held on release", () => {
+		const ctx = makeContext({
+			duplicateElementsByIds: vi.fn(() => ["el-copy"]),
+		});
+		const tool = new ReflectTool(ctx);
+
+		toolClick(tool, 500, 300);
+		press(tool, [450, 300], { altKey: true });
+		move(tool, [500, 200], { altKey: true });
+		tool.onPointerUp(ev(500, 200, { altKey: true }));
+
+		expect(ctx.duplicateElementsByIds).toHaveBeenCalledTimes(1);
+		const [ids, origin, angle, opts] = ctx.elementsReflect.mock.calls[0];
+		expect(ids).toEqual(["el-copy"]);
+		expect(origin).toEqual({ x: 100, y: 0 });
+		expect(angle).toBeCloseTo(Math.PI / 2);
+		expect(opts).toEqual({ copy: true, explicitOrigin: true });
+	});
 });
 
 function makeContext(

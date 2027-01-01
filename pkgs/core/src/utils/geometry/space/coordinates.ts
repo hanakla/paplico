@@ -520,6 +520,29 @@ export function applyWorldAffineToTransform(
 }
 
 /**
+ * Shear an element in the world by `skewX` and `skewY` (radians) around the
+ * world point `center`: `p' = L · (p − c) + c`. Returns the element's new
+ * transform.
+ */
+export function shearTransformInWorld(
+	t0: ElementTransform,
+	ancestorT: ElementTransform | null,
+	skewX: number,
+	skewY: number,
+	center: { x: number; y: number },
+): ElementTransform {
+	const tanX = Math.tan(skewX);
+	const tanY = Math.tan(skewY);
+	return applyWorldAffineToTransform(
+		t0,
+		ancestorT,
+		{ m00: 1, m01: tanX, m10: tanY, m11: 1 },
+		-tanX * center.y,
+		-tanY * center.x,
+	);
+}
+
+/**
  * Forward-transform a local-space point into world space: `L · p + t`, the
  * linear part applied on the local origin.
  */

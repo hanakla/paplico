@@ -4,8 +4,19 @@
 
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
+### ✨ Highlights / ハイライト
+
+- 🎉 **Transform Again / 「変形の繰り返し」を追加**
+
+  Press `Cmd+D` (`Ctrl+D` on Windows) or choose `Edit` → `Transform Again` to repeat the last move, rotation, resize, flip, skew or reflection on the selected objects. Hold `Alt` while dragging to move, rotate or reflect a copy, then press `Cmd+D` to place more copies with the same step.
+
+  `Cmd+D`（Windowsでは `Ctrl+D`）または「編集」メニューの「変形の繰り返し」で、直前の移動・回転・拡大縮小・反転・スキューを、選択中のオブジェクトに繰り返し適用できるようになりました。<br />
+  `Alt` キーを押しながら移動・回転・リフレクトして複製したあとに繰り返すと、同じ変化量で複製を並べられるようになりました。
+
 ### 🛠️ Fixes / 不具合修正
 
+- 🛠️ Fix cancelling an `Alt`+drag move with the Select Tool leaving a copy behind at the original position.
+  選択ツールで `Alt` キーを押しながらの移動を途中でキャンセルすると、元の位置に複製が残る問題を修正しました。
 - 🛠️ Fix the handles you pull out of a vertex with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
   パスツールとパス編集ツールで、反転・回転したパスの頂点をAlt+ドラッグすると、ハンドルがドラッグと違う向きに伸びる問題を修正しました。
 

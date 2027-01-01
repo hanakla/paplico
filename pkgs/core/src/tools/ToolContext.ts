@@ -83,7 +83,12 @@ export type ToolContextOptions = {
 	/** Select an element at any depth, moving the editing scope to the containers holding it. */
 	elementSelectInScope: (elementId: string) => void;
 	elementToggleSelect: (elementId: string, bounds: BoundingBox) => void;
-	elementsMove: (elementIds: string[], deltaX: number, deltaY: number) => void;
+	elementsMove: (
+		elementIds: string[],
+		deltaX: number,
+		deltaY: number,
+		options?: { copy?: boolean; coalesce?: boolean },
+	) => void;
 	elementsResize: (
 		elementIds: string[],
 		frame: SelectionFrame,
@@ -91,12 +96,18 @@ export type ToolContextOptions = {
 		flip?: AxisFlip,
 	) => void;
 	/** Mirror across the world line through `origin` at `angle` radians. */
-	elementsReflect: (elementIds: string[], origin: Point, angle: number) => void;
+	elementsReflect: (
+		elementIds: string[],
+		origin: Point,
+		angle: number,
+		options?: { copy?: boolean; explicitOrigin?: boolean },
+	) => void;
 	elementsRotate: (
 		elementIds: string[],
 		angleDeg: number,
 		centerX: number,
 		centerY: number,
+		options?: { copy?: boolean },
 	) => void;
 
 	uiUpdateSelectionUI: (
@@ -446,7 +457,10 @@ export type ToolContextOptions = {
 
 	previewDeformation: (updates: DeformationUpdate) => void;
 	clearDeformationPreview: (elementIds: string[]) => void;
-	applyDeformation: (updates: DeformationUpdate) => void;
+	applyDeformation: (
+		updates: DeformationUpdate,
+		skew?: { skewX: number; skewY: number; pivot: "each" | "selection" },
+	) => void;
 	restoreOriginal: (updates: DeformationUpdate) => void;
 	/** Build (but do not commit) vertex-bake updates that map the world-space
 	 * `sourceCorners` quad onto `corners` (both TL, TR, BR, BL) via a
@@ -502,6 +516,8 @@ export type ToolContextOptions = {
 
 	/** Run `fn` with transform-only hint so document invalidations skip boundsCache clearing. */
 	hintTransformOnlyChange: (fn: () => void) => void;
+	/** Group several document mutations into a single undo entry without deferring intermediate syncs. */
+	runInUndoGroup: (fn: () => void) => void;
 
 	pickPixelColor: (screenX: number, screenY: number) => Promise<Color | null>;
 	emitColorPick: (data: {
@@ -539,5 +555,19 @@ export class ToolContext {
 			newIds = this.duplicateElementsByIds(elementIds, { x: 0, y: 0 });
 		});
 		return newIds;
+	}
+
+	/**
+	 * Duplicate the elements in place, which selects the copies, and run
+	 * `transform` on the copies, all in one undo step.
+	 */
+	public transformCopies(
+		elementIds: string[],
+		transform: (copyIds: string[]) => void,
+	): void {
+		this.runInUndoGroup(() => {
+			const copyIds = this.duplicateElements(elementIds);
+			if (copyIds.length > 0) transform(copyIds);
+		});
 	}
 }

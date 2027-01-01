@@ -2,9 +2,17 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Document**
+  - `PaplicoCommands.repeatLastTransform` and the `paplico.transformAgain` shortcut (`Cmd+D` / `Ctrl+D`) repeat the last move, rotation, resize, flip, skew or reflection on the current selection, duplicating first when the recorded transform copied its targets.
+- **Tools**
+  - Holding `Alt` when releasing a move or rotation drag in the select tool, or a reflection drag in the reflect tool, duplicates the selection onto the transformed result in one undo step instead of duplicating at the start of a move drag.
+
 ### Fixes
 
 - **Tools**
+  - Fix cancelling an `Alt`+drag move in the select tool leaving a duplicate behind at the original position.
   - Fix the handles pulled out of an anchor with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
   - Fix resizing or rotating selected vertices with the path edit tool failing after deleting a vertex with a long press or undoing a change that removed vertices.
 

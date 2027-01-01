@@ -25,6 +25,7 @@ import { useEventCallback } from "@/utils/hooks";
 type MenuActions = ReturnType<typeof useDocumentSave> & {
 	handleUndo: () => void;
 	handleRedo: () => void;
+	handleTransformAgain: () => void;
 	handleCopy: () => void;
 	handleCut: () => void;
 	handlePaste: () => void;
@@ -65,6 +66,10 @@ export function useMenuActions(
 
 	const handleRedo = useEventCallback(() => {
 		paplicoRef.current?.commands.redo();
+	});
+
+	const handleTransformAgain = useEventCallback(() => {
+		paplicoRef.current?.shortcuts.executeCommand("paplico.transformAgain");
 	});
 
 	const handleCopy = useEventCallback(() => {
@@ -276,6 +281,7 @@ export function useMenuActions(
 		...documentSave,
 		handleUndo,
 		handleRedo,
+		handleTransformAgain,
 		handleCopy,
 		handleCut,
 		handlePaste,

@@ -3080,6 +3080,47 @@ describe("PaplicoCommands", () => {
 			expect(localBounds).toEqual(measured);
 		});
 
+		it.each([
+			"each element",
+			"a world point",
+		])("should keep a text's measured layout when a turn around %s is repeated", (pivot) => {
+			const text = createTestTextElement("Hello", { id: "t", x: 20, y: 30 });
+			const box = { minX: 20, minY: -10, maxX: 220, maxY: 50 };
+			const measured = brandLocalBBox({ ...box, width: 200, height: 60 });
+			const estimate = brandLocalBBox({ ...measured, maxX: 90, width: 70 });
+			let localBounds = measured;
+			const { provider, store, commands, sync } = createProviderCommands({
+				getLocalBounds: () => localBounds,
+				invalidateBounds: () => {
+					localBounds = estimate;
+				},
+				setMeasuredTextBounds: (_text, bounds) => {
+					localBounds = bounds;
+					return brandWorldBBox(bounds);
+				},
+			});
+			provider.addElement("layer", text);
+			sync();
+			store.selectedElementIds = [text.id];
+			if (pivot === "each element") {
+				commands.updateElementTransforms([
+					{
+						elementId: text.id,
+						transform: { ...createIdentityTransform(), rotation: 0.2 },
+					},
+				]);
+			} else {
+				commands.rotateElements([text.id], 12, 0, 0, {
+					anchor: { kind: "world", x: 0, y: 0 },
+				});
+			}
+			sync();
+
+			expect(commands.repeatLastTransform()).toBe(true);
+
+			expect(localBounds).toEqual(measured);
+		});
+
 		it("should move a text's measured layout with its anchor", () => {
 			const text = createTestTextElement("Hello", { id: "t", x: 20, y: 30 });
 			const layer = createLayer("l1", [text.id]);

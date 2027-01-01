@@ -721,6 +721,39 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			shift: true,
 		});
 
+		s.registerCommand(Cmds["paplico.transformAgain"], "Edit", () => {
+			if (this.textToolController?.isTextEditing()) return false;
+			// These tools hold their edit back on top of the geometry they started
+			// from. Settle it first, then start over from the repeated result.
+			const deferringTool =
+				this.tool instanceof SkewTool || this.tool instanceof MeshDeformTool
+					? this.tool
+					: null;
+			deferringTool?.applyDeformation({ complete: false });
+			const sourceIds = new Set(this.rendererStore.selectedElementIds);
+			if (this.commands.repeatLastTransform()) {
+				const copyIds = [...this.rendererStore.selectedElementIds];
+				if (copyIds.some((id) => !sourceIds.has(id))) {
+					// A tool with a selection of its own still holds the originals, and
+					// selects a single element when it takes the copies over.
+					this.tool?.onSelectionHandedOver?.();
+					this.selection.selectMultiple(copyIds);
+				}
+				// The command keeps the bounds up to date. refreshToolUI would
+				// replace the measured bounds of texts with estimates.
+				this.refreshSelectionUIForCurrentTool();
+				this.tool?.refreshUI?.();
+			}
+			if (deferringTool) this.createTool(this.currentToolType);
+			// Consumed even with nothing to repeat, so that the browser does not
+			// open its bookmark dialog.
+			return true;
+		});
+		s.registerDefaultKeybinding(Cmds["paplico.transformAgain"], {
+			code: "KeyD",
+			ctrlOrMeta: true,
+		});
+
 		// Group/Ungroup
 		s.registerCommand(Cmds["paplico.group"], "Edit", () => {
 			const selectedIds = this.rendererStore.selectedElementIds;
@@ -2874,6 +2907,9 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		{ document }: { document: CollaborationDocumentMode },
 	): T {
 		this.clearAllOverrides();
+		if (document === "fromRemote") {
+			this.commands.clearLastTransform();
+		}
 		this.destroyCollaboration();
 		this.collaborationAbort = new AbortController();
 		this.roomSchemaNewer = false;
@@ -3095,6 +3131,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 		}
 
 		this.yjsProvider.clearUndoHistory();
+		this.commands.clearLastTransform();
 
 		this.rendererStore.currentLayerId =
 			collectLayersInDrawOrder(this.rendererStore.document).at(0)?.id ?? null;
@@ -3284,7 +3321,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			elementToggleSelect: (id, bounds) =>
 				this.selection.toggleElement(id, bounds),
-			elementsMove: (ids, dx, dy) => {
+			elementsMove: (ids, dx, dy, options) => {
 				const currentLayerId = this.rendererStore.currentLayerId;
 				if (!currentLayerId) return;
 
@@ -3294,12 +3331,19 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 							ids.map((id) => ({ layerId: currentLayerId, elementId: id })),
 							dx,
 							dy,
+							{
+								copy: options?.copy,
+								coalesceMode: options?.coalesce ? "timed" : "none",
+							},
 						);
 					});
 				});
 
-				// Reshape the spine to follow any moved blend keys.
-				for (const id of ids) this.commands.rebuildBlendSpineIfKey(id);
+				// Keep blend keys on a moved spine, and a spine on its moved keys.
+				for (const id of ids) {
+					this.commands.reflowBlendsForSpine(id);
+					this.commands.rebuildBlendSpineIfKey(id);
+				}
 
 				// Invalidate bounds for groups whose children moved
 				for (const id of ids) {
@@ -3313,14 +3357,17 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 					this.commands.resizeElements(ids, frame, newBounds, flip);
 				});
 			},
-			elementsReflect: (ids, origin, angle) => {
+			elementsReflect: (ids, origin, angle, options) => {
 				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
-					this.commands.reflectElements(ids, origin, angle);
+					this.commands.reflectElements(ids, origin, angle, options);
 				});
 			},
-			elementsRotate: (ids, angleDeg, cx, cy) => {
+			elementsRotate: (ids, angleDeg, cx, cy, options) => {
 				this.evaluatorStack.commitDroppingElementOverrides(ids, () => {
-					this.commands.rotateElements(ids, angleDeg, cx, cy);
+					this.commands.rotateElements(ids, angleDeg, cx, cy, {
+						copy: options?.copy,
+						anchor: { kind: "frame" },
+					});
 				});
 			},
 			uiUpdateSelectionUI: (ui) => {
@@ -3987,17 +4034,23 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			clearDeformationPreview: (elementIds) => {
 				this.evaluatorStack.clearElementOverrides(elementIds);
 			},
-			applyDeformation: (updates) => {
-				this.evaluatorStack.commitDroppingElementOverrides(
-					updates.map(({ elementId }) => elementId),
-					() => {
-						for (const { elementId, layerId, updates: elUpdates } of updates) {
-							// The tool judged the lock on its targets when the gesture began;
-							// these are the elements that gesture reaches through them.
-							this.commands.writeElement(layerId, elementId, elUpdates);
-						}
-					},
-				);
+			applyDeformation: (updates, skew) => {
+				const targetIds = updates.map(({ elementId }) => elementId);
+				this.evaluatorStack.commitDroppingElementOverrides(targetIds, () => {
+					for (const { elementId, layerId, updates: elUpdates } of updates) {
+						// The tool judged the lock on its targets when the gesture began;
+						// these are the elements that gesture reaches through them.
+						this.commands.writeElement(layerId, elementId, elUpdates);
+					}
+				});
+				if (skew) {
+					this.commands.recordSkewTransform(
+						targetIds,
+						skew.skewX,
+						skew.skewY,
+						skew.pivot,
+					);
+				}
 			},
 			restoreOriginal: (updates) => {
 				this.evaluatorStack.clearElementOverrides(
@@ -4075,6 +4128,14 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			},
 			hintTransformOnlyChange: (fn) => {
 				this.renderChangeSubscriber.withTransformOnlyChange(fn);
+			},
+			runInUndoGroup: (fn) => {
+				this.commands.beginUndoGroup();
+				try {
+					fn();
+				} finally {
+					this.commands.endUndoGroup();
+				}
 			},
 
 			pickPixelColor: async (screenX, screenY) => {
@@ -4921,6 +4982,7 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 
 		// Clear undo history (previous document's history is irrelevant)
 		this.yjsProvider.clearUndoHistory();
+		this.commands.clearLastTransform();
 
 		const bottomLayer = collectLayersInDrawOrder(
 			this.rendererStore.document,

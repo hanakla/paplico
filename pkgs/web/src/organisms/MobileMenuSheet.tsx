@@ -22,6 +22,7 @@ import {
 	MonitorSmartphone,
 	PanelLeftClose,
 	Redo,
+	Repeat,
 	RotateCcw,
 	Save,
 	Scissors,
@@ -118,6 +119,7 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 	const {
 		handleUndo,
 		handleRedo,
+		handleTransformAgain,
 		handleCopy,
 		handleCut,
 		handlePaste,
@@ -322,6 +324,10 @@ export const MobileMenuSheet = memo(function MobileMenuSheet({
 				<MenuItem onClick={item(handleDeselectAll)} disabled={!hasSelection}>
 					<SquareDashed size={16} />
 					{t("menubar.deselectAll")}
+				</MenuItem>
+				<MenuItem onClick={item(handleTransformAgain)} disabled={!hasSelection}>
+					<Repeat size={16} />
+					{t("menubar.transformAgain")}
 				</MenuItem>
 				<MenuSeparator />
 				<MenuItem onClick={item(handleGroup)}>

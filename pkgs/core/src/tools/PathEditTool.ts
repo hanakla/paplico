@@ -250,8 +250,6 @@ type DragState =
 			startX: number;
 			startY: number;
 			shiftKey: boolean;
-			/** Alt held at pointerDown: duplicate the whole path on first move */
-			altKey: boolean;
 	  }
 	| {
 			mode: "faceDrag";
@@ -262,10 +260,6 @@ type DragState =
 			appliedDeltaX: number;
 			appliedDeltaY: number;
 			hasMoved: boolean;
-			/** Alt held at pointerDown: duplicate the whole path on first move */
-			altKey: boolean;
-			/** Whether the alt-drag duplication has already run */
-			hasDuplicated: boolean;
 	  }
 	| {
 			mode: "marquee";
@@ -1097,7 +1091,6 @@ export class PathEditTool implements Tool {
 					startX: world.x,
 					startY: world.y,
 					shiftKey: event.shiftKey,
-					altKey: event.altKey,
 				};
 				this.updatePathEditUI(viewport, canvasWidth, canvasHeight);
 				return;
@@ -1125,8 +1118,6 @@ export class PathEditTool implements Tool {
 				appliedDeltaX: 0,
 				appliedDeltaY: 0,
 				hasMoved: false,
-				altKey: event.altKey,
-				hasDuplicated: false,
 			};
 
 			// Update UI to show control points
@@ -1405,8 +1396,6 @@ export class PathEditTool implements Tool {
 				appliedDeltaX: 0,
 				appliedDeltaY: 0,
 				hasMoved: false,
-				altKey: ds.altKey,
-				hasDuplicated: false,
 			};
 		}
 
@@ -1419,19 +1408,6 @@ export class PathEditTool implements Tool {
 					this.dragStartThresholdPx
 			)
 				return;
-
-			// Alt+drag: duplicate the whole path on the first move, then drag the
-			// copies (originals stay put). Mirrors SelectTool's alt-drag duplicate.
-			if (ds.altKey && !ds.hasDuplicated) {
-				ds.hasDuplicated = true;
-				if (!this.context.isReadonly() && this.selectedPaths.size > 0) {
-					this.duplicateSelectedPathsForAltDrag(
-						viewport,
-						canvasWidth,
-						canvasHeight,
-					);
-				}
-			}
 
 			ds.hasMoved = true;
 
@@ -2052,14 +2028,19 @@ export class PathEditTool implements Tool {
 				return;
 			}
 
-			// Finalize face drag: commit segment updates atomically
-			{
-				const pathsToCommit: Array<[string, CubicBezierSegment[]]> = [];
-				for (const [pathId, path] of this.selectedPaths) {
-					pathsToCommit.push([pathId, path.segments]);
-				}
-				this.context.batchPathUpdate(pathsToCommit);
-				for (const [pathId] of pathsToCommit) this.reloadPath(pathId);
+			// Only the tool's own copy of the paths followed the drag, so the paths
+			// in the document are still where they were.
+			const pathIds = [...this.selectedPaths.keys()];
+			if (event.altKey && !this.context.isReadonly()) {
+				this.context.transformCopies(pathIds, (ids) => {
+					this.context.elementsMove(ids, ds.appliedDeltaX, ds.appliedDeltaY, {
+						copy: true,
+					});
+					this.selectCopiedPaths(ids, viewport, canvasWidth, canvasHeight);
+				});
+			} else {
+				this.context.elementsMove(pathIds, ds.appliedDeltaX, ds.appliedDeltaY);
+				for (const pathId of pathIds) this.reloadPath(pathId);
 			}
 
 			this.dragState = { mode: "idle" };
@@ -3353,21 +3334,13 @@ export class PathEditTool implements Tool {
 		};
 	}
 
-	/**
-	 * Alt+drag duplicate: clone every selected path as an independent element
-	 * and retarget the tool's selection onto the copies so the ongoing face
-	 * drag moves them. The originals are left untouched. Goes through
-	 * `duplicateElements` (undo-aware) like SelectTool's alt-drag.
-	 */
-	private duplicateSelectedPathsForAltDrag(
+	/** Edit the copies an Alt+drag made instead of their originals. */
+	private selectCopiedPaths(
+		newIds: string[],
 		viewport: Viewport,
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
-		const sourceIds = [...this.selectedPaths.keys()];
-		const newIds = this.context.duplicateElements(sourceIds);
-		if (newIds.length === 0) return;
-
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
 		this.pathAncestorTransforms.clear();

@@ -159,7 +159,7 @@ export class ReflectTool implements Tool {
 		this.emitOverlay();
 	}
 
-	public onPointerUp(): void {
+	public onPointerUp(event?: PointerEventData): void {
 		const press = this.press;
 		if (!press) return;
 		this.press = null;
@@ -170,11 +170,25 @@ export class ReflectTool implements Tool {
 			return;
 		}
 
+		const dragOrigin = press.dragOrigin;
 		const angle = this.axisAngle;
 		this.axisAngle = null;
 		this.context.clearDeformationPreview(this.selectedIds);
 		if (angle !== null) {
-			this.context.elementsReflect(this.selectedIds, press.dragOrigin, angle);
+			const explicitOrigin = this.placedOrigin !== null;
+			if (event?.altKey) {
+				this.context.transformCopies(this.selectedIds, (copyIds) =>
+					this.context.elementsReflect(copyIds, dragOrigin, angle, {
+						copy: true,
+						explicitOrigin,
+					}),
+				);
+				this.selectedIds = this.selectedTargetIds();
+			} else {
+				this.context.elementsReflect(this.selectedIds, dragOrigin, angle, {
+					explicitOrigin,
+				});
+			}
 		}
 		this.context.uiRefreshSelectionUI(false);
 		this.emitOverlay();

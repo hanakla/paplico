@@ -6,11 +6,11 @@ import type { AnyArtObject, ElementTransform, Viewport } from "../schema";
 import { filterOutContainerDescendants } from "../utils/elementQuery";
 import { calculateLocalElementBounds } from "../utils/geometry/elementBounds";
 import {
-	applyWorldAffineToTransform,
 	inverseTransformPoint,
 	inverseTransformVector,
 	keepPointInPlace,
 	screenToWorld,
+	shearTransformInWorld,
 } from "../utils/geometry/space/coordinates";
 import {
 	frameCenter,
@@ -253,7 +253,16 @@ export class SkewTool implements Tool {
 		const totalY = this.accumSkewY + this.dragSkewY;
 		if (totalX === 0 && totalY === 0) return;
 		const updates = this.buildUpdates(totalX, totalY);
-		if (updates) this.context.applyDeformation(updates);
+		if (updates) {
+			this.context.applyDeformation(updates, {
+				skewX: totalX,
+				skewY: totalY,
+				pivot:
+					this.pivot === "selection" && this.targets.length > 1
+						? "selection"
+						: "each",
+			});
+		}
 	}
 
 	public onPointerMove(
@@ -364,12 +373,8 @@ export class SkewTool implements Tool {
 			this.context.clearDeformationPreview(
 				this.targets.map((t) => t.elementId),
 			);
-			if (shouldComplete) this.context.complete();
-			return;
 		}
-
-		const updates = this.buildUpdates(totalX, totalY);
-		if (updates) this.context.applyDeformation(updates);
+		this.commitPendingSkew();
 		if (shouldComplete) this.context.complete();
 	}
 
@@ -428,21 +433,17 @@ export class SkewTool implements Tool {
 		if (!layerId) return null;
 		const frame = this.targets.length > 1 ? this.frame : null;
 		if (this.pivot === "selection" && frame) {
-			// World shear around the selection's centre: p' = L·(p − c) + c.
-			const tanX = Math.tan(skewX);
-			const tanY = Math.tan(skewY);
-			const { x: cx, y: cy } = frameCenter(frame);
-			const shear = { m00: 1, m01: tanX, m10: tanY, m11: 1 };
+			const center = frameCenter(frame);
 			return this.targets.map((t) => ({
 				elementId: t.elementId,
 				layerId,
 				updates: {
-					transform: applyWorldAffineToTransform(
+					transform: shearTransformInWorld(
 						t.transform,
 						t.ancestorTransform,
-						shear,
-						-tanX * cy,
-						-tanY * cx,
+						skewX,
+						skewY,
+						center,
 					),
 				} as Partial<AnyArtObject>,
 			}));

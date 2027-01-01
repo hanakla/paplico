@@ -43,6 +43,7 @@ export const defaultShortcutCommands = {
 	"paplico.pasteToBack": "paplico.pasteToBack",
 	"paplico.undo": "paplico.undo",
 	"paplico.redo": "paplico.redo",
+	"paplico.transformAgain": "paplico.transformAgain",
 	"paplico.group": "paplico.group",
 	"paplico.ungroup": "paplico.ungroup",
 	"paplico.clipGroup": "paplico.clipGroup",

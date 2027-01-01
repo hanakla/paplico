@@ -259,6 +259,7 @@ export function createMockToolContext(
 		panToWorldPoint: vi.fn(),
 
 		hintTransformOnlyChange: vi.fn((fn: () => void) => fn()),
+		runInUndoGroup: vi.fn((fn: () => void) => fn()),
 
 		pickPixelColor: vi.fn(async () => null),
 		emitColorPick: vi.fn(),

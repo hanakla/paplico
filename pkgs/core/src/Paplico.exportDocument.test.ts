@@ -264,7 +264,10 @@ interface TestPaplicoInternals {
 		clear: ReturnType<typeof vi.fn>;
 		updateSelectionBounds: ReturnType<typeof vi.fn>;
 	};
-	commands: { updateUndoRedoState: ReturnType<typeof vi.fn> };
+	commands: {
+		updateUndoRedoState: ReturnType<typeof vi.fn>;
+		clearLastTransform: ReturnType<typeof vi.fn>;
+	};
 	patternEdit: { refreshSessionVisuals: ReturnType<typeof vi.fn> };
 	spatialIndex: {
 		applyObjectsDelta: ReturnType<typeof vi.fn>;
@@ -305,7 +308,10 @@ function createTestPaplico(overrides: Partial<PaplicoOptions> = {}): Paplico {
 		clear: vi.fn(),
 		updateSelectionBounds: vi.fn(),
 	};
-	internals.commands = { updateUndoRedoState: vi.fn() };
+	internals.commands = {
+		updateUndoRedoState: vi.fn(),
+		clearLastTransform: vi.fn(),
+	};
 	internals.patternEdit = { refreshSessionVisuals: vi.fn() };
 	internals.spatialIndex = {
 		applyObjectsDelta: vi.fn(),

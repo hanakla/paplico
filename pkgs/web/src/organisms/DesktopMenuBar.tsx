@@ -25,6 +25,7 @@ import {
 	MonitorSmartphone,
 	PanelLeftClose,
 	Redo,
+	Repeat,
 	RotateCcw,
 	Save,
 	Scissors,
@@ -147,6 +148,7 @@ export function DesktopMenuBar({
 
 	const undoShortcut = useShortcutBinding("paplico.undo");
 	const redoShortcut = useShortcutBinding("paplico.redo");
+	const transformAgainShortcut = useShortcutBinding("paplico.transformAgain");
 	const copyShortcut = useShortcutBinding("paplico.copy");
 	const cutShortcut = useShortcutBinding("paplico.cut");
 	const pasteShortcut = useShortcutBinding("paplico.paste");
@@ -165,6 +167,7 @@ export function DesktopMenuBar({
 	const {
 		handleUndo,
 		handleRedo,
+		handleTransformAgain,
 		handleCopy,
 		handleCut,
 		handlePaste,
@@ -428,6 +431,14 @@ export function DesktopMenuBar({
 					>
 						<SquareDashed size={16} />
 						{t("menubar.deselectAll")}
+					</Menubar.Item>
+					<Menubar.Item
+						onClick={handleTransformAgain}
+						shortcut={transformAgainShortcut}
+						disabled={!paplico || uiState.selectedElementIds.length === 0}
+					>
+						<Repeat size={16} />
+						{t("menubar.transformAgain")}
 					</Menubar.Item>
 					<Menubar.Separator />
 					<Menubar.Item onClick={handleGroup} shortcut={groupShortcut}>

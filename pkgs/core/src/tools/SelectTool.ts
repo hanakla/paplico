@@ -127,7 +127,6 @@ type DragState =
 			originalFrame: SelectionFrame;
 			/** The world box of the original frame, which snapping lines up. */
 			originalBounds: WorldBBox;
-			hasDuplicatedForAltDrag: boolean;
 			hasPreviewDelta: boolean;
 			lastPreviewDeltaX: number;
 			lastPreviewDeltaY: number;
@@ -883,31 +882,13 @@ export class SelectTool implements Tool {
 				this.dragState.hitElement &&
 				!this.context.isReadonly()
 			) {
-				let moveOriginalFrame = this.selectedFrame;
-				let hasDuplicatedForAltDrag = false;
-
-				// Alt+drag: duplicate elements on first move
-				if (this.altKey) {
-					hasDuplicatedForAltDrag = true;
-					const newIds = this.context.duplicateElements(selectedIds);
-					this.context.selectionClear();
-					for (const newId of newIds) {
-						const elBounds = this.context.getWorldGeometryBounds(newId);
-						if (elBounds) {
-							this.context.elementToggleSelect(newId, elBounds);
-						}
-					}
-					this.refreshUI();
-					moveOriginalFrame = this.selectedFrame ?? moveOriginalFrame;
-				}
-
+				const moveOriginalFrame = this.selectedFrame;
 				this.dragState = {
 					mode: "move",
 					dragStartX: this.dragState.dragStartX,
 					dragStartY: this.dragState.dragStartY,
 					originalFrame: moveOriginalFrame,
 					originalBounds: brandWorldBBox(frameWorldBounds(moveOriginalFrame)),
-					hasDuplicatedForAltDrag,
 					hasPreviewDelta: false,
 					lastPreviewDeltaX: 0,
 					lastPreviewDeltaY: 0,
@@ -1017,7 +998,7 @@ export class SelectTool implements Tool {
 
 		const selectedIds = this.context.getSelectedElementIds();
 		const snapResult = this.context.snapElements(
-			selectedIds,
+			this.altKey ? [] : selectedIds,
 			state.originalBounds,
 			proposedDeltaX,
 			proposedDeltaY,
@@ -1278,6 +1259,8 @@ export class SelectTool implements Tool {
 		canvasWidth: number,
 		canvasHeight: number,
 	): void {
+		this.shiftKey = event.shiftKey;
+		this.altKey = event.altKey;
 		const world = screenToWorld(
 			event.x,
 			event.y,
@@ -1292,13 +1275,13 @@ export class SelectTool implements Tool {
 		const ds = this.dragState;
 		switch (ds.mode) {
 			case "move":
-				this.finalizeMoveDrag(ds, worldX, worldY, viewport);
+				this.finalizeMoveDrag(ds, worldX, worldY, viewport, event.altKey);
 				break;
 			case "resize":
 				this.finalizeResizeDrag(ds, worldX, worldY, viewport);
 				break;
 			case "rotate":
-				this.finalizeRotateDrag(ds, worldX, worldY);
+				this.finalizeRotateDrag(ds, worldX, worldY, event.altKey);
 				break;
 			case "marquee":
 				this.finalizeMarqueeDrag(ds, worldX, worldY);
@@ -1349,6 +1332,7 @@ export class SelectTool implements Tool {
 		worldX: number,
 		worldY: number,
 		viewport: Viewport,
+		copy = false,
 	): void {
 		const selectedIds = this.context.getSelectedElementIds();
 		if (selectedIds.length === 0) return;
@@ -1368,7 +1352,7 @@ export class SelectTool implements Tool {
 			}
 
 			const snapResult = this.context.snapElements(
-				selectedIds,
+				copy ? [] : selectedIds,
 				state.originalBounds,
 				proposedDeltaX,
 				proposedDeltaY,
@@ -1378,7 +1362,13 @@ export class SelectTool implements Tool {
 			deltaY = snapResult.deltaY;
 		}
 
-		this.context.elementsMove(selectedIds, deltaX, deltaY);
+		if (copy) {
+			this.context.transformCopies(selectedIds, (copyIds) =>
+				this.context.elementsMove(copyIds, deltaX, deltaY, { copy: true }),
+			);
+		} else {
+			this.context.elementsMove(selectedIds, deltaX, deltaY);
+		}
 
 		this.selectedFrame = translateFrame(state.originalFrame, deltaX, deltaY);
 
@@ -1416,6 +1406,7 @@ export class SelectTool implements Tool {
 		state: Extract<DragState, { mode: "rotate" }>,
 		worldX: number,
 		worldY: number,
+		copy = false,
 	): void {
 		const selectedIds = this.context.getSelectedElementIds();
 		if (selectedIds.length === 0) return;
@@ -1435,7 +1426,13 @@ export class SelectTool implements Tool {
 			return;
 		}
 
-		this.context.elementsRotate(selectedIds, angleDeg, cx, cy);
+		if (copy) {
+			this.context.transformCopies(selectedIds, (copyIds) =>
+				this.context.elementsRotate(copyIds, angleDeg, cx, cy, { copy: true }),
+			);
+		} else {
+			this.context.elementsRotate(selectedIds, angleDeg, cx, cy);
+		}
 
 		this.refreshUI();
 	}
@@ -1722,7 +1719,7 @@ export class SelectTool implements Tool {
 				return false;
 		}
 
-		this.context.elementsMove(selectedIds, dx, dy);
+		this.context.elementsMove(selectedIds, dx, dy, { coalesce: true });
 
 		this.refreshUI();
 
