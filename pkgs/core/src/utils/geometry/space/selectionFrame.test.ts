@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createIdentityTransform } from "../../../document/factory";
-import type { BoundingBox } from "../../../schema";
+import type { BoundingBox, Point } from "../../../schema";
+import { MIRRORED_PLACEMENTS } from "../../../testUtils/mirroredPlacements";
+import { composeTransforms } from "./coordinates";
 import {
 	frameCenter,
 	frameCorners,
@@ -66,6 +68,32 @@ describe("resolveSelectionFrame", () => {
 		const frame = resolveSelectionFrame(["mirrored"], frameOf, worldBoundsOf)!;
 		expect(frame.elementId).toBeNull();
 		expect(frame.bounds).toMatchObject({ minX: -100, maxX: 0 });
+	});
+
+	it.each(
+		MIRRORED_PLACEMENTS,
+	)("should enclose the box of $placement with the frame's top edge on top", ({
+		own,
+		ancestor,
+	}) => {
+		const placed = {
+			bounds: box,
+			matrix: ancestor ? composeTransforms(ancestor, own) : own,
+			elementId: "el",
+		};
+		const frame = resolveSelectionFrame(
+			["el"],
+			() => placed,
+			() => frameWorldBounds(placed),
+		);
+		if (!frame) throw new Error("no frame");
+
+		const [nw, ne, se, sw] = frameCorners(frame);
+		expect((nw.y + ne.y) / 2).toBeGreaterThan((sw.y + se.y) / 2);
+		expect((nw.x + sw.x) / 2).toBeLessThan((ne.x + se.x) / 2);
+		const rounded = (points: Point[]) =>
+			points.map((p) => `${p.x.toFixed(6)},${p.y.toFixed(6)}`).sort();
+		expect(rounded([nw, ne, se, sw])).toEqual(rounded(frameCorners(placed)));
 	});
 
 	it("should frame a flattened element on the world axes", () => {

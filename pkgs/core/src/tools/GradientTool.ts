@@ -11,16 +11,17 @@ import {
 	type BoundingBox,
 	type Color,
 	colorToRawRGBA,
+	type ElementTransform,
 	type FillAppearance,
 	type FillColor,
 	generateUid,
-	getTransform,
 	isFreeGradient,
 	isLinearGradient,
 	isMeshGradient,
 	isRadialGradient,
 	type MeshGradient,
 	type MeshGradientVertex,
+	type Point,
 	type RadialGradient,
 	type Viewport,
 } from "../schema";
@@ -58,7 +59,8 @@ import {
 	syncDerivedVertices,
 } from "../utils/geometry/reshape/meshTopology";
 import {
-	composeTransforms,
+	applyTransformToPoint,
+	inverseTransformPoint,
 	screenToWorld,
 } from "../utils/geometry/space/coordinates";
 import type { PointerEventData, Tool } from "./Tool";
@@ -66,63 +68,33 @@ import type { ToolContext } from "./ToolContext";
 
 // --- Coordinate helpers ---
 
-/** The element's on-screen rotation: its own composed with its ancestors'. */
-function getElementRotationRad(
-	element: AnyArtObject | null,
-	context: ToolContext,
-): number {
-	if (!element) return 0;
-	const ancestorT = context.getAncestorTransform(element.id);
-	return (
-		ancestorT
-			? composeTransforms(ancestorT, getTransform(element))
-			: getTransform(element)
-	).rotation;
+/** Places the box a gradient spans, in bounds-relative (0..1) units, in the world. */
+interface GradientPlacement {
+	/** The box in the element's own space. */
+	bounds: BoundingBox;
+	toWorld: (rel: Point) => Point;
+	toRelative: (world: Point) => Point;
 }
 
-function boundsRelativeToWorld(
-	bx: number,
-	by: number,
+function createGradientPlacement(
 	bounds: BoundingBox,
-	rotationRad = 0,
-): { x: number; y: number } {
-	const x = bounds.minX + bx * bounds.width;
-	const y = bounds.minY + by * bounds.height;
-	if (rotationRad === 0) return { x, y };
-
-	const cx = bounds.minX + bounds.width / 2;
-	const cy = bounds.minY + bounds.height / 2;
-	const cos = Math.cos(rotationRad);
-	const sin = Math.sin(rotationRad);
-	const dx = x - cx;
-	const dy = y - cy;
+	worldMatrix: ElementTransform,
+): GradientPlacement {
 	return {
-		x: cx + dx * cos - dy * sin,
-		y: cy + dx * sin + dy * cos,
-	};
-}
-
-function worldToBoundsRelative(
-	wx: number,
-	wy: number,
-	bounds: BoundingBox,
-	rotationRad = 0,
-): { x: number; y: number } {
-	let x = wx;
-	let y = wy;
-	if (rotationRad !== 0) {
-		const cx = bounds.minX + bounds.width / 2;
-		const cy = bounds.minY + bounds.height / 2;
-		const cos = Math.cos(-rotationRad);
-		const sin = Math.sin(-rotationRad);
-		const dx = wx - cx;
-		const dy = wy - cy;
-		x = cx + dx * cos - dy * sin;
-		y = cy + dx * sin + dy * cos;
-	}
-	return {
-		x: (x - bounds.minX) / bounds.width,
-		y: (y - bounds.minY) / bounds.height,
+		bounds,
+		toWorld: ({ x, y }) =>
+			applyTransformToPoint(
+				bounds.minX + x * bounds.width,
+				bounds.minY + y * bounds.height,
+				worldMatrix,
+			),
+		toRelative: (world) => {
+			const local = inverseTransformPoint(world.x, world.y, worldMatrix);
+			return {
+				x: (local.x - bounds.minX) / bounds.width,
+				y: (local.y - bounds.minY) / bounds.height,
+			};
+		},
 	};
 }
 
@@ -211,6 +183,19 @@ export class GradientTool implements Tool {
 		this.context.setGradientSelectedStopIndex(index);
 	}
 
+	/** Where the box that the edited gradient of `element` spans is drawn. */
+	private gradientPlacement(
+		element: AnyArtObject | null,
+	): GradientPlacement | null {
+		const target = this.targetFillOf(element);
+		if (!element || !target) return null;
+		const bounds = this.context.getFillBounds(element.id, target.uid);
+		const worldMatrix = this.context.getElementWorldMatrix(element.id);
+		return bounds && worldMatrix
+			? createGradientPlacement(bounds, worldMatrix)
+			: null;
+	}
+
 	/** The gradient fill appearance of `element` this tool edits. */
 	private targetFillOf(
 		element: AnyArtObject | null,
@@ -240,29 +225,23 @@ export class GradientTool implements Tool {
 		// Try hit-testing existing handles first
 		const element = this.context.getSelectedElement();
 		if (element && this.context.isElementLocked(element.id)) return;
-		const bounds = this.context.getSelectedElementBounds();
+		const placement = this.gradientPlacement(element);
 
 		const fill = this.targetFillOf(element)?.paramData.params.fill;
-		if (fill && bounds) {
-			const rotationRad = getElementRotationRad(element, this.context);
+		if (fill && placement) {
 			// Refresh the overlay so the hit test sees the current handle layout
 			// (the historical code rebuilt handles on the spot for this test).
 			this.updateUI();
 			const hit = this.context.uiHitTest({ x: event.x, y: event.y });
 			const handle =
 				hit?.overlayKey === OVERLAY_KEYS.gradientHandles
-					? (this.buildHandles(fill, bounds, rotationRad).find(
+					? (this.buildHandles(fill, placement).find(
 							(h) => h.id === hit.hitId,
 						) ?? null)
 					: null;
 
 			if (handle) {
-				const rel = worldToBoundsRelative(
-					world.x,
-					world.y,
-					bounds,
-					rotationRad,
-				);
+				const rel = placement.toRelative(world);
 
 				// linear-start/linear-end render offset outward from x1/y1 or
 				// x2/y2 (so the handle doesn't overlap the first/last color
@@ -324,8 +303,8 @@ export class GradientTool implements Tool {
 						fill.vertices,
 						fill.faces,
 						Number.parseInt(handle.id.split(":")[1], 10),
-						bounds.width,
-						bounds.height,
+						placement.bounds.width,
+						placement.bounds.height,
 					);
 				}
 
@@ -383,12 +362,7 @@ export class GradientTool implements Tool {
 							: null
 					: null;
 			if (axisOrigin) {
-				const rel = worldToBoundsRelative(
-					world.x,
-					world.y,
-					bounds,
-					rotationRad,
-				);
+				const rel = placement.toRelative(world);
 				this.dragState = {
 					mode: "dragging",
 					handleId: GradientTool.AXIS_HIT_ID,
@@ -406,11 +380,14 @@ export class GradientTool implements Tool {
 
 		// No handle hit. With a linear or radial gradient under edit, the press
 		// may be the start of a redraw, so picking waits for pointer-up.
-		if (fill && bounds && (isLinearGradient(fill) || isRadialGradient(fill))) {
-			const rotationRad = getElementRotationRad(element, this.context);
+		if (
+			fill &&
+			placement &&
+			(isLinearGradient(fill) || isRadialGradient(fill))
+		) {
 			this.dragState = {
 				mode: "redrawing",
-				startRel: worldToBoundsRelative(world.x, world.y, bounds, rotationRad),
+				startRel: placement.toRelative(world),
 				startWorld: world,
 				startScreenX: event.x,
 				startScreenY: event.y,
@@ -479,14 +456,14 @@ export class GradientTool implements Tool {
 		);
 
 		const element = this.context.getSelectedElement();
-		const bounds = this.context.getSelectedElementBounds();
+		const placement = this.gradientPlacement(element);
 		// Frames build on the previewed fill, not the stored one — the store
 		// only changes at pointer-up.
 		const target = this.targetFillOf(element);
-		if (!element || !target || !bounds) return;
+		if (!element || !target || !placement) return;
+		const { bounds } = placement;
 		const moveFill = this.dragState.pendingFill ?? target.paramData.params.fill;
-		const rotationRad = getElementRotationRad(element, this.context);
-		const rawRel = worldToBoundsRelative(world.x, world.y, bounds, rotationRad);
+		const rawRel = placement.toRelative(world);
 
 		if (this.dragState.mode === "redrawing") {
 			this.previewFill(
@@ -833,9 +810,9 @@ export class GradientTool implements Tool {
 		canvasHeight: number,
 	): void {
 		const element = this.context.getSelectedElement();
-		const bounds = this.context.getSelectedElementBounds();
+		const placement = this.gradientPlacement(element);
 		const dblFill = this.targetFillOf(element)?.paramData.params.fill;
-		if (!dblFill || !bounds) return;
+		if (!dblFill || !placement) return;
 
 		const world = screenToWorld(
 			event.x,
@@ -844,8 +821,7 @@ export class GradientTool implements Tool {
 			canvasWidth,
 			canvasHeight,
 		);
-		const rotationRad = getElementRotationRad(element, this.context);
-		const rel = worldToBoundsRelative(world.x, world.y, bounds, rotationRad);
+		const rel = placement.toRelative(world);
 
 		if (isMeshGradient(dblFill)) {
 			// Three tiers, same as the warp cage editor: a vertex promotes, a
@@ -862,15 +838,7 @@ export class GradientTool implements Tool {
 				);
 				return;
 			}
-			if (
-				this.splitMeshGradientEdgeAt(
-					dblFill,
-					rel,
-					bounds,
-					rotationRad,
-					viewport,
-				)
-			) {
+			if (this.splitMeshGradientEdgeAt(dblFill, rel, placement, viewport)) {
 				return;
 			}
 			this.subdivideMeshGradientFaceAt(dblFill, rel.x, rel.y);
@@ -982,19 +950,13 @@ export class GradientTool implements Tool {
 
 	private buildHandles(
 		fill: FillColor,
-		bounds: BoundingBox,
-		rotationRad = 0,
+		placement: GradientPlacement,
 	): GradientEditUIHandle[] {
 		const handles: GradientEditUIHandle[] = [];
 
 		if (isLinearGradient(fill)) {
-			const start = boundsRelativeToWorld(
-				fill.x1,
-				fill.y1,
-				bounds,
-				rotationRad,
-			);
-			const end = boundsRelativeToWorld(fill.x2, fill.y2, bounds, rotationRad);
+			const start = placement.toWorld({ x: fill.x1, y: fill.y1 });
+			const end = placement.toWorld({ x: fill.x2, y: fill.y2 });
 
 			// The position handles sit a fixed screen distance outside the end
 			// stops so they never overlap them at any zoom.
@@ -1030,7 +992,7 @@ export class GradientTool implements Tool {
 				const t = stop.offset;
 				const sx = fill.x1 + (fill.x2 - fill.x1) * t;
 				const sy = fill.y1 + (fill.y2 - fill.y1) * t;
-				const w = boundsRelativeToWorld(sx, sy, bounds, rotationRad);
+				const w = placement.toWorld({ x: sx, y: sy });
 				const { r, g, b, a } = colorToRawRGBA(stop.color);
 				handles.push({
 					id: `linear-stop:${i}`,
@@ -1050,7 +1012,7 @@ export class GradientTool implements Tool {
 				const t = s0.offset + s0.midpoint * (s1.offset - s0.offset);
 				const sx = fill.x1 + (fill.x2 - fill.x1) * t;
 				const sy = fill.y1 + (fill.y2 - fill.y1) * t;
-				const w = boundsRelativeToWorld(sx, sy, bounds, rotationRad);
+				const w = placement.toWorld({ x: sx, y: sy });
 				handles.push({
 					id: `linear-midpoint:${i}`,
 					worldX: w.x,
@@ -1061,45 +1023,10 @@ export class GradientTool implements Tool {
 				});
 			}
 		} else if (isRadialGradient(fill)) {
-			const center = boundsRelativeToWorld(
-				fill.cx,
-				fill.cy,
-				bounds,
-				rotationRad,
-			);
+			const center = placement.toWorld({ x: fill.cx, y: fill.cy });
 
-			// Calculate rotated axes
-			const totalRotation = rotationRad + fill.rotation;
-			const cosR = Math.cos(totalRotation);
-			const sinR = Math.sin(totalRotation);
-
-			// radiusX handle (along rotated X-axis)
-			const radiusXLocalX = fill.radiusX;
-			const radiusXLocalY = 0;
-			const radiusXBounds = {
-				x: fill.cx + radiusXLocalX * cosR - radiusXLocalY * sinR,
-				y: fill.cy + radiusXLocalX * sinR + radiusXLocalY * cosR,
-			};
-			const radiusXPoint = boundsRelativeToWorld(
-				radiusXBounds.x,
-				radiusXBounds.y,
-				bounds,
-				rotationRad,
-			);
-
-			// radiusY handle (along rotated Y-axis)
-			const radiusYLocalX = 0;
-			const radiusYLocalY = fill.radiusY;
-			const radiusYBounds = {
-				x: fill.cx + radiusYLocalX * cosR - radiusYLocalY * sinR,
-				y: fill.cy + radiusYLocalX * sinR + radiusYLocalY * cosR,
-			};
-			const radiusYPoint = boundsRelativeToWorld(
-				radiusYBounds.x,
-				radiusYBounds.y,
-				bounds,
-				rotationRad,
-			);
+			const radiusXPoint = placement.toWorld(radialAxisPoint(fill, true));
+			const radiusYPoint = placement.toWorld(radialAxisPoint(fill, false));
 
 			// The center handle sits inward and the radius handles outward of
 			// the stops by a fixed screen distance, so none of them overlaps a
@@ -1153,18 +1080,7 @@ export class GradientTool implements Tool {
 			for (let i = 0; i < fill.stops.length; i++) {
 				const stop = fill.stops[i];
 				const t = stop.offset;
-				const stopLocalX = fill.radiusX * t;
-				const stopLocalY = 0;
-				const stopBounds = {
-					x: fill.cx + stopLocalX * cosR - stopLocalY * sinR,
-					y: fill.cy + stopLocalX * sinR + stopLocalY * cosR,
-				};
-				const w = boundsRelativeToWorld(
-					stopBounds.x,
-					stopBounds.y,
-					bounds,
-					rotationRad,
-				);
+				const w = placement.toWorld(radialAxisPoint(fill, true, t));
 				const { r, g, b, a } = colorToRawRGBA(stop.color);
 				handles.push({
 					id: `radial-stop:${i}`,
@@ -1182,18 +1098,7 @@ export class GradientTool implements Tool {
 				const s0 = fill.stops[i];
 				const s1 = fill.stops[i + 1];
 				const t = s0.offset + s0.midpoint * (s1.offset - s0.offset);
-				const midLocalX = fill.radiusX * t;
-				const midLocalY = 0;
-				const midBounds = {
-					x: fill.cx + midLocalX * cosR - midLocalY * sinR,
-					y: fill.cy + midLocalX * sinR + midLocalY * cosR,
-				};
-				const w = boundsRelativeToWorld(
-					midBounds.x,
-					midBounds.y,
-					bounds,
-					rotationRad,
-				);
+				const w = placement.toWorld(radialAxisPoint(fill, true, t));
 				handles.push({
 					id: `radial-midpoint:${i}`,
 					worldX: w.x,
@@ -1218,12 +1123,7 @@ export class GradientTool implements Tool {
 						const cp =
 							selectedStop.edgeCPs?.[neighbor.id] ??
 							defaultEdgeCP(selectedStop, neighbor);
-						const cpWorld = boundsRelativeToWorld(
-							cp.x,
-							cp.y,
-							bounds,
-							rotationRad,
-						);
+						const cpWorld = placement.toWorld(cp);
 						handles.push({
 							id: `cp:${this.selectedStopId}:${neighbor.id}`,
 							worldX: cpWorld.x,
@@ -1238,7 +1138,7 @@ export class GradientTool implements Tool {
 
 			// Stop handles (drawn on top)
 			for (const stop of fill.stops) {
-				const w = boundsRelativeToWorld(stop.x, stop.y, bounds, rotationRad);
+				const w = placement.toWorld(stop);
 				const { r, g, b, a } = colorToRawRGBA(stop.color);
 				handles.push({
 					id: stop.id,
@@ -1253,7 +1153,7 @@ export class GradientTool implements Tool {
 			// Vertex handles: one per vertex, colored (white if derived).
 			fill.vertices.forEach((v, idx) => {
 				if (v.hidden) return;
-				const w = boundsRelativeToWorld(v.x, v.y, bounds, rotationRad);
+				const w = placement.toWorld(v);
 				const { r, g, b, a } = colorToRawRGBA(v.color);
 				const isDerived = v.colorMode === "derived";
 				handles.push({
@@ -1284,12 +1184,7 @@ export class GradientTool implements Tool {
 					fill.faces,
 					selectedVi,
 				)) {
-					const cpWorld = boundsRelativeToWorld(
-						cp.x,
-						cp.y,
-						bounds,
-						rotationRad,
-					);
+					const cpWorld = placement.toWorld(cp);
 					handles.push({
 						id: `mesh-cp:${ownerIdx}:${neighborIdx}`,
 						worldX: cpWorld.x,
@@ -1342,22 +1237,16 @@ export class GradientTool implements Tool {
 	private splitMeshGradientEdgeAt(
 		fill: MeshGradient,
 		rel: { x: number; y: number },
-		bounds: BoundingBox,
-		rotationRad: number,
+		placement: GradientPlacement,
 		viewport: Viewport,
 	): boolean {
-		const clickWorld = boundsRelativeToWorld(rel.x, rel.y, bounds, rotationRad);
+		const clickWorld = placement.toWorld(rel);
 		const best = findClosestMeshEdgePoint(
 			fill.vertices,
 			fill.faces,
 			rel,
 			(onEdge) => {
-				const w = boundsRelativeToWorld(
-					onEdge.x,
-					onEdge.y,
-					bounds,
-					rotationRad,
-				);
+				const w = placement.toWorld(onEdge);
 				return (
 					Math.hypot(w.x - clickWorld.x, w.y - clickWorld.y) * viewport.zoom
 				);
@@ -1486,37 +1375,25 @@ export class GradientTool implements Tool {
 
 	private updateUI(): void {
 		const element = this.context.getSelectedElement();
-		const bounds = this.context.getSelectedElementBounds();
+		const placement = this.gradientPlacement(element);
 		const uiFill =
 			(this.dragState.mode !== "idle"
 				? this.dragState.pendingFill
 				: undefined) ?? this.targetFillOf(element)?.paramData.params.fill;
 
-		if (!uiFill || !bounds) {
+		if (!uiFill || !placement) {
 			this.updateGradientOverlay(null);
 			return;
 		}
-		const rotationRad = getElementRotationRad(element, this.context);
-		const handles = this.buildHandles(uiFill, bounds, rotationRad);
+		const handles = this.buildHandles(uiFill, placement);
 
 		const lines: GradientEditUIData["lines"] = [];
 		const circles: GradientEditUIData["circles"] = [];
-		const ellipses: GradientEditUIData["ellipses"] = [];
 		const bezierEdges: NonNullable<GradientEditUIData["bezierEdges"]> = [];
 
 		if (isLinearGradient(uiFill)) {
-			const start = boundsRelativeToWorld(
-				uiFill.x1,
-				uiFill.y1,
-				bounds,
-				rotationRad,
-			);
-			const end = boundsRelativeToWorld(
-				uiFill.x2,
-				uiFill.y2,
-				bounds,
-				rotationRad,
-			);
+			const start = placement.toWorld({ x: uiFill.x1, y: uiFill.y1 });
+			const end = placement.toWorld({ x: uiFill.x2, y: uiFill.y2 });
 			lines.push({
 				x1: start.x,
 				y1: start.y,
@@ -1528,45 +1405,14 @@ export class GradientTool implements Tool {
 				hitId: GradientTool.AXIS_HIT_ID,
 			});
 		} else if (isRadialGradient(uiFill)) {
-			const center = boundsRelativeToWorld(
-				uiFill.cx,
-				uiFill.cy,
-				bounds,
-				rotationRad,
-			);
+			const center = placement.toWorld({ x: uiFill.cx, y: uiFill.cy });
 
-			// Draw ellipse with rotation
-			const totalRotation = rotationRad + uiFill.rotation;
-			const radiusXWorld = uiFill.radiusX * bounds.width;
-			const radiusYWorld = uiFill.radiusY * bounds.height;
-
-			ellipses.push({
-				centerX: center.x,
-				centerY: center.y,
-				radiusX: radiusXWorld,
-				radiusY: radiusYWorld,
-				rotation: totalRotation,
-				color: UI_THEME.colors.gradientLine,
-				width: UI_THEME.strokeWidth.path,
-			});
+			bezierEdges.push(...radialOutline(uiFill, placement));
 
 			// Draw lines from center to each ColorStop along radiusX axis
-			const cosR = Math.cos(totalRotation);
-			const sinR = Math.sin(totalRotation);
 			for (const stop of uiFill.stops) {
-				const t = stop.offset;
-				// ColorStops are positioned along the rotated X-axis at offset distance
-				const stopLocalX = t; // offset in bounds-relative space (0.0-1.0)
-				const stopLocalY = 0;
-				const stopBounds = {
-					x: uiFill.cx + stopLocalX * uiFill.radiusX * cosR - stopLocalY * sinR,
-					y: uiFill.cy + stopLocalX * uiFill.radiusX * sinR + stopLocalY * cosR,
-				};
-				const stopWorld = boundsRelativeToWorld(
-					stopBounds.x,
-					stopBounds.y,
-					bounds,
-					rotationRad,
+				const stopWorld = placement.toWorld(
+					radialAxisPoint(uiFill, true, stop.offset),
 				);
 				lines.push({
 					x1: center.x,
@@ -1595,8 +1441,7 @@ export class GradientTool implements Tool {
 						j,
 					);
 					const [startP, hi, hj, endP] = curve;
-					const toWorld = (p: { x: number; y: number }) =>
-						boundsRelativeToWorld(p.x, p.y, bounds, rotationRad);
+					const toWorld = (p: { x: number; y: number }) => placement.toWorld(p);
 					const highlighted =
 						selectedVi !== null && (i === selectedVi || j === selectedVi);
 					bezierEdges.push({
@@ -1618,13 +1463,8 @@ export class GradientTool implements Tool {
 					selectedVi,
 				)) {
 					const owner = uiFill.vertices[ownerIdx];
-					const ownerW = boundsRelativeToWorld(
-						owner.x,
-						owner.y,
-						bounds,
-						rotationRad,
-					);
-					const cpW = boundsRelativeToWorld(cp.x, cp.y, bounds, rotationRad);
+					const ownerW = placement.toWorld(owner);
+					const cpW = placement.toWorld(cp);
 					lines.push({
 						x1: ownerW.x,
 						y1: ownerW.y,
@@ -1640,12 +1480,7 @@ export class GradientTool implements Tool {
 			);
 			const selectedStop = selIdx >= 0 ? uiFill.stops[selIdx] : null;
 			if (selectedStop) {
-				const stopWorld = boundsRelativeToWorld(
-					selectedStop.x,
-					selectedStop.y,
-					bounds,
-					rotationRad,
-				);
+				const stopWorld = placement.toWorld(selectedStop);
 				const adj = delaunayAdjacency(uiFill.stops);
 				const neighbors = adj.get(selIdx) ?? new Set();
 				for (const ni of neighbors) {
@@ -1653,12 +1488,7 @@ export class GradientTool implements Tool {
 					const cp =
 						selectedStop.edgeCPs?.[neighbor.id] ??
 						defaultEdgeCP(selectedStop, neighbor);
-					const cpWorld = boundsRelativeToWorld(
-						cp.x,
-						cp.y,
-						bounds,
-						rotationRad,
-					);
+					const cpWorld = placement.toWorld(cp);
 					lines.push({
 						x1: stopWorld.x,
 						y1: stopWorld.y,
@@ -1674,7 +1504,6 @@ export class GradientTool implements Tool {
 			handles,
 			lines,
 			circles,
-			ellipses,
 			bezierEdges,
 		});
 	}
@@ -1712,16 +1541,43 @@ function createEdgeDerivedMeshGradientVertex(
 	);
 }
 
-/** Bounds-relative end of a radial gradient's rotated X or Y axis. */
-function radialAxisPoint(
-	fill: RadialGradient,
-	xAxis: boolean,
-): { x: number; y: number } {
+/**
+ * Bounds-relative point on a radial gradient's rotated X or Y axis, `t` of the
+ * way from the center to the end.
+ */
+function radialAxisPoint(fill: RadialGradient, xAxis: boolean, t = 1): Point {
+	return radialPoint(fill, xAxis ? { x: t, y: 0 } : { x: 0, y: t });
+}
+
+/** Bounds-relative position of `unit`, a point in the gradient's unit circle space. */
+function radialPoint(fill: RadialGradient, unit: Point): Point {
 	const cos = Math.cos(fill.rotation);
 	const sin = Math.sin(fill.rotation);
-	return xAxis
-		? { x: fill.cx + fill.radiusX * cos, y: fill.cy + fill.radiusX * sin }
-		: { x: fill.cx - fill.radiusY * sin, y: fill.cy + fill.radiusY * cos };
+	const x = unit.x * fill.radiusX;
+	const y = unit.y * fill.radiusY;
+	return { x: fill.cx + x * cos - y * sin, y: fill.cy + x * sin + y * cos };
+}
+
+/** The gradient's outer edge in the world, one cubic per quarter of its circle. */
+function radialOutline(
+	fill: RadialGradient,
+	placement: GradientPlacement,
+): NonNullable<GradientEditUIData["bezierEdges"]> {
+	const k = (4 / 3) * (Math.SQRT2 - 1);
+	const toWorld = (x: number, y: number) =>
+		placement.toWorld(radialPoint(fill, { x, y }));
+	return [0, 1, 2, 3].map((quarter) => {
+		const c = Math.round(Math.cos((quarter * Math.PI) / 2));
+		const s = Math.round(Math.sin((quarter * Math.PI) / 2));
+		return {
+			start: toWorld(c, s),
+			cp1: toWorld(c - k * s, s + k * c),
+			cp2: toWorld(k * c - s, k * s + c),
+			end: toWorld(-s, c),
+			boundary: false,
+			highlighted: false,
+		};
+	});
 }
 
 /**

@@ -5,9 +5,11 @@ import type { IsolatedEdit } from "../renderer/types";
 import { hitTestOverlays } from "../renderer/ui/hitTest";
 import type { OverlayKey } from "../renderer/ui/overlayKeys";
 import type { UIOverlay } from "../renderer/ui/primitives";
+import { IDENTITY_TRANSFORM } from "../schema";
 import type { PathEditMode } from "../tools/PathEditTool";
 import { createDefaultTextStyle } from "../tools/TextTool";
 import { ToolContext, type ToolContextOptions } from "../tools/ToolContext";
+import { placeElement } from "../utils/geometry/space/coordinates";
 import {
 	testCanvasHeight,
 	testCanvasWidth,
@@ -110,6 +112,20 @@ export function createMockToolContext(
 		getElementFrame: vi.fn(() => null),
 		getElementWorldSegments: vi.fn(() => null),
 		getAncestorTransform: vi.fn(() => null),
+		// Composed from the mocked element and ancestors, as SpatialIndex does.
+		getElementWorldMatrix: vi.fn((id: string) => {
+			const element =
+				ctx.getElement(id) ??
+				ctx.getPathById(id) ??
+				ctx.getObjects()[id] ??
+				ctx.getSelectedElement();
+			return placeElement(
+				ctx.getAncestorTransform(id),
+				element ?? { transform: IDENTITY_TRANSFORM },
+			);
+		}),
+		getLocalBounds: vi.fn(() => null),
+		getFillBounds: vi.fn(() => null),
 		updateSelectedElementFilter: vi.fn(),
 		addElementToLayer: vi.fn(),
 		addObjectToDocument: vi.fn(),
@@ -209,13 +225,12 @@ export function createMockToolContext(
 		hitTestTextGlyph: vi.fn(async () => null),
 		getTextGlyphQuads: vi.fn(async () => ({
 			quads: [],
-			elementTransform: { rotation: 0, scaleX: 1, scaleY: 1 },
+			elementTransform: IDENTITY_TRANSFORM,
 		})),
 		textCharTouchCommit: vi.fn(),
 		textCharTouchModeChange: vi.fn(),
 
 		getSelectedElement: vi.fn(() => null),
-		getSelectedElementBounds: vi.fn(() => null),
 		updateFill: vi.fn(),
 		getGradientTargetFillUid: vi.fn(() => null),
 		setGradientTargetFillUid: vi.fn(),

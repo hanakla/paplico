@@ -4,7 +4,6 @@ import { OVERLAY_Z, UI_THEME } from "../renderer/ui/theme";
 import type { Vec2, Viewport } from "../schema";
 import {
 	applyTransformToPoint,
-	composeTransforms,
 	screenToWorld,
 } from "../utils/geometry/space/coordinates";
 import { quadOfBounds } from "../utils/geometry/space/quadProjection";
@@ -107,10 +106,8 @@ export class FreeTransformTool implements Tool {
 			// in world space: map them through the composed transform. Without
 			// this, an image previously moved with the SelectTool (move delta
 			// lives on transform.x/y) restores its quad offset by that delta.
-			const ancestorT = this.context.getAncestorTransform(single.id);
-			const t = ancestorT
-				? composeTransforms(ancestorT, single.transform)
-				: single.transform;
+			const t =
+				this.context.getElementWorldMatrix(single.id) ?? single.transform;
 			restored = single.corners.map(([x, y]) => applyTransformToPoint(x, y, t));
 		}
 

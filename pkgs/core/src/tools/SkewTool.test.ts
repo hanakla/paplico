@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
+import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import type { AnyArtObject } from "../schema";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import { mockGroup } from "../testUtils/mockElements";
 import {
 	createMockToolContext,
@@ -13,8 +15,16 @@ import {
 	testViewport,
 } from "../testUtils/pointerEvent";
 import { rectPath } from "../testUtils/svgFixtures";
-import type { WorldBBox } from "../utils/geometry/primitives/box";
-import { applyTransformToPoint } from "../utils/geometry/space/coordinates";
+import {
+	brandWorldBBox,
+	type WorldBBox,
+} from "../utils/geometry/primitives/box";
+import {
+	applyTransformToPoint,
+	inverseTransformPoint,
+	placeElement,
+} from "../utils/geometry/space/coordinates";
+import { frameWorldBounds } from "../utils/geometry/space/selectionFrame";
 import { SkewTool } from "./SkewTool";
 
 const ELEMENT_ID = "el-1";
@@ -507,6 +517,75 @@ describe("SkewTool", () => {
 		const transform = lastPreviewTransform(ctx);
 		expect(transform.skewX).toBeCloseTo(Math.PI / 4, 2);
 		expect(transform.skewY).toBeCloseTo(0, 6);
+	});
+
+	describe.each(MIRRORED_PLACEMENTS)("on $placement", ({ own, ancestor }) => {
+		it.each([
+			{ bar: "skew-x", side: "top" },
+			{ bar: "skew-y", side: "left" },
+		])("should keep the $side edge under the pointer while its bar is dragged", ({
+			bar,
+			side,
+		}) => {
+			const element = {
+				...rectPath(ELEMENT_ID, { x: 0, y: 0 }, 100, 100, []),
+				transform: own,
+			};
+			const matrix = placeElement(ancestor, element);
+			const frame = { bounds: BOUNDS, matrix, elementId: ELEMENT_ID };
+			const ctx = makeContext({
+				getElement: vi.fn(() => element),
+				getAncestorTransform: vi.fn(() => ancestor),
+				getElementFrame: vi.fn(() => frame),
+				getWorldGeometryBounds: vi.fn(() =>
+					brandWorldBBox(frameWorldBounds(frame)),
+				),
+			});
+			const tool = new SkewTool(ctx, { pivot: "each" });
+			const handle = ctx.uiSetOverlay.mock.calls
+				.filter(([key]) => key === OVERLAY_KEYS.skewHandles)
+				.at(-1)?.[1]
+				?.primitives.find((p) => p.hitId === bar);
+			if (handle?.kind !== "rect") throw new Error(`no ${bar} bar`);
+			expect(side === "top" ? handle.cy : -handle.cx).toBeGreaterThan(50);
+
+			// 20 along the bar, which runs along the edge it sits on.
+			const drag = {
+				x: 20 * Math.cos(handle.rotation ?? 0),
+				y: 20 * Math.sin(handle.rotation ?? 0),
+			};
+			tool.onPointerDown(
+				ev(400 + handle.cx, 300 - handle.cy),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(400 + handle.cx + drag.x, 300 - handle.cy - drag.y),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			// The middle of the edge under the bar, in the element's own space.
+			const distance = Math.hypot(handle.cx, handle.cy);
+			const edge = inverseTransformPoint(
+				(handle.cx * 50) / distance,
+				(handle.cy * 50) / distance,
+				matrix,
+			);
+			const before = applyTransformToPoint(edge.x, edge.y, matrix);
+			const after = applyTransformToPoint(
+				edge.x,
+				edge.y,
+				placeElement(ancestor, {
+					...element,
+					transform: lastPreviewTransform(ctx),
+				}),
+			);
+			expect(after.x - before.x).toBeCloseTo(drag.x);
+			expect(after.y - before.y).toBeCloseTo(drag.y);
+		});
 	});
 
 	it("should re-preview an uncommitted skew when the pivot is switched", () => {

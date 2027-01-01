@@ -8,6 +8,7 @@ import { unionBounds } from "../primitives/box";
 import {
 	applyTransformToPoint,
 	composeTransforms,
+	isMirrorTransform,
 	transformBounds,
 	transformLinearMatrix,
 } from "./coordinates";
@@ -20,14 +21,18 @@ import {
 export interface SelectionFrame {
 	bounds: BoundingBox;
 	matrix: ElementTransform;
-	/** The element whose own space the frame is, or null for a world-axis frame. */
+	/**
+	 * The element whose own axes the frame follows, or null for a world-axis
+	 * frame. An axis points the other way where the frame drops a mirror.
+	 */
 	elementId: string | null;
 }
 
 /**
  * The frame a selection is handled through. A single element with rotation
- * or skew is handled in its own space, so its frame tilts with it; any other
- * selection gets a world-axis frame around its elements' world bounds.
+ * or skew is handled in its own space, so its frame tilts with it, without the
+ * mirror it may carry; any other selection gets a world-axis frame around its
+ * elements' world bounds.
  */
 export function resolveSelectionFrame(
 	elementIds: readonly string[],
@@ -36,7 +41,7 @@ export function resolveSelectionFrame(
 ): SelectionFrame | null {
 	if (elementIds.length === 1) {
 		const frame = frameOf(elementIds[0]);
-		if (frame && !isAxisAligned(frame.matrix)) return frame;
+		if (frame && !isAxisAligned(frame.matrix)) return withoutMirror(frame);
 	}
 	return worldSelectionFrame(elementIds, worldBoundsOf);
 }
@@ -105,6 +110,28 @@ export function transformFrame(
 	affine: ElementTransform,
 ): SelectionFrame {
 	return { ...frame, matrix: composeTransforms(affine, frame.matrix) };
+}
+
+/**
+ * The same box in the world, with one axis of a mirrored frame turned around so
+ * its handles sit where they would on an element that is not mirrored. The axis
+ * is the one that leaves the frame's up axis pointing up.
+ */
+function withoutMirror(frame: SelectionFrame): SelectionFrame {
+	const { bounds, matrix } = frame;
+	if (!isMirrorTransform(matrix)) return frame;
+	if (transformLinearMatrix(matrix).m11 >= 0) {
+		return {
+			...frame,
+			bounds: { ...bounds, minX: -bounds.maxX, maxX: -bounds.minX },
+			matrix: { ...matrix, scaleX: -matrix.scaleX },
+		};
+	}
+	return {
+		...frame,
+		bounds: { ...bounds, minY: -bounds.maxY, maxY: -bounds.minY },
+		matrix: { ...matrix, scaleY: -matrix.scaleY },
+	};
 }
 
 /** True when the transform keeps the axes parallel to the world's. */

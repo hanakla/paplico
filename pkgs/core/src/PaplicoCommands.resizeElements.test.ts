@@ -24,13 +24,17 @@ import type {
 	Path,
 	Point,
 } from "./schema";
+import { MIRRORED_PLACEMENTS } from "./testUtils/mirroredPlacements";
 import { rectPath } from "./testUtils/svgFixtures";
 import {
 	applyTransformToPoint,
 	composeTransforms,
 	inverseTransformPoint,
 } from "./utils/geometry/space/coordinates";
-import { worldFrame } from "./utils/geometry/space/selectionFrame";
+import {
+	frameCorners,
+	worldFrame,
+} from "./utils/geometry/space/selectionFrame";
 
 const COMBINED_PATH_IDS = ["a", "b"];
 
@@ -192,6 +196,37 @@ describe("PaplicoCommands.resizeElements", () => {
 					);
 				});
 			});
+		});
+	});
+
+	describe.each(
+		MIRRORED_PLACEMENTS.filter(({ ancestor }) => ancestor === null),
+	)("resizing $placement in its selection frame", ({ own }) => {
+		it("should land its box on the new frame", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("a", { x: 10, y: 5 }, 40, 20, []),
+				transform: own,
+			});
+			const frame = f.selectionFrame(["a"]);
+			// Upright frames hold the world box, tilted ones the path's own.
+			const { minX, minY, maxX, maxY } = frame.bounds;
+			const bounds = {
+				minX,
+				minY,
+				maxX: maxX + 30,
+				maxY: maxY + 10,
+				width: maxX + 30 - minX,
+				height: maxY + 10 - minY,
+			};
+
+			f.commands.resizeElements(["a"], frame, bounds);
+
+			const rounded = (points: Point[]) =>
+				points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).sort();
+			expect(rounded(f.worldBoxCorners("a"))).toEqual(
+				rounded(frameCorners({ ...frame, bounds })),
+			);
 		});
 	});
 
@@ -684,6 +719,11 @@ function createFixture() {
 			if (!groupId) throw new Error("group should be created");
 			sync();
 			return groupId;
+		},
+		selectionFrame(ids: string[]) {
+			const frame = spatial.getSelectionFrame(ids);
+			if (!frame) throw new Error("no selection frame");
+			return frame;
 		},
 		frame(id: string) {
 			const frame = spatial.getElementFrame(id);

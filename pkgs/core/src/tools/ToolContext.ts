@@ -41,7 +41,7 @@ import type {
 import type { TextGlyphQuad } from "../typography/glyphQuad";
 import type { PathRun } from "../utils/geometry/generate/pathOps";
 import type { IncrementalStrokeFitterOptions } from "../utils/geometry/generate/strokeFitting";
-import type { WorldBBox } from "../utils/geometry/primitives/box";
+import type { LocalBBox, WorldBBox } from "../utils/geometry/primitives/box";
 import type { AxisFlip } from "../utils/geometry/reshape/resize";
 import type { WorldBezierSegment } from "../utils/geometry/space/coordinates";
 import type { SelectionFrame } from "../utils/geometry/space/selectionFrame";
@@ -193,6 +193,16 @@ export type ToolContextOptions = {
 	/** World-space outline segments as drawn (blend-aware); null for non-paths. */
 	getElementWorldSegments: (elementId: string) => WorldBezierSegment[] | null;
 	getAncestorTransform: (elementId: string) => ElementTransform | null;
+	/**
+	 * What maps the element's own space to the world, ancestors and mirrors
+	 * included. Read positions and drags of an element through it, never
+	 * through single fields such as the rotation.
+	 */
+	getElementWorldMatrix: (elementId: string) => ElementTransform | null;
+	/** The element's box in its own space, stroke included. */
+	getLocalBounds: (elementId: string) => LocalBBox | null;
+	/** The box the fill appearance `fillUid` spans in the element's own space. */
+	getFillBounds: (elementId: string, fillUid: string) => LocalBBox | null;
 	/** Patch the selected element's filter at `index` (filter-panel-slider
 	 *  path: writes per change, undo grouped by the Yjs capture window). */
 	updateSelectedElementFilter: (
@@ -428,7 +438,7 @@ export type ToolContextOptions = {
 		charIndices: number[],
 	) => Promise<{
 		quads: TextGlyphQuad[];
-		elementTransform: { rotation: number; scaleX: number; scaleY: number };
+		elementTransform: ElementTransform;
 	}>;
 	/** Touch-type: persist charOverride edits; returns the stored clone (like
 	 * persistTextEdit) and refreshes bounds/selection. `newUndoStep: false`
@@ -442,7 +452,6 @@ export type ToolContextOptions = {
 	textCharTouchModeChange: (enabled: boolean) => void;
 
 	getSelectedElement: () => AnyArtObject | null;
-	getSelectedElementBounds: () => BoundingBox | null;
 	/** Write the fill of the appearance the gradient tool targets. */
 	updateFill: (fill: FillColor) => void;
 	getGradientTargetFillUid: () => string | null;

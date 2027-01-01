@@ -12,11 +12,12 @@ import type {
 	StrokeWidthEditUIData,
 	StrokeWidthHandle,
 } from "../renderer/ui/types";
-import type {
-	Path,
-	StrokeAppearance,
-	StrokeWidthPoint,
-	Viewport,
+import {
+	getTransform,
+	type Path,
+	type StrokeAppearance,
+	type StrokeWidthPoint,
+	type Viewport,
 } from "../schema";
 import { getTopStroke } from "../utils/elementQuery";
 import {
@@ -32,7 +33,6 @@ import {
 import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
 import {
 	isMirrorTransform,
-	placeElement,
 	screenToWorld,
 	type WorldBezierSegment,
 } from "../utils/geometry/space/coordinates";
@@ -532,10 +532,9 @@ export class StrokeWidthEditTool implements Tool {
 			strokeWidthsBaked: this.targetPath.strokeWidthsBaked,
 		});
 
-		const ancestorTransform = this.ctx.getAncestorTransform(
-			this.targetElementId,
-		);
-		const worldTransform = placeElement(ancestorTransform, this.targetPath);
+		const worldTransform =
+			this.ctx.getElementWorldMatrix(this.targetElementId) ??
+			getTransform(this.targetPath);
 		this.worldSegments = transformSegmentsToWorld(
 			this.targetPath.segments,
 			worldTransform,

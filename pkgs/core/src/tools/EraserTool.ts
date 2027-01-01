@@ -38,8 +38,7 @@ import {
 	subtractEraserFromFilledPath,
 } from "../utils/geometry/reshape/pathSplit";
 import {
-	composeTransforms,
-	inverseTransform,
+	inverseTransformPoint,
 	screenToWorld,
 	transformBounds,
 } from "../utils/geometry/space/coordinates";
@@ -404,11 +403,8 @@ export class EraserTool implements Tool {
 
 			// Preset-provided strokes and fills decide the erase mode and reach.
 			const pathEl = this.context.resolveElementAppearance(element);
-			const composedT = resolveComposedTransform(
-				this.context,
-				elementId,
-				element,
-			);
+			const composedT = this.context.getElementWorldMatrix(elementId);
+			if (!composedT) continue;
 
 			const localBounds = calculatePathBounds(pathEl);
 			const brushHalfSize = getBrushHalfSize(pathEl);
@@ -1737,21 +1733,6 @@ function flattenPathToPolyline(path: Path): PathPolylinePoint[] {
 }
 
 /**
- * Resolve full world transform (ancestor chain + own transform).
- * Returns composed transform for converting between world and local space.
- */
-function resolveComposedTransform(
-	context: ToolContext,
-	elementId: string,
-	element: { transform: ElementTransform },
-): ElementTransform {
-	const ancestorT = context.getAncestorTransform(elementId);
-	return ancestorT
-		? composeTransforms(ancestorT, element.transform)
-		: element.transform;
-}
-
-/**
  * Convert world-space points to element's local space using full transform chain.
  * Returns the original points if composedT is identity (no allocation).
  */
@@ -1760,5 +1741,5 @@ function worldToLocalFull(
 	composedT: ElementTransform,
 ): Point[] {
 	if (isIdentityTransform(composedT)) return points;
-	return points.map((p) => inverseTransform(p.x, p.y, composedT));
+	return points.map((p) => inverseTransformPoint(p.x, p.y, composedT));
 }

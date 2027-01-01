@@ -15,10 +15,7 @@ import {
 	type Vec3,
 } from "../schema";
 import { calculateLocalElementBounds } from "../utils/geometry/elementBounds";
-import {
-	applyTransformToPoint,
-	composeTransforms,
-} from "../utils/geometry/space/coordinates";
+import { applyTransformToPoint } from "../utils/geometry/space/coordinates";
 import {
 	type Mat4,
 	mat4Multiply,
@@ -134,7 +131,8 @@ export interface ExtrudeGizmoFrame {
 export function createExtrudeGizmoFrame(
 	element: AnyArtObject,
 	target: Pick<Solid3DGizmoTarget, "processor" | "params">,
-	ancestorTransform: ElementTransform | null,
+	/** What maps the element's own space to the world. */
+	worldMatrix: ElementTransform,
 	/**
 	 * World bounds of a group's solid outline. A group sweeps its world-space
 	 * outline directly, so the gizmo projects in world space with no element
@@ -196,12 +194,8 @@ export function createExtrudeGizmoFrame(
 			: model;
 
 	// Groups extrude the world-space outline directly (no element transform);
-	// paths extrude element-local and get the composed element transform.
-	const composed = worldSpace
-		? null
-		: ancestorTransform
-			? composeTransforms(ancestorTransform, element.transform)
-			: element.transform;
+	// paths extrude element-local and get the element's world matrix.
+	const composed = worldSpace ? null : worldMatrix;
 
 	const project: GizmoProjectFn = (point) => {
 		const p = transformPointGuarded(projected, point);

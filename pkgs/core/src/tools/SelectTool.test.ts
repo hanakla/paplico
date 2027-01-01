@@ -6,12 +6,14 @@ import {
 } from "../document/factory";
 import { SpatialIndex } from "../document/SpatialIndex";
 import type { RendererState } from "../renderer/types";
+import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
 import type { UIPrimitive } from "../renderer/ui/primitives";
 import type { SelectionUIData } from "../renderer/ui/types";
 import {
 	type AnyArtObject,
 	type CompoundPath,
 	type CubicBezierSegment,
+	type ElementTransform,
 	type Extrude3DAppearance,
 	type Extrude3DParams,
 	type FilterEntry,
@@ -25,6 +27,7 @@ import {
 	type TextElement,
 	type Vec3,
 } from "../schema";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import { flatLayerList, mockGroup, mockPath } from "../testUtils/mockElements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
@@ -33,10 +36,19 @@ import {
 	testCanvasWidth,
 	testViewport,
 } from "../testUtils/pointerEvent";
-import { calculateElementBounds } from "../utils/geometry/elementBounds";
-import { brandWorldBBox } from "../utils/geometry/primitives/box";
 import {
+	calculateElementBounds,
+	calculateLocalElementBounds,
+} from "../utils/geometry/elementBounds";
+import {
+	brandLocalBBox,
+	brandWorldBBox,
+} from "../utils/geometry/primitives/box";
+import {
+	applyTransformToPoint,
 	applyWorldAffineToTransform,
+	inverseTransformPoint,
+	placeElement,
 	toWorld,
 	type WorldBezierSegment,
 } from "../utils/geometry/space/coordinates";
@@ -2182,11 +2194,15 @@ describe("SelectTool repeat grid gizmo", () => {
 		};
 	}
 
-	function makeRepeatHarness() {
+	function makeRepeatHarness(
+		own = createIdentityTransform(),
+		ancestor: ElementTransform | null = null,
+	) {
 		const source = imageSource();
 		// A 2x2 fill region so bounds are (-50,-170)..(170,50).
 		const repeat: AnyArtObject = {
 			...createRepeatObject([source.id]),
+			transform: own,
 			grid: { width: 120, height: 120, spacingX: 120, spacingY: 120 },
 		};
 		const objects: Record<string, AnyArtObject> = {
@@ -2202,12 +2218,89 @@ describe("SelectTool repeat grid gizmo", () => {
 			getElement: (id) => objects[id] ?? null,
 			getBounds: () => bounds,
 			getWorldGeometryBounds: () => bounds,
+			getLocalBounds: () =>
+				calculateLocalElementBounds(repeat, new Map(Object.entries(objects))),
+			getAncestorTransform: (id) => (id === repeat.id ? ancestor : null),
 			getObjects: () => objects,
 		});
 		const tool = new SelectTool(context);
 		tool.refreshUI();
 		return { tool, context, repeat };
 	}
+
+	/** Grabs the handle `hitId` at its center and drags it by a world offset. */
+	function dragGridHandle(
+		{ tool, context }: ReturnType<typeof makeRepeatHarness>,
+		hitId: string,
+		offset: { x: number; y: number },
+	) {
+		const overlay = context.uiSetOverlay.mock.calls
+			.filter(([key]) => key === OVERLAY_KEYS.repeatHandles)
+			.at(-1)?.[1];
+		const handle = overlay?.primitives.find((p) => p.hitId === hitId);
+		if (handle?.kind !== "rect" && handle?.kind !== "circle") {
+			throw new Error(`no handle ${hitId}`);
+		}
+		const start = [400 + handle.cx, 300 - handle.cy] as const;
+		tool.onPointerDown(
+			ev(...start),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		tool.onPointerMove(
+			ev(start[0] + offset.x, start[1] - offset.y),
+			testViewport,
+			testCanvasWidth,
+			testCanvasHeight,
+		);
+		return context.mockCommands.updateRepeatGrid.mock.calls.at(-1)?.[1];
+	}
+
+	describe.each(MIRRORED_PLACEMENTS)("on $placement", ({ own, ancestor }) => {
+		const world = placeElement(ancestor, { transform: own } as AnyArtObject);
+		const origin = applyTransformToPoint(0, 0, world);
+		/** A world offset along the repeat's own axes. */
+		const along = (x: number, y: number) => {
+			const p = applyTransformToPoint(x, y, world);
+			return { x: p.x - origin.x, y: p.y - origin.y };
+		};
+
+		it("should grow the fill region by pulling its handle outward", () => {
+			const harness = makeRepeatHarness(own, ancestor);
+			const grid = dragGridHandle(harness, "grid-region", along(30, -20));
+			expect(grid.width).toBeCloseTo(150);
+			expect(grid.height).toBeCloseTo(140);
+		});
+
+		it("should widen the gaps by pulling their handles toward the copies", () => {
+			const columns = dragGridHandle(
+				makeRepeatHarness(own, ancestor),
+				"grid-spacing-x",
+				along(30, 0),
+			);
+			const rows = dragGridHandle(
+				makeRepeatHarness(own, ancestor),
+				"grid-spacing-y",
+				along(0, -30),
+			);
+			expect(columns.spacingX).toBeCloseTo(150);
+			expect(rows.spacingY).toBeCloseTo(150);
+		});
+
+		it("should put the region handle outside the corner the copies fill toward", () => {
+			const { context } = makeRepeatHarness(own, ancestor);
+			const overlay = context.uiSetOverlay.mock.calls
+				.filter(([key]) => key === OVERLAY_KEYS.repeatHandles)
+				.at(-1)?.[1];
+			const handle = overlay?.primitives.find((p) => p.hitId === "grid-region");
+			if (handle?.kind !== "rect") throw new Error("no region handle");
+			// The region spans (-50,-70)..(70,50) in the repeat's own space.
+			const local = inverseTransformPoint(handle.cx, handle.cy, world);
+			expect(local.x).toBeCloseTo(92);
+			expect(local.y).toBeCloseTo(-92);
+		});
+	});
 
 	it("should set the fill region when dragging the region-resize handle", () => {
 		const { tool, context, repeat } = makeRepeatHarness();
@@ -2295,6 +2388,9 @@ describe("SelectTool repeat grid gizmo", () => {
 			getElement: (id) => objects[id] ?? null,
 			getBounds: () => bounds,
 			getWorldGeometryBounds: () => bounds,
+			// What the repeat's scale maps onto the world bounds above.
+			getLocalBounds: () =>
+				brandLocalBBox({ ...bounds, minX: -50, maxX: 50, width: 100 }),
 			getObjects: () => objects,
 		});
 		const tool = new SelectTool(context);

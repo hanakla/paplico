@@ -11,6 +11,7 @@ import {
 	keepPointInPlace,
 	screenToWorld,
 	shearTransformInWorld,
+	skewFieldSign,
 } from "../utils/geometry/space/coordinates";
 import {
 	frameCenter,
@@ -282,11 +283,13 @@ export class SkewTool implements Tool {
 		);
 		// The drag is read along the frame's own axes, so a tilted frame shears
 		// along its tilted edges.
-		let { x: dx, y: dy } = inverseTransformVector(
+		const drag = inverseTransformVector(
 			world.x - this.dragStart.x,
 			world.y - this.dragStart.y,
 			this.frame.matrix,
 		);
+		let dx: number = drag.x;
+		let dy: number = drag.y;
 		// A bar drag restricts the shear to its own axis; otherwise Shift locks
 		// the shear to the dominant drag axis (skewX- or skewY-only).
 		if (this.dragAxis === "x") {
@@ -448,21 +451,24 @@ export class SkewTool implements Tool {
 				} as Partial<AnyArtObject>,
 			}));
 		}
-		return this.targets.map((t) => ({
-			elementId: t.elementId,
-			layerId,
-			updates: {
-				transform: keepPointInPlace(
-					t.transform,
-					{
-						...t.transform,
-						skewX: (t.transform.skewX ?? 0) + skewX,
-						skewY: (t.transform.skewY ?? 0) + skewY,
-					},
-					t.center,
-				),
-			} as Partial<AnyArtObject>,
-		}));
+		return this.targets.map((t) => {
+			const sign = skewFieldSign(t.ancestorTransform);
+			return {
+				elementId: t.elementId,
+				layerId,
+				updates: {
+					transform: keepPointInPlace(
+						t.transform,
+						{
+							...t.transform,
+							skewX: (t.transform.skewX ?? 0) + sign * skewX,
+							skewY: (t.transform.skewY ?? 0) + sign * skewY,
+						},
+						t.center,
+					),
+				} as Partial<AnyArtObject>,
+			};
+		});
 	}
 }
 

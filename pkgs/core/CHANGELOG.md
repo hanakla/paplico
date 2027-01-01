@@ -2,17 +2,28 @@
 
 ## [Unreleased]
 
+### Breaking API Changes
+
+- Remove `ToolContext.getSelectedElementBounds`. Use `getBounds` with the selected element's id instead.
+
 ### Features
 
 - **Document**
   - `PaplicoCommands.repeatLastTransform` and the `paplico.transformAgain` shortcut (`Cmd+D` / `Ctrl+D`) repeat the last move, rotation, resize, flip, skew or reflection on the current selection, duplicating first when the recorded transform copied its targets.
 - **Tools**
-  - Holding `Alt` when releasing a move or rotation drag in the select tool, or a reflection drag in the reflect tool, duplicates the selection onto the transformed result in one undo step instead of duplicating at the start of a move drag.
+  - Holding `Alt` when releasing a move or rotation drag in the select tool, a reflection drag in the reflect tool, or a path drag in the path edit tool, duplicates the selection onto the transformed result in one undo step instead of duplicating at the start of a move drag.
+  - `ToolContext.getElementWorldMatrix` returns what maps an element's own space to the world, and `ToolContext.getLocalBounds` the element's box in that space.
+  - `ToolContext.getFillBounds` returns the box a fill appearance spans in the element's own space, without the stroke.
 
 ### Fixes
 
 - **Tools**
-  - Fix cancelling an `Alt`+drag move in the select tool leaving a duplicate behind at the original position.
+  - Fix cancelling an `Alt`+drag move in the select tool or the path edit tool leaving a duplicate behind at the original position.
+  - Fix the skew tool shearing against the drag on flipped elements that are rotated or skewed.
+  - Fix the rotation handle and the skew bars sitting on the opposite side of flipped elements that are rotated or skewed.
+  - Fix the gradient tool placing its handles away from the gradient on flipped, rotated or skewed elements.
+  - Fix the region and spacing handles of a grid repeat shrinking it when pulled outward on a flipped repeat.
+  - Fix rotating and skewing single characters of a flipped text turning them against the drag.
   - Fix the handles pulled out of an anchor with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
   - Fix resizing or rotating selected vertices with the path edit tool failing after deleting a vertex with a long press or undoing a change that removed vertices.
 

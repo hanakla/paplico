@@ -215,7 +215,6 @@ describe("UI overlay builders", () => {
 						},
 					],
 					circles: [],
-					ellipses: [],
 				},
 				UI_THEME,
 			),

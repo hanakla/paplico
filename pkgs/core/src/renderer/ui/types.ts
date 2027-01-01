@@ -203,17 +203,6 @@ interface GradientEditUICircle {
 	color: [number, number, number, number];
 }
 
-interface GradientEditUIEllipse {
-	centerX: number;
-	centerY: number;
-	radiusX: number;
-	radiusY: number;
-	rotation: number;
-	color: [number, number, number, number];
-	/** Screen-pixel stroke width. Defaults to the shared connector width. */
-	width?: number;
-}
-
 interface GradientEditUICubicEdge {
 	start: { x: number; y: number };
 	cp1: { x: number; y: number };
@@ -230,9 +219,7 @@ export interface GradientEditUIData {
 	lines: GradientEditUILine[];
 	/** Dashed circles (for radial gradient radius display) */
 	circles: GradientEditUICircle[];
-	/** Dashed ellipses (for elliptical radial gradient display) */
-	ellipses: GradientEditUIEllipse[];
-	/** Cubic Bézier edges of a mesh gradient (drawn beneath handles). */
+	/** Cubic Bézier edges of a mesh gradient, or the outline of a radial one (drawn beneath handles). */
 	bezierEdges?: GradientEditUICubicEdge[];
 }
 

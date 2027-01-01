@@ -82,7 +82,7 @@ import {
 	asLocalCoord,
 	composeAncestorMatrix,
 	composeTransforms,
-	inverseTransform,
+	inverseTransformPoint,
 	type LocalCoord,
 	placeElement,
 	transformBounds,
@@ -105,6 +105,7 @@ import {
 } from "./appearancePresets";
 import { ClipPathStrokeCache } from "./clipPathStroke";
 import type { EditingScope } from "./editingScope";
+import { resolveAppearancePasses } from "./elementGeometry/appearancePasses";
 import { CompoundPathCache } from "./elementGeometry/CompoundPathCache";
 import type { FilterCapabilityLookup } from "./elementGeometry/filterCapabilities";
 import { calculatePreFilteredElementBounds } from "./elementGeometry/filteredBounds";
@@ -411,6 +412,37 @@ export class SpatialIndex {
 		if (!el) return null;
 		const bounds = this.geometryBoundsUnder(el, IDENTITY_TRANSFORM);
 		return bounds ? brandLocalBBox(bounds) : null;
+	}
+
+	/**
+	 * The box a fill appearance spans in the element's own space: what it
+	 * paints once geometry filters have reshaped it, without the stroke. Fills
+	 * that draw no outline of their own span the element's shape.
+	 */
+	public getFillBounds(elementId: string, fillUid: string): LocalBBox | null {
+		const el = this.findElement(elementId);
+		if (!el) return null;
+		const inherited = this.collectInheritedPreFilters(elementId);
+		let drawn: Path | undefined;
+		if (isPath(el)) {
+			drawn = withInheritedPreFilters(this.resolveAppearance(el), inherited);
+		} else if (isCompoundPath(el)) {
+			drawn = this.resolveCompoundDrawnShape(el, inherited)?.path;
+		}
+		const pass =
+			drawn &&
+			resolveAppearancePasses(
+				drawn,
+				this.filterHandlers ?? NO_FILTER_HANDLERS,
+			).find(({ appearance }) => appearance.uid === fillUid);
+		const bounds =
+			pass &&
+			calculateSegmentListTightBounds(
+				transformSegmentsToWorld(pass.path.segments, IDENTITY_TRANSFORM),
+			);
+		return bounds
+			? brandLocalBBox(bounds)
+			: this.getLocalGeometryBounds(elementId);
 	}
 
 	/** The transform that places an element's own space in the world. */
@@ -2366,7 +2398,7 @@ export class SpatialIndex {
 	): { x: LocalCoord; y: LocalCoord } {
 		return isIdentityTransform(placement)
 			? { x, y }
-			: inverseTransform(x, y, placement);
+			: inverseTransformPoint(x, y, placement);
 	}
 
 	/**
@@ -2605,7 +2637,7 @@ export class SpatialIndex {
 				inheritedPreFilters,
 			);
 
-		const local = inverseTransform(x, y, t);
+		const local = inverseTransformPoint(x, y, t);
 		return this.isPointOnPathGeometry(
 			path,
 			local.x,
@@ -3281,10 +3313,10 @@ export class SpatialIndex {
 	): { minX: number; minY: number; maxX: number; maxY: number } {
 		if (isIdentityTransform(t)) return { minX, minY, maxX, maxY };
 
-		const tl = inverseTransform(minX, minY, t);
-		const br = inverseTransform(maxX, maxY, t);
-		const tr = inverseTransform(maxX, minY, t);
-		const bl = inverseTransform(minX, maxY, t);
+		const tl = inverseTransformPoint(minX, minY, t);
+		const br = inverseTransformPoint(maxX, maxY, t);
+		const tr = inverseTransformPoint(maxX, minY, t);
+		const bl = inverseTransformPoint(minX, maxY, t);
 		return {
 			minX: Math.min(tl.x, br.x, tr.x, bl.x),
 			minY: Math.min(tl.y, br.y, tr.y, bl.y),

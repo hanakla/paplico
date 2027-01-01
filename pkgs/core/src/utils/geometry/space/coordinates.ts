@@ -172,23 +172,12 @@ declare const LOCAL_COORD_SYMBOL: unique symbol;
  */
 export type LocalCoord = number & Brand<typeof LOCAL_COORD_SYMBOL>;
 
+/** An offset or a point in an element-local space. */
+export type LocalPoint = { x: LocalCoord; y: LocalCoord };
+
 /** Brand boundary: only call when the value is known to be element-local. */
 export function asLocalCoord(n: number): LocalCoord {
 	return n as LocalCoord;
-}
-
-/**
- * Inverse-transform a point back into the space local to the given transform.
- * Used for hit testing against raw (untransformed) geometry. The output is by
- * definition local to whatever `t` maps out of, hence the LocalCoord brand.
- */
-export function inverseTransform(
-	wx: number,
-	wy: number,
-	t: ElementTransform,
-): { x: LocalCoord; y: LocalCoord } {
-	const local = inverseTransformPoint(wx, wy, t);
-	return { x: asLocalCoord(local.x), y: asLocalCoord(local.y) };
 }
 
 /** Row-major 2×2 linear part of an element transform: [[m00 m01],[m10 m11]]. */
@@ -233,6 +222,15 @@ export function transformLinearMatrix(t: ElementTransform): LinearMatrix2x2 {
 export function isMirrorTransform(t: ElementTransform): boolean {
 	const m = transformLinearMatrix(t);
 	return m.m00 * m.m11 - m.m01 * m.m10 < 0;
+}
+
+/**
+ * The sign that turns a skew seen on screen into one for the skew fields, and
+ * back. The fields act on top of the element's own mirror but under its
+ * ancestors', which turn the shear the other way round.
+ */
+export function skewFieldSign(ancestorT: ElementTransform | null): 1 | -1 {
+	return ancestorT && isMirrorTransform(ancestorT) ? -1 : 1;
 }
 
 /** Multiply two 2×2 linear matrices: `a · b`. */
@@ -601,14 +599,14 @@ export function inverseTransformPoint(
 	wx: number,
 	wy: number,
 	t: ElementTransform,
-): { x: number; y: number } {
+): LocalPoint {
 	const inv = invertLinearMatrix(transformLinearMatrix(t));
-	if (!inv) return { x: wx, y: wy };
+	if (!inv) return { x: asLocalCoord(wx), y: asLocalCoord(wy) };
 	const dx = wx - t.x;
 	const dy = wy - t.y;
 	return {
-		x: inv.m00 * dx + inv.m01 * dy,
-		y: inv.m10 * dx + inv.m11 * dy,
+		x: asLocalCoord(inv.m00 * dx + inv.m01 * dy),
+		y: asLocalCoord(inv.m10 * dx + inv.m11 * dy),
 	};
 }
 
@@ -620,12 +618,12 @@ export function inverseTransformVector(
 	vx: number,
 	vy: number,
 	t: ElementTransform,
-): { x: number; y: number } {
+): LocalPoint {
 	const inv = invertLinearMatrix(transformLinearMatrix(t));
-	if (!inv) return { x: vx, y: vy };
+	if (!inv) return { x: asLocalCoord(vx), y: asLocalCoord(vy) };
 	return {
-		x: inv.m00 * vx + inv.m01 * vy,
-		y: inv.m10 * vx + inv.m11 * vy,
+		x: asLocalCoord(inv.m00 * vx + inv.m01 * vy),
+		y: asLocalCoord(inv.m10 * vx + inv.m11 * vy),
 	};
 }
 

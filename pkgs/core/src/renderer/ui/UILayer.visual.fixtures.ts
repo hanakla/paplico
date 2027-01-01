@@ -258,16 +258,6 @@ export const UI_FIXTURE_DATA: {
 		],
 		lines: [{ x1: -140, y1: -60, x2: 100, y2: 60, color: [1, 1, 1, 0.9] }],
 		circles: [{ cx: 60, cy: -70, radius: 40, color: [1, 1, 1, 0.8] }],
-		ellipses: [
-			{
-				centerX: -40,
-				centerY: -95,
-				radiusX: 60,
-				radiusY: 25,
-				rotation: 0.4,
-				color: [1, 1, 1, 0.8],
-			},
-		],
 		bezierEdges: [
 			{
 				start: { x: -120, y: 90 },

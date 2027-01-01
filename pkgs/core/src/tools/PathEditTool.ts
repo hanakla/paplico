@@ -33,6 +33,7 @@ import {
 	type ElementTransform,
 	type FillAppearance,
 	getTransform,
+	IDENTITY_TRANSFORM,
 	type ImageObject,
 	isBlend,
 	isIdentityTransform,
@@ -105,8 +106,7 @@ import {
 } from "../utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
-	composeTransforms,
-	inverseTransform,
+	inverseTransformPoint,
 	inverseTransformVector,
 	screenToWorld,
 	type WorldBezierSegment,
@@ -393,13 +393,10 @@ export class PathEditTool implements Tool {
 	private dragStartThresholdPx = 0;
 	private selectedPaths = new Map<string, Path>();
 	private selectedHandles = new Set<string>();
-	private pathAncestorTransforms = new Map<string, ElementTransform | null>();
 	private selectedMeshes = new Map<string, MeshArtObject>();
-	private meshAncestorTransforms = new Map<string, ElementTransform | null>();
 	/** Selected cage vertices, keyed `${meshId}:${vertexIndex}`. */
 	private selectedMeshVertices = new Set<string>();
 	private selectedImages = new Map<string, ImageObject>();
-	private imageAncestorTransforms = new Map<string, ElementTransform | null>();
 	private dragState: DragState = { mode: "idle" };
 
 	// Coordinate cache for performance
@@ -482,34 +479,19 @@ export class PathEditTool implements Tool {
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
 		this.cachedControlPoints.clear();
-		this.pathAncestorTransforms.clear();
 		this.selectedMeshes.clear();
-		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
 		this.selectedImages.clear();
-		this.imageAncestorTransforms.clear();
 		this.cachedControlPoints.clear();
 
 		for (const path of paths) {
 			this.selectedPaths.set(path.id, path);
-			this.pathAncestorTransforms.set(
-				path.id,
-				this.context.getAncestorTransform(path.id),
-			);
 		}
 		for (const mesh of meshes) {
 			this.selectedMeshes.set(mesh.id, mesh);
-			this.meshAncestorTransforms.set(
-				mesh.id,
-				this.context.getAncestorTransform(mesh.id),
-			);
 		}
 		for (const image of images) {
 			this.selectedImages.set(image.id, image);
-			this.imageAncestorTransforms.set(
-				image.id,
-				this.context.getAncestorTransform(image.id),
-			);
 		}
 
 		if (paths.length > 0 || images.length > 0) {
@@ -606,21 +588,11 @@ export class PathEditTool implements Tool {
 				return;
 			} else {
 				this.selectedPaths.set(hitPath.id, hitPath);
-				this.pathAncestorTransforms.set(
-					hitPath.id,
-					this.context.getAncestorTransform(hitPath.id),
-				);
 			}
 		} else {
 			this.selectedPaths.clear();
-			this.pathAncestorTransforms.clear();
 			this.selectedImages.clear();
-			this.imageAncestorTransforms.clear();
 			this.selectedPaths.set(hitPath.id, hitPath);
-			this.pathAncestorTransforms.set(
-				hitPath.id,
-				this.context.getAncestorTransform(hitPath.id),
-			);
 		}
 
 		// Select all anchor vertices of the clicked path only, so a shift+click
@@ -641,7 +613,6 @@ export class PathEditTool implements Tool {
 	/** Take a path and its anchors out of the selection. */
 	private deselectPath(pathId: string): void {
 		this.selectedPaths.delete(pathId);
-		this.pathAncestorTransforms.delete(pathId);
 		for (const key of this.selectedHandles) {
 			if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
 		}
@@ -671,15 +642,12 @@ export class PathEditTool implements Tool {
 
 		const around = this.context
 			.getAllEditablePaths()
-			.filter(({ path, ancestorTransform }) => {
-				if (!this.isElementEditable(path)) {
+			.filter(({ path }) => {
+				const t = this.context.getElementWorldMatrix(path.id);
+				if (!t || !this.isElementEditable(path)) {
 					return false;
 				}
-				const elementT = getTransform(path);
-				const t = ancestorTransform
-					? composeTransforms(ancestorTransform, elementT)
-					: elementT;
-				const local = inverseTransform(world.x, world.y, t);
+				const local = inverseTransformPoint(world.x, world.y, t);
 				const closed = splitIntoSubPaths(path.segments)
 					.filter((subPath) => subPath.at(-1)?.isClosed === true)
 					.flat();
@@ -812,13 +780,8 @@ export class PathEditTool implements Tool {
 					if (!event.shiftKey) {
 						this.selectedPaths.clear();
 						this.selectedHandles.clear();
-						this.pathAncestorTransforms.clear();
 					}
 					this.selectedPaths.set(handle.pathId, newPath);
-					this.pathAncestorTransforms.set(
-						handle.pathId,
-						this.context.getAncestorTransform(handle.pathId),
-					);
 				}
 			}
 
@@ -1011,7 +974,7 @@ export class PathEditTool implements Tool {
 					if (!pathEntry) continue;
 					const ws = getWorldSegments(
 						pathEntry,
-						this.pathAncestorTransforms.get(h.pathId) ?? undefined,
+						this.context.getAncestorTransform(h.pathId) ?? undefined,
 					);
 					if (h.pointType === "cp1") {
 						const prevIdx =
@@ -1139,7 +1102,6 @@ export class PathEditTool implements Tool {
 			if (!event.shiftKey) {
 				this.selectedHandles.clear();
 				this.selectedPaths.clear();
-				this.pathAncestorTransforms.clear();
 			}
 			const selMode = this.context.pathEditGetSelectionMode();
 			if (selMode === "lasso") {
@@ -1357,24 +1319,18 @@ export class PathEditTool implements Tool {
 				return;
 			ds.hasMoved = true;
 
-			const path = this.selectedPaths.get(ds.pathId);
-			if (!path) return;
+			const worldT = this.context.getElementWorldMatrix(ds.pathId);
+			if (!worldT) return;
 
-			// cp1/cp2 live in the path's local space, so the pointer offset must
-			// be pulled through the inverse of the composed linear transform.
-			const ancestorT = this.pathAncestorTransforms.get(ds.pathId) ?? null;
-			const t = getTransform(path);
-			const delta = inverseTransformVector(
-				world.x - ds.startX,
-				world.y - ds.startY,
-				ancestorT ? composeTransforms(ancestorT, t) : t,
-			);
 			const newSegments = bendSegmentAtT(
 				ds.originalSegments,
 				ds.segmentIndex,
 				ds.t,
-				delta.x,
-				delta.y,
+				inverseTransformVector(
+					world.x - ds.startX,
+					world.y - ds.startY,
+					worldT,
+				),
 			);
 			this.setEditedSegments(ds.pathId, newSegments);
 			this.context.previewSegments?.(ds.pathId, newSegments);
@@ -1425,12 +1381,12 @@ export class PathEditTool implements Tool {
 				// setEditedSegments holds the pivot where it was, so a local shift
 				// moves the drawn shape through the placement's linear part; undo
 				// it to follow the pointer.
-				const ancestorT = this.pathAncestorTransforms.get(pathId) ?? null;
-				const t = getTransform(path);
+				const worldT = this.context.getElementWorldMatrix(pathId);
+				if (!worldT) continue;
 				const { x: localDeltaX, y: localDeltaY } = inverseTransformVector(
 					stepX,
 					stepY,
-					ancestorT ? composeTransforms(ancestorT, t) : t,
+					worldT,
 				);
 
 				const newSegments = path.segments.map((seg) => ({
@@ -1523,7 +1479,8 @@ export class PathEditTool implements Tool {
 			const { pathId, segmentIndex, pointType, anchorX, anchorY } =
 				ds.anchorCPCreation;
 			const path = this.selectedPaths.get(pathId);
-			if (!path) return;
+			const worldT = this.context.getElementWorldMatrix(pathId);
+			if (!path || !worldT) return;
 
 			const [dx, dy] = constrainDragDelta(
 				world.x - anchorX,
@@ -1531,21 +1488,11 @@ export class PathEditTool implements Tool {
 				event.shiftKey,
 			);
 
-			// cp1/cp2 live in the path's local space, so the pointer offset must
-			// be pulled through the inverse of the composed linear transform.
-			const ancestorT = this.pathAncestorTransforms.get(pathId) ?? null;
-			const t = getTransform(path);
-			const delta = inverseTransformVector(
-				dx,
-				dy,
-				ancestorT ? composeTransforms(ancestorT, t) : t,
-			);
 			const newSegments = applyAnchorCPDrag(
 				path.segments,
 				segmentIndex,
 				pointType,
-				delta.x,
-				delta.y,
+				inverseTransformVector(dx, dy, worldT),
 			);
 
 			this.setEditedSegments(pathId, newSegments);
@@ -1801,7 +1748,6 @@ export class PathEditTool implements Tool {
 						if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
 							if (!this.selectedPaths.has(path.id)) {
 								this.selectedPaths.set(path.id, path);
-								this.pathAncestorTransforms.set(path.id, ancestorTransform);
 							}
 							this.selectedHandles.add(`${path.id}:${i}:start`);
 						}
@@ -1812,7 +1758,6 @@ export class PathEditTool implements Tool {
 						if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
 							if (!this.selectedPaths.has(path.id)) {
 								this.selectedPaths.set(path.id, path);
-								this.pathAncestorTransforms.set(path.id, ancestorTransform);
 							}
 							this.selectedHandles.add(`${path.id}:${i}:end`);
 							this.selectedHandles.add(`${path.id}:${i}:corner-radius`);
@@ -1894,7 +1839,6 @@ export class PathEditTool implements Tool {
 						if (pointInPolygon(x, y, polygon)) {
 							if (!this.selectedPaths.has(path.id)) {
 								this.selectedPaths.set(path.id, path);
-								this.pathAncestorTransforms.set(path.id, ancestorTransform);
 							}
 							this.selectedHandles.add(`${path.id}:${i}:start`);
 						}
@@ -1905,7 +1849,6 @@ export class PathEditTool implements Tool {
 						if (pointInPolygon(x, y, polygon)) {
 							if (!this.selectedPaths.has(path.id)) {
 								this.selectedPaths.set(path.id, path);
-								this.pathAncestorTransforms.set(path.id, ancestorTransform);
 							}
 							this.selectedHandles.add(`${path.id}:${i}:end`);
 							this.selectedHandles.add(`${path.id}:${i}:corner-radius`);
@@ -2007,12 +1950,9 @@ export class PathEditTool implements Tool {
 			if (ds.shiftKey) {
 				this.deselectPath(ds.pathId);
 			} else if (path) {
-				const ancestorTransform = this.pathAncestorTransforms.get(path.id);
 				this.selectedPaths.clear();
-				this.pathAncestorTransforms.clear();
 				this.selectedHandles.clear();
 				this.selectedPaths.set(path.id, path);
-				this.pathAncestorTransforms.set(path.id, ancestorTransform ?? null);
 				this.selectAllVerticesOf(path, viewport, canvasWidth, canvasHeight);
 			}
 			this.dragState = { mode: "idle" };
@@ -2296,10 +2236,8 @@ export class PathEditTool implements Tool {
 			this.context.clearDeformationPreview?.(previewIds);
 		}
 		this.selectedMeshes.clear();
-		this.meshAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
 		this.selectedImages.clear();
-		this.imageAncestorTransforms.clear();
 		this.cachedControlPoints.clear();
 		this.clearSelection();
 		this.context.pathEditUpdateSelectedAnchors([]);
@@ -2309,9 +2247,7 @@ export class PathEditTool implements Tool {
 		return {
 			selectedPaths: new Map(this.selectedPaths),
 			selectedHandles: new Set(this.selectedHandles),
-			pathAncestorTransforms: new Map(this.pathAncestorTransforms),
 			selectedImages: new Map(this.selectedImages),
-			imageAncestorTransforms: new Map(this.imageAncestorTransforms),
 		};
 	}
 
@@ -2319,15 +2255,11 @@ export class PathEditTool implements Tool {
 		const s = state as {
 			selectedPaths: typeof this.selectedPaths;
 			selectedHandles: typeof this.selectedHandles;
-			pathAncestorTransforms: typeof this.pathAncestorTransforms;
 			selectedImages: typeof this.selectedImages;
-			imageAncestorTransforms: typeof this.imageAncestorTransforms;
 		};
 		this.selectedPaths = s.selectedPaths;
 		this.selectedHandles = s.selectedHandles;
-		this.pathAncestorTransforms = s.pathAncestorTransforms;
 		this.selectedImages = s.selectedImages;
-		this.imageAncestorTransforms = s.imageAncestorTransforms;
 	}
 
 	public getCursor(): string {
@@ -2409,7 +2341,6 @@ export class PathEditTool implements Tool {
 			} of this.context.getAllEditablePaths()) {
 				if (!this.isElementEditable(path)) continue;
 				this.selectedPaths.set(path.id, path);
-				this.pathAncestorTransforms.set(path.id, ancestorTransform);
 			}
 		}
 
@@ -2573,10 +2504,9 @@ export class PathEditTool implements Tool {
 		stroke: CubicBezierSegment[],
 		viewport: Viewport,
 	): void {
-		const targets = this.sculptablePaths().map((path) => {
-			const elementT = getTransform(path);
-			const ancestorT = this.pathAncestorTransforms.get(path.id);
-			const t = ancestorT ? composeTransforms(ancestorT, elementT) : elementT;
+		const targets = this.sculptablePaths().flatMap((path) => {
+			const t = this.context.getElementWorldMatrix(path.id);
+			if (!t) return [];
 			const localStroke = mapSegments(
 				stroke,
 				invertAffine(elementTransformToAffine(t)),
@@ -2904,7 +2834,6 @@ export class PathEditTool implements Tool {
 	private clearSelection(): void {
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
-		this.pathAncestorTransforms.clear();
 		this.cachedControlPoints.clear();
 		this.updatePathEditOverlay(null);
 	}
@@ -3075,7 +3004,7 @@ export class PathEditTool implements Tool {
 		// Get world-space segments (with transform applied)
 		const worldSegs = getWorldSegments(
 			path,
-			this.pathAncestorTransforms.get(path.id) ?? undefined,
+			this.context.getAncestorTransform(path.id) ?? undefined,
 		);
 		const isClosedPath =
 			path.segments[path.segments.length - 1]?.isClosed === true;
@@ -3210,7 +3139,7 @@ export class PathEditTool implements Tool {
 		const virtualPath = imageToCornerPath(image);
 		const worldSegs = getWorldSegments(
 			virtualPath,
-			this.imageAncestorTransforms.get(image.id) ?? undefined,
+			this.context.getAncestorTransform(image.id) ?? undefined,
 		);
 		const handles = this.extractCornerHandles(
 			virtualPath,
@@ -3343,7 +3272,6 @@ export class PathEditTool implements Tool {
 	): void {
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
-		this.pathAncestorTransforms.clear();
 		this.cachedControlPoints.clear();
 
 		let firstId: string | null = null;
@@ -3352,10 +3280,6 @@ export class PathEditTool implements Tool {
 			if (!path) continue;
 			firstId ??= newId;
 			this.selectedPaths.set(newId, path);
-			this.pathAncestorTransforms.set(
-				newId,
-				this.context.getAncestorTransform(newId),
-			);
 			// Select all anchors of the copy, matching the "click a path's face
 			// selects every vertex" convention.
 			for (const h of this.extractControlPoints(
@@ -3546,7 +3470,7 @@ export class PathEditTool implements Tool {
 		if (!path) return;
 		const worldSegs = getWorldSegments(
 			path,
-			this.pathAncestorTransforms.get(handle.pathId) ?? undefined,
+			this.context.getAncestorTransform(handle.pathId) ?? undefined,
 		);
 		const segment = worldSegs[handle.segmentIndex];
 		if (handle.pointType === "cp2") return segment.end;
@@ -3584,16 +3508,12 @@ export class PathEditTool implements Tool {
 		breakTangent = false,
 	): CubicBezierSegment[] {
 		// newX/newY are world-space coordinates.
-		// Compute inverseTransform helper to convert world→local for writing back to segments.
 		const path = this.selectedPaths.get(handle.pathId);
-		const ancestorT = this.pathAncestorTransforms.get(handle.pathId) ?? null;
-		const toLocal = (wx: number, wy: number): { x: number; y: number } => {
-			if (!path) return { x: wx, y: wy };
-			const t = getTransform(path);
-			const composedT = ancestorT ? composeTransforms(ancestorT, t) : t;
-			if (isIdentityTransform(composedT)) return { x: wx, y: wy };
-			return inverseTransform(wx, wy, composedT);
-		};
+		const ancestorT = this.context.getAncestorTransform(handle.pathId);
+		const worldT =
+			this.context.getElementWorldMatrix(handle.pathId) ?? IDENTITY_TRANSFORM;
+		const toLocal = (wx: number, wy: number) =>
+			inverseTransformPoint(wx, wy, worldT);
 
 		// World-space segments for angle/distance mirror calculations
 		const worldSegs = path
@@ -3812,9 +3732,7 @@ export class PathEditTool implements Tool {
 		// World-space segments give each corner the turn angle its clamp needs
 		const worldSegs = getWorldSegments(
 			path,
-			this.pathAncestorTransforms.get(path.id) ??
-				this.imageAncestorTransforms.get(path.id) ??
-				undefined,
+			this.context.getAncestorTransform(path.id) ?? undefined,
 		);
 
 		for (const handle of crHandles) {
@@ -3983,7 +3901,7 @@ export class PathEditTool implements Tool {
 		if (path) {
 			const worldSegs = getWorldSegments(
 				path,
-				this.pathAncestorTransforms.get(path.id) ?? undefined,
+				this.context.getAncestorTransform(path.id) ?? undefined,
 			);
 			return { handle, path, worldSegs };
 		}
@@ -3992,7 +3910,7 @@ export class PathEditTool implements Tool {
 		const virtualPath = imageToCornerPath(image);
 		const worldSegs = getWorldSegments(
 			virtualPath,
-			this.imageAncestorTransforms.get(image.id) ?? undefined,
+			this.context.getAncestorTransform(image.id) ?? undefined,
 		);
 		return { handle, path: virtualPath, worldSegs };
 	}
@@ -4100,7 +4018,6 @@ export class PathEditTool implements Tool {
 				this.selectedMeshes.set(meshId, latest);
 			} else {
 				this.selectedMeshes.delete(meshId);
-				this.meshAncestorTransforms.delete(meshId);
 				for (const key of this.selectedMeshVertices) {
 					if (parseMeshVertexKey(key).meshId === meshId) {
 						this.selectedMeshVertices.delete(key);
@@ -4114,7 +4031,6 @@ export class PathEditTool implements Tool {
 				this.selectedImages.set(imageId, latest);
 			} else {
 				this.selectedImages.delete(imageId);
-				this.imageAncestorTransforms.delete(imageId);
 				for (const key of this.selectedHandles) {
 					if (key.startsWith(`${imageId}:`)) this.selectedHandles.delete(key);
 				}
@@ -4187,18 +4103,17 @@ export class PathEditTool implements Tool {
 		this.selectedPaths.set(pathId, { ...path, segments });
 	}
 
-	/** Re-read a selected path and its ancestor transform after a commit. */
 	private isElementEditable(element: AnyArtObject): boolean {
 		return (
 			element.visible !== false && !this.context.isElementLocked(element.id)
 		);
 	}
 
+	/** Re-read a selected path after a commit. */
 	private reloadPath(pathId: string): void {
 		const latest = this.context.getPathById(pathId);
 		if (!latest || !this.isElementEditable(latest)) {
 			this.selectedPaths.delete(pathId);
-			this.pathAncestorTransforms.delete(pathId);
 			for (const key of this.selectedHandles) {
 				if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
 			}
@@ -4217,10 +4132,6 @@ export class PathEditTool implements Tool {
 			}
 		}
 		this.selectedPaths.set(pathId, latest);
-		this.pathAncestorTransforms.set(
-			pathId,
-			this.context.getAncestorTransform(pathId),
-		);
 	}
 
 	private updatePathEditUI(
@@ -4260,7 +4171,7 @@ export class PathEditTool implements Tool {
 					this.extractControlPoints(path, viewport, canvasWidth, canvasHeight),
 					getWorldSegments(
 						path,
-						this.pathAncestorTransforms.get(path.id) ?? undefined,
+						this.context.getAncestorTransform(path.id) ?? undefined,
 					),
 				),
 			),
@@ -4275,7 +4186,7 @@ export class PathEditTool implements Tool {
 					),
 					getWorldSegments(
 						imageToCornerPath(image, buildImageRoundedOutline(image)),
-						this.imageAncestorTransforms.get(image.id) ?? undefined,
+						this.context.getAncestorTransform(image.id) ?? undefined,
 					),
 				),
 			),
@@ -4348,7 +4259,7 @@ export class PathEditTool implements Tool {
 				if (!path) return [];
 				const worldSegs = getWorldSegments(
 					path,
-					this.pathAncestorTransforms.get(pathId) ?? undefined,
+					this.context.getAncestorTransform(pathId) ?? undefined,
 				);
 				return anchors.flatMap(({ segmentIndex, pointType }) => {
 					const segment = worldSegs[segmentIndex];
@@ -4483,17 +4394,12 @@ export class PathEditTool implements Tool {
 		worldMap: Affine2D,
 	): void {
 		for (const { pathId, segments, anchors } of targets) {
-			const path = this.selectedPaths.get(pathId);
-			if (!path) continue;
-			const ancestorT = this.pathAncestorTransforms.get(pathId) ?? null;
-			const t = getTransform(path);
-			const placement = elementTransformToAffine(
-				ancestorT ? composeTransforms(ancestorT, t) : t,
-			);
+			const worldT = this.context.getElementWorldMatrix(pathId);
+			if (!worldT || !this.selectedPaths.has(pathId)) continue;
 			const mapped = mapAnchors(
 				segments,
 				anchors,
-				mapWithin(worldMap, placement),
+				mapWithin(worldMap, elementTransformToAffine(worldT)),
 			);
 			this.setEditedSegments(pathId, mapped);
 			this.context.previewSegments(pathId, mapped);
@@ -4773,7 +4679,7 @@ export class PathEditTool implements Tool {
 			const virtualPath = imageToCornerPath(image);
 			const worldSegs = getWorldSegments(
 				virtualPath,
-				this.imageAncestorTransforms.get(image.id) ?? undefined,
+				this.context.getAncestorTransform(image.id) ?? undefined,
 			);
 			const handles = this.extractImageCornerHandles(
 				image,
@@ -4802,7 +4708,6 @@ export class PathEditTool implements Tool {
 			);
 			if (!hasSelectedCorner) {
 				this.selectedImages.delete(imageId);
-				this.imageAncestorTransforms.delete(imageId);
 				this.cachedControlPoints.delete(imageId);
 			}
 		}
@@ -4830,26 +4735,15 @@ export class PathEditTool implements Tool {
 
 		this.selectedPaths.clear();
 		this.selectedHandles.clear();
-		this.pathAncestorTransforms.clear();
 		this.selectedMeshVertices.clear();
 		this.selectedMeshes.clear();
-		this.meshAncestorTransforms.clear();
 		this.selectedImages.clear();
-		this.imageAncestorTransforms.clear();
 		this.cachedControlPoints.clear();
 		if (isMesh(element)) {
 			// Hand the cage over for editing, same as a carried-over selection.
 			this.selectedMeshes.set(element.id, element);
-			this.meshAncestorTransforms.set(
-				element.id,
-				this.context.getAncestorTransform(element.id),
-			);
 		} else if (element.type === "image") {
 			this.selectedImages.set(element.id, element);
-			this.imageAncestorTransforms.set(
-				element.id,
-				this.context.getAncestorTransform(element.id),
-			);
 			for (const handle of this.extractImageCornerHandles(
 				element,
 				viewport,
@@ -5296,10 +5190,7 @@ export class PathEditTool implements Tool {
 	}
 
 	private meshComposedTransform(mesh: MeshArtObject): ElementTransform {
-		const ancestor = this.meshAncestorTransforms.get(mesh.id) ?? null;
-		return ancestor
-			? composeTransforms(ancestor, getTransform(mesh))
-			: getTransform(mesh);
+		return this.context.getElementWorldMatrix(mesh.id) ?? getTransform(mesh);
 	}
 
 	private meshLocalToWorld(
@@ -5317,7 +5208,7 @@ export class PathEditTool implements Tool {
 	): { x: number; y: number } {
 		const t = this.meshComposedTransform(mesh);
 		if (isIdentityTransform(t)) return { x: point.x, y: point.y };
-		return inverseTransform(point.x, point.y, t);
+		return inverseTransformPoint(point.x, point.y, t);
 	}
 
 	private buildMeshCageUIData(): NonNullable<PathEditUIData["meshCages"]> {

@@ -246,9 +246,11 @@ import {
 	composeTransforms,
 	computeInverseCompositionTransform,
 	inverseTransformVector,
+	isMirrorTransform,
 	keepPointInPlace,
 	placeElement,
 	shearTransformInWorld,
+	skewFieldSign,
 	solveChildTransform,
 	transformBounds,
 } from "./utils/geometry/space/coordinates";
@@ -316,6 +318,7 @@ type RepeatableTransformOp =
 			frameSpace: "selection" | "world";
 			pinWorldTopLeft: boolean;
 	  }
+	/** Angles as seen on screen; see `skewFieldSign` for the skew fields. */
 	| { kind: "skew"; skewX: number; skewY: number; anchor: TransformAnchor }
 	| {
 			kind: "reflect";
@@ -3075,7 +3078,11 @@ export class PaplicoCommands {
 				const locked = this.isElementLocked(elementId);
 				const current = getTransform(element);
 				if (!recordedOp && !locked) {
-					recordedOp = inferElementTransformDeltaOp(current, transform);
+					recordedOp = inferElementTransformDeltaOp(
+						current,
+						transform,
+						this.ctx.spatial.getAncestorTransform(elementId),
+					);
 				}
 				const pivoted = keepPointInPlace(current, transform, {
 					x: (bounds.minX + bounds.maxX) / 2,
@@ -3448,11 +3455,12 @@ export class PaplicoCommands {
 			for (const id of targetIds) {
 				const element = this.ctx.store.document.objects[id];
 				if (!element || this.isElementLocked(id)) continue;
-				// The frame's own element takes the map as it is; any other
-				// element takes it through its own world matrix.
+				// The frame's own element takes the map as it is, unless the frame
+				// dropped its mirror; any other element takes the map through its
+				// own world matrix.
 				const world = this.ctx.spatial.getElementWorldMatrix(id);
 				const map =
-					frame.elementId === id || !world
+					!world || (frame.elementId === id && !isMirrorTransform(world))
 						? inFrame
 						: mapWithin(inWorld, elementTransformToAffine(world));
 				this.applyElementResize(element, map);
@@ -6137,13 +6145,16 @@ export class PaplicoCommands {
 							const element = this.ctx.store.document.objects[elementId];
 							if (!element) return [];
 							const current = getTransform(element);
+							const sign = skewFieldSign(
+								this.ctx.spatial.getAncestorTransform(elementId),
+							);
 							return [
 								{
 									elementId,
 									transform: {
 										...current,
-										skewX: (current.skewX ?? 0) + op.skewX,
-										skewY: (current.skewY ?? 0) + op.skewY,
+										skewX: (current.skewX ?? 0) + sign * op.skewX,
+										skewY: (current.skewY ?? 0) + sign * op.skewY,
 									},
 								},
 							];
@@ -6838,6 +6849,7 @@ function normalizedResizeOp(
 function inferElementTransformDeltaOp(
 	current: ElementTransform,
 	next: ElementTransform,
+	ancestorT: ElementTransform | null,
 ): RepeatableTransformOp | null {
 	const eps = 1e-9;
 	if (
@@ -6849,8 +6861,9 @@ function inferElementTransformDeltaOp(
 		return null;
 	}
 	const dRot = next.rotation - current.rotation;
-	const dSkewX = (next.skewX ?? 0) - (current.skewX ?? 0);
-	const dSkewY = (next.skewY ?? 0) - (current.skewY ?? 0);
+	const sign = skewFieldSign(ancestorT);
+	const dSkewX = sign * ((next.skewX ?? 0) - (current.skewX ?? 0));
+	const dSkewY = sign * ((next.skewY ?? 0) - (current.skewY ?? 0));
 	if (
 		Math.abs(dSkewX) < eps &&
 		Math.abs(dSkewY) < eps &&

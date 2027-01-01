@@ -3,7 +3,7 @@ import type { RGBA, UITheme } from "../theme";
 import type { GradientEditUIData } from "../types";
 
 /**
- * Gradient edit overlay: mesh bezier edges, radius circles/ellipses,
+ * Gradient edit overlay: bezier edges (mesh edges, radial outlines), radius circles,
  * connection lines and stop/vertex handles.
  *
  * Each handle's fill and outline share one circle primitive so both use the
@@ -17,7 +17,7 @@ export function buildGradientOverlay(
 	const sw = theme.strokeWidth.default;
 	const handlePx = theme.handleSize.gradient;
 
-	// Cubic bezier edges (mesh gradient), beneath handles
+	// Cubic bezier edges, beneath handles
 	if (data.bezierEdges && data.bezierEdges.length > 0) {
 		const normalEdges: BezierSeg[] = [];
 		const highlightedEdges: BezierSeg[] = [];
@@ -61,21 +61,6 @@ export function buildGradientOverlay(
 			cy: circle.cy,
 			radius: circle.radius,
 			stroke: { color: circle.color, width: sw },
-		});
-	}
-
-	// Elliptical radial gradient outlines
-	for (const ellipse of data.ellipses) {
-		prims.push({
-			kind: "arc",
-			cx: ellipse.centerX,
-			cy: ellipse.centerY,
-			radiusX: ellipse.radiusX,
-			radiusY: ellipse.radiusY,
-			rotation: ellipse.rotation,
-			startAngle: 0,
-			endAngle: Math.PI * 2,
-			stroke: { color: ellipse.color, width: ellipse.width ?? sw },
 		});
 	}
 

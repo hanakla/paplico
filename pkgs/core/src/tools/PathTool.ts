@@ -35,8 +35,7 @@ import { distanceToSegment } from "../utils/geometry/query/hitTest";
 import { splitSegmentAtIndex } from "../utils/geometry/reshape/segment";
 import {
 	applyTransformToPoint,
-	composeTransforms,
-	inverseTransform,
+	inverseTransformPoint,
 	inverseTransformVector,
 	screenToWorld,
 	worldToScreen,
@@ -417,7 +416,7 @@ export class PathTool implements Tool {
 				: worldPos;
 			// cp1/cp2 live in the path's local space, so the pointer offset must
 			// be pulled through the inverse of the path's world transform.
-			const delta = inverseTransformVector(
+			const offset = inverseTransformVector(
 				handle.x - anchorWorld.x,
 				handle.y - anchorWorld.y,
 				this.getWorldTransform(path),
@@ -430,8 +429,7 @@ export class PathTool implements Tool {
 				),
 				edit.segmentIndex,
 				edit.pointType,
-				delta.x,
-				delta.y,
+				offset,
 			);
 			edit.segments = segments;
 			this.context.previewSegments(edit.pathId, segments);
@@ -1395,9 +1393,7 @@ export class PathTool implements Tool {
 	 * ancestors included.
 	 */
 	private getWorldTransform(path: Path): ElementTransform {
-		const ancestorT = this.context.getAncestorTransform(path.id);
-		const elementT = getTransform(path);
-		return ancestorT ? composeTransforms(ancestorT, elementT) : elementT;
+		return this.context.getElementWorldMatrix(path.id) ?? getTransform(path);
 	}
 
 	/** Find the nearest point on a selected path's curve within threshold */
@@ -1471,7 +1467,7 @@ function buildWorldToLocal(
 	t: ElementTransform,
 ): (wx: number, wy: number) => { x: number; y: number } {
 	if (isIdentityTransform(t)) return (wx, wy) => ({ x: wx, y: wy });
-	return (wx, wy) => inverseTransform(wx, wy, t);
+	return (wx, wy) => inverseTransformPoint(wx, wy, t);
 }
 
 /** `point` moved onto the nearest 45° ray from `origin`, keeping its distance. */

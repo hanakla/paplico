@@ -14,6 +14,7 @@ import type {
 	RadialGradient,
 } from "../schema";
 import { toRGBColor } from "../schema";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import {
 	createMockToolContext,
 	type MockToolContext,
@@ -29,7 +30,15 @@ import {
 	getEffectiveMeshEdgeCurve,
 } from "../utils/geometry/measure/meshTopology";
 import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
-import { brandWorldBBox } from "../utils/geometry/primitives/box";
+import {
+	brandLocalBBox,
+	brandWorldBBox,
+	type LocalBBox,
+} from "../utils/geometry/primitives/box";
+import {
+	applyTransformToPoint,
+	placeElement,
+} from "../utils/geometry/space/coordinates";
 import { GradientTool } from "./GradientTool";
 
 describe("GradientTool", () => {
@@ -47,7 +56,7 @@ describe("GradientTool", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as MeshGradient;
@@ -95,7 +104,7 @@ describe("GradientTool", () => {
 		const originalHandles = structuredClone(fill.vertices[4].handles);
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as MeshGradient;
@@ -167,7 +176,7 @@ describe("GradientTool", () => {
 		const originalHandles = structuredClone(fill.vertices[9].handles);
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as MeshGradient;
@@ -238,7 +247,7 @@ describe("GradientTool", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as MeshGradient;
@@ -289,7 +298,7 @@ describe("GradientTool", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.getCurrentLayerId.mockReturnValue("layer-1");
 
 		// Drag corner vertex 2 at rel(1,1) by two move frames.
@@ -334,7 +343,7 @@ describe("GradientTool", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.getCurrentLayerId.mockReturnValue("layer-1");
 
 		// Grab 4px right of vertex 2 (inside the hit tolerance).
@@ -374,7 +383,7 @@ describe("GradientTool", () => {
 		const element = createGradientHost(fill);
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// Vertex 4 is the derived one on the bottom edge at rel(0.5, 0).
 		const at = screenPoint(bounds, fill.vertices[4].x, fill.vertices[4].y);
@@ -400,7 +409,7 @@ describe("GradientTool", () => {
 		const element = createGradientHost(fill);
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// rel(0.52, 0.5): 2px right of the straight interior edge between the
 		// two derived mid vertices, far from every vertex.
@@ -436,7 +445,7 @@ describe("GradientTool", () => {
 		const element = createGradientHost(fill);
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// Deep inside the left face, away from vertices and edges.
 		const at = screenPoint(bounds, 0.25, 0.5);
@@ -464,7 +473,7 @@ describe("GradientTool", () => {
 		const element = createGradientHost(fill);
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.deleteSelectedGradientStop.mockReturnValue(false);
 		const firstAddedExplicit = fill.vertices[8];
 		const point = screenPoint(
@@ -506,7 +515,7 @@ describe("GradientTool midpoint handle", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as LinearGradient;
@@ -544,7 +553,7 @@ describe("GradientTool midpoint handle", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as LinearGradient;
@@ -586,7 +595,7 @@ describe("GradientTool midpoint handle", () => {
 			};
 			ctx = createMockToolContext();
 			ctx.getSelectedElement.mockImplementation(() => element);
-			ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+			ctx.getFillBounds.mockImplementation(() => bounds);
 			ctx.getAncestorTransform.mockReturnValue(
 				ancestorRotation == null
 					? null
@@ -607,7 +616,7 @@ describe("GradientTool midpoint handle", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as RadialGradient;
@@ -640,6 +649,123 @@ describe("GradientTool midpoint handle", () => {
 	});
 });
 
+describe("GradientTool on a transformed element", () => {
+	describe.each(MIRRORED_PLACEMENTS)("on $placement", ({ own, ancestor }) => {
+		const bounds = brandLocalBBox({
+			minX: -60,
+			minY: -20,
+			maxX: 60,
+			maxY: 20,
+			width: 120,
+			height: 40,
+		});
+
+		function setup(fill: LinearGradient | RadialGradient) {
+			const element = { ...createFillHost(fill), transform: own };
+			const ctx = createMockToolContext();
+			ctx.getSelectedElement.mockReturnValue(element);
+			ctx.getFillBounds.mockReturnValue(bounds);
+			ctx.getAncestorTransform.mockReturnValue(ancestor);
+			const tool = new GradientTool(ctx);
+			tool.refreshUI();
+			const primitives =
+				ctx.uiSetOverlay.mock.calls
+					.filter(([key]) => key === OVERLAY_KEYS.gradientHandles)
+					.at(-1)?.[1]?.primitives ?? [];
+			const matrix = placeElement(ancestor, element);
+			/** Where the renderer draws a bounds-relative point of the fill. */
+			const drawnAt = (x: number, y: number) =>
+				applyTransformToPoint(
+					bounds.minX + x * bounds.width,
+					bounds.minY + y * bounds.height,
+					matrix,
+				);
+			return { ctx, tool, primitives, drawnAt };
+		}
+
+		it("should run the axis of a linear gradient where its colors are drawn", () => {
+			const { primitives, drawnAt } = setup({
+				...createLinearGradientFill(),
+				x1: 0.2,
+				y1: 0.1,
+				x2: 0.6,
+				y2: 0.9,
+			});
+			const axis = primitives.find((p) => p.kind === "line" && p.hitId);
+			if (axis?.kind !== "line") throw new Error("no gradient axis");
+			expect(axis.x1).toBeCloseTo(drawnAt(0.2, 0.1).x);
+			expect(axis.y1).toBeCloseTo(drawnAt(0.2, 0.1).y);
+			expect(axis.x2).toBeCloseTo(drawnAt(0.6, 0.9).x);
+			expect(axis.y2).toBeCloseTo(drawnAt(0.6, 0.9).y);
+		});
+
+		it("should move the end of a linear gradient with the pointer", () => {
+			const { ctx, tool, primitives, drawnAt } = setup({
+				...createLinearGradientFill(),
+				x1: 0.2,
+				y1: 0.1,
+				x2: 0.6,
+				y2: 0.9,
+			});
+			const handle = primitives.find((p) => p.hitId === "linear-end");
+			if (handle?.kind !== "circle") throw new Error("no end handle");
+			const startX = 400 + handle.cx + (handle.screenOffset?.x ?? 0);
+			const startY = 300 - handle.cy - (handle.screenOffset?.y ?? 0);
+			tool.onPointerDown(
+				ev(startX, startY),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(startX + 25, startY - 10),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(startX + 25, startY - 10),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			const fill = ctx.updateFill.mock.calls.at(-1)?.[0] as LinearGradient;
+			const end = drawnAt(fill.x2, fill.y2);
+			expect(end.x).toBeCloseTo(drawnAt(0.6, 0.9).x + 25);
+			expect(end.y).toBeCloseTo(drawnAt(0.6, 0.9).y + 10);
+		});
+
+		it("should outline a turned radial gradient where its edge is drawn", () => {
+			const rotation = 0.4;
+			const { primitives, drawnAt } = setup({
+				...createRadialGradientFill(),
+				radiusX: 0.4,
+				radiusY: 0.2,
+				rotation,
+			});
+			const outline = primitives.find((p) => p.kind === "bezierPath");
+			if (outline?.kind !== "bezierPath") throw new Error("no outline");
+			const xEnd = drawnAt(
+				0.5 + 0.4 * Math.cos(rotation),
+				0.5 + 0.4 * Math.sin(rotation),
+			);
+			const yEnd = drawnAt(
+				0.5 - 0.2 * Math.sin(rotation),
+				0.5 + 0.2 * Math.cos(rotation),
+			);
+			expect(outline.segments[0].start?.x).toBeCloseTo(xEnd.x);
+			expect(outline.segments[0].start?.y).toBeCloseTo(xEnd.y);
+			expect(outline.segments[0].end.x).toBeCloseTo(yEnd.x);
+			expect(outline.segments[0].end.y).toBeCloseTo(yEnd.y);
+			const handle = primitives.find((p) => p.hitId === "radial-radius-x");
+			if (handle?.kind !== "circle") throw new Error("no radius handle");
+			expect(handle.cx).toBeCloseTo(xEnd.x);
+			expect(handle.cy).toBeCloseTo(xEnd.y);
+		});
+	});
+});
+
 describe("GradientTool free-gradient CP alt-drag", () => {
 	let tool: GradientTool;
 	let ctx: MockToolContext;
@@ -655,7 +781,7 @@ describe("GradientTool free-gradient CP alt-drag", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as FreeGradient;
@@ -714,7 +840,7 @@ describe("GradientTool free-gradient CP alt-drag", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as FreeGradient;
@@ -775,7 +901,7 @@ describe("GradientTool start/end handle grab offset", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as LinearGradient;
@@ -811,7 +937,7 @@ describe("GradientTool start/end handle grab offset", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as LinearGradient;
@@ -844,7 +970,7 @@ describe("GradientTool start/end handle grab offset", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.updateFill.mockImplementation((nextFill) => {
 			(element.filters?.[0] as FillAppearance).paramData.params.fill =
 				nextFill as LinearGradient;
@@ -886,7 +1012,7 @@ describe("GradientTool radial center/radius handle grab offset", () => {
 		const element = createFillHost(createRadialGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// The center handle renders 12 screen px inward along the X axis —
 		// at zoom 1 with bounds width 100 that's rel x = 0.38.
@@ -915,7 +1041,7 @@ describe("GradientTool radial center/radius handle grab offset", () => {
 		const element = createFillHost(createRadialGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// The end point handle renders 12 screen px outside the radius point
 		// (1.0, 0.5) — rel x = 1.12 at zoom 1.
@@ -945,7 +1071,7 @@ describe("GradientTool radial center/radius handle grab offset", () => {
 		const element = createFillHost(createRadialGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		const handlePos = screenPoint(bounds, 1.12, 0.5);
 		tool.onPointerDown(
@@ -985,7 +1111,7 @@ describe("GradientTool bar drag", () => {
 		const element = createFillHost(createLinearGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// On the bar, clear of the end stop at 0 and the midpoint at 0.5.
 		const barPos = screenPoint(bounds, 0.25, 0.5);
@@ -1016,7 +1142,7 @@ describe("GradientTool bar drag", () => {
 		const element = createFillHost(createRadialGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// On the axis, clear of the center stop at 0.5 and the midpoint at 0.75.
 		const barPos = screenPoint(bounds, 0.62, 0.5);
@@ -1067,7 +1193,7 @@ describe("GradientTool target fill", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.getGradientTargetFillUid.mockImplementation(() => "second-fill");
 
 		// The handles follow the second fill's line at y=0.25.
@@ -1111,7 +1237,7 @@ describe("GradientTool target fill", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		const midStart = screenPoint(bounds, 0.5, 0.5);
 		tool.onPointerDown(
@@ -1146,7 +1272,7 @@ describe("GradientTool target fill", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.getBounds.mockImplementation(() => brandWorldBBox(bounds));
 		ctx.findElementAtPoint.mockImplementation(() => other);
 
@@ -1174,7 +1300,7 @@ describe("GradientTool target fill", () => {
 		const bounds = createBounds();
 
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 		ctx.getBounds.mockImplementation(() => brandWorldBBox(bounds));
 		ctx.findElementAtPoint.mockImplementation(() => element);
 
@@ -1211,7 +1337,7 @@ describe("GradientTool redraw by dragging off the handles", () => {
 		const element = createFillHost(createLinearGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		const from = screenPoint(bounds, 0.2, 0.9);
 		const to = screenPoint(bounds, 0.8, 0.1);
@@ -1257,7 +1383,7 @@ describe("GradientTool redraw by dragging off the handles", () => {
 		const element = createFillHost(createRadialGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		// Off the center and radius handles, then 30 world units to the right.
 		const from = screenPoint(bounds, 0.1, 0.9);
@@ -1293,7 +1419,7 @@ describe("GradientTool redraw by dragging off the handles", () => {
 		const element = createFillHost(createLinearGradientFill());
 		const bounds = createBounds();
 		ctx.getSelectedElement.mockImplementation(() => element);
-		ctx.getSelectedElementBounds.mockImplementation(() => bounds);
+		ctx.getFillBounds.mockImplementation(() => bounds);
 
 		const empty = screenPoint(bounds, 2, 2);
 		tool.onPointerDown(
@@ -1640,15 +1766,15 @@ function createGradientHost(fill: MeshGradient): MeshArtObject {
 	};
 }
 
-function createBounds(): BoundingBox {
-	return {
+function createBounds(): LocalBBox {
+	return brandLocalBBox({
 		minX: 0,
 		minY: 0,
 		maxX: 100,
 		maxY: 100,
 		width: 100,
 		height: 100,
-	};
+	});
 }
 
 function screenPoint(bounds: BoundingBox, relX: number, relY: number) {

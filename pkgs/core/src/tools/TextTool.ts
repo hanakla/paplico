@@ -24,8 +24,10 @@ import type { MarqueeSelectionUIData } from "../renderer/ui/types";
 import {
 	type BlendMode,
 	type CharOverride,
+	type ElementTransform,
 	generateUid,
 	hsvToRgb,
+	IDENTITY_TRANSFORM,
 	type TextAxisBinding,
 	type TextElement,
 	type TextRun,
@@ -40,7 +42,15 @@ import type { TextGlyphQuad } from "../typography/glyphQuad";
 import { classifyPathForTextBinding } from "../typography/regionGeometry";
 import { splitRunAt } from "../typography/textContent";
 import { evalCubicBezier } from "../utils/geometry/primitives/bezier";
+import { mapWithin } from "../utils/geometry/reshape/resize";
 import {
+	type Affine2D,
+	applyAffineToPoint,
+	elementTransformToAffine,
+	invertAffine,
+} from "../utils/geometry/space/affine";
+import {
+	inverseTransformVector,
 	screenToWorld,
 	type WorldBezierSegment,
 } from "../utils/geometry/space/coordinates";
@@ -246,7 +256,7 @@ interface TextCharTouchSession {
 	/** World-space quads of the current selection (pre-drag) */
 	quads: Map<number, TextGlyphQuad>;
 	/** Element transform for world→local delta conversion */
-	elementTransform: { rotation: number; scaleX: number; scaleY: number };
+	elementTransform: ElementTransform;
 	drag: TextCharTouchDrag | null;
 }
 
@@ -1381,7 +1391,7 @@ export class TextTool implements Tool {
 				textElement: element,
 				selectedCharIndices: seed,
 				quads: new Map(),
-				elementTransform: { rotation: 0, scaleX: 1, scaleY: 1 },
+				elementTransform: IDENTITY_TRANSFORM,
 				drag: null,
 			};
 			void this.refreshCharTouchQuads();
@@ -1469,7 +1479,7 @@ export class TextTool implements Tool {
 						1e-3,
 						Math.hypot(worldPos.x - center.x, worldPos.y - center.y),
 					),
-					startLocal: worldDeltaToLocal(
+					startLocal: inverseTransformVector(
 						worldPos.x - center.x,
 						worldPos.y - center.y,
 						session.elementTransform,
@@ -1577,7 +1587,7 @@ export class TextTool implements Tool {
 				textElement: hitElement,
 				selectedCharIndices: new Set([index]),
 				quads: new Map(),
-				elementTransform: { rotation: 0, scaleX: 1, scaleY: 1 },
+				elementTransform: IDENTITY_TRANSFORM,
 				drag: null,
 			};
 		} else if (additive) {
@@ -1698,7 +1708,7 @@ export class TextTool implements Tool {
 					wdx = 0;
 				}
 			}
-			const local = worldDeltaToLocal(wdx, wdy, session.elementTransform);
+			const local = inverseTransformVector(wdx, wdy, session.elementTransform);
 			// Illustrator semantics: the move IS typography — the inline axis
 			// writes kerning (following chars flow along), the cross axis
 			// writes baseline shift. Axes swap for vertical writing.
@@ -1732,13 +1742,38 @@ export class TextTool implements Tool {
 				const snap = Math.PI / 12; // 15°
 				delta = Math.round(delta / snap) * snap;
 			}
-			const deltaDeg = (delta * 180) / Math.PI;
+			// The glyphs turn in the element's own space, where a mirrored or
+			// skewed element spans the turn on screen with another angle.
+			const from = inverseTransformVector(
+				Math.cos(drag.startAngle),
+				Math.sin(drag.startAngle),
+				session.elementTransform,
+			);
+			const to = inverseTransformVector(
+				Math.cos(drag.startAngle + delta),
+				Math.sin(drag.startAngle + delta),
+				session.elementTransform,
+			);
+			const localDelta = Math.atan2(
+				from.x * to.y - from.y * to.x,
+				from.x * to.x + from.y * to.y,
+			);
+			const deltaDeg = (localDelta * 180) / Math.PI;
 			for (const [index, base] of drag.bases) {
 				const ov = ensureCharOverride(session.textElement, index);
 				if (!ov) continue;
 				ov.rotation = base.rotation + deltaDeg;
 			}
-			this.previewCharTouchDrag(session, (quad) => rotateQuad(quad, delta));
+			const cos = Math.cos(localDelta);
+			const sin = Math.sin(localDelta);
+			this.previewCharTouchDrag(session, (quad) =>
+				mapQuadInElement(quad, session.elementTransform, {
+					a: cos,
+					b: sin,
+					c: -sin,
+					d: cos,
+				}),
+			);
 			return;
 		}
 
@@ -1753,14 +1788,16 @@ export class TextTool implements Tool {
 					wdx = 0;
 				}
 			}
-			const local = worldDeltaToLocal(wdx, wdy, session.elementTransform);
 			const bounds = combinedQuadBounds([...session.quads.values()]);
 			const refH = Math.max(bounds ? (bounds.maxY - bounds.minY) / 2 : 0, 1e-3);
 			const refW = Math.max(bounds ? (bounds.maxX - bounds.minX) / 2 : 0, 1e-3);
-			// Horizontal drag shears x-by-y (skewX), vertical drag shears y-by-x
-			// (skewY); atan maps the drag against the selection half-extent to an angle.
-			const dSkewXDeg = (Math.atan(local.x / refH) * 180) / Math.PI;
-			const dSkewYDeg = (Math.atan(local.y / refW) * 180) / Math.PI;
+			const { tanX, tanY } = solveDraggedShear(
+				session.elementTransform,
+				wdx / refH,
+				wdy / refW,
+			);
+			const dSkewXDeg = (Math.atan(tanX) * 180) / Math.PI;
+			const dSkewYDeg = (Math.atan(tanY) * 180) / Math.PI;
 			for (const [index, base] of drag.bases) {
 				const ov = ensureCharOverride(session.textElement, index);
 				if (!ov) continue;
@@ -1768,11 +1805,12 @@ export class TextTool implements Tool {
 				ov.skewY = base.skewY + dSkewYDeg;
 			}
 			this.previewCharTouchDrag(session, (quad) =>
-				skewQuad(
-					quad,
-					(dSkewXDeg * Math.PI) / 180,
-					(dSkewYDeg * Math.PI) / 180,
-				),
+				mapQuadInElement(quad, session.elementTransform, {
+					a: 1,
+					b: tanY,
+					c: tanX,
+					d: 1,
+				}),
 			);
 			return;
 		}
@@ -1794,12 +1832,17 @@ export class TextTool implements Tool {
 				ov.scaleY = base.scaleY;
 			}
 			this.previewCharTouchDrag(session, (quad) =>
-				scaleQuad(quad, factor, factor, session.elementTransform.rotation),
+				mapQuadInElement(quad, session.elementTransform, {
+					a: factor,
+					b: 0,
+					c: 0,
+					d: factor,
+				}),
 			);
 			return;
 		}
 
-		const local = worldDeltaToLocal(
+		const local = inverseTransformVector(
 			worldPos.x - drag.center.x,
 			worldPos.y - drag.center.y,
 			session.elementTransform,
@@ -1814,7 +1857,12 @@ export class TextTool implements Tool {
 			ov.scaleY = clampCharTouchScale(base.scaleY * factorY);
 		}
 		this.previewCharTouchDrag(session, (quad) =>
-			scaleQuad(quad, factorX, factorY, session.elementTransform.rotation),
+			mapQuadInElement(quad, session.elementTransform, {
+				a: factorX,
+				b: 0,
+				c: 0,
+				d: factorY,
+			}),
 		);
 	}
 
@@ -3958,19 +4006,6 @@ function axisScaleFactor(current: number, start: number): number {
 	return clampCharTouchScale(current / start);
 }
 
-/** World drag delta → element-local delta (inverse rotation, inverse scale) */
-function worldDeltaToLocal(
-	dx: number,
-	dy: number,
-	t: { rotation: number; scaleX: number; scaleY: number },
-): { x: number; y: number } {
-	const cos = Math.cos(-t.rotation);
-	const sin = Math.sin(-t.rotation);
-	const rx = dx * cos - dy * sin;
-	const ry = dx * sin + dy * cos;
-	return { x: rx / (t.scaleX || 1), y: ry / (t.scaleY || 1) };
-}
-
 /**
  * Content-global char index → {paragraph, run, run-local char}. Strict glyph
  * containment (unlike caret positions, an index sitting on a newline or past
@@ -4140,76 +4175,51 @@ function translateQuad(
 	};
 }
 
-/** Spin the quad around its own pivot (uniform-delta semantics) */
-function rotateQuad(quad: TextGlyphQuad, deltaRad: number): TextGlyphQuad {
-	const cos = Math.cos(deltaRad);
-	const sin = Math.sin(deltaRad);
-	const rotate = (c: { x: number; y: number }) => {
-		const dx = c.x - quad.pivot.x;
-		const dy = c.y - quad.pivot.y;
-		return {
-			x: quad.pivot.x + dx * cos - dy * sin,
-			y: quad.pivot.y + dx * sin + dy * cos,
-		};
-	};
+/**
+ * Live preview of the overlay quad with `map`, a linear map in the element's own
+ * space, applied around its pivot. The glyphs re-layout with the exact shape, and
+ * the quad snaps onto them after the drag.
+ */
+function mapQuadInElement(
+	quad: TextGlyphQuad,
+	elementT: ElementTransform,
+	map: Pick<Affine2D, "a" | "b" | "c" | "d">,
+): TextGlyphQuad {
+	const placement = elementTransformToAffine({ ...elementT, x: 0, y: 0 });
+	const inWorld = mapWithin({ ...map, e: 0, f: 0 }, invertAffine(placement));
 	return {
 		...quad,
-		rotation: quad.rotation + deltaRad,
-		corners: quad.corners.map(rotate) as TextGlyphQuad["corners"],
+		corners: quad.corners.map((corner) => {
+			const offset = applyAffineToPoint(inWorld, {
+				x: corner.x - quad.pivot.x,
+				y: corner.y - quad.pivot.y,
+			});
+			return { x: quad.pivot.x + offset.x, y: quad.pivot.y + offset.y };
+		}) as TextGlyphQuad["corners"],
 	};
 }
 
 /**
- * Live-preview scale of the overlay quad around its pivot along the element's
- * local axes, which sit at `rotation` radians in world space
+ * The shear in the element's own space, as the tangents of skewX and skewY, that
+ * moves the top of the glyphs sideways by `slideX` and their right side upward by
+ * `slideY` on screen. Both are shares of the distance to the pivot. On a turned
+ * element one slide takes both angles, and the smallest pair that gives the slide
+ * is used.
  */
-function scaleQuad(
-	quad: TextGlyphQuad,
-	factorX: number,
-	factorY: number,
-	rotation: number,
-): TextGlyphQuad {
-	const cos = Math.cos(rotation);
-	const sin = Math.sin(rotation);
-	const scale = (c: { x: number; y: number }) => {
-		const dx = c.x - quad.pivot.x;
-		const dy = c.y - quad.pivot.y;
-		const lx = (dx * cos + dy * sin) * factorX;
-		const ly = (-dx * sin + dy * cos) * factorY;
-		return {
-			x: quad.pivot.x + lx * cos - ly * sin,
-			y: quad.pivot.y + lx * sin + ly * cos,
-		};
-	};
+function solveDraggedShear(
+	elementT: ElementTransform,
+	slideX: number,
+	slideY: number,
+): { tanX: number; tanY: number } {
+	// The screen's right and up directions in the element's own space
+	const right = inverseTransformVector(1, 0, elementT);
+	const up = inverseTransformVector(0, 1, elementT);
+	const area = right.x * up.y - right.y * up.x;
+	const perSlideX = (area * slideX) / (up.x ** 4 + up.y ** 4);
+	const perSlideY = (area * slideY) / (right.x ** 4 + right.y ** 4);
 	return {
-		...quad,
-		width: quad.width * factorX,
-		height: quad.height * factorY,
-		corners: quad.corners.map(scale) as TextGlyphQuad["corners"],
-	};
-}
-
-/**
- * Approximate live-preview shear of the overlay quad around its pivot (the real
- * glyphs re-layout with the exact shear; this only keeps the overlay box roughly
- * on them during the drag). Shear is applied in world axes — the box follows the
- * glyphs closely enough for feedback and snaps exact on the post-drag refresh.
- */
-function skewQuad(
-	quad: TextGlyphQuad,
-	skewXRad: number,
-	skewYRad: number,
-): TextGlyphQuad {
-	const kx = skewXRad === 0 ? 0 : Math.tan(skewXRad);
-	const ky = skewYRad === 0 ? 0 : Math.tan(skewYRad);
-	const shear = (c: { x: number; y: number }) => {
-		const dx = c.x - quad.pivot.x;
-		const dy = c.y - quad.pivot.y;
-		return { x: quad.pivot.x + dx + kx * dy, y: quad.pivot.y + dy + ky * dx };
-	};
-	return {
-		...quad,
-		corners: quad.corners.map(shear) as TextGlyphQuad["corners"],
+		tanX: perSlideX * up.y ** 2 - perSlideY * right.y ** 2,
+		tanY: perSlideY * right.x ** 2 - perSlideX * up.x ** 2,
 	};
 }
 

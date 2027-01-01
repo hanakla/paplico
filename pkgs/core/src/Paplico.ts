@@ -3469,6 +3469,11 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 			getElementWorldSegments: (id) =>
 				this.spatialIndex.getElementWorldSegments(id),
 			getAncestorTransform: (id) => this.spatialIndex.getAncestorTransform(id),
+			getElementWorldMatrix: (id) =>
+				this.spatialIndex.getElementWorldMatrix(id),
+			getLocalBounds: (id) => this.spatialIndex.getLocalBounds(id),
+			getFillBounds: (id, fillUid) =>
+				this.spatialIndex.getFillBounds(id, fillUid),
 			updateSelectedElementFilter: (index, params) =>
 				this.commands.updateFilterForSelectedElement(index, { params }),
 			addElementToLayer: (layerId, element) =>
@@ -3964,15 +3969,6 @@ export class Paplico extends Emitter<PaplicoEventMap> {
 				if (this.rendererStore.selectedElementIds.length !== 1) return null;
 				const id = this.rendererStore.selectedElementIds[0];
 				return this.rendererStore.document.objects[id] ?? null;
-			},
-			getSelectedElementBounds: () => {
-				if (this.rendererStore.selectedElementIds.length !== 1) return null;
-				const id = this.rendererStore.selectedElementIds[0];
-				// World bounds (including ancestor transforms, e.g. a parent blend or
-				// group) so the gradient-edit handles align with where the element is
-				// drawn. getBounds() omits ancestors and offsets the UI for nested
-				// elements such as a blend's source.
-				return this.spatialIndex.getWorldBounds(id);
 			},
 			updateFill: (fill) => {
 				const selectedIds = this.rendererStore.selectedElementIds;

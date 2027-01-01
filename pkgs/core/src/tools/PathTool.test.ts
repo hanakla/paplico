@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, type vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import {
 	createMockToolContext,
 	type MockToolContext,
@@ -1269,23 +1270,9 @@ describe("PathTool", () => {
 			expect(segments[1].cp1.y).toBeCloseTo(50);
 		});
 
-		it.each([
-			{
-				placement: "a flipped path",
-				own: { ...createIdentityTransform(), scaleX: -1 },
-				ancestor: null,
-			},
-			{
-				placement: "a turned path",
-				own: { ...createIdentityTransform(), rotation: Math.PI / 2 },
-				ancestor: null,
-			},
-			{
-				placement: "a path in a flipped group",
-				own: createIdentityTransform(),
-				ancestor: { ...createIdentityTransform(), scaleX: -1 },
-			},
-		])("should pull the alt+drag handle to the pointer on $placement", ({
+		it.each(
+			MIRRORED_PLACEMENTS,
+		)("should pull the alt+drag handle to the pointer on $placement", ({
 			own,
 			ancestor,
 		}) => {

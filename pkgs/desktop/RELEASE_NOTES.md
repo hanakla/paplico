@@ -15,8 +15,18 @@
 
 ### 🛠️ Fixes / 不具合修正
 
-- 🛠️ Fix cancelling an `Alt`+drag move with the Select Tool leaving a copy behind at the original position.
-  選択ツールで `Alt` キーを押しながらの移動を途中でキャンセルすると、元の位置に複製が残る問題を修正しました。
+- 🛠️ Fix cancelling an `Alt`+drag move with the Select Tool or the Path Edit Tool leaving a copy behind at the original position.
+  選択ツールとパス編集ツールで `Alt` キーを押しながらの移動を途中でキャンセルすると、元の位置に複製が残る問題を修正しました。
+- 🛠️ Fix the Skew Tool skewing flipped objects against the drag when they are also rotated or skewed.
+  反転してから回転・スキューしたオブジェクトが、スキューツールでドラッグと逆に傾く問題を修正しました。
+- 🛠️ Fix the rotation handle and the skew bars appearing on the opposite side of flipped objects that are also rotated or skewed.
+  反転してから回転・スキューしたオブジェクトで、回転ハンドルとスキューのバーが反対側に表示される問題を修正しました。
+- 🛠️ Fix the Gradient Tool showing its handles away from the gradient on flipped, rotated or skewed objects.
+  反転・回転・スキューしたオブジェクトで、グラデーションツールのハンドルがグラデーションとずれた位置に表示される問題を修正しました。
+- 🛠️ Fix a flipped grid repeat shrinking when you pull its range or spacing handles outward.
+  反転したグリッドリピートで、範囲や間隔のハンドルを外側に引くと縮む問題を修正しました。
+- 🛠️ Fix single characters of a flipped text rotating and skewing against the drag.
+  反転したテキストで、文字タッチの回転・スキューがドラッグと逆になる問題を修正しました。
 - 🛠️ Fix the handles you pull out of a vertex with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
   パスツールとパス編集ツールで、反転・回転したパスの頂点をAlt+ドラッグすると、ハンドルがドラッグと違う向きに伸びる問題を修正しました。
 

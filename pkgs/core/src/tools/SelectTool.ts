@@ -20,6 +20,7 @@ import type {
 import {
 	type AnyArtObject,
 	type BoundingBox,
+	type ElementTransform,
 	type Extrude3DParams,
 	IDENTITY_TRANSFORM,
 	isContainer,
@@ -49,7 +50,6 @@ import {
 } from "../utils/geometry/space/affine";
 import {
 	applyTransformToPoint,
-	composeTransforms,
 	inverseTransformPoint,
 	inverseTransformVector,
 	screenToWorld,
@@ -441,15 +441,16 @@ export class SelectTool implements Tool {
 			return;
 		}
 		const zoom = this.context.getViewport()?.viewport.zoom ?? 1;
+		const affine = elementTransformToAffine(this.repeatWorldMatrix(repeat));
 
 		if (repeat.mode === "grid") {
-			const bounds = this.context.getBounds(repeat.id);
+			const bounds = this.context.getLocalBounds(repeat.id);
 			if (!bounds) {
 				this.context.uiSetOverlay(OVERLAY_KEYS.repeatHandles, null);
 				return;
 			}
 			this.context.uiSetOverlay(OVERLAY_KEYS.repeatHandles, {
-				primitives: buildRepeatGridGizmo(bounds, zoom),
+				primitives: buildRepeatGridGizmo(bounds, affine, zoom),
 			});
 			return;
 		}
@@ -467,12 +468,6 @@ export class SelectTool implements Tool {
 				x: (union.minX + union.maxX) / 2,
 				y: (union.minY + union.maxY) / 2,
 			};
-			const ancestorT = this.context.getAncestorTransform(repeat.id);
-			const affine = elementTransformToAffine(
-				ancestorT
-					? composeTransforms(ancestorT, repeat.transform)
-					: repeat.transform,
-			);
 			this.context.uiSetOverlay(OVERLAY_KEYS.repeatHandles, {
 				primitives: buildRepeatRadialGizmo(repeat, center, affine, zoom),
 			});
@@ -557,13 +552,8 @@ export class SelectTool implements Tool {
 			state;
 		const repeat = this.currentRepeat();
 		if (!repeat) return;
-		const ancestorT = this.context.getAncestorTransform(repeat.id);
 		const inv = invertAffine(
-			elementTransformToAffine(
-				ancestorT
-					? composeTransforms(ancestorT, repeat.transform)
-					: repeat.transform,
-			),
+			elementTransformToAffine(this.repeatWorldMatrix(repeat)),
 		);
 
 		if (handle === "count") {
@@ -633,19 +623,15 @@ export class SelectTool implements Tool {
 		} = state;
 		const repeat = this.currentRepeat();
 		if (!repeat) return;
-		const ancestorT = this.context.getAncestorTransform(repeat.id);
-		const repeatWorldT = ancestorT
-			? composeTransforms(ancestorT, repeat.transform)
-			: repeat.transform;
+		// Sizes and gaps are in the source's authored space, which the repeat and
+		// its ancestors scale, turn and mirror on the way to world.
+		const authoredDelta = inverseTransformVector(
+			worldX - startWorld.x,
+			worldY - startWorld.y,
+			this.repeatWorldMatrix(repeat),
+		);
 
 		if (handle === "spacing-x" || handle === "spacing-y") {
-			// Gaps are in the source's authored space, which the repeat (and its
-			// ancestors) scale and rotate on the way to world.
-			const authoredDelta = inverseTransformVector(
-				worldX - startWorld.x,
-				worldY - startWorld.y,
-				repeatWorldT,
-			);
 			if (handle === "spacing-x") {
 				const spacingX = Math.max(1, startSpacingX + authoredDelta.x);
 				this.context.transact((c) =>
@@ -662,25 +648,19 @@ export class SelectTool implements Tool {
 			return;
 		}
 
-		// Fill-region resize: measure the drag in the source's authored space (undo
-		// the repeat's own transform) and add the delta to the start width/height,
-		// so the offset handle grows the region without a jump on grab. The region
-		// extends right/down (world Y-up, so down = -y).
-		const union = calculateRepeatSourceUnion(repeat, this.repeatElementsMap());
-		if (!union) return;
-		const center = {
-			x: (union.minX + union.maxX) / 2,
-			y: (union.minY + union.maxY) / 2,
-		};
-		const inv = invertAffine(elementTransformToAffine(repeatWorldT));
-		const authoredStart = applyAffineToPoint(inv, startWorld);
-		const authoredNow = applyAffineToPoint(inv, { x: worldX, y: worldY });
-		const width = Math.max(0, startWidth + (authoredNow.x - authoredStart.x));
-		const height = Math.max(0, startHeight + (authoredStart.y - authoredNow.y));
+		// Fill-region resize: add the drag to the start width/height, so the offset
+		// handle grows the region without a jump on grab. The region extends
+		// right/down (world Y-up, so down = -y).
+		const width = Math.max(0, startWidth + authoredDelta.x);
+		const height = Math.max(0, startHeight - authoredDelta.y);
 		this.context.transact((c) =>
 			c.updateRepeatGrid(repeatId, { width, height }),
 		);
 		this.refreshRepeatGizmo();
+	}
+
+	private repeatWorldMatrix(repeat: RepeatObject): ElementTransform {
+		return this.context.getElementWorldMatrix(repeat.id) ?? repeat.transform;
 	}
 
 	private repeatElementsMap(): ReadonlyMap<string, AnyArtObject> {
@@ -724,7 +704,7 @@ export class SelectTool implements Tool {
 				processor: target.processor,
 				params: paramsOverride ?? target.params,
 			},
-			this.context.getAncestorTransform(element.id),
+			this.context.getElementWorldMatrix(element.id) ?? element.transform,
 			worldBounds,
 		);
 		if (!frame) return null;

@@ -10,9 +10,14 @@ import { PaplicoCommands } from "./PaplicoCommands";
 import type { PaplicoSelection } from "./PaplicoSelection";
 import { createRendererState } from "./renderer/rendererState";
 import type { BoundingBox, Group, Layer, Path } from "./schema";
+import { MIRRORED_PLACEMENTS } from "./testUtils/mirroredPlacements";
 import { rectPath } from "./testUtils/svgFixtures";
 import { applyTransformToPoint } from "./utils/geometry/space/coordinates";
-import { worldFrame } from "./utils/geometry/space/selectionFrame";
+import {
+	frameCorners,
+	type SelectionFrame,
+	worldFrame,
+} from "./utils/geometry/space/selectionFrame";
 
 describe("PaplicoCommands.repeatLastTransform", () => {
 	describe("guards and no-ops", () => {
@@ -272,6 +277,35 @@ describe("PaplicoCommands.repeatLastTransform", () => {
 		});
 	});
 
+	describe.each(
+		MIRRORED_PLACEMENTS.filter(({ ancestor }) => ancestor === null),
+	)("resize of $placement", ({ own }) => {
+		it("should grow by the same factor toward the same side again", () => {
+			const f = createFixture();
+			f.addPath({
+				...rectPath("a", { x: 10, y: 5 }, 40, 20, []),
+				transform: own,
+			});
+			f.select(["a"]);
+			const first = f.selectionFrame("a");
+			const grown = {
+				...first.bounds,
+				maxX: first.bounds.maxX + first.bounds.width,
+				width: first.bounds.width * 2,
+			};
+			f.commands.resizeElements(["a"], first, grown);
+			const [nwBefore, neBefore] = frameCorners(f.selectionFrame("a"));
+
+			expect(f.commands.repeatLastTransform()).toBe(true);
+
+			const [nw, ne] = frameCorners(f.selectionFrame("a"));
+			expect(nw.x).toBeCloseTo(nwBefore.x, 4);
+			expect(nw.y).toBeCloseTo(nwBefore.y, 4);
+			expect(ne.x - nw.x).toBeCloseTo(2 * (neBefore.x - nwBefore.x), 4);
+			expect(ne.y - nw.y).toBeCloseTo(2 * (neBefore.y - nwBefore.y), 4);
+		});
+	});
+
 	describe("skew and reflect", () => {
 		it("should repeat a recorded per-element skew", () => {
 			const f = createFixture();
@@ -286,6 +320,49 @@ describe("PaplicoCommands.repeatLastTransform", () => {
 
 			expect(f.commands.repeatLastTransform()).toBe(true);
 			expect(f.element("a").transform.skewX).toBeCloseTo(0.5);
+		});
+
+		it("should lean an element in a flipped group further the way the skew tool leaned it", () => {
+			const f = createFixture();
+			f.addPath(rectPath("a", { x: 50, y: 50 }, 80, 80, []));
+			f.addPath(rectPath("sibling", { x: 50, y: 50 }, 80, 80, []));
+			const group = f.group(["a", "sibling"]);
+			f.commands.updateElement("layer", group, {
+				transform: { ...createIdentityTransform(), scaleX: -1 },
+			});
+			f.select(["a"]);
+
+			// The tool records the lean on screen: the top moves to the right.
+			const before = f.worldCorners("a");
+			f.commands.recordSkewTransform(["a"], 0.25, 0, "each");
+			expect(f.commands.repeatLastTransform()).toBe(true);
+
+			const after = f.worldCorners("a");
+			const top = before.findIndex(
+				({ y }) => y === Math.max(...before.map((corner) => corner.y)),
+			);
+			expect(after[top].x - before[top].x).toBeCloseTo(40 * Math.tan(0.25));
+		});
+
+		it("should lean an upright element the way a skew field set in a flipped group leaned its element", () => {
+			const f = createFixture();
+			f.addPath(rectPath("a", { x: 50, y: 50 }, 80, 80, []));
+			f.addPath(rectPath("b", { x: 300, y: 50 }, 80, 80, []));
+			f.addPath(rectPath("sibling", { x: 50, y: 50 }, 80, 80, []));
+			const group = f.group(["a", "sibling"]);
+			f.commands.updateElement("layer", group, {
+				transform: { ...createIdentityTransform(), scaleX: -1 },
+			});
+			f.commands.updateElementTransforms([
+				{
+					elementId: "a",
+					transform: { ...f.element("a").transform, skewX: 0.25 },
+				},
+			]);
+
+			f.select(["b"]);
+			expect(f.commands.repeatLastTransform()).toBe(true);
+			expect(f.element("b").transform.skewX).toBeCloseTo(-0.25);
 		});
 
 		it("should repeat reflectElements around each selection's centre when recorded without an explicit origin", () => {
@@ -487,6 +564,11 @@ function createFixture() {
 				options,
 			);
 			sync();
+		},
+		selectionFrame(id: string): SelectionFrame {
+			const frame = spatial.getSelectionFrame([id]);
+			if (!frame) throw new Error(`no frame for ${id}`);
+			return frame;
 		},
 		select(ids: string[]): void {
 			store.selectedElementIds = ids;

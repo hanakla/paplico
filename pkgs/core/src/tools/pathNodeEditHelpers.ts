@@ -29,7 +29,10 @@ import {
 	type Affine2D,
 	applyAffineToPoint,
 } from "../utils/geometry/space/affine";
-import { worldToScreen } from "../utils/geometry/space/coordinates";
+import {
+	type LocalPoint,
+	worldToScreen,
+} from "../utils/geometry/space/coordinates";
 import { getWorldSegments } from "../utils/geometry/space/worldSegments";
 
 // --- Types ---
@@ -367,7 +370,7 @@ export function cutPathSegments(
 }
 
 /**
- * Bend a segment so the curve point at parameter `t` moves by (dx, dy) in the
+ * Bend a segment so the curve point at parameter `t` moves by `offset` in the
  * path's local space while both anchors stay put. The offset is spread over
  * cp1 and cp2 in proportion to their Bernstein weights at `t`, which is the
  * least-norm control-point change that lands the point exactly on target.
@@ -379,8 +382,7 @@ export function bendSegmentAtT(
 	segments: CubicBezierSegment[],
 	segmentIndex: number,
 	t: number,
-	dx: number,
-	dy: number,
+	offset: LocalPoint,
 ): CubicBezierSegment[] {
 	const u = 1 - t;
 	const w1 = 3 * u * u * t;
@@ -388,12 +390,12 @@ export function bendSegmentAtT(
 	const k = 1 / (w1 * w1 + w2 * w2);
 	const segment = segments[segmentIndex];
 	const cp1 = {
-		x: segment.cp1.x + w1 * k * dx,
-		y: segment.cp1.y + w1 * k * dy,
+		x: segment.cp1.x + w1 * k * offset.x,
+		y: segment.cp1.y + w1 * k * offset.y,
 	};
 	const cp2 = {
-		x: segment.cp2.x + w2 * k * dx,
-		y: segment.cp2.y + w2 * k * dy,
+		x: segment.cp2.x + w2 * k * offset.x,
+		y: segment.cp2.y + w2 * k * offset.y,
 	};
 
 	const isClosed = segments.at(-1)?.isClosed === true;
@@ -619,14 +621,13 @@ export function resetAnchorSegmentCPs(
 
 /**
  * Apply a tangent-handle drag from an anchor: pull symmetric cp handles out of
- * the anchor by (dx, dy). Returns new segments.
+ * the anchor by `offset`. Returns new segments.
  */
 export function applyAnchorCPDrag(
 	segments: CubicBezierSegment[],
 	segmentIndex: number,
 	pointType: "start" | "end",
-	dx: number,
-	dy: number,
+	offset: LocalPoint,
 ): CubicBezierSegment[] {
 	const newSegments = segments.map((seg) => ({
 		...seg,
@@ -648,15 +649,15 @@ export function applyAnchorCPDrag(
 					? newSegments[0]
 					: null;
 		if (nextSeg) {
-			nextSeg.cp1 = { x: dx, y: dy };
+			nextSeg.cp1 = { ...offset };
 		}
-		newSegments[segmentIndex].cp2 = { x: -dx, y: -dy };
+		newSegments[segmentIndex].cp2 = { x: -offset.x, y: -offset.y };
 	} else if (pointType === "start" && segmentIndex === 0) {
 		// Drag from start anchor: cp1 = drag direction, prev.cp2 = opposite
-		newSegments[0].cp1 = { x: dx, y: dy };
+		newSegments[0].cp1 = { ...offset };
 		const prevSeg = isClosedPath ? newSegments[newSegments.length - 1] : null;
 		if (prevSeg) {
-			prevSeg.cp2 = { x: -dx, y: -dy };
+			prevSeg.cp2 = { x: -offset.x, y: -offset.y };
 		}
 	}
 

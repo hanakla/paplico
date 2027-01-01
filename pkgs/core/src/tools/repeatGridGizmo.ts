@@ -6,7 +6,7 @@ import type {
 	UIPrimitive,
 } from "../renderer/ui/primitives";
 import { UI_THEME } from "../renderer/ui/theme";
-import type { BoundingBox, RepeatObject } from "../schema";
+import type { BoundingBox, Point, RepeatObject } from "../schema";
 import {
 	type Affine2D,
 	applyAffineToPoint,
@@ -46,30 +46,42 @@ const SPACING_RADIUS_SCREEN = 9;
  *   - spacing: a round handle with a double chevron showing the drag direction
  *     (`<>` column gap on the TOP edge, `^v` row gap on the LEFT edge).
  * The box's own resize handles keep scaling the whole repeat.
+ *
+ * `bounds` is the region in the repeat's own space and `affine` places it in the
+ * world, so on a mirrored repeat the handles sit on the side the copies fill.
  */
 export function buildRepeatGridGizmo(
 	bounds: BoundingBox,
+	affine: Affine2D,
 	zoom: number,
 ): UIPrimitive[] {
 	const z = Math.max(zoom, 1e-3);
+	const place = (x: number, y: number) => applyAffineToPoint(affine, { x, y });
+	const xAxis = unitVector(affine.a, affine.b);
+	const yAxis = unitVector(affine.c, affine.d);
+	// Local space is Y-up: the box's bottom-right corner is (maxX, minY).
+	const corner = place(bounds.maxX, bounds.minY);
 	const regionOff = REGION_OFFSET_SCREEN / z;
-	const spacingBarX = bounds.minX + bounds.width * SPACING_EDGE_FRACTION;
-	const spacingBarY = bounds.maxY - bounds.height * SPACING_EDGE_FRACTION;
-	// World is Y-up: the box's bottom-right corner is (maxX, minY).
-	const rx = bounds.maxX + regionOff;
-	const ry = bounds.minY - regionOff;
 	return [
-		...regionHandle(rx, ry, z),
-		// Spacing on the top / left edges: column gap (horizontal `<>`), row gap
-		// (vertical `^v`).
-		...spacingHandle(
-			"grid-spacing-x",
-			spacingBarX,
-			bounds.maxY,
-			"horizontal",
+		...regionHandle(
+			{
+				x: corner.x + (xAxis.x - yAxis.x) * regionOff,
+				y: corner.y + (xAxis.y - yAxis.y) * regionOff,
+			},
 			z,
 		),
-		...spacingHandle("grid-spacing-y", bounds.minX, spacingBarY, "vertical", z),
+		...spacingHandle(
+			"grid-spacing-x",
+			place(bounds.minX + bounds.width * SPACING_EDGE_FRACTION, bounds.maxY),
+			xAxis,
+			z,
+		),
+		...spacingHandle(
+			"grid-spacing-y",
+			place(bounds.minX, bounds.maxY - bounds.height * SPACING_EDGE_FRACTION),
+			yAxis,
+			z,
+		),
 	];
 }
 
@@ -161,7 +173,7 @@ function squareHandle(id: string, cx: number, cy: number): RectPrimitive {
 }
 
 /** Rounded square + a diagonal double-arrow hint, for resizing the fill region. */
-function regionHandle(cx: number, cy: number, zoom: number): UIPrimitive[] {
+function regionHandle({ x: cx, y: cy }: Point, zoom: number): UIPrimitive[] {
 	const half = REGION_HALF_SCREEN / zoom;
 	const a = half * 0.7; // arrow reach
 	const head = half * 0.32;
@@ -195,14 +207,14 @@ function regionHandle(cx: number, cy: number, zoom: number): UIPrimitive[] {
 }
 
 /**
- * A round handle carrying a double chevron pointing along the drag axis. The
+ * A round handle carrying a double chevron pointing both ways along `axis`, a
+ * unit vector. The
  * circle is the hit target; the two chevrons are decorative strokes on top.
  */
 function spacingHandle(
 	id: string,
-	cx: number,
-	cy: number,
-	orientation: "horizontal" | "vertical",
+	{ x: cx, y: cy }: Point,
+	axis: Point,
 	zoom: number,
 ): UIPrimitive[] {
 	const off = 4.5 / zoom; // chevron distance from center
@@ -217,33 +229,18 @@ function spacingHandle(
 		stroke: { color: UI_THEME.colors.selectionBounds, width: 1.5 },
 		hitId: id,
 	};
-	const chevrons =
-		orientation === "horizontal"
-			? [
-					stroke([
-						{ x: cx - off + aw, y: cy + ah },
-						{ x: cx - off, y: cy },
-						{ x: cx - off + aw, y: cy - ah },
-					]),
-					stroke([
-						{ x: cx + off - aw, y: cy + ah },
-						{ x: cx + off, y: cy },
-						{ x: cx + off - aw, y: cy - ah },
-					]),
-				]
-			: [
-					stroke([
-						{ x: cx - ah, y: cy + off - aw },
-						{ x: cx, y: cy + off },
-						{ x: cx + ah, y: cy + off - aw },
-					]),
-					stroke([
-						{ x: cx - ah, y: cy - off + aw },
-						{ x: cx, y: cy - off },
-						{ x: cx + ah, y: cy - off + aw },
-					]),
-				];
-	return [circle, ...chevrons];
+	// A point `along` the axis and `across` it, from the center.
+	const at = (along: number, across: number): Point => ({
+		x: cx + axis.x * along - axis.y * across,
+		y: cy + axis.y * along + axis.x * across,
+	});
+	const chevron = (direction: 1 | -1) =>
+		stroke([
+			at(direction * (off - aw), ah),
+			at(direction * off, 0),
+			at(direction * (off - aw), -ah),
+		]);
+	return [circle, chevron(-1), chevron(1)];
 }
 
 function stroke(points: Array<{ x: number; y: number }>): PolylinePrimitive {
@@ -252,4 +249,9 @@ function stroke(points: Array<{ x: number; y: number }>): PolylinePrimitive {
 		points,
 		stroke: { color: UI_THEME.colors.selectionBounds, width: 1.5 },
 	};
+}
+
+function unitVector(x: number, y: number): Point {
+	const length = Math.hypot(x, y) || 1;
+	return { x: x / length, y: y / length };
 }

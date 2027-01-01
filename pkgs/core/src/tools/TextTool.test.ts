@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { createIdentityTransform } from "../document/factory";
 import type { OverlayHit } from "../renderer/ui/hitTest";
 import { OVERLAY_KEYS } from "../renderer/ui/overlayKeys";
-import type { Path, TextElement } from "../schema";
+import {
+	type ElementTransform,
+	IDENTITY_TRANSFORM,
+	type Path,
+	type TextElement,
+} from "../schema";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import { createMockToolContext } from "../testUtils/mockToolContext";
 import {
 	ev,
@@ -12,8 +18,32 @@ import {
 } from "../testUtils/pointerEvent";
 import { closedRectSegments, lineSeg } from "../testUtils/segmentFactory";
 import { brandWorldBBox } from "../utils/geometry/primitives/box";
-import { toWorld } from "../utils/geometry/space/coordinates";
+import {
+	applyTransformToPoint,
+	composeTransforms,
+	inverseTransformPoint,
+	toWorld,
+} from "../utils/geometry/space/coordinates";
 import { createDefaultTextStyle, TextTool } from "./TextTool";
+
+/** Also the placements where the axes of the screen and the text lie far apart. */
+const TEXT_PLACEMENTS: typeof MIRRORED_PLACEMENTS = [
+	...MIRRORED_PLACEMENTS,
+	{
+		placement: "a flipped element turned past a right angle",
+		own: {
+			...createIdentityTransform(),
+			rotation: (Math.PI * 2) / 3,
+			scaleY: -1,
+		},
+		ancestor: null,
+	},
+	{
+		placement: "a flipped and skewed element",
+		own: { ...createIdentityTransform(), scaleX: -1, skewX: Math.PI / 4 },
+		ancestor: null,
+	},
+];
 
 function createTextElement(text: string): TextElement {
 	const style = createDefaultTextStyle();
@@ -1328,7 +1358,10 @@ describe("TextTool drag selection from the entry press", () => {
 });
 
 describe("TextTool char touch mode", () => {
-	const setupSession = (text = "abc") => {
+	const setupSession = (
+		text = "abc",
+		elementTransform: ElementTransform = IDENTITY_TRANSFORM,
+	) => {
 		const element = createTextElement(text);
 		const quadFor = (i: number) => ({
 			charIndex: i,
@@ -1364,7 +1397,7 @@ describe("TextTool char touch mode", () => {
 			}),
 			getTextGlyphQuads: vi.fn(async (_el: TextElement, indices: number[]) => ({
 				quads: indices.map(quadFor),
-				elementTransform: { rotation: 0, scaleX: 1, scaleY: 1 },
+				elementTransform,
 			})),
 			textCharTouchCommit,
 			uiHitTest,
@@ -1617,6 +1650,98 @@ describe("TextTool char touch mode", () => {
 			committed.content.paragraphs[0].runs[0].charOverrides ?? [];
 		expect(overrides.find((o) => o.charIndex === 0)?.rotation).toBeCloseTo(90);
 		expect(overrides.find((o) => o.charIndex === 1)?.rotation).toBeCloseTo(90);
+	});
+
+	describe.each(TEXT_PLACEMENTS)("on $placement", ({ own, ancestor }) => {
+		const matrix = ancestor ? composeTransforms(ancestor, own) : own;
+		const linear = { ...matrix, x: 0, y: 0 };
+
+		/** Drags the handle `action` of char 0 and returns what it commits. */
+		async function dragHandle(
+			action: "rotate" | "skew",
+			from: [number, number],
+			to: [number, number],
+		) {
+			const { tool, uiHitTest, textCharTouchCommit } = setupSession(
+				"abc",
+				matrix,
+			);
+			tool.onPointerDown(
+				ev(405, 300),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			await flush();
+			uiHitTest.mockReturnValue({
+				overlayKey: OVERLAY_KEYS.textCharTouch,
+				hitId: `char-touch:${action}`,
+			});
+			tool.onPointerDown(
+				ev(...from),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerMove(
+				ev(...to),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onPointerUp(
+				ev(...to),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			const committed = textCharTouchCommit.mock.calls[0][0] as TextElement;
+			const override =
+				committed.content.paragraphs[0].runs[0].charOverrides?.find(
+					(o) => o.charIndex === 0,
+				);
+			if (!override) throw new Error("no override for char 0");
+			return override;
+		}
+
+		it("should turn the glyph the way the pointer turns", async () => {
+			// Quad 0 is centered on world (5, 3): from its right to above it, a
+			// quarter turn counterclockwise on screen.
+			const { rotation = 0 } = await dragHandle(
+				"rotate",
+				[415, 297],
+				[405, 287],
+			);
+
+			// The spot of the glyph under the pointer, turned in its own space.
+			const radians = (rotation * Math.PI) / 180;
+			const grabbed = inverseTransformPoint(1, 0, linear);
+			const after = applyTransformToPoint(
+				grabbed.x * Math.cos(radians) - grabbed.y * Math.sin(radians),
+				grabbed.x * Math.sin(radians) + grabbed.y * Math.cos(radians),
+				linear,
+			);
+			expect(after.x).toBeCloseTo(0);
+			expect(after.y).toBeGreaterThan(0);
+		});
+
+		it("should lean the top of the glyph toward the pointer", async () => {
+			const { skewX = 0, skewY = 0 } = await dragHandle(
+				"skew",
+				[405, 280],
+				[408, 280],
+			);
+
+			// The world's up direction in the element's own space, then sheared.
+			const up = inverseTransformPoint(0, 1, linear);
+			const leaned = applyTransformToPoint(
+				up.x + Math.tan((skewX * Math.PI) / 180) * up.y,
+				up.y + Math.tan((skewY * Math.PI) / 180) * up.x,
+				linear,
+			);
+			// 3 units at the top of the quad, which is 5 above its pivot.
+			expect(leaned.x).toBeCloseTo(3 / 5);
+		});
 	});
 
 	it("should scale the type size uniformly when shift-dragging the corner handle", async () => {

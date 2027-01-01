@@ -9,6 +9,7 @@ import type {
 	PathSegment,
 	TextElement,
 } from "../schema";
+import { MIRRORED_PLACEMENTS } from "../testUtils/mirroredPlacements";
 import {
 	createMockToolContext,
 	type MockToolContext,
@@ -840,6 +841,7 @@ describe("PathEditTool", () => {
 					scaleY: 1,
 				},
 			};
+			ctx.getPathById.mockReturnValue(rotatedPath);
 			tool.initWithSelectedPaths(
 				[rotatedPath],
 				testViewport,
@@ -1156,6 +1158,7 @@ describe("PathEditTool", () => {
 				},
 			};
 
+			ctx.getPathById.mockReturnValue(rotatedPath);
 			tool.initWithSelectedPaths(
 				[rotatedPath],
 				testViewport,
@@ -1376,22 +1379,14 @@ describe("PathEditTool", () => {
 	});
 
 	describe("Alt+drag tangent creation on a transformed path", () => {
-		const flipped = { ...createIdentityTransform(), scaleX: -1 };
-		const turned = { ...createIdentityTransform(), rotation: Math.PI / 2 };
-
-		it.each([
-			{ placement: "a flipped path", own: flipped, ancestor: null },
-			{ placement: "a turned path", own: turned, ancestor: null },
-			{
-				placement: "a path in a flipped group",
-				own: createIdentityTransform(),
-				ancestor: flipped,
-			},
-		])("should pull the handle to the pointer on $placement", ({
+		it.each(
+			MIRRORED_PLACEMENTS,
+		)("should pull the handle to the pointer on $placement", ({
 			own,
 			ancestor,
 		}) => {
 			const path: Path = { ...cloneTestPath(), transform: own };
+			ctx.getPathById.mockReturnValue(path);
 			ctx.getAncestorTransform.mockReturnValue(ancestor);
 			tool.initWithSelectedPaths(
 				[path],
@@ -6640,6 +6635,9 @@ describe("PathEditTool", () => {
 		});
 
 		function initPaths(paths: Path[]): void {
+			ctx.getPathById.mockImplementation(
+				(id) => paths.find((path) => path.id === id) ?? null,
+			);
 			tool.initWithSelectedPaths(
 				paths,
 				testViewport,

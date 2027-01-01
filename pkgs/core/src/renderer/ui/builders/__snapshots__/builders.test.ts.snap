@@ -577,25 +577,6 @@ exports[`UI overlay builders > should build gradient-edit primitives from the VR
     },
   },
   {
-    "cx": -40,
-    "cy": -95,
-    "endAngle": 6.283185307179586,
-    "kind": "arc",
-    "radiusX": 60,
-    "radiusY": 25,
-    "rotation": 0.4,
-    "startAngle": 0,
-    "stroke": {
-      "color": [
-        1,
-        1,
-        1,
-        0.8,
-      ],
-      "width": 1.5,
-    },
-  },
-  {
     "kind": "line",
     "stroke": {
       "color": [

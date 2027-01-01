@@ -3084,6 +3084,59 @@ describe("getLocalGeometryBounds / getElementFrame", () => {
 	});
 });
 
+describe("getFillBounds", () => {
+	const fill = (subFilters?: Filter[]): Filter =>
+		({
+			uid: "fill",
+			processor: "fill",
+			enabled: true,
+			opacity: 1,
+			blendMode: "normal",
+			subFilters,
+			paramData: {
+				version: "1",
+				params: {
+					fill: {
+						type: "solid",
+						color: { type: "rgb", r: 1, g: 0, b: 0, a: 1 },
+					},
+				},
+			},
+		}) as Filter;
+
+	it("should leave out the stroke and the off-curve control points", () => {
+		const arch = makeStrokedArchPath("arch");
+		const idx = createFilteredIndex(["arch"], {
+			arch: { ...arch, filters: [fill(), ...(arch.filters ?? [])] },
+		});
+
+		const bounds = idx.getFillBounds("arch", "fill")!;
+		expect(bounds.minX).toBeCloseTo(-50);
+		expect(bounds.maxX).toBeCloseTo(50);
+		expect(bounds.minY).toBeCloseTo(0);
+		expect(bounds.maxY).toBeCloseTo(75);
+	});
+
+	it("should follow a geometry filter of the fill itself", () => {
+		const doubled = {
+			uid: "sub",
+			processor: "double-y",
+			enabled: true,
+			paramData: { version: "1", params: {} },
+		} as unknown as Filter;
+		const idx = createFilteredIndex(["square"], {
+			square: { ...makeClosedPath("square"), filters: [fill([doubled])] },
+		});
+
+		expect(idx.getFillBounds("square", "fill")).toMatchObject({
+			minX: -50,
+			maxX: 50,
+			minY: -100,
+			maxY: 100,
+		});
+	});
+});
+
 describe("hit testing inside rotated and scaled groups", () => {
 	// Each hit test must agree with the outline the renderer draws. Points
 	// within EDGE_CLEARANCE of an outline are skipped: there the answer

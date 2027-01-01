@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { CubicBezierSegment } from "../schema";
 import { getStartAnchor } from "../utils/geometry/primitives/segment";
 import {
+	asLocalCoord,
+	type LocalPoint,
+} from "../utils/geometry/space/coordinates";
+import {
 	bendSegmentAtT,
 	cutPathSegments,
 	mapAnchors,
@@ -159,7 +163,7 @@ describe("bendSegmentAtT", () => {
 		segments[0].cp2 = { x: -30, y: 0 };
 		segments[1].cp1 = { x: 30, y: 0 };
 
-		const result = bendSegmentAtT(segments, 0, 0.5, 0, 20);
+		const result = bendSegmentAtT(segments, 0, 0.5, localOffset(0, 20));
 
 		const bent = result[0].cp2;
 		const far = result[1].cp1;
@@ -175,7 +179,7 @@ describe("bendSegmentAtT", () => {
 		segments[0].cp1 = { x: 0, y: 30 };
 		segments[2].cp2 = { x: 0, y: -30 };
 
-		const result = bendSegmentAtT(segments, 0, 0.5, 0, 20);
+		const result = bendSegmentAtT(segments, 0, 0.5, localOffset(0, 20));
 
 		expect(result[0].cp1.y).toBeCloseTo(56.667, 2);
 		expect(result[2].cp2.x).toBeCloseTo(0);
@@ -187,7 +191,7 @@ describe("bendSegmentAtT", () => {
 		segments[0].cp1 = { x: 30, y: 0 };
 		segments[2].cp2 = { x: -30, y: 0 };
 
-		const result = bendSegmentAtT(segments, 0, 0.5, 0, 20);
+		const result = bendSegmentAtT(segments, 0, 0.5, localOffset(0, 20));
 
 		const bent = result[0].cp1;
 		const far = result[2].cp2;
@@ -201,7 +205,7 @@ describe("bendSegmentAtT", () => {
 		segments[2].cp2 = { x: 30, y: 0 };
 		segments[0].cp1 = { x: -30, y: 0 };
 
-		const result = bendSegmentAtT(segments, 2, 0.5, 0, 20);
+		const result = bendSegmentAtT(segments, 2, 0.5, localOffset(0, 20));
 
 		const bent = result[2].cp2;
 		const far = result[0].cp1;
@@ -218,7 +222,7 @@ describe("bendSegmentAtT", () => {
 		segments[1].cp1 = { x: 0, y: -30 };
 		segments[1].cp2 = { x: 0, y: -30 };
 
-		const result = bendSegmentAtT(segments, 0, 0.5, 20, 0);
+		const result = bendSegmentAtT(segments, 0, 0.5, localOffset(20, 0));
 
 		// Both bent handles lean toward +x, so both far handles lean toward -x
 		expect(result[1].cp1.x).toBeLessThan(0);
@@ -231,7 +235,7 @@ describe("bendSegmentAtT", () => {
 		const segments = openPath([0, 100, 200]);
 		segments[1].cp1 = { x: 30, y: 0 };
 
-		const result = bendSegmentAtT(segments, 0, 0.5, 0, 20);
+		const result = bendSegmentAtT(segments, 0, 0.5, localOffset(0, 20));
 
 		expect(result[1].cp1).toEqual({ x: 30, y: 0 });
 	});
@@ -358,4 +362,8 @@ function closedPath(xs: number[]): CubicBezierSegment[] {
 	const segments = openPath([...xs, xs[0]]);
 	segments[segments.length - 1].isClosed = true;
 	return segments;
+}
+
+function localOffset(x: number, y: number): LocalPoint {
+	return { x: asLocalCoord(x), y: asLocalCoord(y) };
 }

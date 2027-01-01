@@ -12,9 +12,9 @@ import {
 } from "../schema";
 import {
 	applyTransformToPoint,
-	composeTransforms,
 	cursorLocalToWorld,
-	inverseTransform,
+	inverseTransformPoint,
+	placeElement,
 } from "../utils/geometry/space/coordinates";
 import type { TextGlyphQuad } from "./glyphQuad";
 import type { TextRenderer } from "./TextRenderer";
@@ -48,12 +48,12 @@ export class TextInteraction {
 		t: ElementTransform;
 		isIdentity: boolean;
 	} {
-		const ancestorT = this.options
-			.getSpatialIndex()
-			.getAncestorTransform(text.id);
-		const t = ancestorT
-			? composeTransforms(ancestorT, text.transform)
-			: text.transform;
+		// The text may be a live copy that is not in the document yet, so its own
+		// transform comes from it and not from the stored element.
+		const t = placeElement(
+			this.options.getSpatialIndex().getAncestorTransform(text.id),
+			text,
+		);
 		return { t, isIdentity: isIdentityTransform(t) };
 	}
 
@@ -135,19 +135,20 @@ export class TextInteraction {
 	}
 
 	/**
-	 * World-space glyph quads plus the text's own rotation and scale, which
-	 * convert world drag deltas into element-local override values.
+	 * World-space glyph quads plus the text's world matrix, which
+	 * converts world drag deltas into element-local override values.
 	 */
 	public async glyphQuads(
 		text: TextElement,
 		charIndices: number[],
 	): Promise<{
 		quads: TextGlyphQuad[];
-		elementTransform: { rotation: number; scaleX: number; scaleY: number };
+		elementTransform: ElementTransform;
 	}> {
-		const identityT = { rotation: 0, scaleX: 1, scaleY: 1 };
 		const textRenderer = this.options.getTextRenderer();
-		if (!textRenderer) return { quads: [], elementTransform: identityT };
+		if (!textRenderer) {
+			return { quads: [], elementTransform: this.transformOf(text).t };
+		}
 
 		// Flow chains: glyphs live in the member regions' layouts, each
 		// worldized with its own position/transform
@@ -167,16 +168,9 @@ export class TextInteraction {
 		);
 
 		// Drag deltas convert through the session (head) element's transform
-		const head = this.transformOf(text);
 		return {
 			quads: memberQuads.flat(),
-			elementTransform: head.isIdentity
-				? identityT
-				: {
-						rotation: head.t.rotation,
-						scaleX: head.t.scaleX,
-						scaleY: head.t.scaleY,
-					},
+			elementTransform: this.transformOf(text).t,
 		};
 	}
 
@@ -318,7 +312,7 @@ export class TextInteraction {
 		const { t, isIdentity } = this.transformOf(region);
 		const p = isIdentity
 			? { x: worldX, y: worldY }
-			: inverseTransform(worldX, worldY, t);
+			: inverseTransformPoint(worldX, worldY, t);
 		return { x: p.x - region.x, y: p.y - region.y };
 	}
 
@@ -373,7 +367,7 @@ export class TextInteraction {
 			const { t, isIdentity } = this.transformOf(text);
 			const local = isIdentity
 				? { x: worldX, y: worldY }
-				: inverseTransform(worldX, worldY, t);
+				: inverseTransformPoint(worldX, worldY, t);
 			const hit = textRenderer.hitTestBoundTextSync(
 				text,
 				local.x,

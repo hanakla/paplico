@@ -32,7 +32,6 @@ import {
 	isDeformableElement,
 } from "../utils/geometry/reshape/pointDeform";
 import {
-	composeTransforms,
 	screenToWorld,
 	solveChildTransform,
 } from "../utils/geometry/space/coordinates";
@@ -146,13 +145,11 @@ export class MeshDeformTool implements Tool {
 			this.elementIds.push(id);
 
 			if (isDeformableElement(element)) {
-				const ancestorTransform = this.context.getAncestorTransform(id);
 				this.originalGeometries.push({
 					element: deepClone(element),
-					ancestorTransform,
-					composedTransform: ancestorTransform
-						? composeTransforms(ancestorTransform, element.transform)
-						: element.transform,
+					ancestorTransform: this.context.getAncestorTransform(id),
+					composedTransform:
+						this.context.getElementWorldMatrix(id) ?? element.transform,
 					localBounds: calculateLocalElementBounds(element),
 					worldBounds: { ...bounds },
 				});
