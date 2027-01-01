@@ -6,6 +6,7 @@
 
 - **Tools**
   - Fix the handles pulled out of an anchor with Alt+drag going the wrong way on flipped or rotated paths, in the path tool and the path edit tool.
+  - Fix resizing or rotating selected vertices with the path edit tool failing after deleting a vertex with a long press or undoing a change that removed vertices.
 
 ## [0.27.1] - 2026-12-31
 

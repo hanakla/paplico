@@ -180,6 +180,32 @@ export function deleteAnchorFromPath(
 }
 
 /**
+ * The handle of `anchor` after deleteAnchorFromPath removed `deleted` from
+ * `segments`, or null when `anchor` is the removed one.
+ */
+export function shiftAnchorAfterDelete(
+	segments: CubicBezierSegment[],
+	deleted: { segmentIndex: number; pointType: "start" | "end" },
+	anchor: { segmentIndex: number; pointType: "start" | "end" },
+): { segmentIndex: number; pointType: "start" | "end" } | null {
+	const isClosed = segments.at(-1)?.isClosed === true;
+	// The end of a closed path's last segment is the join shared with anchor 0.
+	const anchorCount = isClosed ? segments.length : segments.length + 1;
+	const [deletedIndex, index] = [deleted, anchor].map(
+		(handle) =>
+			anchorIndexFromHandle(handle.segmentIndex, handle.pointType) %
+			anchorCount,
+	);
+	if (index === deletedIndex) return null;
+
+	const shifted = index > deletedIndex ? index - 1 : index;
+	if (shifted > 0) return { segmentIndex: shifted - 1, pointType: "end" };
+	return isClosed
+		? { segmentIndex: segments.length - 2, pointType: "end" }
+		: { segmentIndex: 0, pointType: "start" };
+}
+
+/**
  * Remove several anchors (identified by path-edit handles) at once, rejoining
  * the surviving neighbors — the multi-anchor form of deleteAnchorFromPath.
  * Returns the rebuilt segments, "erase" when fewer than 2 anchors remain, or

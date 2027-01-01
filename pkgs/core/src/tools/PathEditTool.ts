@@ -135,6 +135,7 @@ import {
 	mapAnchors,
 	type PathCutPosition,
 	resetAnchorSegmentCPs,
+	shiftAnchorAfterDelete,
 } from "./pathNodeEditHelpers";
 import {
 	calculateResizedBounds,
@@ -3409,16 +3410,20 @@ export class PathEditTool implements Tool {
 		const path = this.selectedPaths.get(pathId);
 		if (!path) return;
 
+		const deleted = {
+			segmentIndex: Number(segIdxStr),
+			pointType: pointType as "start" | "end",
+		};
 		const result = deleteAnchorFromPath(
 			path,
-			Number(segIdxStr),
-			pointType as "start" | "end",
+			deleted.segmentIndex,
+			deleted.pointType,
 		);
 		if (result === null) return;
 
-		// Undoing this deletion restores the anchor; stash it so it comes back
-		// selected.
-		this.context.stashPathEditUndoSelection([handleKey]);
+		// Undoing this deletion restores the anchor; stash the selection so it
+		// comes back as it was.
+		this.context.stashPathEditUndoSelection([...this.selectedHandles]);
 
 		if (result === "erase") {
 			// Not enough anchors for a valid path: erase the element
@@ -3429,12 +3434,30 @@ export class PathEditTool implements Tool {
 			return;
 		}
 
+		const survivingKeys = [...this.selectedHandles].flatMap((key) => {
+			const [id, segmentIndex, type] = key.split(":");
+			if (id !== pathId) return [];
+			if (type !== "start" && type !== "end" && type !== "corner-radius") {
+				return [];
+			}
+			const shifted = shiftAnchorAfterDelete(path.segments, deleted, {
+				segmentIndex: Number(segmentIndex),
+				pointType: type === "start" ? "start" : "end",
+			});
+			if (!shifted) return [];
+			// An open path's first anchor has no corner to round.
+			if (type === "corner-radius" && shifted.pointType === "start") return [];
+			return [
+				`${pathId}:${shifted.segmentIndex}:${type === "corner-radius" ? type : shifted.pointType}`,
+			];
+		});
+
 		this.context.pathUpdate(pathId, result);
 		this.reloadPath(pathId);
 		this.cachedControlPoints.delete(pathId);
 
-		// Remove deleted handle from selection
-		this.selectedHandles.delete(handleKey);
+		// reloadPath dropped the handles of the path, whose segments shifted.
+		for (const key of survivingKeys) this.selectedHandles.add(key);
 	}
 
 	/**
@@ -4207,6 +4230,18 @@ export class PathEditTool implements Tool {
 				if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
 			}
 			return;
+		}
+		// Handle keys hold segment indices, which point at other vertices once
+		// segments come or go.
+		const previous = this.selectedPaths.get(pathId);
+		if (
+			previous?.segments.length !== latest.segments.length ||
+			Boolean(previous.segments.at(-1)?.isClosed) !==
+				Boolean(latest.segments.at(-1)?.isClosed)
+		) {
+			for (const key of this.selectedHandles) {
+				if (key.startsWith(`${pathId}:`)) this.selectedHandles.delete(key);
+			}
 		}
 		this.selectedPaths.set(pathId, latest);
 		this.pathAncestorTransforms.set(

@@ -5,6 +5,7 @@ import {
 	bendSegmentAtT,
 	cutPathSegments,
 	mapAnchors,
+	shiftAnchorAfterDelete,
 } from "./pathNodeEditHelpers";
 
 describe("cutPathSegments", () => {
@@ -289,6 +290,42 @@ describe("mapAnchors", () => {
 
 		expect(result[1].start).toEqual({ x: 500, y: 0 });
 		expect(result[1].cp1).toEqual({ x: 10, y: 0 });
+	});
+});
+
+describe("shiftAnchorAfterDelete", () => {
+	it("should keep the anchors of an open path on their vertices when its first anchor is deleted", () => {
+		const segments = openPath([0, 100, 200, 300]);
+		const deleted = { segmentIndex: 0, pointType: "start" } as const;
+
+		expect(shiftAnchorAfterDelete(segments, deleted, deleted)).toBeNull();
+		expect(
+			shiftAnchorAfterDelete(segments, deleted, {
+				segmentIndex: 0,
+				pointType: "end",
+			}),
+		).toEqual({ segmentIndex: 0, pointType: "start" });
+		expect(
+			shiftAnchorAfterDelete(segments, deleted, {
+				segmentIndex: 2,
+				pointType: "end",
+			}),
+		).toEqual({ segmentIndex: 1, pointType: "end" });
+	});
+
+	it("should keep the join of a closed path on the end of its last segment", () => {
+		const segments = closedPath([100, 200, 300]);
+		const join = { segmentIndex: 2, pointType: "end" } as const;
+		const first = { segmentIndex: 0, pointType: "end" } as const;
+
+		expect(shiftAnchorAfterDelete(segments, first, join)).toEqual({
+			segmentIndex: 1,
+			pointType: "end",
+		});
+		expect(shiftAnchorAfterDelete(segments, join, first)).toEqual({
+			segmentIndex: 1,
+			pointType: "end",
+		});
 	});
 });
 

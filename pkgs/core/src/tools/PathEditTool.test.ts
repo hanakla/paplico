@@ -2227,6 +2227,50 @@ describe("PathEditTool", () => {
 			expect(updatedSegments[3].cornerRadius).toBeLessThan(100);
 		});
 
+		it("should keep the corner handles of the other vertices selected after long-press deleting a vertex", () => {
+			let rect = createRectPath();
+			ctx.getPathById.mockImplementation(() => rect);
+			ctx.pathUpdate.mockImplementation((_id, segments) => {
+				rect = { ...rect, segments };
+			});
+			tool.initWithSelectedPaths(
+				[rect],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			tool.onKeyDown(
+				new KeyboardEvent("keydown", { code: "KeyA", ctrlKey: true }),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			// Long-press the vertex at world (100,100).
+			const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000);
+			tool.onPointerDown(
+				ev(500, 200),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			nowSpy.mockReturnValue(1_500);
+			tool.onPointerUp(
+				ev(500, 200),
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			nowSpy.mockRestore();
+
+			expect(rect.segments).toHaveLength(3);
+			expect(
+				getControlPoints(ctx, HANDLES_KEY)
+					.filter((cp) => cp.type === "corner-radius" && cp.selected)
+					.map((cp) => cp.segmentIndex),
+			).toEqual([0, 1, 2]);
+		});
+
 		it("should update cornerRadius during drag (not stuck at max)", () => {
 			const rect = createRectPath();
 			tool.initWithSelectedPaths(
@@ -3421,6 +3465,100 @@ describe("PathEditTool", () => {
 					(p) => p.kind === "polyline" && !p.closed,
 				),
 			).toBe(false);
+		});
+
+		it("should resize surviving selected anchors after long-press deleting an earlier anchor", () => {
+			let current = makeStraightPath("path-4", [0, 100, 200, 300]);
+			ctx.getPathById.mockImplementation((id) =>
+				id === "path-4" ? current : null,
+			);
+			ctx.pathUpdate.mockImplementation((id, segments) => {
+				if (id === "path-4") current = { ...current, segments };
+			});
+			tool.initWithSelectedPaths(
+				[current],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+
+			// Select (100,0) and (300,0), leaving (0,0) and (200,0) unselected.
+			click(500, 300);
+			click(700, 300, { shiftKey: true });
+
+			// Long-press (100,0) to delete it; (300,0) shifts from 2:end to 1:end.
+			let now = 1_000;
+			const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+			try {
+				tool.onPointerDown(
+					ev(500, 300),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+				now = 1_500;
+				tool.onPointerUp(
+					ev(500, 300),
+					testViewport,
+					testCanvasWidth,
+					testCanvasHeight,
+				);
+			} finally {
+				nowSpy.mockRestore();
+			}
+
+			expect(ctx.pathEditUpdateSelectedAnchors.mock.calls.at(-1)?.[0]).toEqual([
+				{
+					pathId: "path-4",
+					segmentIndex: 1,
+					pointType: "end",
+					isEndpoint: true,
+				},
+			]);
+
+			// Also add (0,0) to the selection and resize the frame's "e" handle
+			// at world (312,0) = screen (712,300) -> screen (862,300) (box 0..450).
+			click(400, 300, { shiftKey: true });
+			ctx.batchPathUpdate.mockClear();
+			drag([712, 300], [862, 300]);
+
+			const committed = getCommittedSegments(ctx, "path-4");
+			expect(committed?.[0].start).toMatchObject({ x: 0, y: 0 });
+			expect(committed?.[0].end.x).toBeCloseTo(200);
+			expect(committed?.[1].end.x).toBeCloseTo(450);
+		});
+
+		it("should drop stale handles of a path whose segment count shrank on refreshUI so dragging the vertex frame does not throw", () => {
+			let pathA = makeStraightPath("path-a", [0, 100, 200, 300]);
+			const pathB = makeStraightPath("path-b", [0, 50]);
+			ctx.getPathById.mockImplementation((id) => {
+				if (id === "path-a") return pathA;
+				if (id === "path-b") return pathB;
+				return null;
+			});
+			ctx.getViewport.mockReturnValue({
+				viewport: testViewport,
+				canvasWidth: testCanvasWidth,
+				canvasHeight: testCanvasHeight,
+			});
+			tool.initWithSelectedPaths(
+				[pathA, pathB],
+				testViewport,
+				testCanvasWidth,
+				testCanvasHeight,
+			);
+			selectAllAnchors();
+
+			// Undo / external sync shrinks path-a from 3 segments to 1 segment.
+			pathA = makeStraightPath("path-a", [0, 100]);
+			tool.refreshUI();
+
+			// The frame now wraps only path-b (0..50, padded to -12..62 -> "e" at 462,300).
+			ctx.batchPathUpdate.mockClear();
+			drag([462, 300], [512, 300]);
+
+			expect(getCommittedSegments(ctx, "path-a")).toBeUndefined();
+			expect(getCommittedSegments(ctx, "path-b")?.[0].end.x).toBeCloseTo(100);
 		});
 
 		function click(
