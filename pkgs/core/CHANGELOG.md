@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2027-01-02
+
 ### Breaking API Changes
 
 - Remove `ToolContext.getSelectedElementBounds`. Use `getBounds` with the selected element's id instead.

@@ -1,6 +1,6 @@
 {
 	"name": "@paplico/migrations",
-	"version": "0.27.1",
+	"version": "0.28.0",
 	"description": "Brings documents saved by older versions of Paplico up to the current schema of @paplico/core",
 	"type": "module",
 	"license": "AGPL-3.0-or-later",

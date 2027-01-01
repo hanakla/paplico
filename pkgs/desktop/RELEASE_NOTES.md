@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [27.1.0] - 2027-01-02
+
 🎉 New feature / 新機能 ￤⚡️ Update / アップデート ￤ 🛠️ Bug fix / バグ修正 ￤ 🧪 Beta / ベータ
 
 ### ✨ Highlights / ハイライト
