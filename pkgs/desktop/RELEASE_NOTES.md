@@ -10,7 +10,7 @@
 
   Press `Cmd+D` (`Ctrl+D` on Windows) or choose `Edit` → `Transform Again` to repeat the last move, rotation, resize, flip, skew or reflection on the selected objects. Hold `Alt` while dragging to move, rotate or reflect a copy, then press `Cmd+D` to place more copies with the same step.
 
-  `Cmd+D`（Windowsでは `Ctrl+D`）または「編集」メニューの「変形の繰り返し」で、直前の移動・回転・拡大縮小・反転・スキューを、選択中のオブジェクトに繰り返し適用できるようになりました。<br />
+  `Cmd+D`（Windowsでは `Ctrl+D`）または「編集」メニューの「変形の繰り返し」で、直前の移動・回転・拡大縮小・反転・スキューを、選択中のオブジェクトに繰り返し適用できるようになりました。
   `Alt` キーを押しながら移動・回転・リフレクトして複製したあとに繰り返すと、同じ変化量で複製を並べられるようになりました。
 
 ### 🛠️ Fixes / 不具合修正
